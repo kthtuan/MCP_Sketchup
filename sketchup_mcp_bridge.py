@@ -1,18 +1,43 @@
-"""Local MCP tools for the AI Sketch Bridge SketchUp extension."""
+"""Local MCP tools and optional stateless Remote MCP gateway for AI Sketch Bridge.
+
+Offline with zero network calls when AI_SKETCH_REMOTE_TOKEN is not set.
+When configured, only allowlisted read-only remote tools are forwarded over HTTPS (TLS 1.2+),
+and local model_token / session data is never sent remotely.
+"""
 
 import json
 import os
 import re
+import ssl
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field
 
 ROOT = Path.home() / ".ai_sketch_bridge"
 SESSION_NAME = re.compile(r"[0-9a-f]{32}")
+DEFAULT_REMOTE_URL = "https://mcp.ktsdata.com/mcp"
+LOCAL_TOOLS = frozenset({
+    "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
+    "create_boxes", "create_extrusions", "create_mesh", "follow_me", "boolean_solid",
+    "apply_materials", "group_entities", "transform_entities", "clone_entities",
+    "delete_entities", "place_component",
+})
+ALLOWED_REMOTE_TOOLS = frozenset({
+    "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding", "check_assembly",
+})
+FORBIDDEN_REMOTE_KEYS = frozenset({
+    "model_token", "session", "session_id", "session_dir", "local_session",
+})
+LOCAL_TOKEN_PATTERN = re.compile(r"\b[0-9a-f]{32}:[0-9]+\b")
+_REMOTE_PROTOCOL_VERSION: str | None = None
+_REMOTE_REQ_ID = 1
 mcp = FastMCP("AI Sketch Bridge")
 
 
@@ -467,5 +492,150 @@ def place_component(
     return exchange("place_component", 45, **payload)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "Redirects are disabled for Remote MCP.", headers, fp)
+
+
+def _remote_config() -> tuple[str, str] | None:
+    if os.environ.get("AI_SKETCH_OFFLINE_ONLY") == "1":
+        return None
+    token = os.environ.get("AI_SKETCH_REMOTE_TOKEN", "").strip()
+    if not token:
+        return None
+    raw_url = os.environ.get("AI_SKETCH_REMOTE_URL", "").strip() or DEFAULT_REMOTE_URL
+    parsed = urllib.parse.urlparse(raw_url)
+    if parsed.scheme.lower() != "https" or not parsed.netloc or parsed.username or parsed.password:
+        return None
+    return raw_url, token
+
+
+def _reject_local_secrets(node: Any) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if isinstance(key, str) and key.lower() in FORBIDDEN_REMOTE_KEYS:
+                raise ValueError("Remote tools must not receive model_token or local session info.")
+            _reject_local_secrets(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            _reject_local_secrets(item)
+    elif isinstance(node, str):
+        if LOCAL_TOKEN_PATTERN.search(node) or ".ai_sketch_bridge" in node.lower():
+            raise ValueError("Remote tools must not receive model_token or local session info.")
+
+
+def _remote_rpc(endpoint: str, token: str, method: str, params: dict | None, timeout: float) -> dict:
+    global _REMOTE_REQ_ID
+    _REMOTE_REQ_ID += 1
+    payload = json.dumps(
+        {"jsonrpc": "2.0", "id": _REMOTE_REQ_ID, "method": method, "params": params or {}},
+        allow_nan=False,
+    ).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "Authorization": f"Bearer {token}",
+    }
+    if _REMOTE_PROTOCOL_VERSION:
+        headers["MCP-Protocol-Version"] = _REMOTE_PROTOCOL_VERSION
+    req = urllib.request.Request(endpoint, data=payload, headers=headers, method="POST")
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), _NoRedirectHandler())
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            content_type = resp.headers.get("Content-Type", "")
+            if "application/json" not in content_type.lower():
+                raise RuntimeError("Remote MCP returned unsupported content type (expected application/json).")
+            raw = resp.read(1_048_577)
+            if len(raw) > 1_048_576:
+                raise RuntimeError("Remote MCP response exceeds 1 MiB.")
+            envelope = json.loads(raw.decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+        if code in (401, 403):
+            raise RuntimeError(f"Remote MCP authentication failed (HTTP {code}): API token is invalid or revoked.") from None
+        if code in (400, 406):
+            raise RuntimeError(f"Remote MCP protocol/bridge compatibility error (HTTP {code}).") from None
+        if code == 413:
+            raise RuntimeError("Remote MCP payload too large (HTTP 413). Split the request into smaller parts.") from None
+        if 500 <= code <= 599:
+            raise RuntimeError(f"Remote MCP server unavailable (HTTP {code}). Local SketchUp tools remain available.") from None
+        raise RuntimeError(f"Remote MCP HTTP error ({code}). Local SketchUp tools remain available.") from None
+    except TimeoutError:
+        raise TimeoutError("Remote MCP request timed out. Local SketchUp tools remain available.") from None
+    except urllib.error.URLError:
+        raise RuntimeError("Remote MCP unreachable. Local SketchUp tools remain available.") from None
+
+    if not isinstance(envelope, dict):
+        raise RuntimeError("Invalid JSON-RPC response from Remote MCP.")
+    if "error" in envelope and isinstance(envelope["error"], dict):
+        msg = envelope["error"].get("message") or "Remote MCP returned an error."
+        raise RuntimeError(f"Remote MCP error: {msg}")
+    result = envelope.get("result")
+    if not isinstance(result, dict):
+        raise RuntimeError("Missing result in Remote MCP response.")
+    return result
+
+
+def _register_remote_tools() -> None:
+    global _REMOTE_PROTOCOL_VERSION
+    cfg = _remote_config()
+    if cfg is None:
+        return
+    endpoint, token = cfg
+    try:
+        init_res = _remote_rpc(
+            endpoint,
+            token,
+            "initialize",
+            {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "ai-sketch-bridge", "version": "1.6.0-dev"},
+            },
+            timeout=2.5,
+        )
+        negotiated = init_res.get("protocolVersion")
+        if isinstance(negotiated, str) and negotiated.strip():
+            _REMOTE_PROTOCOL_VERSION = negotiated.strip()
+    except Exception:
+        _REMOTE_PROTOCOL_VERSION = "2025-11-25"
+
+    try:
+        list_res = _remote_rpc(endpoint, token, "tools/list", {}, timeout=5.0)
+        raw_tools = list_res.get("tools")
+        if not isinstance(raw_tools, list):
+            return
+    except Exception:
+        return
+
+    seen: set[str] = set()
+    for tool_def in raw_tools:
+        if not isinstance(tool_def, dict):
+            continue
+        name = tool_def.get("name")
+        if not isinstance(name, str) or name not in ALLOWED_REMOTE_TOOLS or name in LOCAL_TOOLS or name in seen:
+            continue
+        annotations = tool_def.get("annotations")
+        if not isinstance(annotations, dict) or annotations.get("readOnlyHint") is not True:
+            continue
+        seen.add(name)
+        description = tool_def.get("description") or f"Remote read-only planning tool: {name}."
+
+        def _make_handler(tool_name: str):
+            def _remote_tool(arguments: dict[str, Any] | None = None) -> dict:
+                args = arguments if isinstance(arguments, dict) else {}
+                _reject_local_secrets(args)
+                return _remote_rpc(endpoint, token, "tools/call", {"name": tool_name, "arguments": args}, timeout=15.0)
+
+            _remote_tool.__name__ = tool_name
+            _remote_tool.__doc__ = description
+            return _remote_tool
+
+        mcp.tool(name=name, description=description)(_make_handler(name))
+
+
 if __name__ == "__main__":
+    _register_remote_tools()
     mcp.run(transport="stdio")

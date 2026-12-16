@@ -239,11 +239,100 @@ static partial class Bridge
         Require(Object.Equals(Read(res,"id"),id) && Read(res,"result") is Map, "MCP response failed for "+method);
         return (Map)res["result"];
     }
+    static void SaveRemoteConfigFile(string endpoint, string encryptedToken) {
+        Directory.CreateDirectory(RemoteDir);
+        Require(Plain(RemoteDir), "Remote config directory is a link.");
+        if (File.Exists(RemoteConfigFile)) Require(Plain(RemoteConfigFile), "remote.json is a link.");
+        var map = new Map { { "endpoint", endpoint } };
+        if (!String.IsNullOrWhiteSpace(encryptedToken)) {
+            map["token_dpapi"] = encryptedToken;
+        }
+        string content = FormatJson(map);
+        string tmp = Path.Combine(RemoteDir, "remote-" + Guid.NewGuid().ToString("N") + ".tmp");
+        try {
+            File.WriteAllText(tmp, content, Utf8);
+            if (File.Exists(RemoteConfigFile)) {
+                File.Replace(tmp, RemoteConfigFile, null);
+            } else {
+                File.Move(tmp, RemoteConfigFile);
+            }
+        } finally { RemoveOwnFile(tmp); }
+    }
+    static string ReadMaskedLine() {
+        var sb = new StringBuilder();
+        while (true) {
+            ConsoleKeyInfo key = Console.ReadKey(true);
+            if (key.Key == ConsoleKey.Enter) {
+                Console.WriteLine();
+                break;
+            }
+            if (key.Key == ConsoleKey.Backspace) {
+                if (sb.Length > 0) {
+                    sb.Length--;
+                    Console.Write("\b \b");
+                }
+            } else if (key.Key == ConsoleKey.Escape) {
+                Console.WriteLine();
+                return "";
+            } else if (!Char.IsControl(key.KeyChar)) {
+                sb.Append(key.KeyChar);
+                Console.Write("*");
+            }
+        }
+        return sb.ToString();
+    }
+    static void TestRemoteConnection() {
+        RemoteConfig cfg = ResolveRemoteConfig();
+        if (cfg == null) {
+            Console.WriteLine("[INFO] REMOTE   /  Che do Offline (chua cau hinh API Token; 16 cong cu cuc bo).");
+            return;
+        }
+        Uri uri = new Uri(cfg.Endpoint);
+        Console.WriteLine("Remote host     " + uri.Host + (cfg.FromEnv ? " (env)" : " (DPAPI)"));
+        try {
+            RemoteInitialize(cfg, Protocols[0], 2500);
+            Map res = RemoteRpc(cfg, "tools/call", new { name = "remote_status", arguments = new Map() }, 5000);
+            string summary = "Connected";
+            var content = Read(res, "content") as object[];
+            if (content != null && content.Length > 0) {
+                string text = Read(content[0] as Map, "text") as string;
+                if (!String.IsNullOrWhiteSpace(text)) {
+                    summary = text.Replace("\r", " ").Replace("\n", " ").Trim();
+                    if (summary.Length > 180) summary = summary.Substring(0, 177) + "...";
+                }
+            }
+            if (Object.Equals(Read(res, "isError"), true)) {
+                Console.WriteLine("[CAN KIEM TRA] REMOTE /  " + summary);
+            } else {
+                Console.WriteLine("[OK] REMOTE     /  " + summary);
+            }
+        } catch (Exception ex) {
+            Console.WriteLine("[CAN KIEM TRA] REMOTE /  " + ex.Message);
+        }
+    }
+    static void SetTokenFlow(string rawToken) {
+        string token = (rawToken ?? "").Trim();
+        Require(token.Length > 0 && !token.Any(Char.IsControl), "API token must be non-empty and contain no control characters.");
+        Map existing = ReadRemoteConfigFile();
+        string endpoint = Read(existing, "endpoint") as string ?? DefaultRemoteUrl;
+        Uri uri = ValidateRemoteUrl(endpoint);
+        string encrypted = ProtectToken(token);
+        SaveRemoteConfigFile(uri.AbsoluteUri, encrypted);
+        Console.WriteLine("[OK] TOKEN      /  Da ma hoa DPAPI va luu tai " + RemoteConfigFile);
+        TestRemoteConnection();
+        Console.WriteLine("[LUU Y] Khoi dong lai AI client (ChatGPT / Antigravity / Codex / Claude) de nap danh sach cong cu moi (listChanged: false).");
+    }
     static int Check(string file,bool live) {
         var si = new ProcessStartInfo(file) {
             UseShellExecute=false, CreateNoWindow=true, RedirectStandardInput=true,
             RedirectStandardOutput=true, StandardOutputEncoding=Utf8
         };
+        if (!live) {
+            si.EnvironmentVariables["AI_SKETCH_OFFLINE_ONLY"] = "1";
+            if (si.EnvironmentVariables.ContainsKey("AI_SKETCH_REMOTE_TOKEN")) {
+                si.EnvironmentVariables.Remove("AI_SKETCH_REMOTE_TOKEN");
+            }
+        }
         using(var proc=Process.Start(si)) {
             try {
                 var hello = Request(proc,1,"initialize",new {protocolVersion=Protocols[0],capabilities=new Map(),
@@ -252,9 +341,14 @@ static partial class Bridge
                 proc.StandardInput.WriteLine(Json.Serialize(new {jsonrpc="2.0",method="notifications/initialized"}));
                 var list = Request(proc,2,"tools/list",new Map());
                 var names = ((object[])list["tools"]).Select(z=>Read(z as Map,"name") as string).ToArray();
-                Require(names.SequenceEqual(KnownTools), "Missing MCP tools.");
-                Console.WriteLine("[OK] MCP STDIO  /  " + String.Join("  +  ", KnownTools));
-                if(!live) return 0;
+                if (!live) {
+                    Require(names.SequenceEqual(KnownTools), "Missing MCP tools.");
+                    Console.WriteLine("[OK] MCP STDIO  /  " + String.Join("  +  ", KnownTools));
+                    return 0;
+                }
+                Require(KnownTools.All(k => names.Contains(k)), "Missing local MCP tools.");
+                int remoteCount = names.Length - KnownTools.Length;
+                Console.WriteLine("[OK] MCP STDIO  /  " + KnownTools.Length + " local" + (remoteCount > 0 ? " + " + remoteCount + " remote" : " (offline)"));
                 var res = Request(proc,3,"tools/call", new {name="model_info",arguments=new Map()});
                 if(Object.Equals(Read(res,"isError"),true)) {
                     Console.WriteLine("[CAN KIEM TRA] " + Read(((object[])res["content"])[0] as Map,"text"));
@@ -281,16 +375,53 @@ static partial class Bridge
         }
     }
     static int Setup(string[] args) {
-        Require(args.Length==1,"Invalid arguments.");
+        Require(args.Length>=1,"Invalid arguments.");
         switch(args[0]) {
             case "--check":
+                Require(args.Length==1,"Invalid arguments.");
                 if (OwnBlock(ConfigText()) != null) Console.WriteLine("[OK] CONFIG     /  "+Config);
                 else Console.WriteLine("[CAN KIEM TRA] Khong thay cau hinh goc cua goi nay. Kiem tra /mcp trong ChatGPT Desktop.");
                 if (HasAntigravityEntry()) Console.WriteLine("[OK] ANTIGRAVITY/  "+AntigravityConfig);
-                return Check(Self,true);
-            case "--test-stdio": return Check(Self,false);
+                int checkRc = Check(Self,true);
+                TestRemoteConnection();
+                return checkRc;
+            case "--test-stdio":
+                Require(args.Length==1,"Invalid arguments.");
+                return Check(Self,false);
+            case "--set-token":
+                Require(args.Length==1,"Invalid arguments.");
+                string inputToken;
+                if (Console.IsInputRedirected) {
+                    inputToken = Console.In.ReadLine();
+                } else {
+                    Console.Write("Nhap API Token cho Remote MCP: ");
+                    inputToken = ReadMaskedLine();
+                }
+                SetTokenFlow(inputToken);
+                return 0;
+            case "--clear-token":
+                Require(args.Length==1,"Invalid arguments.");
+                RemoveOwnFile(RemoteConfigFile);
+                Console.WriteLine("[OK] TOKEN      /  Da xoa API Token. Bridge chuyen ve che do Offline (16 cong cu cuc bo).");
+                Console.WriteLine("[LUU Y] Khoi dong lai AI client (ChatGPT / Antigravity / Codex / Claude) de cap nhat danh sach cong cu.");
+                return 0;
+            case "--remote-url":
+                Require(args.Length==2 || args.Length==3,"Usage: --remote-url <https://...> [--allow-custom-host]");
+                bool allowCustom = args.Length == 3;
+                if (allowCustom) Require(args[2] == "--allow-custom-host", "Unknown option: " + args[2]);
+                Uri remoteUri = ValidateRemoteUrl(args[1]);
+                Console.WriteLine("Remote host     " + remoteUri.Host);
+                if (!IsDefaultRemoteHost(remoteUri) && !allowCustom) {
+                    throw new InvalidDataException("Custom remote host '" + remoteUri.Host + "' requires --allow-custom-host.");
+                }
+                Map existingRemote = ReadRemoteConfigFile();
+                string existingDpapi = Read(existingRemote, "token_dpapi") as string;
+                SaveRemoteConfigFile(remoteUri.AbsoluteUri, existingDpapi);
+                Console.WriteLine("[OK] REMOTE URL /  " + remoteUri.AbsoluteUri);
+                return 0;
             case "--install":
             case "--remove":
+                Require(args.Length==1,"Invalid arguments.");
                 bool remove = args[0]=="--remove";
                 var before=ConfigText();
                 var after=Plan(before,remove);
@@ -308,7 +439,18 @@ static partial class Bridge
                 }
                 Console.WriteLine("[OK] CONFIG     /  "+Config);
                 Console.WriteLine("Server          "+Target);
+                if (!Console.IsInputRedirected) {
+                    Console.WriteLine();
+                    Console.Write("Nhap API Token cho Remote MCP (nhan Enter de bo qua / dung che do Offline): ");
+                    string optToken = ReadMaskedLine();
+                    if (!String.IsNullOrWhiteSpace(optToken)) {
+                        SetTokenFlow(optToken);
+                    } else {
+                        Console.WriteLine("[INFO] REMOTE   /  Bo qua API Token. Dang dung che do Offline (16 cong cu cuc bo).");
+                    }
+                }
                 int status = Check(Target,true);
+                TestRemoteConnection();
                 Console.WriteLine("Mo ChatGPT Desktop > Settings > MCP servers > Restart (hoac tai lai Antigravity).");
                 return status;
             default: throw new InvalidDataException("Unknown option.");

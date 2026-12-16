@@ -270,15 +270,46 @@ module AISketchBridge
     result_entity = nil
     model.start_operation("AI Sketch Bridge: Create #{kind_label}", true)
     begin
-      new_group = source_entities.add_group(matched)
-      new_group.name = group_name
-      if as_component
-        comp = new_group.to_component
-        comp.definition.name = group_name
-        comp.name = group_name
-        result_entity = comp
+      if source_entities == model.entities
+        new_group = source_entities.add_group(matched)
+        new_group.name = group_name
+        if as_component
+          comp = new_group.to_component
+          comp.definition.name = group_name
+          comp.name = group_name
+          result_entity = comp
+        else
+          result_entity = new_group
+        end
       else
-        result_entity = new_group
+        # SketchUp Ruby API does not reliably support Entities#add_group(array)
+        # outside model.active_entities. Rebuild safely inside the nested context.
+        unless matched.all? { |e| e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance) }
+          raise ArgumentError, 'Nested parent_path grouping only supports Group and ComponentInstance targets.'
+        end
+
+        if as_component
+          defn = model.definitions.add(group_name)
+          matched.each do |e|
+            copy = defn.entities.add_instance(e.definition, e.transformation)
+            copy.name = e.name unless e.name.empty?
+            copy.material = e.material if e.material
+            copy.layer = e.layer if e.layer
+          end
+          result_entity = source_entities.add_instance(defn, Geom::Transformation.new)
+          result_entity.name = group_name
+        else
+          new_group = source_entities.add_group
+          new_group.name = group_name
+          matched.each do |e|
+            copy = new_group.entities.add_instance(e.definition, e.transformation)
+            copy.name = e.name unless e.name.empty?
+            copy.material = e.material if e.material
+            copy.layer = e.layer if e.layer
+          end
+          result_entity = new_group
+        end
+        matched.each { |e| e.erase! if e.valid? }
       end
       apply_tag(model, result_entity, tag_name) if tag_name
       model.commit_operation

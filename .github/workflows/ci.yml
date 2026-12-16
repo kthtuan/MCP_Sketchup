@@ -53,7 +53,7 @@ jobs:
         run: |
           $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           New-Item -ItemType Directory -Force -Path build | Out-Null
-          & $csc /nologo /codepage:65001 /target:exe /optimize+ /warn:4 /warnaserror /r:System.Web.Extensions.dll /out:build\Bridge-Setup.exe windows\Bridge.cs windows\Setup.cs
+          & $csc /nologo /codepage:65001 /target:exe /optimize+ /warn:4 /warnaserror /r:System.Web.Extensions.dll /r:System.Security.dll /out:build\Bridge-Setup.exe windows\Bridge.cs windows\Setup.cs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Bridge-Setup.exe --test-stdio
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

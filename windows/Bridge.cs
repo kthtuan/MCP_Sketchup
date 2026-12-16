@@ -1,10 +1,14 @@
-// Offline STDIO adapter for AI Sketch Bridge.
-// .NET Framework 4.8. No listeners, accounts, network access or Ruby evaluation.
+// Local STDIO MCP adapter & optional stateless Remote MCP gateway for AI Sketch Bridge.
+// .NET Framework 4.8. Offline with zero network access when no API token is configured;
+// when a token is configured, sends only allowlisted remote tool arguments over HTTPS (TLS 1.2).
+// No local listeners, no arbitrary Ruby evaluation, and no local session/model_token sent remotely.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -20,8 +24,255 @@ static partial class Bridge
     static readonly string Home = Environment.GetEnvironmentVariable("USERPROFILE")
         ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     const string Name = "ai-sketch-bridge";
-    const string Version = "1.5.0";
+    const string Version = "1.6.0";
+    const string DefaultRemoteUrl = "https://mcp.ktsdata.com/mcp";
+    const string StaticRemoteFallbackInstructions =
+        "AI Sketch Bridge provides 16 local SketchUp tools and optional read-only remote planning tools. " +
+        "Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation.";
     static readonly string[] Protocols = { "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05" };
+    static readonly string[] AllowedRemoteTools = {
+        "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding", "check_assembly"
+    };
+    static readonly byte[] TokenEntropy = Utf8.GetBytes("AI-Sketch-Bridge.RemoteToken.v1");
+    static readonly string RemoteDir = Path.Combine(
+        Environment.GetEnvironmentVariable("LOCALAPPDATA")
+            ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "AI-Sketch-Bridge");
+    static readonly string RemoteConfigFile = Path.Combine(RemoteDir, "remote.json");
+    static readonly Regex LocalTokenPattern = new Regex(@"\b[a-f0-9]{32}:[0-9]+\b", RegexOptions.Compiled);
+    static readonly HashSet<string> ForbiddenRemoteKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "model_token", "session", "session_id", "session_dir", "local_session"
+    };
+
+    sealed class RemoteConfig {
+        public string Endpoint;
+        public string Token;
+        public bool FromEnv;
+    }
+
+    static string RemoteProtocolVersion;
+    static object[] RemoteToolsCache;
+    static bool RemoteToolsCached;
+    static int RemoteReqId = 1;
+
+    static Uri ValidateRemoteUrl(string rawUrl) {
+        Require(!String.IsNullOrWhiteSpace(rawUrl), "Remote URL must not be empty.");
+        Uri uri;
+        Require(Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out uri)
+            && String.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            && !String.IsNullOrEmpty(uri.Host)
+            && String.IsNullOrEmpty(uri.UserInfo),
+            "Remote URL must be a valid https:// URL without embedded credentials.");
+        return uri;
+    }
+    static bool IsDefaultRemoteHost(Uri uri) {
+        Uri def = new Uri(DefaultRemoteUrl);
+        return String.Equals(uri.Host, def.Host, StringComparison.OrdinalIgnoreCase);
+    }
+    static string ProtectToken(string token) {
+        byte[] plain = Utf8.GetBytes(token);
+        byte[] cipher = ProtectedData.Protect(plain, TokenEntropy, DataProtectionScope.CurrentUser);
+        return Convert.ToBase64String(cipher);
+    }
+    static string UnprotectToken(string b64) {
+        byte[] cipher = Convert.FromBase64String(b64);
+        byte[] plain = ProtectedData.Unprotect(cipher, TokenEntropy, DataProtectionScope.CurrentUser);
+        return Utf8.GetString(plain);
+    }
+    static Map ReadRemoteConfigFile() {
+        try {
+            if (!Directory.Exists(RemoteDir) || !Plain(RemoteDir)) return null;
+            if (!File.Exists(RemoteConfigFile) || !Plain(RemoteConfigFile)) return null;
+            if (new FileInfo(RemoteConfigFile).Length > 16384) return null;
+            return Parse(Utf8.GetString(File.ReadAllBytes(RemoteConfigFile)));
+        } catch {
+            return null;
+        }
+    }
+    static RemoteConfig ResolveRemoteConfig() {
+        if (String.Equals(Environment.GetEnvironmentVariable("AI_SKETCH_OFFLINE_ONLY"), "1", StringComparison.Ordinal)) {
+            return null;
+        }
+        string envToken = Environment.GetEnvironmentVariable("AI_SKETCH_REMOTE_TOKEN");
+        string envUrl = Environment.GetEnvironmentVariable("AI_SKETCH_REMOTE_URL");
+        Map stored = ReadRemoteConfigFile();
+
+        string token = null;
+        bool fromEnv = false;
+        if (!String.IsNullOrWhiteSpace(envToken)) {
+            token = envToken.Trim();
+            fromEnv = true;
+        } else {
+            string encrypted = Read(stored, "token_dpapi") as string;
+            if (!String.IsNullOrWhiteSpace(encrypted)) {
+                try { token = UnprotectToken(encrypted).Trim(); }
+                catch { token = null; }
+            }
+        }
+        if (String.IsNullOrWhiteSpace(token)) return null;
+
+        string rawEndpoint = !String.IsNullOrWhiteSpace(envUrl)
+            ? envUrl.Trim()
+            : (Read(stored, "endpoint") as string ?? DefaultRemoteUrl);
+        Uri uri;
+        try { uri = ValidateRemoteUrl(rawEndpoint); }
+        catch { return null; }
+
+        return new RemoteConfig { Endpoint = uri.AbsoluteUri, Token = token, FromEnv = fromEnv };
+    }
+    static void RejectLocalSecrets(object node) {
+        var map = node as Map;
+        if (map != null) {
+            foreach (var kv in map) {
+                Require(!ForbiddenRemoteKeys.Contains(kv.Key),
+                    "Remote tools must not receive model_token or local session info.");
+                RejectLocalSecrets(kv.Value);
+            }
+            return;
+        }
+        var arr = node as object[];
+        if (arr != null) {
+            foreach (var item in arr) RejectLocalSecrets(item);
+            return;
+        }
+        var str = node as string;
+        if (str != null) {
+            Require(!LocalTokenPattern.IsMatch(str)
+                && str.IndexOf(".ai_sketch_bridge", StringComparison.OrdinalIgnoreCase) < 0,
+                "Remote tools must not receive model_token or local session info.");
+        }
+    }
+    static Map RemoteRpc(RemoteConfig cfg, string method, object parameters, int timeoutMs) {
+        Require(cfg != null && !String.IsNullOrWhiteSpace(cfg.Token), "Remote MCP token is not configured.");
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+
+        var req = (HttpWebRequest)WebRequest.Create(cfg.Endpoint);
+        req.Method = "POST";
+        req.ContentType = "application/json";
+        req.Accept = "application/json, text/event-stream";
+        req.AllowAutoRedirect = false;
+        req.Timeout = timeoutMs;
+        req.ReadWriteTimeout = timeoutMs;
+        req.Headers["Authorization"] = "Bearer " + cfg.Token;
+        if (!String.IsNullOrEmpty(RemoteProtocolVersion)) {
+            req.Headers["MCP-Protocol-Version"] = RemoteProtocolVersion;
+        }
+
+        int reqId = Interlocked.Increment(ref RemoteReqId);
+        byte[] body = Utf8.GetBytes(Json.Serialize(new {
+            jsonrpc = "2.0",
+            id = reqId,
+            method = method,
+            @params = parameters ?? new Map()
+        }));
+        req.ContentLength = body.Length;
+
+        try {
+            using (var reqStream = req.GetRequestStream()) {
+                reqStream.Write(body, 0, body.Length);
+            }
+            using (var resp = (HttpWebResponse)req.GetResponse()) {
+                string ct = resp.ContentType ?? "";
+                if (ct.IndexOf("application/json", StringComparison.OrdinalIgnoreCase) < 0) {
+                    throw new InvalidDataException("Remote MCP returned unsupported content type (expected application/json).");
+                }
+                string raw;
+                using (var stream = resp.GetResponseStream())
+                using (var ms = new MemoryStream()) {
+                    byte[] buf = new byte[8192];
+                    int total = 0;
+                    int n;
+                    while (stream != null && (n = stream.Read(buf, 0, buf.Length)) > 0) {
+                        total += n;
+                        Require(total <= 1048576, "Remote MCP response exceeds 1 MiB.");
+                        ms.Write(buf, 0, n);
+                    }
+                    raw = Utf8.GetString(ms.ToArray());
+                }
+                Map envelope = Parse(raw);
+                Require(envelope != null, "Invalid JSON-RPC response from Remote MCP.");
+                var errObj = Read(envelope, "error") as Map;
+                if (errObj != null) {
+                    string errMsg = Read(errObj, "message") as string ?? "Remote MCP returned an error.";
+                    throw new InvalidDataException("Remote MCP error: " + errMsg);
+                }
+                var result = Read(envelope, "result") as Map;
+                Require(result != null, "Missing result in Remote MCP response.");
+                return result;
+            }
+        } catch (WebException ex) {
+            if (ex.Status == WebExceptionStatus.Timeout) {
+                throw new TimeoutException("Remote MCP request timed out. Local SketchUp tools remain available.");
+            }
+            var httpResp = ex.Response as HttpWebResponse;
+            if (httpResp != null) {
+                int code = (int)httpResp.StatusCode;
+                try { httpResp.Close(); } catch {}
+                if (code == 401 || code == 403) {
+                    throw new InvalidDataException("Remote MCP authentication failed (HTTP " + code + "): API token is invalid or revoked.");
+                }
+                if (code == 400 || code == 406) {
+                    throw new InvalidDataException("Remote MCP protocol/bridge compatibility error (HTTP " + code + ").");
+                }
+                if (code == 413) {
+                    throw new InvalidDataException("Remote MCP payload too large (HTTP 413). Split the request into smaller parts.");
+                }
+                if (code >= 500 && code <= 599) {
+                    throw new IOException("Remote MCP server unavailable (HTTP " + code + "). Local SketchUp tools remain available.");
+                }
+                throw new IOException("Remote MCP HTTP error (" + code + "). Local SketchUp tools remain available.");
+            }
+            throw new IOException("Remote MCP unreachable. Local SketchUp tools remain available.");
+        }
+    }
+    static string RemoteInitialize(RemoteConfig cfg, string clientProtocol, int timeoutMs) {
+        try {
+            Map res = RemoteRpc(cfg, "initialize", new {
+                protocolVersion = clientProtocol,
+                capabilities = new Map(),
+                clientInfo = new { name = Name, version = Version }
+            }, timeoutMs);
+            string negotiated = Read(res, "protocolVersion") as string;
+            if (!String.IsNullOrWhiteSpace(negotiated)) {
+                RemoteProtocolVersion = negotiated.Trim();
+            } else {
+                RemoteProtocolVersion = clientProtocol;
+            }
+            string instr = Read(res, "instructions") as string;
+            return !String.IsNullOrWhiteSpace(instr) ? instr.Trim() : StaticRemoteFallbackInstructions;
+        } catch {
+            RemoteProtocolVersion = clientProtocol;
+            return StaticRemoteFallbackInstructions;
+        }
+    }
+    static object[] FetchAllowedRemoteTools(RemoteConfig cfg) {
+        if (RemoteToolsCached) return RemoteToolsCache ?? new object[0];
+        try {
+            Map res = RemoteRpc(cfg, "tools/list", new Map(), 5000);
+            var rawTools = Read(res, "tools") as object[];
+            var filtered = new List<object>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            if (rawTools != null) {
+                foreach (var item in rawTools) {
+                    var toolMap = item as Map;
+                    if (toolMap == null) continue;
+                    string toolName = Read(toolMap, "name") as string;
+                    if (String.IsNullOrEmpty(toolName)) continue;
+                    if (!AllowedRemoteTools.Contains(toolName, StringComparer.Ordinal)) continue;
+                    if (KnownTools.Contains(toolName, StringComparer.Ordinal)) continue;
+                    var annotations = Read(toolMap, "annotations") as Map;
+                    if (!Object.Equals(Read(annotations, "readOnlyHint"), true)) continue;
+                    if (!seen.Add(toolName)) continue;
+                    filtered.Add(toolMap);
+                }
+            }
+            RemoteToolsCache = filtered.ToArray();
+            RemoteToolsCached = true;
+            return RemoteToolsCache;
+        } catch {
+            return new object[0];
+        }
+    }
     static object Read(Map m, string key) {
         object v;
         return m != null && m.TryGetValue(key, out v) ? v : null;
@@ -430,22 +681,67 @@ static partial class Bridge
                     string requested = Read(p,"protocolVersion") as string;
                     protocol = Protocols.Contains(requested) ? requested : Protocols[0];
                     ready = false;
-                    Reply(id,new { protocolVersion=protocol, capabilities=new { tools=new { listChanged=false }},
-                        serverInfo=new {name=Name, version=Version} });
+                    RemoteProtocolVersion = null;
+                    RemoteToolsCache = null;
+                    RemoteToolsCached = false;
+                    var initRes = new Map {
+                        { "protocolVersion", protocol },
+                        { "capabilities", new { tools = new { listChanged = false } } },
+                        { "serverInfo", new { name = Name, version = Version } }
+                    };
+                    RemoteConfig cfg = ResolveRemoteConfig();
+                    if (cfg != null) {
+                        string instructions = RemoteInitialize(cfg, protocol, 2500);
+                        if (!String.IsNullOrWhiteSpace(instructions)) {
+                            initRes["instructions"] = instructions;
+                        }
+                    }
+                    Reply(id, initRes);
                 } else if(method == "ping") Reply(id, new Map());
                 else if(!ready) Error(id,-32600,"Complete initialization first.");
-                else if(method == "tools/list") Reply(id, new {tools=Catalog()});
-                else if(method == "tools/call") {
+                else if(method == "tools/list") {
+                    object[] localTools = Catalog();
+                    RemoteConfig cfg = ResolveRemoteConfig();
+                    if (cfg == null) {
+                        Reply(id, new { tools = localTools });
+                    } else {
+                        object[] remoteTools = FetchAllowedRemoteTools(cfg);
+                        Reply(id, new { tools = localTools.Concat(remoteTools).ToArray() });
+                    }
+                } else if(method == "tools/call") {
                     string tool = Read(p,"name") as string;
-                    if(!KnownTools.Contains(tool)) { Error(id,-32602,"Tool not found"); continue; }
                     var args = p.ContainsKey("arguments") ? Read(p,"arguments") as Map : new Map();
                     if(args == null) { Error(id,-32602,"arguments must be an object"); continue; }
-                    try {
-                        var values = Call(tool,args);
-                        var result = new Map {{"content", new[]{ new { type="text", text=Json.Serialize(values) }}},{"isError",false}};
-                        if(protocol=="2025-06-18" || protocol=="2025-11-25") result["structuredContent"]=values;
-                        Reply(id,result);
-                    } catch(Exception ex) { Reply(id, new {isError=true,content=new[]{new {type="text",text=ex.Message}}}); }
+                    if(KnownTools.Contains(tool)) {
+                        try {
+                            var values = Call(tool,args);
+                            var result = new Map {{"content", new[]{ new { type="text", text=Json.Serialize(values) }}},{"isError",false}};
+                            if(protocol=="2025-06-18" || protocol=="2025-11-25") result["structuredContent"]=values;
+                            Reply(id,result);
+                        } catch(Exception ex) { Reply(id, new {isError=true,content=new[]{new {type="text",text=ex.Message}}}); }
+                    } else {
+                        RemoteConfig cfg = ResolveRemoteConfig();
+                        if (cfg != null && !String.IsNullOrEmpty(tool) && AllowedRemoteTools.Contains(tool, StringComparer.Ordinal)) {
+                            try {
+                                RejectLocalSecrets(args);
+                                if (String.IsNullOrEmpty(RemoteProtocolVersion)) RemoteProtocolVersion = protocol;
+                                Map remoteRes = RemoteRpc(cfg, "tools/call", new { name = tool, arguments = args }, 15000);
+                                var outRes = new Map();
+                                object contentObj = Read(remoteRes, "content");
+                                outRes["content"] = contentObj ?? new[] { new { type = "text", text = Json.Serialize(remoteRes) } };
+                                outRes["isError"] = Object.Equals(Read(remoteRes, "isError"), true);
+                                object sc = Read(remoteRes, "structuredContent");
+                                if (sc != null && (protocol == "2025-06-18" || protocol == "2025-11-25")) {
+                                    outRes["structuredContent"] = sc;
+                                }
+                                Reply(id, outRes);
+                            } catch(Exception ex) {
+                                Reply(id, new { isError = true, content = new[] { new { type = "text", text = ex.Message } } });
+                            }
+                        } else {
+                            Error(id,-32602,"Tool not found");
+                        }
+                    }
                 } else Error(id,-32601,"Method not found");
             } catch(Exception) { Error(id,-32603,"Request failed."); }
         }
