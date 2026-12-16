@@ -2,20 +2,23 @@
 
 Enable your AI agent to think like a senior artist—handling both illustration and the configuration of rendering parameters.
 
-## AI Sketch Bridge 0.2.1
+## AI Sketch Bridge 0.3.0
 
-Bản thử cho SketchUp Desktop và MCP client chạy trên cùng máy, cùng tài khoản hệ điều hành. SketchUp nhận ba công cụ. `model_info` đọc mô hình đang mở, `create_boxes` dựng hộp, và `create_extrusions` vẽ biên dạng 2D rồi đùn thành Group. Tọa độ và kích thước tính bằng mm. Mỗi khối là một group. SketchUp hỏi xác nhận trước khi dựng; Undo hoàn tác cả lượt.
+Bản thử cho SketchUp Desktop và MCP client chạy trên cùng máy, cùng tài khoản hệ điều hành. SketchUp hỗ trợ 6 công cụ MCP: `model_info`, `list_materials`, `create_boxes`, `create_extrusions`, `apply_materials`, và `group_entities`. Tọa độ và kích thước tính bằng mm. SketchUp hỏi xác nhận trước khi dựng/chỉnh sửa; Undo hoàn tác cả lượt.
 
-Từ bản **0.2.1**, plugin hỗ trợ:
-- **Tự động nạp lại nóng (Auto Hot-Reload)** mỗi ~2 giây khi tệp Ruby được cập nhật, kèm mục **Extensions → AI Sketch Bridge → Reload bridge** để nạp lại thủ công mà không cần tắt SketchUp.
-- **Bắt tay kiểm tra phiên bản (`meta.json` & `protocol_version`)** giữa MCP server và SketchUp, báo hướng dẫn nâng cấp/reload rõ ràng nếu SketchUp đang giữ bản cũ trong bộ nhớ thay vì lỗi chung `"Unknown tool."`.
-- **Cập nhật an toàn `Bridge.exe`** ngay cả khi AI client đang mở (đổi tên bản cũ sang `.old-*` và tự dọn ở lần cài sau), đồng thời `Cai-MCP.cmd` tự đăng ký cho cả **ChatGPT Desktop / Codex** và **Google Antigravity** (nếu đã cài).
+Từ bản **0.3.0**, plugin hỗ trợ:
+- **Group tổng & Tag (Layer)**: truyền `parent_group` và `tag` trực tiếp khi dựng (`create_boxes` / `create_extrusions`), hoặc gom các khối có sẵn bằng `group_entities`.
+- **Vật liệu & Texture Map (`material`, `list_materials`, `apply_materials`)**: tái sử dụng vật liệu PBR (V-Ray / Enscape / D5) có sẵn trong file `.skp`, hoặc gắn ảnh map (`.png`, `.jpg`, `.webp`, ...) từ `~/.ai_sketch_bridge/materials/` kèm đúng kích thước thực tế `size_mm` (AI có thể tự sinh ảnh map seamless lưu vào thư mục này rồi gắn thẳng lên SketchUp).
+- **Cập nhật 1-click trong SketchUp + Auto Hot-Reload**:
+  - Tự động nạp lại nóng (Auto Hot-Reload) mỗi ~2 giây khi tệp Ruby thay đổi, kèm mục **Extensions → AI Sketch Bridge → Reload bridge**.
+  - Thêm mục **Extensions → AI Sketch Bridge → Check for updates...** kiểm tra bản phát hành mới nhất từ GitHub Releases, tải và cài đè `.rbz` trực tiếp trong SketchUp.
+- **Bắt tay kiểm tra phiên bản (`meta.json` & `protocol_version`)** và **cập nhật an toàn `Bridge.exe`** cho cả **ChatGPT Desktop / Codex** lẫn **Google Antigravity**.
 
 ## Cài trên Windows
 
 1. Chạy `python package.py` từ thư mục repo. Giải nén ZIP được tạo trong `dist/` vào thư mục cố định, ví dụ `C:\AI-SketchBridge`.
-2. SketchUp → Window → Extension Manager → Install Extension → chọn `AI_Sketch_Bridge_0.2.1.rbz`. Đây là bản phát triển chưa ký. SketchUp có thể yêu cầu xác nhận tin cậy hoặc từ chối theo chính sách máy.
-3. Mở một file SKP thử. Vào Extensions → AI Sketch Bridge → Start bridge. Chỉ bật bridge ở một cửa sổ SketchUp. Khi cập nhật plugin về sau, bridge đang chạy sẽ tự nạp bản mới sau ~2 giây hoặc bạn có thể bấm **Extensions → AI Sketch Bridge → Reload bridge**.
+2. SketchUp → Window → Extension Manager → Install Extension → chọn `AI_Sketch_Bridge_0.3.0.rbz`. Đây là bản phát triển chưa ký. SketchUp có thể yêu cầu xác nhận tin cậy hoặc từ chối theo chính sách máy.
+3. Mở một file SKP thử. Vào Extensions → AI Sketch Bridge → Start bridge. Chỉ bật bridge ở một cửa sổ SketchUp. Khi repo có bản phát hành mới, bấm **Extensions → AI Sketch Bridge → Check for updates...** để tự tải/cài `.rbz` mới nhất và tự nạp nóng (không cần tắt SketchUp).
 4. Với ChatGPT Desktop và Google Antigravity trên Windows, có thể chạy `Cai-MCP.cmd` từ ZIP đã giải nén. Bộ cài dùng .NET Framework sẵn có, hỗ trợ cập nhật an toàn kể cả khi `Bridge.exe` đang chạy, và tự đăng ký cho cả Codex (`~/.codex/config.toml`) lẫn Antigravity (`~/.gemini/config/mcp_config.json` nếu đã cài). Mở lại ứng dụng (hoặc tải lại MCP) để nhận bản mới.
 5. Nếu dùng máy chủ Python, cài [uv](https://docs.astral.sh/uv/getting-started/installation/) và đăng nhập trong MCP client đã chọn. Các mục dưới **Open official sign-in guides** mở hướng dẫn trong trình duyệt mặc định. Luồng đăng nhập thực tế do client chính thức khởi chạy. Plugin không đọc cookie hay token tài khoản.
 6. Đăng ký MCP trong PowerShell cùng tài khoản với SketchUp. Đổi đường dẫn nếu giải nén ở nơi khác.

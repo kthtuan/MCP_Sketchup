@@ -252,8 +252,8 @@ static partial class Bridge
                 proc.StandardInput.WriteLine(Json.Serialize(new {jsonrpc="2.0",method="notifications/initialized"}));
                 var list = Request(proc,2,"tools/list",new Map());
                 var names = ((object[])list["tools"]).Select(z=>Read(z as Map,"name") as string).ToArray();
-                Require(names.SequenceEqual(new[]{"model_info","create_boxes","create_extrusions"}), "Missing MCP tools.");
-                Console.WriteLine("[OK] MCP STDIO  /  model_info  +  create_boxes  +  create_extrusions");
+                Require(names.SequenceEqual(KnownTools), "Missing MCP tools.");
+                Console.WriteLine("[OK] MCP STDIO  /  " + String.Join("  +  ", KnownTools));
                 if(!live) return 0;
                 var res = Request(proc,3,"tools/call", new {name="model_info",arguments=new Map()});
                 if(Object.Equals(Read(res,"isError"),true)) {

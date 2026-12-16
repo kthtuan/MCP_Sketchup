@@ -20,7 +20,7 @@ static partial class Bridge
     static readonly string Home = Environment.GetEnvironmentVariable("USERPROFILE")
         ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     const string Name = "ai-sketch-bridge";
-    const string Version = "1.2.0";
+    const string Version = "1.3.0";
     static readonly string[] Protocols = { "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05" };
     static object Read(Map m, string key) {
         object v;
@@ -60,18 +60,21 @@ static partial class Bridge
             Require(Math.Abs(d) <= 1000000 && (!size || d >= 1), "Coordinate limit +/-1000000 mm. Each size must be at least 1 mm.");
         }
     }
-    static void ValidateBoxes(Map args, string session) {
+    static void ValidateToken(Map args, string session) {
         var t = Read(args, "model_token") as string;
         Require(t != null && Regex.IsMatch(t, @"\A[a-f0-9]{32}:[0-9]+\z") &&
                 t.StartsWith(Path.GetFileName(session) + ":", StringComparison.Ordinal),
                 "Call model_info for the active SketchUp session first.");
+    }
+    static void ValidateBoxes(Map args, string session) {
+        ValidateToken(args, session);
         var boxes = Read(args, "boxes") as object[];
-        Require(args.Count == 2 && boxes != null && boxes.Length >= 1 && boxes.Length <= 12, "Provide 1 to 12 boxes and the current model_token.");
+        Require(boxes != null && boxes.Length >= 1 && boxes.Length <= 12, "Provide 1 to 12 boxes and the current model_token.");
         foreach (var item in boxes) {
             var b = item as Map;
             string label = Read(b, "name") as string;
-            Require(label != null && label.Trim().Length > 0 && label.Length <= 64 && !label.Any(Char.IsControl)
-                && b.Count == 3, "Use a visible box name of 1 to 64 characters and two vectors.");
+            Require(label != null && label.Trim().Length > 0 && label.Length <= 64 && !label.Any(Char.IsControl),
+                "Use a visible box name of 1 to 64 characters and two vectors.");
             Vector(Read(b, "origin_mm"), false);
             Vector(Read(b, "size_mm"), true);
         }
@@ -94,9 +97,13 @@ static partial class Bridge
         try { if(File.Exists(path) && Plain(path)) File.Delete(path); }
         catch(IOException) {} catch(UnauthorizedAccessException) {}
     }
+    static readonly string[] KnownTools = {
+        "model_info", "list_materials", "create_boxes", "create_extrusions", "apply_materials", "group_entities"
+    };
     static Map Call(string tool, Map args) {
-        bool edit = tool == "create_boxes" || tool == "create_extrusions";
-        Require(tool == "model_info" || edit, "Unknown tool.");
+        bool readOnly = tool == "model_info" || tool == "list_materials";
+        bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "apply_materials" || tool == "group_entities";
+        Require(readOnly || edit, "Unknown tool.");
         Require(args != null && (edit || args.Count == 0), "Invalid tool arguments.");
         string session = LiveSession();
         Map meta = SessionMeta(session);
@@ -107,12 +114,27 @@ static partial class Bridge
         int seconds = edit ? 45 : 8;
         var payload = new Map { { "tool", tool } };
         if(edit) {
-            if(tool == "create_boxes") ValidateBoxes(args, session);
-            else Require(args.Count == 2 && Read(args, "model_token") is string && Read(args, "profiles") is object[],
-                         "Provide model_token and profiles.");
+            ValidateToken(args, session);
             payload["model_token"] = args["model_token"];
-            string field = tool == "create_boxes" ? "boxes" : "profiles";
-            payload[field] = args[field];
+            if(tool == "create_boxes") {
+                ValidateBoxes(args, session);
+                payload["boxes"] = args["boxes"];
+                if(args.ContainsKey("parent_group")) payload["parent_group"] = args["parent_group"];
+            } else if(tool == "create_extrusions") {
+                Require(Read(args, "profiles") is object[], "Provide model_token and profiles.");
+                payload["profiles"] = args["profiles"];
+                if(args.ContainsKey("parent_group")) payload["parent_group"] = args["parent_group"];
+            } else if(tool == "apply_materials") {
+                Require(Read(args, "assignments") is object[], "Provide model_token and assignments.");
+                payload["assignments"] = args["assignments"];
+            } else if(tool == "group_entities") {
+                Require(Read(args, "group_name") is string && (Read(args, "target_ids") is object[] || Read(args, "target_names") is object[]),
+                    "Provide model_token, group_name, and target_ids or target_names.");
+                payload["group_name"] = args["group_name"];
+                if(args.ContainsKey("target_ids")) payload["target_ids"] = args["target_ids"];
+                if(args.ContainsKey("target_names")) payload["target_names"] = args["target_names"];
+                if(args.ContainsKey("tag")) payload["tag"] = args["tag"];
+            }
         }
         string prefix = Path.Combine(session, Guid.NewGuid().ToString("N"));
         string tmp = prefix+".sending", req = prefix+".request", res = prefix+".response";
@@ -135,7 +157,7 @@ static partial class Bridge
                     }
                     var result = Read(envelope,"result") as Map;
                     Require(result != null, "Empty response from SketchUp.");
-                    if(!edit) Require(Read(result,"title") is string && Read(result,"selected_count") is int,
+                    if(tool == "model_info") Require(Read(result,"title") is string && Read(result,"selected_count") is int,
                         "Missing model title or selected_count.");
                     return result;
                 }
@@ -152,25 +174,63 @@ static partial class Bridge
     static object[] Catalog() {
         var xyz = new { type = "array", items = new {type = "number", minimum = -1000000, maximum = 1000000}, minItems = 3, maxItems = 3 };
         var dims = new { type = "array", items = new {type = "number", minimum = 1, maximum = 1000000}, minItems = 3, maxItems = 3 };
+        var rgbSchema = new { type = "array", minItems = 3, maxItems = 3, items = new { type = "integer", minimum = 0, maximum = 255 } };
+        var matSchema = new {
+            type = "object", additionalProperties = false,
+            properties = new {
+                name = new { type = "string", minLength = 1, maxLength = 64 },
+                rgb = rgbSchema,
+                texture = new { type = "string", minLength = 1, maxLength = 128 },
+                size_mm = new { type = "array", minItems = 2, maxItems = 2, items = new { type = "number", minimum = 1, maximum = 1000000 } },
+                alpha = new { type = "number", minimum = 0.0, maximum = 1.0 }
+            }
+        };
+        var tagSchema = new { type = "string", minLength = 1, maxLength = 64 };
         var box = new { type = "object", additionalProperties = false, required = new[]{"name","origin_mm","size_mm"},
-            properties = new { name = new {type="string", minLength=1, maxLength=64}, origin_mm = xyz, size_mm = dims } };
+            properties = new { name = new {type="string", minLength=1, maxLength=64}, origin_mm = xyz, size_mm = dims,
+                rgb = rgbSchema, material = matSchema, tag = tagSchema } };
+        var assignSchema = new {
+            type = "object", additionalProperties = false, required = new[]{"material"},
+            properties = new {
+                target_id = new { type = "string", minLength = 1, maxLength = 64 },
+                target_name = new { type = "string", minLength = 1, maxLength = 64 },
+                material = matSchema,
+                tag = tagSchema
+            }
+        };
         return new object[] {
-            new { name = "model_info", description = "Read the active SketchUp model title, selected_count, version, root_entity_count, editing_nested_group and model_token. An empty title means Untitled.",
+            new { name = "model_info", description = "Read the active SketchUp model title, selected_count, version, root_entity_count, editing_nested_group, materials_dir and model_token. An empty title means Untitled.",
                   inputSchema = new {type="object", properties=new Map(), additionalProperties=false},
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
-            new { name = "create_boxes", description = "Create 1 to 12 named box groups in world coordinates (mm). Requires a recent model_info token and confirmation in SketchUp. Never retry automatically after a timeout.",
+            new { name = "list_materials", description = "List materials already present in the active SketchUp model and texture image files available in ~/.ai_sketch_bridge/materials/.",
+                  inputSchema = new {type="object", properties=new Map(), additionalProperties=false},
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
+            new { name = "create_boxes", description = "Create 1 to 12 named box groups in world coordinates (mm). Optionally place them inside parent_group and assign named materials/textures and tags. Requires a recent model_info token and confirmation in SketchUp.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","boxes"},
-                      properties = new { model_token = new {type="string"}, boxes = new {type="array", minItems=1, maxItems=12, items=box} } },
+                      properties = new { model_token = new {type="string"}, parent_group = tagSchema,
+                          boxes = new {type="array", minItems=1, maxItems=12, items=box} } },
                   annotations = new {readOnlyHint=false, destructiveHint=false, openWorldHint=false, idempotentHint=false} },
-            new { name = "create_extrusions", description = "Draw up to 12 closed 2D profiles directly in SketchUp and extrude them as separate groups. All coordinates in mm. Local plane bases XY=(+X,+Y,+Z), XZ=(+X,+Z,+Y), YZ=(+Y,+Z,+X). Omit the closing point. Each profile must be a simple polygon. For a rounded edge use enough vertices to approximate the arc. Requires a model_info token and confirmation in SketchUp.",
+            new { name = "create_extrusions", description = "Draw up to 12 closed 2D profiles directly in SketchUp and extrude them as separate groups. All coordinates in mm. Optionally nest inside parent_group and apply named materials/textures from ~/.ai_sketch_bridge/materials/ with real-world size_mm. Requires a model_info token and confirmation in SketchUp.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","profiles"},
-                      properties = new { model_token = new {type="string"}, profiles = new {type="array", minItems=1, maxItems=12, items=new {
-                          type="object", additionalProperties=false, required=new[]{"name","origin_mm","plane","points_mm","depth_mm"},
-                          properties=new { name=new {type="string",minLength=1,maxLength=64}, origin_mm=xyz,
-                              plane=new {type="string",@enum=new[]{"XY","XZ","YZ"}}, depth_mm=new {type="number",minimum=1,maximum=1000000},
-                              points_mm=new {type="array",minItems=3,maxItems=96,items=new {type="array",minItems=2,maxItems=2,items=new {type="number",minimum=-1000000,maximum=1000000}}},
-                              rgb=new {type="array",minItems=3,maxItems=3,items=new {type="integer",minimum=0,maximum=255}} }
-                      }} } },
+                      properties = new { model_token = new {type="string"}, parent_group = tagSchema,
+                          profiles = new {type="array", minItems=1, maxItems=12, items=new {
+                              type="object", additionalProperties=false, required=new[]{"name","origin_mm","plane","points_mm","depth_mm"},
+                              properties=new { name=new {type="string",minLength=1,maxLength=64}, origin_mm=xyz,
+                                  plane=new {type="string",@enum=new[]{"XY","XZ","YZ"}}, depth_mm=new {type="number",minimum=1,maximum=1000000},
+                                  points_mm=new {type="array",minItems=3,maxItems=96,items=new {type="array",minItems=2,maxItems=2,items=new {type="number",minimum=-1000000,maximum=1000000}}},
+                                  rgb=rgbSchema, material=matSchema, tag=tagSchema }
+                          }} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "apply_materials", description = "Apply named materials, texture maps (from ~/.ai_sketch_bridge/materials/ with size_mm), and optional tags to up to 64 existing groups matched by target_id or target_name. Requires model_info token and SketchUp confirmation.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","assignments"},
+                      properties = new { model_token = new {type="string"},
+                          assignments = new {type="array", minItems=1, maxItems=64, items=assignSchema} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "group_entities", description = "Wrap existing top-level entities (matched by target_ids or target_names) into a single named master Group with an optional tag. Requires model_info token and SketchUp confirmation.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","group_name"},
+                      properties = new { model_token = new {type="string"}, group_name = tagSchema, tag = tagSchema,
+                          target_ids = new {type="array", minItems=1, maxItems=128, items=new {type="string", minLength=1, maxLength=64}},
+                          target_names = new {type="array", minItems=1, maxItems=128, items=new {type="string", minLength=1, maxLength=64}} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} }
         };
     }
@@ -208,7 +268,7 @@ static partial class Bridge
                 else if(method == "tools/list") Reply(id, new {tools=Catalog()});
                 else if(method == "tools/call") {
                     string tool = Read(p,"name") as string;
-                    if(tool!="model_info" && tool!="create_boxes" && tool!="create_extrusions") { Error(id,-32602,"Tool not found"); continue; }
+                    if(!KnownTools.Contains(tool)) { Error(id,-32602,"Tool not found"); continue; }
                     var args = p.ContainsKey("arguments") ? Read(p,"arguments") as Map : new Map();
                     if(args == null) { Error(id,-32602,"arguments must be an object"); continue; }
                     try {
