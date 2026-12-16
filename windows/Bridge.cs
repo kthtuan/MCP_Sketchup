@@ -24,7 +24,7 @@ static partial class Bridge
     static readonly string Home = Environment.GetEnvironmentVariable("USERPROFILE")
         ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     const string Name = "ai-sketch-bridge";
-    const string Version = "1.6.0";
+    const string Version = "1.6.1";
     const string DefaultRemoteUrl = "https://mcp.ktsdata.com/mcp";
     const string StaticRemoteFallbackInstructions =
         "AI Sketch Bridge provides 16 local SketchUp tools and optional read-only remote planning tools. " +
@@ -111,12 +111,23 @@ static partial class Bridge
         }
         if (String.IsNullOrWhiteSpace(token)) return null;
 
-        string rawEndpoint = !String.IsNullOrWhiteSpace(envUrl)
+        bool urlFromEnv = !String.IsNullOrWhiteSpace(envUrl);
+        string rawEndpoint = urlFromEnv
             ? envUrl.Trim()
             : (Read(stored, "endpoint") as string ?? DefaultRemoteUrl);
         Uri uri;
         try { uri = ValidateRemoteUrl(rawEndpoint); }
         catch { return null; }
+
+        if (!IsDefaultRemoteHost(uri)) {
+            if (urlFromEnv) {
+                bool envApproved = String.Equals(
+                    Environment.GetEnvironmentVariable("AI_SKETCH_ALLOW_CUSTOM_HOST"), "1", StringComparison.Ordinal);
+                if (!envApproved || !fromEnv) return null;
+            } else {
+                if (!Object.Equals(Read(stored, "approved_custom_host"), true)) return null;
+            }
+        }
 
         return new RemoteConfig { Endpoint = uri.AbsoluteUri, Token = token, FromEnv = fromEnv };
     }
@@ -207,9 +218,26 @@ static partial class Bridge
             var httpResp = ex.Response as HttpWebResponse;
             if (httpResp != null) {
                 int code = (int)httpResp.StatusCode;
+                string errDetail = null;
+                try {
+                    using (var es = httpResp.GetResponseStream()) {
+                        if (es != null) {
+                            byte[] eb = new byte[4096];
+                            int en = es.Read(eb, 0, eb.Length);
+                            if (en > 0) {
+                                Map errJson = Parse(Utf8.GetString(eb, 0, en));
+                                errDetail = Read(errJson, "error") as string;
+                            }
+                        }
+                    }
+                } catch {}
                 try { httpResp.Close(); } catch {}
                 if (code == 401 || code == 403) {
-                    throw new InvalidDataException("Remote MCP authentication failed (HTTP " + code + "): API token is invalid or revoked.");
+                    string reason = !String.IsNullOrWhiteSpace(errDetail) ? errDetail : "API token is invalid or revoked.";
+                    throw new InvalidDataException("Remote MCP authentication failed (HTTP " + code + "): " + reason);
+                }
+                if (code == 429) {
+                    throw new IOException("Remote MCP rate limit exceeded (HTTP 429). Please retry later.");
                 }
                 if (code == 400 || code == 406) {
                     throw new InvalidDataException("Remote MCP protocol/bridge compatibility error (HTTP " + code + ").");
@@ -225,6 +253,26 @@ static partial class Bridge
             throw new IOException("Remote MCP unreachable. Local SketchUp tools remain available.");
         }
     }
+    static void RemoteNotifyInitialized(RemoteConfig cfg, int timeoutMs) {
+        try {
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            var req = (HttpWebRequest)WebRequest.Create(cfg.Endpoint);
+            req.Method = "POST";
+            req.ContentType = "application/json";
+            req.Accept = "application/json, text/event-stream";
+            req.AllowAutoRedirect = false;
+            req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
+            req.Headers["Authorization"] = "Bearer " + cfg.Token;
+            if (!String.IsNullOrEmpty(RemoteProtocolVersion)) {
+                req.Headers["MCP-Protocol-Version"] = RemoteProtocolVersion;
+            }
+            byte[] body = Utf8.GetBytes("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
+            req.ContentLength = body.Length;
+            using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+            using (var resp = (HttpWebResponse)req.GetResponse()) { /* 200/202/204 empty body */ }
+        } catch {}
+    }
     static string RemoteInitialize(RemoteConfig cfg, string clientProtocol, int timeoutMs) {
         try {
             Map res = RemoteRpc(cfg, "initialize", new {
@@ -238,10 +286,11 @@ static partial class Bridge
             } else {
                 RemoteProtocolVersion = clientProtocol;
             }
+            RemoteNotifyInitialized(cfg, Math.Min(timeoutMs, 1500));
             string instr = Read(res, "instructions") as string;
             return !String.IsNullOrWhiteSpace(instr) ? instr.Trim() : StaticRemoteFallbackInstructions;
         } catch {
-            RemoteProtocolVersion = clientProtocol;
+            RemoteProtocolVersion = null;
             return StaticRemoteFallbackInstructions;
         }
     }

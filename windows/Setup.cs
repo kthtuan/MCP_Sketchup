@@ -239,11 +239,14 @@ static partial class Bridge
         Require(Object.Equals(Read(res,"id"),id) && Read(res,"result") is Map, "MCP response failed for "+method);
         return (Map)res["result"];
     }
-    static void SaveRemoteConfigFile(string endpoint, string encryptedToken) {
+    static void SaveRemoteConfigFile(string endpoint, string encryptedToken, bool approvedCustomHost) {
         Directory.CreateDirectory(RemoteDir);
         Require(Plain(RemoteDir), "Remote config directory is a link.");
         if (File.Exists(RemoteConfigFile)) Require(Plain(RemoteConfigFile), "remote.json is a link.");
         var map = new Map { { "endpoint", endpoint } };
+        if (approvedCustomHost) {
+            map["approved_custom_host"] = true;
+        }
         if (!String.IsNullOrWhiteSpace(encryptedToken)) {
             map["token_dpapi"] = encryptedToken;
         }
@@ -316,8 +319,12 @@ static partial class Bridge
         Map existing = ReadRemoteConfigFile();
         string endpoint = Read(existing, "endpoint") as string ?? DefaultRemoteUrl;
         Uri uri = ValidateRemoteUrl(endpoint);
+        bool approvedCustom = !IsDefaultRemoteHost(uri) && Object.Equals(Read(existing, "approved_custom_host"), true);
+        if (!IsDefaultRemoteHost(uri) && !approvedCustom) {
+            throw new InvalidDataException("Custom remote host '" + uri.Host + "' is not approved. Run --remote-url with --allow-custom-host first.");
+        }
         string encrypted = ProtectToken(token);
-        SaveRemoteConfigFile(uri.AbsoluteUri, encrypted);
+        SaveRemoteConfigFile(uri.AbsoluteUri, encrypted, approvedCustom);
         Console.WriteLine("[OK] TOKEN      /  Da ma hoa DPAPI va luu tai " + RemoteConfigFile);
         TestRemoteConnection();
         Console.WriteLine("[LUU Y] Khoi dong lai AI client (ChatGPT / Antigravity / Codex / Claude) de nap danh sach cong cu moi (listChanged: false).");
@@ -416,7 +423,7 @@ static partial class Bridge
                 }
                 Map existingRemote = ReadRemoteConfigFile();
                 string existingDpapi = Read(existingRemote, "token_dpapi") as string;
-                SaveRemoteConfigFile(remoteUri.AbsoluteUri, existingDpapi);
+                SaveRemoteConfigFile(remoteUri.AbsoluteUri, existingDpapi, !IsDefaultRemoteHost(remoteUri) && allowCustom);
                 Console.WriteLine("[OK] REMOTE URL /  " + remoteUri.AbsoluteUri);
                 return 0;
             case "--install":
