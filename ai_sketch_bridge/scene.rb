@@ -318,10 +318,10 @@ module AISketchBridge
     ops = request.fetch('operations')
     raise ArgumentError, 'Provide 1–32 transform operations.' unless ops.is_a?(Array) && (1..32).cover?(ops.size)
 
-    top_instances = model.entities.select { |e| e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance) }
+    all_instances = collect_instances_with_tr(model.entities).map { |ent, _| ent }
     by_id = {}
     by_name = Hash.new { |h, k| h[k] = [] }
-    top_instances.each do |e|
+    all_instances.each do |e|
       by_id[e.persistent_id.to_s] = e
       by_name[e.name] << e unless e.name.empty?
     end
@@ -332,32 +332,34 @@ module AISketchBridge
       targets = []
       if op['target_id']
         e = by_id[op['target_id'].to_s]
-        raise ArgumentError, "Top-level entity ID not found: #{op['target_id']}" unless e
+        raise ArgumentError, "Entity ID not found: #{op['target_id']}" unless e
         targets << e
       elsif op['target_name']
         tname = validate_visible_name(op['target_name'], label: 'target_name')
         matches = by_name[tname]
-        raise ArgumentError, "Top-level entity name not found: #{tname}" if matches.empty?
+        raise ArgumentError, "Entity name not found: #{tname}" if matches.empty?
         targets.concat(matches)
       else
         raise ArgumentError, 'Each operation requires target_id or target_name.'
       end
 
       translate = op['translate_mm'] ? triple(op['translate_mm'], positive: false) : nil
-      rot_z = validate_rotation_z(op['rotate_z_deg'])
+      rot3 = validate_rotate_3d(op['rotate_deg'], fallback_z: op['rotate_z_deg'])
       scale = validate_scale_triple(op['scale'])
+      mirror = validate_mirror(op['mirror'])
       pivot = op['pivot_mm'] ? triple(op['pivot_mm'], positive: false) : nil
-      if translate.nil? && rot_z.nil? && scale.nil?
-        raise ArgumentError, 'Provide at least one of translate_mm, rotate_z_deg, or scale.'
+      if translate.nil? && rot3.nil? && scale.nil? && mirror.nil?
+        raise ArgumentError, 'Provide at least one of translate_mm, rotate_deg/rotate_z_deg, mirror, or scale.'
       end
-      { targets: targets, translate: translate, rot_z: rot_z, scale: scale, pivot: pivot,
+      { targets: targets, translate: translate, rot3: rot3, scale: scale, mirror: mirror, pivot: pivot,
         label: op['target_name'] || op['target_id'].to_s }
     end
 
     preview = resolved.take(15).map do |r|
       parts = []
       parts << "move(#{r[:translate].join(',')})" if r[:translate]
-      parts << "rotZ(#{r[:rot_z]}°)" if r[:rot_z]
+      parts << "rot(#{r[:rot3].join(',')}°)" if r[:rot3]
+      parts << "mirror(#{r[:mirror]})" if r[:mirror]
       parts << "scale(#{r[:scale].join(',')})" if r[:scale]
       "#{r[:label]}: #{parts.join(', ')}"
     end
@@ -379,9 +381,8 @@ module AISketchBridge
             sx, sy, sz = r[:scale]
             e.transform!(Geom::Transformation.scaling(pivot_pt, sx, sy, sz))
           end
-          if r[:rot_z] && r[:rot_z].abs > 1e-6
-            e.transform!(Geom::Transformation.rotation(pivot_pt, Z_AXIS, r[:rot_z].degrees))
-          end
+          apply_mirror_axis(e, pivot_pt, r[:mirror]) if r[:mirror]
+          apply_3d_rotations(e, pivot_pt, r[:rot3]) if r[:rot3]
           if r[:translate]
             vec = Geom::Vector3d.new(*r[:translate].map(&:mm))
             e.transform!(Geom::Transformation.translation(vec))
@@ -401,7 +402,7 @@ module AISketchBridge
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
     raise 'Exit group/component editing first.' if model.active_path
 
-    parent_group = request['parent_group'] ? validate_visible_name(request['parent_group'], label: 'parent_group') : nil
+    path_segments = validate_parent_path(request['parent_group'], request['parent_path'])
     clones = request.fetch('clones')
     raise ArgumentError, 'Provide 1–32 clone items.' unless clones.is_a?(Array) && (1..32).cover?(clones.size)
 
@@ -414,6 +415,7 @@ module AISketchBridge
       by_name[ent.definition.name] ||= [ent, ptr] unless ent.definition.name.empty?
     end
 
+    total_instances = 0
     resolved = clones.map do |item|
       raise ArgumentError, 'Each clone item must be an object.' unless item.is_a?(Hash)
 
@@ -432,15 +434,31 @@ module AISketchBridge
       new_name = item['name'] ? validate_visible_name(item['name'], label: 'name') : nil
       translate = item['translate_mm'] ? triple(item['translate_mm'], positive: false) : nil
       place_min = item['place_min_mm'] ? triple(item['place_min_mm'], positive: false) : nil
-      rot_z = validate_rotation_z(item['rotate_z_deg'])
+      rot3 = validate_rotate_3d(item['rotate_deg'], fallback_z: item['rotate_z_deg'])
       scale = validate_scale_triple(item['scale'])
+      mirror = validate_mirror(item['mirror'])
       mat_spec = validate_material_spec(item['material'], fallback_rgb: item['rgb'])
       tag_name = item['tag'] ? validate_visible_name(item['tag'], label: 'tag') : nil
 
+      arr_spec = nil
+      if item['linear_array']
+        la = item['linear_array']
+        raise ArgumentError, 'linear_array must be an object.' unless la.is_a?(Hash)
+        cnt = la.fetch('count')
+        raise ArgumentError, 'linear_array.count must be an integer 2–64.' unless cnt.is_a?(Integer) && cnt.between?(2, 64)
+        step = triple(la.fetch('step_mm'), positive: false)
+        step_rot_z = validate_rotation_z(la['step_rotate_z_deg']) || 0.0
+        arr_spec = { count: cnt, step: step, step_rot_z: step_rot_z }
+        total_instances += cnt
+      else
+        total_instances += 1
+      end
+      raise ArgumentError, 'Total cloned instances per call cannot exceed 128.' if total_instances > 128
+
       {
         source: pair[0], parent_tr: pair[1], name: new_name,
-        translate: translate, place_min: place_min, rot_z: rot_z, scale: scale,
-        mat_spec: mat_spec, tag: tag_name
+        translate: translate, place_min: place_min, rot3: rot3, scale: scale, mirror: mirror,
+        mat_spec: mat_spec, tag: tag_name, array: arr_spec
       }
     end
 
@@ -448,13 +466,13 @@ module AISketchBridge
       src_label = r[:source].name.empty? ? r[:source].definition.name : r[:source].name
       dst_label = r[:name] || "#{src_label}_copy"
       loc = r[:place_min] ? "@min(#{r[:place_min].join(',')})" : (r[:translate] ? "+(#{r[:translate].join(',')})" : 'in-place')
-      rot = r[:rot_z] ? " rotZ=#{r[:rot_z]}°" : ''
-      "#{dst_label} <- #{src_label} #{loc}#{rot}"
+      arr_note = r[:array] ? " x#{r[:array][:count]} step(#{r[:array][:step].join(',')})" : ''
+      "#{dst_label} <- #{src_label} #{loc}#{arr_note}"
     end
     preview << "... (+#{resolved.size - 15} more)" if resolved.size > 15
     model_name = model.title.empty? ? 'Untitled' : model.title
-    parent_note = parent_group ? " inside group '#{parent_group}'" : ''
-    raise 'User declined in SketchUp.' unless UI.messagebox("Clone #{resolved.size} entities#{parent_note} in #{model_name}?\n\n#{preview.join("\n")}", MB_YESNO) == IDYES
+    parent_note = path_segments ? " inside '#{path_segments.join('/')}'" : ''
+    raise 'User declined in SketchUp.' unless UI.messagebox("Clone #{total_instances} instances#{parent_note} in #{model_name}?\n\n#{preview.join("\n")}", MB_YESNO) == IDYES
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
@@ -462,34 +480,46 @@ module AISketchBridge
     created_ids = []
     model.start_operation('AI Sketch Bridge: Clone entities', true)
     begin
-      target_entities = resolve_parent_entities(model, parent_group)
+      target_entities = resolve_parent_path_entities(model, path_segments)
       resolved.each do |r|
-        world_tr = r[:parent_tr] * r[:source].transformation
-        inst = target_entities.add_instance(r[:source].definition, world_tr)
-        inst.material = r[:source].material if r[:source].material
-        inst.layer = r[:source].layer if r[:source].layer
-        inst.name = r[:name] if r[:name]
+        count = r[:array] ? r[:array][:count] : 1
+        count.times do |idx|
+          world_tr = r[:parent_tr] * r[:source].transformation
+          inst = target_entities.add_instance(r[:source].definition, world_tr)
+          inst.material = r[:source].material if r[:source].material
+          inst.layer = r[:source].layer if r[:source].layer
+          if r[:name]
+            inst.name = count > 1 ? "#{r[:name]}_#{idx + 1}" : r[:name]
+          end
 
-        bb = inst.bounds
-        pivot_pt = bb.center
-        if r[:scale]
-          sx, sy, sz = r[:scale]
-          inst.transform!(Geom::Transformation.scaling(pivot_pt, sx, sy, sz))
+          bb = inst.bounds
+          pivot_pt = bb.center
+          if r[:scale]
+            sx, sy, sz = r[:scale]
+            inst.transform!(Geom::Transformation.scaling(pivot_pt, sx, sy, sz))
+          end
+          apply_mirror_axis(inst, pivot_pt, r[:mirror]) if r[:mirror]
+          apply_3d_rotations(inst, pivot_pt, r[:rot3]) if r[:rot3]
+          if r[:array] && idx > 0 && r[:array][:step_rot_z].abs > 1e-6
+            inst.transform!(Geom::Transformation.rotation(pivot_pt, Z_AXIS, (r[:array][:step_rot_z] * idx).degrees))
+          end
+          if r[:place_min]
+            cur_min = inst.bounds.min
+            target_min = Geom::Point3d.new(*r[:place_min].map(&:mm))
+            inst.transform!(Geom::Transformation.translation(target_min - cur_min))
+          elsif r[:translate]
+            vec = Geom::Vector3d.new(*r[:translate].map(&:mm))
+            inst.transform!(Geom::Transformation.translation(vec))
+          end
+          if r[:array] && idx > 0
+            sx_m, sy_m, sz_m = r[:array][:step]
+            step_vec = Geom::Vector3d.new((sx_m * idx).mm, (sy_m * idx).mm, (sz_m * idx).mm)
+            inst.transform!(Geom::Transformation.translation(step_vec))
+          end
+          apply_material_spec(model, inst, r[:mat_spec]) if r[:mat_spec]
+          apply_tag(model, inst, r[:tag]) if r[:tag]
+          created_ids << inst.persistent_id.to_s
         end
-        if r[:rot_z] && r[:rot_z].abs > 1e-6
-          inst.transform!(Geom::Transformation.rotation(pivot_pt, Z_AXIS, r[:rot_z].degrees))
-        end
-        if r[:place_min]
-          cur_min = inst.bounds.min
-          target_min = Geom::Point3d.new(*r[:place_min].map(&:mm))
-          inst.transform!(Geom::Transformation.translation(target_min - cur_min))
-        elsif r[:translate]
-          vec = Geom::Vector3d.new(*r[:translate].map(&:mm))
-          inst.transform!(Geom::Transformation.translation(vec))
-        end
-        apply_material_spec(model, inst, r[:mat_spec]) if r[:mat_spec]
-        apply_tag(model, inst, r[:tag]) if r[:tag]
-        created_ids << inst.persistent_id.to_s
       end
       model.commit_operation
     rescue StandardError
@@ -497,6 +527,6 @@ module AISketchBridge
       raise
     end
 
-    { 'created' => created_ids, 'parent_group' => parent_group }
+    { 'created' => created_ids, 'parent_path' => path_segments }
   end
 end

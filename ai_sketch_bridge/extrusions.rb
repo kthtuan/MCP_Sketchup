@@ -61,19 +61,19 @@ module AISketchBridge
     end
     mat_spec = validate_material_spec(profile['material'], fallback_rgb: profile['rgb'])
     tag_name = profile['tag'] ? validate_visible_name(profile['tag'], label: 'tag') : nil
-    rot_z = validate_rotation_z(profile['rotation_z_deg'])
+    rot3 = validate_rotate_3d(profile['rotate_deg'], fallback_z: profile['rotation_z_deg'])
     vertices = points.map do |point|
       coords = origin.dup
       axes.each_with_index { |axis, i| coords[axis] += point[i] }
       coords.map(&:mm)
     end
-    { name: name, plane: plane, origin: origin, vertices: vertices, depth: depth, direction: direction, material: mat_spec, tag: tag_name, rot_z: rot_z }
+    { name: name, plane: plane, origin: origin, vertices: vertices, depth: depth, direction: direction, material: mat_spec, tag: tag_name, rot3: rot3 }
   end
 
   def self.create_extrusions(model, request)
     raise 'The active model changed. Call model_info again.' if request['model_token'] != model_token(model)
     raise 'Exit group/component editing first.' if model.active_path
-    parent_group = request['parent_group'] ? validate_visible_name(request['parent_group'], label: 'parent_group') : nil
+    path_segments = validate_parent_path(request['parent_group'], request['parent_path'])
     profiles = request.fetch('profiles')
     raise 'Provide 1–12 profiles.' unless profiles.is_a?(Array) && (1..12).cover?(profiles.size)
     specs = profiles.map { |profile| extrusion_spec(profile) }
@@ -81,13 +81,13 @@ module AISketchBridge
       "#{spec[:name]} • #{spec[:plane]}, #{spec[:vertices].length} vertices, #{spec[:depth]} mm @ (#{spec[:origin].join(', ')})"
     end.join("\n")
     model_name = model.title.empty? ? 'Untitled' : model.title
-    parent_note = parent_group ? " inside group '#{parent_group}'" : ''
+    parent_note = path_segments ? " inside '#{path_segments.join('/')}'" : ''
     raise 'User declined in SketchUp.' unless UI.messagebox("Draw these profiles#{parent_note} in #{model_name}?\n\n#{plan}", MB_YESNO) == IDYES
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
     model.start_operation('AI Sketch Bridge: Extrude profiles', true)
     begin
-      target_entities = resolve_parent_entities(model, parent_group)
+      target_entities = resolve_parent_path_entities(model, path_segments)
       created = specs.map do |spec|
         group = target_entities.add_group
         group.name = spec[:name]
@@ -98,9 +98,9 @@ module AISketchBridge
         face.reverse! if face.normal.dot(Geom::Vector3d.new(*axis)) < 0
         face.pushpull(spec[:depth].mm)
         raise "Extrusion is not a solid: #{spec[:name]}." unless group.manifold?
-        if spec[:rot_z] && spec[:rot_z].abs > 1e-6
+        if spec[:rot3]
           origin_pt = Geom::Point3d.new(*spec[:origin].map(&:mm))
-          group.transform!(Geom::Transformation.rotation(origin_pt, Z_AXIS, spec[:rot_z].degrees))
+          apply_3d_rotations(group, origin_pt, spec[:rot3])
         end
         apply_material_spec(model, group, spec[:material]) if spec[:material]
         apply_tag(model, group, spec[:tag]) if spec[:tag]
@@ -111,6 +111,6 @@ module AISketchBridge
       model.abort_operation
       raise
     end
-    { 'created' => created, 'parent_group' => parent_group }
+    { 'created' => created, 'parent_path' => path_segments }
   end
 end

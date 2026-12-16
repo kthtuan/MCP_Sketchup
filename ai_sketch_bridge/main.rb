@@ -4,6 +4,7 @@ require 'securerandom'
 require 'fileutils'
 require_relative 'materials'
 require_relative 'scene'
+require_relative 'geometry'
 require_relative 'extrusions'
 
 module AISketchBridge
@@ -19,24 +20,26 @@ module AISketchBridge
     PLUGIN_FILES = [
       File.expand_path('materials.rb', __dir__),
       File.expand_path('scene.rb', __dir__),
+      File.expand_path('geometry.rb', __dir__),
       File.expand_path('extrusions.rb', __dir__),
       File.expand_path('main.rb', __dir__)
     ].freeze
   end
 
   def self.extension_version
-    '0.4.0'
+    '0.5.0'
   end
 
   def self.protocol_version
-    4
+    5
   end
 
   def self.supported_tools
     %w[
       model_info list_materials list_entities inspect_entities capture_view
-      create_boxes create_extrusions apply_materials group_entities
-      transform_entities clone_entities
+      create_boxes create_extrusions create_mesh follow_me boolean_solid
+      apply_materials group_entities transform_entities clone_entities
+      delete_entities place_component
     ]
   end
 
@@ -168,6 +171,7 @@ module AISketchBridge
         'supported_tools' => supported_tools,
         'materials_dir' => MATERIALS_DIR,
         'captures_dir' => CAPTURES_DIR,
+        'components_dir' => COMPONENTS_DIR,
         'version' => Sketchup.version,
         'root_entity_count' => model.entities.length,
         'selected_count' => model.selection.length,
@@ -185,6 +189,12 @@ module AISketchBridge
       create_boxes(model, request)
     when 'create_extrusions'
       create_extrusions(model, request)
+    when 'create_mesh'
+      create_mesh(model, request)
+    when 'follow_me'
+      follow_me(model, request)
+    when 'boolean_solid'
+      boolean_solid(model, request)
     when 'apply_materials'
       apply_materials(model, request)
     when 'group_entities'
@@ -193,6 +203,10 @@ module AISketchBridge
       transform_entities(model, request)
     when 'clone_entities'
       clone_entities(model, request)
+    when 'delete_entities'
+      delete_entities(model, request)
+    when 'place_component'
+      place_component(model, request)
     else
       raise ArgumentError, 'Unknown tool.'
     end
@@ -211,7 +225,7 @@ module AISketchBridge
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
     raise 'Exit group/component editing first.' if model.active_path
 
-    parent_group = request['parent_group'] ? validate_visible_name(request['parent_group'], label: 'parent_group') : nil
+    path_segments = validate_parent_path(request['parent_group'], request['parent_path'])
     boxes = request.fetch('boxes')
     raise ArgumentError, 'Send 1–12 boxes per operation.' unless boxes.is_a?(Array) && (1..12).cover?(boxes.size)
 
@@ -219,12 +233,12 @@ module AISketchBridge
       name = validate_visible_name(box.fetch('name'), label: 'Box name')
       mat_spec = validate_material_spec(box['material'], fallback_rgb: box['rgb'])
       tag_name = box['tag'] ? validate_visible_name(box['tag'], label: 'tag') : nil
-      rot_z = validate_rotation_z(box['rotation_z_deg'])
-      [name, triple(box.fetch('origin_mm'), positive: false), triple(box.fetch('size_mm'), positive: true), mat_spec, tag_name, rot_z]
+      rot3 = validate_rotate_3d(box['rotate_deg'], fallback_z: box['rotation_z_deg'])
+      [name, triple(box.fetch('origin_mm'), positive: false), triple(box.fetch('size_mm'), positive: true), mat_spec, tag_name, rot3]
     end
 
     list = specs.map { |name, origin, size, _, _, _| "#{name}: #{size.join(' × ')} mm @ (#{origin.join(', ')})" }.join("\n")
-    parent_note = parent_group ? " inside group '#{parent_group}'" : ''
+    parent_note = path_segments ? " inside '#{path_segments.join('/')}'" : ''
     choice = UI.messagebox("Create these boxes#{parent_note} in #{model.title.empty? ? 'Untitled' : model.title}?\n\n#{list}", MB_YESNO)
     raise 'User declined in SketchUp.' unless choice == IDYES
 
@@ -233,17 +247,17 @@ module AISketchBridge
 
     model.start_operation('AI Sketch Bridge: Create boxes', true)
     begin
-      target_entities = resolve_parent_entities(model, parent_group)
+      target_entities = resolve_parent_path_entities(model, path_segments)
       created = specs.map { |spec| build_box(model, target_entities, *spec) }
       model.commit_operation
     rescue StandardError
       model.abort_operation
       raise
     end
-    { 'created' => created, 'parent_group' => parent_group }
+    { 'created' => created, 'parent_path' => path_segments }
   end
 
-  def self.build_box(model, entities, name, origin, size, mat_spec = nil, tag_name = nil, rot_z = nil)
+  def self.build_box(model, entities, name, origin, size, mat_spec = nil, tag_name = nil, rot3 = nil)
     group = entities.add_group
     group.name = name
     w, d, h = size.map(&:mm)
@@ -254,9 +268,7 @@ module AISketchBridge
     face.pushpull(h)
     origin_pt = Geom::Point3d.new(*origin.map(&:mm))
     group.transform!(Geom::Transformation.translation(Geom::Vector3d.new(*origin.map(&:mm))))
-    if rot_z && rot_z.abs > 1e-6
-      group.transform!(Geom::Transformation.rotation(origin_pt, Z_AXIS, rot_z.degrees))
-    end
+    apply_3d_rotations(group, origin_pt, rot3) if rot3
     apply_material_spec(model, group, mat_spec) if mat_spec
     apply_tag(model, group, tag_name) if tag_name
     group.persistent_id.to_s
