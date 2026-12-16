@@ -39,10 +39,14 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Check Python syntax and build RBZ/ZIP
+      - name: Check Python syntax, test Python gateway and build RBZ/ZIP
         shell: pwsh
         run: |
-          python -m py_compile sketchup_mcp_bridge.py package.py
+          python -m py_compile sketchup_mcp_bridge.py package.py tests/test_python_gateway.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --quiet "mcp>=1.20,<2"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p "test_*.py" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python package.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
