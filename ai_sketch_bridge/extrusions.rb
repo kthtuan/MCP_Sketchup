@@ -61,12 +61,13 @@ module AISketchBridge
     end
     mat_spec = validate_material_spec(profile['material'], fallback_rgb: profile['rgb'])
     tag_name = profile['tag'] ? validate_visible_name(profile['tag'], label: 'tag') : nil
+    rot_z = validate_rotation_z(profile['rotation_z_deg'])
     vertices = points.map do |point|
       coords = origin.dup
       axes.each_with_index { |axis, i| coords[axis] += point[i] }
       coords.map(&:mm)
     end
-    { name: name, plane: plane, origin: origin, vertices: vertices, depth: depth, direction: direction, material: mat_spec, tag: tag_name }
+    { name: name, plane: plane, origin: origin, vertices: vertices, depth: depth, direction: direction, material: mat_spec, tag: tag_name, rot_z: rot_z }
   end
 
   def self.create_extrusions(model, request)
@@ -97,6 +98,10 @@ module AISketchBridge
         face.reverse! if face.normal.dot(Geom::Vector3d.new(*axis)) < 0
         face.pushpull(spec[:depth].mm)
         raise "Extrusion is not a solid: #{spec[:name]}." unless group.manifold?
+        if spec[:rot_z] && spec[:rot_z].abs > 1e-6
+          origin_pt = Geom::Point3d.new(*spec[:origin].map(&:mm))
+          group.transform!(Geom::Transformation.rotation(origin_pt, Z_AXIS, spec[:rot_z].degrees))
+        end
         apply_material_spec(model, group, spec[:material]) if spec[:material]
         apply_tag(model, group, spec[:tag]) if spec[:tag]
         group.persistent_id.to_s

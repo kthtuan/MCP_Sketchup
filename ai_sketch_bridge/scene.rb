@@ -1,0 +1,502 @@
+require 'fileutils'
+
+module AISketchBridge
+  ROOT = File.join(Dir.home, '.ai_sketch_bridge') unless defined?(ROOT)
+  CAPTURES_DIR = File.join(ROOT, 'captures') unless defined?(CAPTURES_DIR)
+  unless defined?(ALLOWED_CAPTURE_EXT)
+    ALLOWED_CAPTURE_EXT = %w[.png .jpg .jpeg].freeze
+  end
+
+  def self.round_pt_mm(pt)
+    [pt.x.to_mm.round(1), pt.y.to_mm.round(1), pt.z.to_mm.round(1)]
+  end
+
+  def self.world_bounds_mm(entity, parent_tr = IDENTITY)
+    bb = Geom::BoundingBox.new
+    eb = entity.bounds
+    (0..7).each { |i| bb.add(eb.corner(i).transform(parent_tr)) }
+    min_mm = round_pt_mm(bb.min)
+    max_mm = round_pt_mm(bb.max)
+    size_mm = [
+      (bb.max.x - bb.min.x).to_mm.round(1),
+      (bb.max.y - bb.min.y).to_mm.round(1),
+      (bb.max.z - bb.min.z).to_mm.round(1)
+    ]
+    { 'min' => min_mm, 'max' => max_mm, 'size' => size_mm }
+  end
+
+  def self.world_bounds_raw(entity, parent_tr = IDENTITY)
+    bb = Geom::BoundingBox.new
+    eb = entity.bounds
+    (0..7).each { |i| bb.add(eb.corner(i).transform(parent_tr)) }
+    bb
+  end
+
+  def self.entity_rotation_z_deg(tr)
+    xaxis = tr.xaxis
+    return 0.0 if Math.hypot(xaxis.x, xaxis.y) < 1e-6
+
+    (Math.atan2(xaxis.y, xaxis.x) * 180.0 / Math::PI).round(2)
+  end
+
+  def self.collect_instances_with_tr(entities, parent_tr = IDENTITY, out = [])
+    entities.each do |e|
+      next unless e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)
+
+      out << [e, parent_tr]
+      collect_instances_with_tr(e.definition.entities, parent_tr * e.transformation, out)
+    end
+    out
+  end
+
+  def self.list_entities(model, request)
+    limit = request['limit'] || 100
+    unless limit.is_a?(Integer) && limit.between?(1, 200)
+      raise ArgumentError, 'limit must be an integer between 1 and 200.'
+    end
+    name_filter = request['name_contains']
+    if name_filter && !(name_filter.is_a?(String) && name_filter.size <= 64)
+      raise ArgumentError, 'name_contains must be a string up to 64 characters.'
+    end
+    only_selected = request['only_selected'] == true
+
+    pool = only_selected ? model.selection.to_a : model.entities.to_a
+    instances = pool.select { |e| e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance) }
+
+    if name_filter && !name_filter.empty?
+      needle = name_filter.downcase
+      instances = instances.select do |e|
+        e.name.downcase.include?(needle) || e.definition.name.downcase.include?(needle)
+      end
+    end
+
+    summary_groups = instances.group_by do |e|
+      b = world_bounds_mm(e)
+      approx = b['size'].map { |v| (v / 10.0).round * 10 }
+      [e.class.name.split('::').last, e.definition.name, e.material ? e.material.name : nil, approx]
+    end
+    summary = summary_groups.map do |(klass, def_name, mat_name, approx), list|
+      {
+        'count' => list.size,
+        'type' => klass,
+        'definition' => def_name,
+        'material' => mat_name,
+        'approx_size_mm' => approx,
+        'sample_ids' => list.first(8).map { |e| e.persistent_id.to_s }
+      }
+    end.sort_by { |s| -s['count'] }.first(40)
+
+    items = instances.first(limit).map do |e|
+      {
+        'id' => e.persistent_id.to_s,
+        'type' => e.class.name.split('::').last,
+        'name' => e.name,
+        'definition' => e.definition.name,
+        'tag' => e.layer ? e.layer.name : nil,
+        'material' => e.material ? e.material.name : nil,
+        'bounds_mm' => world_bounds_mm(e)
+      }
+    end
+
+    {
+      'total_count' => instances.size,
+      'returned_count' => items.size,
+      'summary' => summary,
+      'entities' => items
+    }
+  end
+
+  def self.scan_entity_geometry(ent, cur_tr, depth, mats, h_levels, v_faces, children)
+    mats[ent.material.name] = ent.material if ent.material
+    ent.definition.entities.each do |sub|
+      if sub.is_a?(Sketchup::Face)
+        mats[sub.material.name] = sub.material if sub.material
+        mats[sub.back_material.name] = sub.back_material if sub.back_material
+        n = sub.normal.transform(cur_tr)
+        next if n.length < 1e-6
+
+        unit_n = n.normalize
+        pts = sub.outer_loop.vertices.map { |v| v.position.transform(cur_tr) }
+        next if pts.empty?
+
+        if unit_n.z.abs > 0.98
+          h_levels << pts[0].z.to_mm.round(1)
+        elsif unit_n.z.abs < 0.08
+          zs = pts.map { |p| p.z.to_mm }
+          z_min = zs.min.round(1)
+          z_max = zs.max.round(1)
+          height_mm = (z_max - z_min).round(1)
+          next if height_mm < 50.0
+
+          # Project vertices onto horizontal tangent direction perpendicular to normal
+          tx = -unit_n.y
+          ty = unit_n.x
+          tlen = Math.hypot(tx, ty)
+          next if tlen < 1e-6
+          tx /= tlen
+          ty /= tlen
+          proj = pts.map { |p| [p.x.to_mm * tx + p.y.to_mm * ty, p] }
+          p_start = proj.min_by { |v, _| v }[1]
+          p_end = proj.max_by { |v, _| v }[1]
+          width_mm = Math.hypot(p_end.x.to_mm - p_start.x.to_mm, p_end.y.to_mm - p_start.y.to_mm).round(1)
+          next if width_mm < 50.0
+
+          area_m2 = ((width_mm * height_mm) / 1_000_000.0).round(2)
+          angle_deg = (Math.atan2(p_end.y.to_mm - p_start.y.to_mm, p_end.x.to_mm - p_start.x.to_mm) * 180.0 / Math::PI).round(2)
+          v_faces << {
+            'normal' => [unit_n.x.round(3), unit_n.y.round(3)],
+            'edge_angle_deg' => angle_deg,
+            'edge_start_mm' => [p_start.x.to_mm.round(1), p_start.y.to_mm.round(1)],
+            'edge_end_mm' => [p_end.x.to_mm.round(1), p_end.y.to_mm.round(1)],
+            'width_mm' => width_mm,
+            'z_min_mm' => z_min,
+            'z_max_mm' => z_max,
+            'area_m2' => area_m2
+          }
+        end
+      elsif sub.is_a?(Sketchup::Group) || sub.is_a?(Sketchup::ComponentInstance)
+        if depth == 0 && children.size < 32
+          children << {
+            'id' => sub.persistent_id.to_s,
+            'type' => sub.class.name.split('::').last,
+            'name' => sub.name,
+            'definition' => sub.definition.name,
+            'material' => sub.material ? sub.material.name : nil,
+            'bounds_mm' => world_bounds_mm(sub, cur_tr)
+          }
+        end
+        if depth < 4
+          scan_entity_geometry(sub, cur_tr * sub.transformation, depth + 1, mats, h_levels, v_faces, children)
+        end
+      end
+    end
+  end
+
+  def self.inspect_entities(model, request)
+    target_ids = request['target_ids']
+    targets = []
+    if target_ids
+      unless target_ids.is_a?(Array) && (1..12).cover?(target_ids.size)
+        raise ArgumentError, 'Provide 1–12 target_ids.'
+      end
+      all_pairs = collect_instances_with_tr(model.entities)
+      by_id = {}
+      all_pairs.each { |ent, ptr| by_id[ent.persistent_id.to_s] = [ent, ptr] }
+      target_ids.each do |tid|
+        pair = by_id[tid.to_s]
+        raise ArgumentError, "Entity ID not found: #{tid}" unless pair
+        targets << pair
+      end
+    else
+      sel = model.selection.select { |e| e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance) }
+      raise ArgumentError, 'Select at least one Group or ComponentInstance, or provide target_ids.' if sel.empty?
+      sel.first(8).each { |e| targets << [e, IDENTITY] }
+    end
+
+    inspected = targets.map do |ent, parent_tr|
+      world_tr = parent_tr * ent.transformation
+      mats = {}
+      h_levels = []
+      v_faces = []
+      children = []
+      scan_entity_geometry(ent, world_tr, 0, mats, h_levels, v_faces, children)
+
+      mat_list = mats.values.first(32).map do |m|
+        c = m.color
+        info = {
+          'name' => m.name,
+          'has_texture' => !m.texture.nil?,
+          'rgb' => c ? [c.red, c.green, c.blue] : nil
+        }
+        if m.texture
+          info['texture_file'] = File.basename(m.texture.filename)
+          info['texture_size_mm'] = [m.texture.width.to_mm.round(1), m.texture.height.to_mm.round(1)]
+        end
+        info
+      end
+
+      # Deduplicate similar vertical faces and keep the largest 24
+      dedup_v = v_faces.sort_by { |f| -f['area_m2'] }.uniq do |f|
+        [f['normal'], f['edge_start_mm'], f['edge_end_mm'], f['z_min_mm'], f['z_max_mm']]
+      end.first(24)
+
+      {
+        'id' => ent.persistent_id.to_s,
+        'type' => ent.class.name.split('::').last,
+        'name' => ent.name,
+        'definition' => ent.definition.name,
+        'tag' => ent.layer ? ent.layer.name : nil,
+        'material' => ent.material ? ent.material.name : nil,
+        'bounds_mm' => world_bounds_mm(ent, parent_tr),
+        'origin_mm' => round_pt_mm(world_tr.origin),
+        'rotation_z_deg' => entity_rotation_z_deg(world_tr),
+        'materials' => mat_list,
+        'children_count' => ent.definition.entities.count { |s| s.is_a?(Sketchup::Group) || s.is_a?(Sketchup::ComponentInstance) },
+        'children' => children,
+        'horizontal_levels_mm' => h_levels.uniq.sort.first(32),
+        'vertical_faces' => dedup_v
+      }
+    end
+
+    { 'inspected' => inspected }
+  end
+
+  def self.capture_view(model, request)
+    width = request['width'] || 1280
+    height = request['height'] || 720
+    unless width.is_a?(Integer) && width.between?(320, 1920) && height.is_a?(Integer) && height.between?(240, 1080)
+      raise ArgumentError, 'width must be 320–1920 and height must be 240–1080.'
+    end
+
+    filename = request['filename'] || "view_#{Time.now.strftime('%Y%m%d_%H%M%S')}.png"
+    unless filename.is_a?(String) && (1..128).cover?(filename.size) && !filename.match?(/[[:cntrl:]]/)
+      raise ArgumentError, 'Invalid capture filename.'
+    end
+    if filename.include?('/') || filename.include?('\\') || filename.include?('..') || File.basename(filename) != filename
+      raise ArgumentError, 'filename must be a plain filename inside ~/.ai_sketch_bridge/captures/.'
+    end
+    ext = File.extname(filename).downcase
+    unless ALLOWED_CAPTURE_EXT.include?(ext)
+      raise ArgumentError, 'Capture filename must end with .png or .jpg.'
+    end
+
+    FileUtils.mkdir_p(CAPTURES_DIR, :mode => 0700)
+    out_path = File.join(CAPTURES_DIR, filename)
+    raise ArgumentError, 'Capture symlinks are not allowed.' if File.exist?(out_path) && File.symlink?(out_path)
+
+    view = model.active_view
+    zoom_ids = request['zoom_to_ids']
+    saved_camera = nil
+    if zoom_ids
+      unless zoom_ids.is_a?(Array) && (1..64).cover?(zoom_ids.size)
+        raise ArgumentError, 'zoom_to_ids must contain 1–64 entity IDs.'
+      end
+      id_set = zoom_ids.map(&:to_s)
+      matched = model.entities.select { |e| id_set.include?(e.persistent_id.to_s) }
+      if !matched.empty?
+        saved_camera = view.camera.clone
+        view.zoom(matched)
+      end
+    end
+
+    begin
+      ok = view.write_image(
+        filename: out_path,
+        width: width,
+        height: height,
+        antialias: true,
+        compression: 0.9
+      )
+      raise 'SketchUp failed to export viewport image.' unless ok
+    ensure
+      view.camera = saved_camera if saved_camera
+    end
+
+    { 'path' => out_path, 'width' => width, 'height' => height }
+  end
+
+  def self.validate_rotation_z(value)
+    return nil if value.nil?
+    unless value.is_a?(Numeric) && value.finite? && value.between?(-360.0, 360.0)
+      raise ArgumentError, 'rotation_z_deg must be a finite number between -360 and 360.'
+    end
+    value.to_f
+  end
+
+  def self.validate_scale_triple(value)
+    return nil if value.nil?
+    unless value.is_a?(Array) && value.size == 3 && value.all? { |n| n.is_a?(Numeric) && n.finite? && n.between?(0.01, 100.0) }
+      raise ArgumentError, 'scale must be three positive numbers [sx, sy, sz] between 0.01 and 100.'
+    end
+    value.map(&:to_f)
+  end
+
+  def self.transform_entities(model, request)
+    raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
+    raise 'Exit group/component editing first.' if model.active_path
+
+    ops = request.fetch('operations')
+    raise ArgumentError, 'Provide 1–32 transform operations.' unless ops.is_a?(Array) && (1..32).cover?(ops.size)
+
+    top_instances = model.entities.select { |e| e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance) }
+    by_id = {}
+    by_name = Hash.new { |h, k| h[k] = [] }
+    top_instances.each do |e|
+      by_id[e.persistent_id.to_s] = e
+      by_name[e.name] << e unless e.name.empty?
+    end
+
+    resolved = ops.map do |op|
+      raise ArgumentError, 'Each operation must be an object.' unless op.is_a?(Hash)
+
+      targets = []
+      if op['target_id']
+        e = by_id[op['target_id'].to_s]
+        raise ArgumentError, "Top-level entity ID not found: #{op['target_id']}" unless e
+        targets << e
+      elsif op['target_name']
+        tname = validate_visible_name(op['target_name'], label: 'target_name')
+        matches = by_name[tname]
+        raise ArgumentError, "Top-level entity name not found: #{tname}" if matches.empty?
+        targets.concat(matches)
+      else
+        raise ArgumentError, 'Each operation requires target_id or target_name.'
+      end
+
+      translate = op['translate_mm'] ? triple(op['translate_mm'], positive: false) : nil
+      rot_z = validate_rotation_z(op['rotate_z_deg'])
+      scale = validate_scale_triple(op['scale'])
+      pivot = op['pivot_mm'] ? triple(op['pivot_mm'], positive: false) : nil
+      if translate.nil? && rot_z.nil? && scale.nil?
+        raise ArgumentError, 'Provide at least one of translate_mm, rotate_z_deg, or scale.'
+      end
+      { targets: targets, translate: translate, rot_z: rot_z, scale: scale, pivot: pivot,
+        label: op['target_name'] || op['target_id'].to_s }
+    end
+
+    preview = resolved.take(15).map do |r|
+      parts = []
+      parts << "move(#{r[:translate].join(',')})" if r[:translate]
+      parts << "rotZ(#{r[:rot_z]}°)" if r[:rot_z]
+      parts << "scale(#{r[:scale].join(',')})" if r[:scale]
+      "#{r[:label]}: #{parts.join(', ')}"
+    end
+    preview << "... (+#{resolved.size - 15} more)" if resolved.size > 15
+    model_name = model.title.empty? ? 'Untitled' : model.title
+    raise 'User declined in SketchUp.' unless UI.messagebox("Transform entities in #{model_name}?\n\n#{preview.join("\n")}", MB_YESNO) == IDYES
+
+    check_deadline(request)
+    raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
+
+    updated = []
+    model.start_operation('AI Sketch Bridge: Transform entities', true)
+    begin
+      resolved.each do |r|
+        r[:targets].each do |e|
+          bb = e.bounds
+          pivot_pt = r[:pivot] ? Geom::Point3d.new(*r[:pivot].map(&:mm)) : bb.center
+          if r[:scale]
+            sx, sy, sz = r[:scale]
+            e.transform!(Geom::Transformation.scaling(pivot_pt, sx, sy, sz))
+          end
+          if r[:rot_z] && r[:rot_z].abs > 1e-6
+            e.transform!(Geom::Transformation.rotation(pivot_pt, Z_AXIS, r[:rot_z].degrees))
+          end
+          if r[:translate]
+            vec = Geom::Vector3d.new(*r[:translate].map(&:mm))
+            e.transform!(Geom::Transformation.translation(vec))
+          end
+          updated << e.persistent_id.to_s
+        end
+      end
+      model.commit_operation
+    rescue StandardError
+      model.abort_operation
+      raise
+    end
+    { 'updated_count' => updated.size, 'updated_ids' => updated }
+  end
+
+  def self.clone_entities(model, request)
+    raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
+    raise 'Exit group/component editing first.' if model.active_path
+
+    parent_group = request['parent_group'] ? validate_visible_name(request['parent_group'], label: 'parent_group') : nil
+    clones = request.fetch('clones')
+    raise ArgumentError, 'Provide 1–32 clone items.' unless clones.is_a?(Array) && (1..32).cover?(clones.size)
+
+    all_pairs = collect_instances_with_tr(model.entities)
+    by_id = {}
+    by_name = {}
+    all_pairs.each do |ent, ptr|
+      by_id[ent.persistent_id.to_s] = [ent, ptr]
+      by_name[ent.name] ||= [ent, ptr] unless ent.name.empty?
+      by_name[ent.definition.name] ||= [ent, ptr] unless ent.definition.name.empty?
+    end
+
+    resolved = clones.map do |item|
+      raise ArgumentError, 'Each clone item must be an object.' unless item.is_a?(Hash)
+
+      pair = nil
+      if item['source_id']
+        pair = by_id[item['source_id'].to_s]
+        raise ArgumentError, "Source entity ID not found: #{item['source_id']}" unless pair
+      elsif item['source_name']
+        sname = validate_visible_name(item['source_name'], label: 'source_name')
+        pair = by_name[sname]
+        raise ArgumentError, "Source entity name not found: #{sname}" unless pair
+      else
+        raise ArgumentError, 'Each clone requires source_id or source_name.'
+      end
+
+      new_name = item['name'] ? validate_visible_name(item['name'], label: 'name') : nil
+      translate = item['translate_mm'] ? triple(item['translate_mm'], positive: false) : nil
+      place_min = item['place_min_mm'] ? triple(item['place_min_mm'], positive: false) : nil
+      rot_z = validate_rotation_z(item['rotate_z_deg'])
+      scale = validate_scale_triple(item['scale'])
+      mat_spec = validate_material_spec(item['material'], fallback_rgb: item['rgb'])
+      tag_name = item['tag'] ? validate_visible_name(item['tag'], label: 'tag') : nil
+
+      {
+        source: pair[0], parent_tr: pair[1], name: new_name,
+        translate: translate, place_min: place_min, rot_z: rot_z, scale: scale,
+        mat_spec: mat_spec, tag: tag_name
+      }
+    end
+
+    preview = resolved.take(15).map do |r|
+      src_label = r[:source].name.empty? ? r[:source].definition.name : r[:source].name
+      dst_label = r[:name] || "#{src_label}_copy"
+      loc = r[:place_min] ? "@min(#{r[:place_min].join(',')})" : (r[:translate] ? "+(#{r[:translate].join(',')})" : 'in-place')
+      rot = r[:rot_z] ? " rotZ=#{r[:rot_z]}°" : ''
+      "#{dst_label} <- #{src_label} #{loc}#{rot}"
+    end
+    preview << "... (+#{resolved.size - 15} more)" if resolved.size > 15
+    model_name = model.title.empty? ? 'Untitled' : model.title
+    parent_note = parent_group ? " inside group '#{parent_group}'" : ''
+    raise 'User declined in SketchUp.' unless UI.messagebox("Clone #{resolved.size} entities#{parent_note} in #{model_name}?\n\n#{preview.join("\n")}", MB_YESNO) == IDYES
+
+    check_deadline(request)
+    raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
+
+    created_ids = []
+    model.start_operation('AI Sketch Bridge: Clone entities', true)
+    begin
+      target_entities = resolve_parent_entities(model, parent_group)
+      resolved.each do |r|
+        world_tr = r[:parent_tr] * r[:source].transformation
+        inst = target_entities.add_instance(r[:source].definition, world_tr)
+        inst.material = r[:source].material if r[:source].material
+        inst.layer = r[:source].layer if r[:source].layer
+        inst.name = r[:name] if r[:name]
+
+        bb = inst.bounds
+        pivot_pt = bb.center
+        if r[:scale]
+          sx, sy, sz = r[:scale]
+          inst.transform!(Geom::Transformation.scaling(pivot_pt, sx, sy, sz))
+        end
+        if r[:rot_z] && r[:rot_z].abs > 1e-6
+          inst.transform!(Geom::Transformation.rotation(pivot_pt, Z_AXIS, r[:rot_z].degrees))
+        end
+        if r[:place_min]
+          cur_min = inst.bounds.min
+          target_min = Geom::Point3d.new(*r[:place_min].map(&:mm))
+          inst.transform!(Geom::Transformation.translation(target_min - cur_min))
+        elsif r[:translate]
+          vec = Geom::Vector3d.new(*r[:translate].map(&:mm))
+          inst.transform!(Geom::Transformation.translation(vec))
+        end
+        apply_material_spec(model, inst, r[:mat_spec]) if r[:mat_spec]
+        apply_tag(model, inst, r[:tag]) if r[:tag]
+        created_ids << inst.persistent_id.to_s
+      end
+      model.commit_operation
+    rescue StandardError
+      model.abort_operation
+      raise
+    end
+
+    { 'created' => created_ids, 'parent_group' => parent_group }
+  end
+end

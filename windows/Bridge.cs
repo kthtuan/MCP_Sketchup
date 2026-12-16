@@ -20,7 +20,7 @@ static partial class Bridge
     static readonly string Home = Environment.GetEnvironmentVariable("USERPROFILE")
         ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     const string Name = "ai-sketch-bridge";
-    const string Version = "1.3.0";
+    const string Version = "1.4.0";
     static readonly string[] Protocols = { "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05" };
     static object Read(Map m, string key) {
         object v;
@@ -98,21 +98,40 @@ static partial class Bridge
         catch(IOException) {} catch(UnauthorizedAccessException) {}
     }
     static readonly string[] KnownTools = {
-        "model_info", "list_materials", "create_boxes", "create_extrusions", "apply_materials", "group_entities"
+        "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
+        "create_boxes", "create_extrusions", "apply_materials", "group_entities",
+        "transform_entities", "clone_entities"
     };
     static Map Call(string tool, Map args) {
-        bool readOnly = tool == "model_info" || tool == "list_materials";
-        bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "apply_materials" || tool == "group_entities";
+        bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
+            || tool == "inspect_entities" || tool == "capture_view";
+        bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "apply_materials"
+            || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities";
         Require(readOnly || edit, "Unknown tool.");
-        Require(args != null && (edit || args.Count == 0), "Invalid tool arguments.");
+        Require(args != null, "Invalid tool arguments.");
+        if (tool == "model_info" || tool == "list_materials") Require(args.Count == 0, "Invalid tool arguments.");
         string session = LiveSession();
         Map meta = SessionMeta(session);
         var supported = Read(meta, "tools") as object[];
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = edit ? 45 : 8;
+        int seconds = edit ? 45 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8);
         var payload = new Map { { "tool", tool } };
+        if (readOnly) {
+            if (tool == "list_entities") {
+                if (args.ContainsKey("limit")) payload["limit"] = args["limit"];
+                if (args.ContainsKey("name_contains")) payload["name_contains"] = args["name_contains"];
+                if (args.ContainsKey("only_selected")) payload["only_selected"] = args["only_selected"];
+            } else if (tool == "inspect_entities") {
+                if (args.ContainsKey("target_ids")) payload["target_ids"] = args["target_ids"];
+            } else if (tool == "capture_view") {
+                if (args.ContainsKey("filename")) payload["filename"] = args["filename"];
+                if (args.ContainsKey("width")) payload["width"] = args["width"];
+                if (args.ContainsKey("height")) payload["height"] = args["height"];
+                if (args.ContainsKey("zoom_to_ids")) payload["zoom_to_ids"] = args["zoom_to_ids"];
+            }
+        }
         if(edit) {
             ValidateToken(args, session);
             payload["model_token"] = args["model_token"];
@@ -134,6 +153,13 @@ static partial class Bridge
                 if(args.ContainsKey("target_ids")) payload["target_ids"] = args["target_ids"];
                 if(args.ContainsKey("target_names")) payload["target_names"] = args["target_names"];
                 if(args.ContainsKey("tag")) payload["tag"] = args["tag"];
+            } else if(tool == "transform_entities") {
+                Require(Read(args, "operations") is object[], "Provide model_token and operations.");
+                payload["operations"] = args["operations"];
+            } else if(tool == "clone_entities") {
+                Require(Read(args, "clones") is object[], "Provide model_token and clones.");
+                payload["clones"] = args["clones"];
+                if(args.ContainsKey("parent_group")) payload["parent_group"] = args["parent_group"];
             }
         }
         string prefix = Path.Combine(session, Guid.NewGuid().ToString("N"));
@@ -174,6 +200,8 @@ static partial class Bridge
     static object[] Catalog() {
         var xyz = new { type = "array", items = new {type = "number", minimum = -1000000, maximum = 1000000}, minItems = 3, maxItems = 3 };
         var dims = new { type = "array", items = new {type = "number", minimum = 1, maximum = 1000000}, minItems = 3, maxItems = 3 };
+        var scaleSchema = new { type = "array", items = new {type = "number", minimum = 0.01, maximum = 100}, minItems = 3, maxItems = 3 };
+        var rotSchema = new { type = "number", minimum = -360, maximum = 360 };
         var rgbSchema = new { type = "array", minItems = 3, maxItems = 3, items = new { type = "integer", minimum = 0, maximum = 255 } };
         var matSchema = new {
             type = "object", additionalProperties = false,
@@ -186,9 +214,10 @@ static partial class Bridge
             }
         };
         var tagSchema = new { type = "string", minLength = 1, maxLength = 64 };
+        var idList12 = new { type = "array", minItems = 1, maxItems = 12, items = new { type = "string", minLength = 1, maxLength = 64 } };
         var box = new { type = "object", additionalProperties = false, required = new[]{"name","origin_mm","size_mm"},
             properties = new { name = new {type="string", minLength=1, maxLength=64}, origin_mm = xyz, size_mm = dims,
-                rgb = rgbSchema, material = matSchema, tag = tagSchema } };
+                rotation_z_deg = rotSchema, rgb = rgbSchema, material = matSchema, tag = tagSchema } };
         var assignSchema = new {
             type = "object", additionalProperties = false, required = new[]{"material"},
             properties = new {
@@ -198,19 +227,66 @@ static partial class Bridge
                 tag = tagSchema
             }
         };
+        var transformOpSchema = new {
+            type = "object", additionalProperties = false,
+            properties = new {
+                target_id = new { type = "string", minLength = 1, maxLength = 64 },
+                target_name = new { type = "string", minLength = 1, maxLength = 64 },
+                translate_mm = xyz,
+                rotate_z_deg = rotSchema,
+                scale = scaleSchema,
+                pivot_mm = xyz
+            }
+        };
+        var cloneSchema = new {
+            type = "object", additionalProperties = false,
+            properties = new {
+                source_id = new { type = "string", minLength = 1, maxLength = 64 },
+                source_name = new { type = "string", minLength = 1, maxLength = 64 },
+                name = tagSchema,
+                translate_mm = xyz,
+                place_min_mm = xyz,
+                rotate_z_deg = rotSchema,
+                scale = scaleSchema,
+                rgb = rgbSchema,
+                material = matSchema,
+                tag = tagSchema
+            }
+        };
         return new object[] {
-            new { name = "model_info", description = "Read the active SketchUp model title, selected_count, version, root_entity_count, editing_nested_group, materials_dir and model_token. An empty title means Untitled.",
+            new { name = "model_info", description = "Read the active SketchUp model title, selected_count, version, root_entity_count, editing_nested_group, materials_dir, captures_dir and model_token.",
                   inputSchema = new {type="object", properties=new Map(), additionalProperties=false},
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
             new { name = "list_materials", description = "List materials already present in the active SketchUp model and texture image files available in ~/.ai_sketch_bridge/materials/.",
                   inputSchema = new {type="object", properties=new Map(), additionalProperties=false},
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
-            new { name = "create_boxes", description = "Create 1 to 12 named box groups in world coordinates (mm). Optionally place them inside parent_group and assign named materials/textures and tags. Requires a recent model_info token and confirmation in SketchUp.",
+            new { name = "list_entities", description = "List top-level Groups and ComponentInstances (or only_selected) with persistent_id, name, definition, material, tag, world bounds_mm, and grouped summary.",
+                  inputSchema = new {type="object", additionalProperties=false,
+                      properties = new {
+                          limit = new { type = "integer", minimum = 1, maximum = 200 },
+                          name_contains = new { type = "string", maxLength = 64 },
+                          only_selected = new { type = "boolean" }
+                      } },
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
+            new { name = "inspect_entities", description = "Deep-inspect selected Groups/ComponentInstances (or up to 12 target_ids): world bounds_mm, origin_mm, rotation_z_deg, nested materials with texture sizes, direct children, horizontal Z levels, and major vertical/chamfered faces (normal, edge_start_mm, edge_end_mm, edge_angle_deg, width_mm, z_min_mm, z_max_mm).",
+                  inputSchema = new {type="object", additionalProperties=false,
+                      properties = new { target_ids = idList12 } },
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
+            new { name = "capture_view", description = "Export the current SketchUp viewport (optionally framing zoom_to_ids temporarily and restoring camera) to a PNG/JPG image in ~/.ai_sketch_bridge/captures/ for visual verification.",
+                  inputSchema = new {type="object", additionalProperties=false,
+                      properties = new {
+                          filename = new { type = "string", minLength = 1, maxLength = 128 },
+                          width = new { type = "integer", minimum = 320, maximum = 1920 },
+                          height = new { type = "integer", minimum = 240, maximum = 1080 },
+                          zoom_to_ids = new { type = "array", minItems = 1, maxItems = 64, items = new { type = "string", minLength = 1, maxLength = 64 } }
+                      } },
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
+            new { name = "create_boxes", description = "Create 1 to 12 named box groups in world coordinates (mm). Optionally rotate around origin Z (rotation_z_deg), nest inside parent_group, and assign named materials/textures and tags.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","boxes"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema,
                           boxes = new {type="array", minItems=1, maxItems=12, items=box} } },
                   annotations = new {readOnlyHint=false, destructiveHint=false, openWorldHint=false, idempotentHint=false} },
-            new { name = "create_extrusions", description = "Draw up to 12 closed 2D profiles directly in SketchUp and extrude them as separate groups. All coordinates in mm. Optionally nest inside parent_group and apply named materials/textures from ~/.ai_sketch_bridge/materials/ with real-world size_mm. Requires a model_info token and confirmation in SketchUp.",
+            new { name = "create_extrusions", description = "Draw up to 12 closed 2D profiles directly in SketchUp and extrude them as separate groups. All coordinates in mm. Optionally rotate around origin Z (rotation_z_deg) for angled/chamfered facades, nest inside parent_group, and apply named materials/textures and tags.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","profiles"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema,
                           profiles = new {type="array", minItems=1, maxItems=12, items=new {
@@ -218,19 +294,29 @@ static partial class Bridge
                               properties=new { name=new {type="string",minLength=1,maxLength=64}, origin_mm=xyz,
                                   plane=new {type="string",@enum=new[]{"XY","XZ","YZ"}}, depth_mm=new {type="number",minimum=1,maximum=1000000},
                                   points_mm=new {type="array",minItems=3,maxItems=96,items=new {type="array",minItems=2,maxItems=2,items=new {type="number",minimum=-1000000,maximum=1000000}}},
-                                  rgb=rgbSchema, material=matSchema, tag=tagSchema }
+                                  rotation_z_deg=rotSchema, rgb=rgbSchema, material=matSchema, tag=tagSchema }
                           }} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "apply_materials", description = "Apply named materials, texture maps (from ~/.ai_sketch_bridge/materials/ with size_mm), and optional tags to up to 64 existing groups matched by target_id or target_name. Requires model_info token and SketchUp confirmation.",
+            new { name = "apply_materials", description = "Apply named materials, texture maps (from ~/.ai_sketch_bridge/materials/ with size_mm), and optional tags to up to 64 existing groups matched by target_id or target_name.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","assignments"},
                       properties = new { model_token = new {type="string"},
                           assignments = new {type="array", minItems=1, maxItems=64, items=assignSchema} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "group_entities", description = "Wrap existing top-level entities (matched by target_ids or target_names) into a single named master Group with an optional tag. Requires model_info token and SketchUp confirmation.",
+            new { name = "group_entities", description = "Wrap existing top-level entities (matched by target_ids or target_names) into a single named master Group with an optional tag.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","group_name"},
                       properties = new { model_token = new {type="string"}, group_name = tagSchema, tag = tagSchema,
                           target_ids = new {type="array", minItems=1, maxItems=128, items=new {type="string", minLength=1, maxLength=64}},
                           target_names = new {type="array", minItems=1, maxItems=128, items=new {type="string", minLength=1, maxLength=64}} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "transform_entities", description = "Move (translate_mm), rotate around Z (rotate_z_deg), and/or scale up to 32 existing top-level Groups/ComponentInstances in one confirmed operation.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","operations"},
+                      properties = new { model_token = new {type="string"},
+                          operations = new {type="array", minItems=1, maxItems=32, items=transformOpSchema} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "clone_entities", description = "Clone up to 32 existing Groups or ComponentInstances (even nested inside sample units) and place/rotate/scale them into the model or parent_group. Ideal for reusing architectural modules across angled/chamfered facades.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","clones"},
+                      properties = new { model_token = new {type="string"}, parent_group = tagSchema,
+                          clones = new {type="array", minItems=1, maxItems=32, items=cloneSchema} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} }
         };
     }
