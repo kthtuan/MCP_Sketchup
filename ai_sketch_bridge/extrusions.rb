@@ -1,9 +1,11 @@
 module AISketchBridge
-  PLANES = {
-    'XY' => [[0, 1], 2],
-    'XZ' => [[0, 2], 1],
-    'YZ' => [[1, 2], 0]
-  }.freeze
+  unless defined?(PLANES)
+    PLANES = {
+      'XY' => [[0, 1], 2],
+      'XZ' => [[0, 2], 1],
+      'YZ' => [[1, 2], 0]
+    }.freeze
+  end
 
   def self.turn(a, b, c)
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])

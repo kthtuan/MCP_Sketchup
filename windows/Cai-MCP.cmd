@@ -1,9 +1,10 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title AI Sketch Bridge - Cai MCP cho ChatGPT Desktop
+title AI Sketch Bridge - Cai MCP cho Windows (ChatGPT Desktop / Antigravity)
 echo.
 echo  AI SKETCH BRIDGE   /   SKETCHUP 2025
 echo  Dang kiem tra va cai MCP cho tai khoan Windows hien tai...
+echo  Tu dong dang ky cho ChatGPT Desktop va Antigravity (neu da cai).
 echo  Khong can quyen Administrator. Khong sua model.
 echo.
 if not exist "%~dp0Bridge.cs" goto unpack

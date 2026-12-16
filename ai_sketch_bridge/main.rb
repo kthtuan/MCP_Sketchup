@@ -5,12 +5,78 @@ require 'fileutils'
 require_relative 'extrusions'
 
 module AISketchBridge
-  ROOT = File.join(Dir.home, '.ai_sketch_bridge')
-  BROWSER_PAGES = {
-    'Claude Code' => 'https://code.claude.com/docs/en/authentication',
-    'Codex / ChatGPT' => 'https://developers.openai.com/codex/auth',
-    'Google Antigravity' => 'https://antigravity.google/docs/getting-started/'
-  }.freeze
+  ROOT = File.join(Dir.home, '.ai_sketch_bridge') unless defined?(ROOT)
+  unless defined?(BROWSER_PAGES)
+    BROWSER_PAGES = {
+      'Claude Code' => 'https://code.claude.com/docs/en/authentication',
+      'Codex / ChatGPT' => 'https://developers.openai.com/codex/auth',
+      'Google Antigravity' => 'https://antigravity.google/docs/getting-started/'
+    }.freeze
+  end
+  unless defined?(PLUGIN_FILES)
+    PLUGIN_FILES = [
+      File.expand_path('extrusions.rb', __dir__),
+      File.expand_path('main.rb', __dir__)
+    ].freeze
+  end
+
+  def self.extension_version
+    '0.2.1'
+  end
+
+  def self.protocol_version
+    2
+  end
+
+  def self.supported_tools
+    %w[model_info create_boxes create_extrusions]
+  end
+
+  def self.snapshot_mtimes
+    PLUGIN_FILES.each_with_object({}) do |path, map|
+      map[path] = File.mtime(path) if File.exist?(path)
+    end
+  end
+
+  def self.write_session_meta
+    return unless @session && Dir.exist?(@session)
+
+    meta_path = File.join(@session, 'meta.json')
+    temp_path = meta_path + '.tmp'
+    meta = {
+      'extension_version' => extension_version,
+      'protocol_version' => protocol_version,
+      'tools' => supported_tools
+    }
+    File.write(temp_path, JSON.generate(meta), :encoding => 'UTF-8')
+    File.rename(temp_path, meta_path)
+  rescue StandardError => e
+    warn "[AI Sketch Bridge] Failed to write session metadata: #{e.class}: #{e.message}"
+  end
+
+  def self.reload_code!(interactive: false)
+    PLUGIN_FILES.each { |path| load(path) if File.exist?(path) }
+    @loaded_mtimes = snapshot_mtimes
+    write_session_meta
+    UI.messagebox("AI Sketch Bridge reloaded (v#{extension_version}).") if interactive
+    true
+  rescue StandardError, ScriptError => e
+    warn "[AI Sketch Bridge] Reload failed: #{e.class}: #{e.message}"
+    UI.messagebox("AI Sketch Bridge reload failed: #{e.message}") if interactive
+    false
+  end
+
+  def self.reload_if_updated!
+    now = Time.now
+    return if @last_reload_check && (now - @last_reload_check) < 2.0
+
+    @last_reload_check = now
+    @loaded_mtimes ||= snapshot_mtimes
+    changed = PLUGIN_FILES.any? do |path|
+      File.exist?(path) && @loaded_mtimes[path] != File.mtime(path)
+    end
+    reload_code!(interactive: false) if changed
+  end
 
   def self.start
     return UI.messagebox('AI Sketch Bridge is already running.') if @timer
@@ -20,8 +86,11 @@ module AISketchBridge
     Dir.mkdir(@session, 0700)
     @heartbeat = File.join(@session, 'alive')
     File.write(@heartbeat, '')
+    @loaded_mtimes = snapshot_mtimes
+    @last_reload_check = Time.now
+    write_session_meta
     @timer = UI.start_timer(0.25, true) { poll }
-    UI.messagebox('AI Sketch Bridge is running. Keep this model open and connect your MCP client.')
+    UI.messagebox("AI Sketch Bridge v#{extension_version} is running. Keep this model open and connect your MCP client.")
   end
 
   def self.stop
@@ -38,6 +107,7 @@ module AISketchBridge
 
     @busy = true
     begin
+      reload_if_updated!
       now = Time.now
       File.utime(now, now, @heartbeat)
       Dir.children(@session).grep(/\A[0-9a-f]{32}\.request\z/).sort.take(8).each do |name|
@@ -85,7 +155,9 @@ module AISketchBridge
     when 'model_info'
       {
         'model_token' => model_token(model), 'title' => model.title,
-        'bridge_extension_version' => '0.2.0',
+        'bridge_extension_version' => extension_version,
+        'protocol_version' => protocol_version,
+        'supported_tools' => supported_tools,
         'version' => Sketchup.version,
         'root_entity_count' => model.entities.length,
         'selected_count' => model.selection.length,
@@ -160,6 +232,7 @@ module AISketchBridge
     menu = UI.menu('Extensions').add_submenu('AI Sketch Bridge')
     menu.add_item('Start bridge') { start }
     menu.add_item('Stop bridge') { stop }
+    menu.add_item('Reload bridge') { reload_code!(interactive: true) }
     browser = menu.add_submenu('Open official sign-in guides')
     BROWSER_PAGES.each { |name, url| browser.add_item(name) { UI.openURL(url) } }
     file_loaded(__FILE__)
