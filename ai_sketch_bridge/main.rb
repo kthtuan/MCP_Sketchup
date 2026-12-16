@@ -2,6 +2,7 @@ require 'sketchup.rb'
 require 'json'
 require 'securerandom'
 require 'fileutils'
+require_relative 'materials'
 require_relative 'extrusions'
 
 module AISketchBridge
@@ -15,21 +16,22 @@ module AISketchBridge
   end
   unless defined?(PLUGIN_FILES)
     PLUGIN_FILES = [
+      File.expand_path('materials.rb', __dir__),
       File.expand_path('extrusions.rb', __dir__),
       File.expand_path('main.rb', __dir__)
     ].freeze
   end
 
   def self.extension_version
-    '0.2.1'
+    '0.3.0'
   end
 
   def self.protocol_version
-    2
+    3
   end
 
   def self.supported_tools
-    %w[model_info create_boxes create_extrusions]
+    %w[model_info list_materials create_boxes create_extrusions apply_materials group_entities]
   end
 
   def self.snapshot_mtimes
@@ -158,15 +160,22 @@ module AISketchBridge
         'bridge_extension_version' => extension_version,
         'protocol_version' => protocol_version,
         'supported_tools' => supported_tools,
+        'materials_dir' => MATERIALS_DIR,
         'version' => Sketchup.version,
         'root_entity_count' => model.entities.length,
         'selected_count' => model.selection.length,
         'editing_nested_group' => !model.active_path.nil?
       }
+    when 'list_materials'
+      list_materials(model)
     when 'create_boxes'
       create_boxes(model, request)
     when 'create_extrusions'
       create_extrusions(model, request)
+    when 'apply_materials'
+      apply_materials(model, request)
+    when 'group_entities'
+      group_entities(model, request)
     else
       raise ArgumentError, 'Unknown tool.'
     end
@@ -185,19 +194,20 @@ module AISketchBridge
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
     raise 'Exit group/component editing first.' if model.active_path
 
+    parent_group = request['parent_group'] ? validate_visible_name(request['parent_group'], label: 'parent_group') : nil
     boxes = request.fetch('boxes')
     raise ArgumentError, 'Send 1–12 boxes per operation.' unless boxes.is_a?(Array) && (1..12).cover?(boxes.size)
 
     specs = boxes.map do |box|
-      name = box.fetch('name')
-      unless name.is_a?(String) && (1..64).cover?(name.size) && !name.match?(/[[:cntrl:]]/)
-        raise ArgumentError, 'Use a name of 1–64 visible characters.'
-      end
-      [name, triple(box.fetch('origin_mm'), positive: false), triple(box.fetch('size_mm'), positive: true)]
+      name = validate_visible_name(box.fetch('name'), label: 'Box name')
+      mat_spec = validate_material_spec(box['material'], fallback_rgb: box['rgb'])
+      tag_name = box['tag'] ? validate_visible_name(box['tag'], label: 'tag') : nil
+      [name, triple(box.fetch('origin_mm'), positive: false), triple(box.fetch('size_mm'), positive: true), mat_spec, tag_name]
     end
 
-    list = specs.map { |name, origin, size| "#{name}: #{size.join(' × ')} mm @ (#{origin.join(', ')})" }.join("\n")
-    choice = UI.messagebox("Create these boxes in #{model.title.empty? ? 'Untitled' : model.title}?\n\n#{list}", MB_YESNO)
+    list = specs.map { |name, origin, size, _, _| "#{name}: #{size.join(' × ')} mm @ (#{origin.join(', ')})" }.join("\n")
+    parent_note = parent_group ? " inside group '#{parent_group}'" : ''
+    choice = UI.messagebox("Create these boxes#{parent_note} in #{model.title.empty? ? 'Untitled' : model.title}?\n\n#{list}", MB_YESNO)
     raise 'User declined in SketchUp.' unless choice == IDYES
 
     check_deadline(request)
@@ -205,16 +215,17 @@ module AISketchBridge
 
     model.start_operation('AI Sketch Bridge: Create boxes', true)
     begin
-      created = specs.map { |spec| build_box(model.entities, *spec) }
+      target_entities = resolve_parent_entities(model, parent_group)
+      created = specs.map { |spec| build_box(model, target_entities, *spec) }
       model.commit_operation
     rescue StandardError
       model.abort_operation
       raise
     end
-    { 'created' => created }
+    { 'created' => created, 'parent_group' => parent_group }
   end
 
-  def self.build_box(entities, name, origin, size)
+  def self.build_box(model, entities, name, origin, size, mat_spec = nil, tag_name = nil)
     group = entities.add_group
     group.name = name
     w, d, h = size.map(&:mm)
@@ -225,6 +236,8 @@ module AISketchBridge
     face.pushpull(h)
     translation = Geom::Vector3d.new(*origin.map(&:mm))
     group.transform!(Geom::Transformation.translation(translation))
+    apply_material_spec(model, group, mat_spec) if mat_spec
+    apply_tag(model, group, tag_name) if tag_name
     group.persistent_id.to_s
   end
 
@@ -233,6 +246,7 @@ module AISketchBridge
     menu.add_item('Start bridge') { start }
     menu.add_item('Stop bridge') { stop }
     menu.add_item('Reload bridge') { reload_code!(interactive: true) }
+    menu.add_item('Check for updates...') { check_for_updates }
     browser = menu.add_submenu('Open official sign-in guides')
     BROWSER_PAGES.each { |name, url| browser.add_item(name) { UI.openURL(url) } }
     file_loaded(__FILE__)

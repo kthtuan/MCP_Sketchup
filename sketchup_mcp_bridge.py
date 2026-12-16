@@ -16,10 +16,21 @@ SESSION_NAME = re.compile(r"[0-9a-f]{32}")
 mcp = FastMCP("AI Sketch Bridge")
 
 
+class MaterialSpec(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    rgb: tuple[int, int, int] | None = None
+    texture: str | None = Field(default=None, min_length=1, max_length=128)
+    size_mm: tuple[float, float] | None = None
+    alpha: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
 class Box(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     origin_mm: tuple[float, float, float] = Field(description="World X/Y/Z of the bottom corner in mm.")
     size_mm: tuple[float, float, float] = Field(description="Positive size along world X/Y/Z in mm.")
+    rgb: tuple[int, int, int] | None = None
+    material: MaterialSpec | None = None
+    tag: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 def active_session() -> Path:
@@ -103,14 +114,29 @@ def model_info() -> dict:
 
 
 @mcp.tool()
-def create_boxes(model_token: str, boxes: list[Box]) -> dict:
+def list_materials() -> dict:
+    """List materials in the active SketchUp model and texture images in ~/.ai_sketch_bridge/materials/."""
+    return exchange("list_materials", 8)
+
+
+@mcp.tool()
+def create_boxes(
+    model_token: str,
+    boxes: list[Box],
+    parent_group: str | None = None,
+) -> dict:
     """Create 1–12 named solid box groups at world coordinates after local confirmation.
-    Use model_info first. Send dimensions in mm. Do not retry blindly after a timeout.
+    Use model_info first. Send dimensions in mm. Optionally nest inside parent_group.
     """
     if not 1 <= len(boxes) <= 12:
         raise ValueError("Send between 1 and 12 boxes.")
-    return exchange("create_boxes", 45, model_token=model_token,
-                    boxes=[box.model_dump(mode="json") for box in boxes])
+    payload: dict = {
+        "model_token": model_token,
+        "boxes": [box.model_dump(mode="json", exclude_none=True) for box in boxes],
+    }
+    if parent_group is not None:
+        payload["parent_group"] = parent_group
+    return exchange("create_boxes", 45, **payload)
 
 
 class ExtrusionProfile(BaseModel):
@@ -120,20 +146,74 @@ class ExtrusionProfile(BaseModel):
     points_mm: list[tuple[float, float]] = Field(min_length=3, max_length=96)
     depth_mm: float = Field(ge=1, le=1_000_000)
     rgb: tuple[int, int, int] | None = None
+    material: MaterialSpec | None = None
+    tag: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 @mcp.tool()
-def create_extrusions(model_token: str, profiles: list[ExtrusionProfile]) -> dict:
+def create_extrusions(
+    model_token: str,
+    profiles: list[ExtrusionProfile],
+    parent_group: str | None = None,
+) -> dict:
     """Draw closed profiles and extrude them as editable groups after confirmation.
 
     Coordinates are in mm. XY uses +X/+Y and extrudes along +Z.
     XZ uses +X/+Z and extrudes along +Y. YZ uses +Y/+Z and extrudes along +X.
-    Omit the closing vertex. Call model_info first.
+    Optionally nest inside parent_group and attach materials/textures and tags.
     """
     if not 1 <= len(profiles) <= 12:
         raise ValueError("Send between 1 and 12 profiles.")
-    return exchange("create_extrusions", 45, model_token=model_token,
-                    profiles=[profile.model_dump(mode="json", exclude_none=True) for profile in profiles])
+    payload: dict = {
+        "model_token": model_token,
+        "profiles": [profile.model_dump(mode="json", exclude_none=True) for profile in profiles],
+    }
+    if parent_group is not None:
+        payload["parent_group"] = parent_group
+    return exchange("create_extrusions", 45, **payload)
+
+
+class MaterialAssignment(BaseModel):
+    target_id: str | None = Field(default=None, min_length=1, max_length=64)
+    target_name: str | None = Field(default=None, min_length=1, max_length=64)
+    material: MaterialSpec
+    tag: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+@mcp.tool()
+def apply_materials(model_token: str, assignments: list[MaterialAssignment]) -> dict:
+    """Apply named materials, texture maps (from ~/.ai_sketch_bridge/materials/), and optional tags
+    to 1–64 existing groups matched by target_id or target_name.
+    """
+    if not 1 <= len(assignments) <= 64:
+        raise ValueError("Send between 1 and 64 assignments.")
+    return exchange(
+        "apply_materials",
+        45,
+        model_token=model_token,
+        assignments=[item.model_dump(mode="json", exclude_none=True) for item in assignments],
+    )
+
+
+@mcp.tool()
+def group_entities(
+    model_token: str,
+    group_name: str,
+    target_ids: list[str] | None = None,
+    target_names: list[str] | None = None,
+    tag: str | None = None,
+) -> dict:
+    """Wrap existing top-level entities into a single named master Group after confirmation."""
+    if not target_ids and not target_names:
+        raise ValueError("Provide target_ids or target_names.")
+    payload: dict = {"model_token": model_token, "group_name": group_name}
+    if target_ids:
+        payload["target_ids"] = target_ids
+    if target_names:
+        payload["target_names"] = target_names
+    if tag is not None:
+        payload["tag"] = tag
+    return exchange("group_entities", 45, **payload)
 
 
 if __name__ == "__main__":
