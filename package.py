@@ -28,6 +28,14 @@ def main() -> None:
         package.write(rbz, rbz.name)
         package.write(ROOT / "sketchup_mcp_bridge.py", "sketchup_mcp_bridge.py")
         package.write(ROOT / "README.md", "HUONG_DAN.md")
+        for filename in ("Bridge.cs", "Setup.cs", "Cai-MCP.cmd"):
+            source = ROOT / "windows" / filename
+            if source.suffix == ".cmd":
+                content = source.read_text(encoding="utf-8").replace("\n", "\r\n")
+                package.writestr(filename, content.encode("utf-8"))
+            else:
+                package.write(source, filename)
+        package.write(ROOT / "examples" / "Mat_da_R35.json", "Mat_da_R35.json")
 
     print(rbz)
     print(bundle)

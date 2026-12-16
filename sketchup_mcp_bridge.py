@@ -6,6 +6,7 @@ import re
 import time
 import uuid
 from pathlib import Path
+from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field
@@ -82,6 +83,29 @@ def create_boxes(model_token: str, boxes: list[Box]) -> dict:
         raise ValueError("Send between 1 and 12 boxes.")
     return exchange("create_boxes", 45, model_token=model_token,
                     boxes=[box.model_dump(mode="json") for box in boxes])
+
+
+class ExtrusionProfile(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    origin_mm: tuple[float, float, float]
+    plane: Literal["XY", "XZ", "YZ"]
+    points_mm: list[tuple[float, float]] = Field(min_length=3, max_length=96)
+    depth_mm: float = Field(ge=1, le=1_000_000)
+    rgb: tuple[int, int, int] | None = None
+
+
+@mcp.tool()
+def create_extrusions(model_token: str, profiles: list[ExtrusionProfile]) -> dict:
+    """Draw closed profiles and extrude them as editable groups after confirmation.
+
+    Coordinates are in mm. XY uses +X/+Y and extrudes along +Z.
+    XZ uses +X/+Z and extrudes along +Y. YZ uses +Y/+Z and extrudes along +X.
+    Omit the closing vertex. Call model_info first.
+    """
+    if not 1 <= len(profiles) <= 12:
+        raise ValueError("Send between 1 and 12 profiles.")
+    return exchange("create_extrusions", 45, model_token=model_token,
+                    profiles=[profile.model_dump(mode="json", exclude_none=True) for profile in profiles])
 
 
 if __name__ == "__main__":

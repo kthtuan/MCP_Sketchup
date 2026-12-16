@@ -2,6 +2,7 @@ require 'sketchup.rb'
 require 'json'
 require 'securerandom'
 require 'fileutils'
+require_relative 'extrusions'
 
 module AISketchBridge
   ROOT = File.join(Dir.home, '.ai_sketch_bridge')
@@ -84,6 +85,7 @@ module AISketchBridge
     when 'model_info'
       {
         'model_token' => model_token(model), 'title' => model.title,
+        'bridge_extension_version' => '0.2.0',
         'version' => Sketchup.version,
         'root_entity_count' => model.entities.length,
         'selected_count' => model.selection.length,
@@ -91,6 +93,8 @@ module AISketchBridge
       }
     when 'create_boxes'
       create_boxes(model, request)
+    when 'create_extrusions'
+      create_extrusions(model, request)
     else
       raise ArgumentError, 'Unknown tool.'
     end
