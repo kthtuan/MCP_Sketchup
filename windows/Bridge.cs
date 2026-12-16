@@ -20,7 +20,7 @@ static partial class Bridge
     static readonly string Home = Environment.GetEnvironmentVariable("USERPROFILE")
         ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     const string Name = "ai-sketch-bridge";
-    const string Version = "1.4.0";
+    const string Version = "1.5.0";
     static readonly string[] Protocols = { "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05" };
     static object Read(Map m, string key) {
         object v;
@@ -99,14 +99,17 @@ static partial class Bridge
     }
     static readonly string[] KnownTools = {
         "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
-        "create_boxes", "create_extrusions", "apply_materials", "group_entities",
-        "transform_entities", "clone_entities"
+        "create_boxes", "create_extrusions", "create_mesh", "follow_me", "boolean_solid",
+        "apply_materials", "group_entities", "transform_entities", "clone_entities",
+        "delete_entities", "place_component"
     };
     static Map Call(string tool, Map args) {
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view";
-        bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "apply_materials"
-            || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities";
+        bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_mesh"
+            || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
+            || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
+            || tool == "delete_entities" || tool == "place_component";
         Require(readOnly || edit, "Unknown tool.");
         Require(args != null, "Invalid tool arguments.");
         if (tool == "model_info" || tool == "list_materials") Require(args.Count == 0, "Invalid tool arguments.");
@@ -135,14 +138,23 @@ static partial class Bridge
         if(edit) {
             ValidateToken(args, session);
             payload["model_token"] = args["model_token"];
+            if(args.ContainsKey("parent_group")) payload["parent_group"] = args["parent_group"];
+            if(args.ContainsKey("parent_path")) payload["parent_path"] = args["parent_path"];
             if(tool == "create_boxes") {
                 ValidateBoxes(args, session);
                 payload["boxes"] = args["boxes"];
-                if(args.ContainsKey("parent_group")) payload["parent_group"] = args["parent_group"];
             } else if(tool == "create_extrusions") {
                 Require(Read(args, "profiles") is object[], "Provide model_token and profiles.");
                 payload["profiles"] = args["profiles"];
-                if(args.ContainsKey("parent_group")) payload["parent_group"] = args["parent_group"];
+            } else if(tool == "create_mesh") {
+                Require(Read(args, "meshes") is object[], "Provide model_token and meshes.");
+                payload["meshes"] = args["meshes"];
+            } else if(tool == "follow_me") {
+                Require(Read(args, "sweeps") is object[], "Provide model_token and sweeps.");
+                payload["sweeps"] = args["sweeps"];
+            } else if(tool == "boolean_solid") {
+                Require(Read(args, "operations") is object[], "Provide model_token and operations.");
+                payload["operations"] = args["operations"];
             } else if(tool == "apply_materials") {
                 Require(Read(args, "assignments") is object[], "Provide model_token and assignments.");
                 payload["assignments"] = args["assignments"];
@@ -153,13 +165,21 @@ static partial class Bridge
                 if(args.ContainsKey("target_ids")) payload["target_ids"] = args["target_ids"];
                 if(args.ContainsKey("target_names")) payload["target_names"] = args["target_names"];
                 if(args.ContainsKey("tag")) payload["tag"] = args["tag"];
+                if(args.ContainsKey("as_component")) payload["as_component"] = args["as_component"];
             } else if(tool == "transform_entities") {
                 Require(Read(args, "operations") is object[], "Provide model_token and operations.");
                 payload["operations"] = args["operations"];
             } else if(tool == "clone_entities") {
                 Require(Read(args, "clones") is object[], "Provide model_token and clones.");
                 payload["clones"] = args["clones"];
-                if(args.ContainsKey("parent_group")) payload["parent_group"] = args["parent_group"];
+            } else if(tool == "delete_entities") {
+                Require(Read(args, "target_ids") is object[] || Read(args, "target_names") is object[],
+                    "Provide target_ids or target_names.");
+                if(args.ContainsKey("target_ids")) payload["target_ids"] = args["target_ids"];
+                if(args.ContainsKey("target_names")) payload["target_names"] = args["target_names"];
+            } else if(tool == "place_component") {
+                Require(Read(args, "placements") is object[], "Provide model_token and placements.");
+                payload["placements"] = args["placements"];
             }
         }
         string prefix = Path.Combine(session, Guid.NewGuid().ToString("N"));
@@ -202,6 +222,8 @@ static partial class Bridge
         var dims = new { type = "array", items = new {type = "number", minimum = 1, maximum = 1000000}, minItems = 3, maxItems = 3 };
         var scaleSchema = new { type = "array", items = new {type = "number", minimum = 0.01, maximum = 100}, minItems = 3, maxItems = 3 };
         var rotSchema = new { type = "number", minimum = -360, maximum = 360 };
+        var rot3Schema = new { type = "array", minItems = 3, maxItems = 3, items = rotSchema };
+        var mirrorSchema = new { type = "string", @enum = new[]{"X","Y","Z"} };
         var rgbSchema = new { type = "array", minItems = 3, maxItems = 3, items = new { type = "integer", minimum = 0, maximum = 255 } };
         var matSchema = new {
             type = "object", additionalProperties = false,
@@ -214,50 +236,88 @@ static partial class Bridge
             }
         };
         var tagSchema = new { type = "string", minLength = 1, maxLength = 64 };
+        var parentPathSchema = new { type = "array", minItems = 1, maxItems = 6, items = tagSchema };
         var idList12 = new { type = "array", minItems = 1, maxItems = 12, items = new { type = "string", minLength = 1, maxLength = 64 } };
+        var idList128 = new { type = "array", minItems = 1, maxItems = 128, items = new { type = "string", minLength = 1, maxLength = 64 } };
+        var pts2dSchema = new { type = "array", minItems = 3, maxItems = 96, items = new { type = "array", minItems = 2, maxItems = 2, items = new { type = "number", minimum = -1000000, maximum = 1000000 } } };
         var box = new { type = "object", additionalProperties = false, required = new[]{"name","origin_mm","size_mm"},
             properties = new { name = new {type="string", minLength=1, maxLength=64}, origin_mm = xyz, size_mm = dims,
-                rotation_z_deg = rotSchema, rgb = rgbSchema, material = matSchema, tag = tagSchema } };
+                rotation_z_deg = rotSchema, rotate_deg = rot3Schema, rgb = rgbSchema, material = matSchema, tag = tagSchema } };
+        var meshSchema = new {
+            type = "object", additionalProperties = false, required = new[]{"name","vertices_mm","faces"},
+            properties = new {
+                name = tagSchema,
+                vertices_mm = new { type = "array", minItems = 3, maxItems = 512, items = xyz },
+                faces = new { type = "array", minItems = 1, maxItems = 512, items = new { type = "array", minItems = 3, maxItems = 64, items = new { type = "integer", minimum = 0, maximum = 511 } } },
+                smooth_angle_deg = new { type = "number", minimum = 0, maximum = 180 },
+                require_solid = new { type = "boolean" },
+                rgb = rgbSchema, material = matSchema, tag = tagSchema
+            }
+        };
+        var sweepSchema = new {
+            type = "object", additionalProperties = false, required = new[]{"name","path_3d_mm","profile_2d_mm"},
+            properties = new {
+                name = tagSchema,
+                path_3d_mm = new { type = "array", minItems = 2, maxItems = 128, items = xyz },
+                closed = new { type = "boolean" },
+                profile_2d_mm = pts2dSchema,
+                rgb = rgbSchema, material = matSchema, tag = tagSchema
+            }
+        };
+        var boolOpSchema = new {
+            type = "object", additionalProperties = false, required = new[]{"operation"},
+            properties = new {
+                operation = new { type = "string", @enum = new[]{"subtract","trim","union","intersect"} },
+                target_id = tagSchema, target_name = tagSchema,
+                tool_id = tagSchema, tool_name = tagSchema,
+                result_name = tagSchema
+            }
+        };
         var assignSchema = new {
             type = "object", additionalProperties = false, required = new[]{"material"},
-            properties = new {
-                target_id = new { type = "string", minLength = 1, maxLength = 64 },
-                target_name = new { type = "string", minLength = 1, maxLength = 64 },
-                material = matSchema,
-                tag = tagSchema
-            }
+            properties = new { target_id = tagSchema, target_name = tagSchema, material = matSchema, tag = tagSchema }
         };
         var transformOpSchema = new {
             type = "object", additionalProperties = false,
             properties = new {
-                target_id = new { type = "string", minLength = 1, maxLength = 64 },
-                target_name = new { type = "string", minLength = 1, maxLength = 64 },
-                translate_mm = xyz,
-                rotate_z_deg = rotSchema,
-                scale = scaleSchema,
-                pivot_mm = xyz
+                target_id = tagSchema, target_name = tagSchema,
+                translate_mm = xyz, rotate_z_deg = rotSchema, rotate_deg = rot3Schema,
+                mirror = mirrorSchema, scale = scaleSchema, pivot_mm = xyz
+            }
+        };
+        var linearArraySchema = new {
+            type = "object", additionalProperties = false, required = new[]{"count","step_mm"},
+            properties = new {
+                count = new { type = "integer", minimum = 2, maximum = 64 },
+                step_mm = xyz,
+                step_rotate_z_deg = rotSchema
             }
         };
         var cloneSchema = new {
             type = "object", additionalProperties = false,
             properties = new {
-                source_id = new { type = "string", minLength = 1, maxLength = 64 },
-                source_name = new { type = "string", minLength = 1, maxLength = 64 },
-                name = tagSchema,
-                translate_mm = xyz,
-                place_min_mm = xyz,
-                rotate_z_deg = rotSchema,
-                scale = scaleSchema,
-                rgb = rgbSchema,
-                material = matSchema,
-                tag = tagSchema
+                source_id = tagSchema, source_name = tagSchema, name = tagSchema,
+                translate_mm = xyz, place_min_mm = xyz,
+                rotate_z_deg = rotSchema, rotate_deg = rot3Schema,
+                mirror = mirrorSchema, scale = scaleSchema,
+                linear_array = linearArraySchema,
+                rgb = rgbSchema, material = matSchema, tag = tagSchema
+            }
+        };
+        var placementSchema = new {
+            type = "object", additionalProperties = false, required = new[]{"file","origin_mm"},
+            properties = new {
+                file = new { type = "string", minLength = 1, maxLength = 128 },
+                name = tagSchema, origin_mm = xyz,
+                rotate_z_deg = rotSchema, rotate_deg = rot3Schema,
+                mirror = mirrorSchema, scale = scaleSchema, tag = tagSchema
             }
         };
         return new object[] {
-            new { name = "model_info", description = "Read the active SketchUp model title, selected_count, version, root_entity_count, editing_nested_group, materials_dir, captures_dir and model_token.",
+            new { name = "model_info", description = "Read active SketchUp model title, version, entity count, materials_dir, captures_dir, components_dir and model_token.",
                   inputSchema = new {type="object", properties=new Map(), additionalProperties=false},
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
-            new { name = "list_materials", description = "List materials already present in the active SketchUp model and texture image files available in ~/.ai_sketch_bridge/materials/.",
+            new { name = "list_materials", description = "List materials in the active SketchUp model and texture image files in ~/.ai_sketch_bridge/materials/.",
                   inputSchema = new {type="object", properties=new Map(), additionalProperties=false},
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
             new { name = "list_entities", description = "List top-level Groups and ComponentInstances (or only_selected) with persistent_id, name, definition, material, tag, world bounds_mm, and grouped summary.",
@@ -268,55 +328,78 @@ static partial class Bridge
                           only_selected = new { type = "boolean" }
                       } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
-            new { name = "inspect_entities", description = "Deep-inspect selected Groups/ComponentInstances (or up to 12 target_ids): world bounds_mm, origin_mm, rotation_z_deg, nested materials with texture sizes, direct children, horizontal Z levels, and major vertical/chamfered faces (normal, edge_start_mm, edge_end_mm, edge_angle_deg, width_mm, z_min_mm, z_max_mm).",
+            new { name = "inspect_entities", description = "Deep-inspect selected Groups/ComponentInstances (or up to 12 target_ids): world bounds_mm, origin_mm, rotation_z_deg, nested materials with texture sizes, direct children, horizontal Z levels, and major vertical/chamfered faces.",
                   inputSchema = new {type="object", additionalProperties=false,
                       properties = new { target_ids = idList12 } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
-            new { name = "capture_view", description = "Export the current SketchUp viewport (optionally framing zoom_to_ids temporarily and restoring camera) to a PNG/JPG image in ~/.ai_sketch_bridge/captures/ for visual verification.",
+            new { name = "capture_view", description = "Export the current SketchUp viewport (optionally framing zoom_to_ids temporarily and restoring camera) to ~/.ai_sketch_bridge/captures/.",
                   inputSchema = new {type="object", additionalProperties=false,
                       properties = new {
                           filename = new { type = "string", minLength = 1, maxLength = 128 },
                           width = new { type = "integer", minimum = 320, maximum = 1920 },
                           height = new { type = "integer", minimum = 240, maximum = 1080 },
-                          zoom_to_ids = new { type = "array", minItems = 1, maxItems = 64, items = new { type = "string", minLength = 1, maxLength = 64 } }
+                          zoom_to_ids = new { type = "array", minItems = 1, maxItems = 64, items = tagSchema }
                       } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
-            new { name = "create_boxes", description = "Create 1 to 12 named box groups in world coordinates (mm). Optionally rotate around origin Z (rotation_z_deg), nest inside parent_group, and assign named materials/textures and tags.",
+            new { name = "create_boxes", description = "Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","boxes"},
-                      properties = new { model_token = new {type="string"}, parent_group = tagSchema,
+                      properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           boxes = new {type="array", minItems=1, maxItems=12, items=box} } },
                   annotations = new {readOnlyHint=false, destructiveHint=false, openWorldHint=false, idempotentHint=false} },
-            new { name = "create_extrusions", description = "Draw up to 12 closed 2D profiles directly in SketchUp and extrude them as separate groups. All coordinates in mm. Optionally rotate around origin Z (rotation_z_deg) for angled/chamfered facades, nest inside parent_group, and apply named materials/textures and tags.",
+            new { name = "create_extrusions", description = "Extrude 1–12 closed 2D profiles as solid groups with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","profiles"},
-                      properties = new { model_token = new {type="string"}, parent_group = tagSchema,
+                      properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           profiles = new {type="array", minItems=1, maxItems=12, items=new {
                               type="object", additionalProperties=false, required=new[]{"name","origin_mm","plane","points_mm","depth_mm"},
-                              properties=new { name=new {type="string",minLength=1,maxLength=64}, origin_mm=xyz,
+                              properties=new { name=tagSchema, origin_mm=xyz,
                                   plane=new {type="string",@enum=new[]{"XY","XZ","YZ"}}, depth_mm=new {type="number",minimum=1,maximum=1000000},
-                                  points_mm=new {type="array",minItems=3,maxItems=96,items=new {type="array",minItems=2,maxItems=2,items=new {type="number",minimum=-1000000,maximum=1000000}}},
-                                  rotation_z_deg=rotSchema, rgb=rgbSchema, material=matSchema, tag=tagSchema }
+                                  points_mm=pts2dSchema, rotation_z_deg=rotSchema, rotate_deg=rot3Schema, rgb=rgbSchema, material=matSchema, tag=tagSchema }
                           }} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "apply_materials", description = "Apply named materials, texture maps (from ~/.ai_sketch_bridge/materials/ with size_mm), and optional tags to up to 64 existing groups matched by target_id or target_name.",
+            new { name = "create_mesh", description = "Create 1–8 true 3D polygon meshes/solids from 3D vertices_mm and face index lists (ideal for sloped hip/L-shaped roofs, gables, chamfers, stairs and angled planes).",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","meshes"},
+                      properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
+                          meshes = new {type="array", minItems=1, maxItems=8, items=meshSchema} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "follow_me", description = "Sweep 1–8 2D cross-section profiles [right_mm, up_mm] along 3D paths using SketchUp Follow Me (ideal for belt moldings, roof cornices, arch trims, handrails and eaves).",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","sweeps"},
+                      properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
+                          sweeps = new {type="array", minItems=1, maxItems=8, items=sweepSchema} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "boolean_solid", description = "Run 1–16 SketchUp Pro Solid Tools boolean operations (subtract, trim, union, intersect) on manifold solids in the same context (e.g. cut window/door openings out of walls or merge L-shaped solids). Preserves target name/material/tag.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","operations"},
+                      properties = new { model_token = new {type="string"},
+                          operations = new {type="array", minItems=1, maxItems=16, items=boolOpSchema} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=true,openWorldHint=false,idempotentHint=false} },
+            new { name = "apply_materials", description = "Apply named materials, texture maps (from ~/.ai_sketch_bridge/materials/ with size_mm), and optional tags to up to 64 existing groups.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","assignments"},
                       properties = new { model_token = new {type="string"},
                           assignments = new {type="array", minItems=1, maxItems=64, items=assignSchema} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "group_entities", description = "Wrap existing top-level entities (matched by target_ids or target_names) into a single named master Group with an optional tag.",
+            new { name = "group_entities", description = "Wrap existing entities (in model root or parent_path) into a named Group or reusable Component (as_component: true) with optional tag.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","group_name"},
                       properties = new { model_token = new {type="string"}, group_name = tagSchema, tag = tagSchema,
-                          target_ids = new {type="array", minItems=1, maxItems=128, items=new {type="string", minLength=1, maxLength=64}},
-                          target_names = new {type="array", minItems=1, maxItems=128, items=new {type="string", minLength=1, maxLength=64}} } },
+                          as_component = new { type = "boolean" }, parent_group = tagSchema, parent_path = parentPathSchema,
+                          target_ids = idList128, target_names = idList128 } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "transform_entities", description = "Move (translate_mm), rotate around Z (rotate_z_deg), and/or scale up to 32 existing top-level Groups/ComponentInstances in one confirmed operation.",
+            new { name = "transform_entities", description = "Move (translate_mm), 3D-rotate (rotate_deg [rx,ry,rz] or rotate_z_deg), mirror (X/Y/Z), and/or scale up to 32 existing Groups/ComponentInstances.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","operations"},
                       properties = new { model_token = new {type="string"},
                           operations = new {type="array", minItems=1, maxItems=32, items=transformOpSchema} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "clone_entities", description = "Clone up to 32 existing Groups or ComponentInstances (even nested inside sample units) and place/rotate/scale them into the model or parent_group. Ideal for reusing architectural modules across angled/chamfered facades.",
+            new { name = "clone_entities", description = "Clone up to 32 existing Groups/Components (including nested modules) with 3D rotation, mirror, scale, parent_path and optional linear_array (up to 64 copies per item).",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","clones"},
-                      properties = new { model_token = new {type="string"}, parent_group = tagSchema,
+                      properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           clones = new {type="array", minItems=1, maxItems=32, items=cloneSchema} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "delete_entities", description = "Delete 1–128 Groups or ComponentInstances matched by target_ids or target_names after SketchUp confirmation (undoable).",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token"},
+                      properties = new { model_token = new {type="string"}, target_ids = idList128, target_names = idList128 } },
+                  annotations=new {readOnlyHint=false,destructiveHint=true,openWorldHint=false,idempotentHint=false} },
+            new { name = "place_component", description = "Load and place 1–16 local .skp library components from ~/.ai_sketch_bridge/components/ with world origin_mm, 3D rotation, mirror, scale, tag and parent_path.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","placements"},
+                      properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
+                          placements = new {type="array", minItems=1, maxItems=16, items=placementSchema} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} }
         };
     }

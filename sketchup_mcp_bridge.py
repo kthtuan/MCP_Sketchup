@@ -29,6 +29,7 @@ class Box(BaseModel):
     origin_mm: tuple[float, float, float] = Field(description="World X/Y/Z of the bottom corner in mm.")
     size_mm: tuple[float, float, float] = Field(description="Positive size along world X/Y/Z in mm.")
     rotation_z_deg: float | None = Field(default=None, ge=-360, le=360)
+    rotate_deg: tuple[float, float, float] | None = None
     rgb: tuple[int, int, int] | None = None
     material: MaterialSpec | None = None
     tag: str | None = Field(default=None, min_length=1, max_length=64)
@@ -165,10 +166,9 @@ def create_boxes(
     model_token: str,
     boxes: list[Box],
     parent_group: str | None = None,
+    parent_path: list[str] | None = None,
 ) -> dict:
-    """Create 1–12 named solid box groups at world coordinates after local confirmation.
-    Use model_info first. Send dimensions in mm. Optionally nest inside parent_group.
-    """
+    """Create 1–12 named solid box groups at world coordinates after local confirmation."""
     if not 1 <= len(boxes) <= 12:
         raise ValueError("Send between 1 and 12 boxes.")
     payload: dict = {
@@ -177,6 +177,8 @@ def create_boxes(
     }
     if parent_group is not None:
         payload["parent_group"] = parent_group
+    if parent_path is not None:
+        payload["parent_path"] = parent_path
     return exchange("create_boxes", 45, **payload)
 
 
@@ -187,6 +189,7 @@ class ExtrusionProfile(BaseModel):
     points_mm: list[tuple[float, float]] = Field(min_length=3, max_length=96)
     depth_mm: float = Field(ge=1, le=1_000_000)
     rotation_z_deg: float | None = Field(default=None, ge=-360, le=360)
+    rotate_deg: tuple[float, float, float] | None = None
     rgb: tuple[int, int, int] | None = None
     material: MaterialSpec | None = None
     tag: str | None = Field(default=None, min_length=1, max_length=64)
@@ -197,13 +200,9 @@ def create_extrusions(
     model_token: str,
     profiles: list[ExtrusionProfile],
     parent_group: str | None = None,
+    parent_path: list[str] | None = None,
 ) -> dict:
-    """Draw closed profiles and extrude them as editable groups after confirmation.
-
-    Coordinates are in mm. XY uses +X/+Y and extrudes along +Z.
-    XZ uses +X/+Z and extrudes along +Y. YZ uses +Y/+Z and extrudes along +X.
-    Optionally nest inside parent_group and attach materials/textures and tags.
-    """
+    """Draw closed profiles and extrude them as editable groups after confirmation."""
     if not 1 <= len(profiles) <= 12:
         raise ValueError("Send between 1 and 12 profiles.")
     payload: dict = {
@@ -212,7 +211,94 @@ def create_extrusions(
     }
     if parent_group is not None:
         payload["parent_group"] = parent_group
+    if parent_path is not None:
+        payload["parent_path"] = parent_path
     return exchange("create_extrusions", 45, **payload)
+
+
+class MeshSpec(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    vertices_mm: list[tuple[float, float, float]] = Field(min_length=3, max_length=512)
+    faces: list[list[int]] = Field(min_length=1, max_length=512)
+    smooth_angle_deg: float | None = Field(default=None, ge=0, le=180)
+    require_solid: bool = False
+    rgb: tuple[int, int, int] | None = None
+    material: MaterialSpec | None = None
+    tag: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+@mcp.tool()
+def create_mesh(
+    model_token: str,
+    meshes: list[MeshSpec],
+    parent_group: str | None = None,
+    parent_path: list[str] | None = None,
+) -> dict:
+    """Create 1–8 true 3D polygon meshes/solids (sloped roofs, gables, chamfers, polyhedra)."""
+    if not 1 <= len(meshes) <= 8:
+        raise ValueError("Send between 1 and 8 meshes.")
+    payload: dict = {
+        "model_token": model_token,
+        "meshes": [m.model_dump(mode="json", exclude_none=True) for m in meshes],
+    }
+    if parent_group is not None:
+        payload["parent_group"] = parent_group
+    if parent_path is not None:
+        payload["parent_path"] = parent_path
+    return exchange("create_mesh", 45, **payload)
+
+
+class FollowMeSweep(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    path_3d_mm: list[tuple[float, float, float]] = Field(min_length=2, max_length=128)
+    closed: bool = False
+    profile_2d_mm: list[tuple[float, float]] = Field(min_length=3, max_length=96)
+    rgb: tuple[int, int, int] | None = None
+    material: MaterialSpec | None = None
+    tag: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+@mcp.tool()
+def follow_me(
+    model_token: str,
+    sweeps: list[FollowMeSweep],
+    parent_group: str | None = None,
+    parent_path: list[str] | None = None,
+) -> dict:
+    """Sweep 1–8 2D cross-section profiles along 3D paths using SketchUp Follow Me."""
+    if not 1 <= len(sweeps) <= 8:
+        raise ValueError("Send between 1 and 8 sweeps.")
+    payload: dict = {
+        "model_token": model_token,
+        "sweeps": [s.model_dump(mode="json", exclude_none=True) for s in sweeps],
+    }
+    if parent_group is not None:
+        payload["parent_group"] = parent_group
+    if parent_path is not None:
+        payload["parent_path"] = parent_path
+    return exchange("follow_me", 45, **payload)
+
+
+class BooleanOp(BaseModel):
+    operation: Literal["subtract", "trim", "union", "intersect"]
+    target_id: str | None = Field(default=None, min_length=1, max_length=64)
+    target_name: str | None = Field(default=None, min_length=1, max_length=64)
+    tool_id: str | None = Field(default=None, min_length=1, max_length=64)
+    tool_name: str | None = Field(default=None, min_length=1, max_length=64)
+    result_name: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+@mcp.tool()
+def boolean_solid(model_token: str, operations: list[BooleanOp]) -> dict:
+    """Run 1–16 SketchUp Pro Solid Tools boolean ops (subtract, trim, union, intersect)."""
+    if not 1 <= len(operations) <= 16:
+        raise ValueError("Send between 1 and 16 boolean operations.")
+    return exchange(
+        "boolean_solid",
+        45,
+        model_token=model_token,
+        operations=[op.model_dump(mode="json", exclude_none=True) for op in operations],
+    )
 
 
 class MaterialAssignment(BaseModel):
@@ -244,17 +330,24 @@ def group_entities(
     target_ids: list[str] | None = None,
     target_names: list[str] | None = None,
     tag: str | None = None,
+    as_component: bool = False,
+    parent_group: str | None = None,
+    parent_path: list[str] | None = None,
 ) -> dict:
-    """Wrap existing top-level entities into a single named master Group after confirmation."""
+    """Wrap existing entities into a single named Group or reusable Component after confirmation."""
     if not target_ids and not target_names:
         raise ValueError("Provide target_ids or target_names.")
-    payload: dict = {"model_token": model_token, "group_name": group_name}
+    payload: dict = {"model_token": model_token, "group_name": group_name, "as_component": as_component}
     if target_ids:
         payload["target_ids"] = target_ids
     if target_names:
         payload["target_names"] = target_names
     if tag is not None:
         payload["tag"] = tag
+    if parent_group is not None:
+        payload["parent_group"] = parent_group
+    if parent_path is not None:
+        payload["parent_path"] = parent_path
     return exchange("group_entities", 45, **payload)
 
 
@@ -263,13 +356,15 @@ class TransformOp(BaseModel):
     target_name: str | None = Field(default=None, min_length=1, max_length=64)
     translate_mm: tuple[float, float, float] | None = None
     rotate_z_deg: float | None = Field(default=None, ge=-360, le=360)
+    rotate_deg: tuple[float, float, float] | None = None
+    mirror: Literal["X", "Y", "Z"] | None = None
     scale: tuple[float, float, float] | None = None
     pivot_mm: tuple[float, float, float] | None = None
 
 
 @mcp.tool()
 def transform_entities(model_token: str, operations: list[TransformOp]) -> dict:
-    """Move, rotate around Z, and/or scale 1–32 top-level Groups/ComponentInstances after confirmation."""
+    """Move, 3D-rotate, mirror, and/or scale 1–32 Groups/ComponentInstances after confirmation."""
     if not 1 <= len(operations) <= 32:
         raise ValueError("Send between 1 and 32 transform operations.")
     return exchange(
@@ -280,6 +375,12 @@ def transform_entities(model_token: str, operations: list[TransformOp]) -> dict:
     )
 
 
+class LinearArray(BaseModel):
+    count: int = Field(ge=2, le=64)
+    step_mm: tuple[float, float, float]
+    step_rotate_z_deg: float | None = Field(default=None, ge=-360, le=360)
+
+
 class CloneItem(BaseModel):
     source_id: str | None = Field(default=None, min_length=1, max_length=64)
     source_name: str | None = Field(default=None, min_length=1, max_length=64)
@@ -287,7 +388,10 @@ class CloneItem(BaseModel):
     translate_mm: tuple[float, float, float] | None = None
     place_min_mm: tuple[float, float, float] | None = None
     rotate_z_deg: float | None = Field(default=None, ge=-360, le=360)
+    rotate_deg: tuple[float, float, float] | None = None
+    mirror: Literal["X", "Y", "Z"] | None = None
     scale: tuple[float, float, float] | None = None
+    linear_array: LinearArray | None = None
     rgb: tuple[int, int, int] | None = None
     material: MaterialSpec | None = None
     tag: str | None = Field(default=None, min_length=1, max_length=64)
@@ -298,8 +402,9 @@ def clone_entities(
     model_token: str,
     clones: list[CloneItem],
     parent_group: str | None = None,
+    parent_path: list[str] | None = None,
 ) -> dict:
-    """Clone 1–32 existing Groups/ComponentInstances (including nested modules) and place/rotate/scale them."""
+    """Clone 1–32 existing Groups/Components with 3D rotation, mirror, scale, and linear_array."""
     if not 1 <= len(clones) <= 32:
         raise ValueError("Send between 1 and 32 clone items.")
     payload: dict = {
@@ -308,7 +413,58 @@ def clone_entities(
     }
     if parent_group is not None:
         payload["parent_group"] = parent_group
+    if parent_path is not None:
+        payload["parent_path"] = parent_path
     return exchange("clone_entities", 45, **payload)
+
+
+@mcp.tool()
+def delete_entities(
+    model_token: str,
+    target_ids: list[str] | None = None,
+    target_names: list[str] | None = None,
+) -> dict:
+    """Delete 1–128 Groups/ComponentInstances matched by target_ids or target_names (undoable)."""
+    if not target_ids and not target_names:
+        raise ValueError("Provide target_ids or target_names.")
+    payload: dict = {"model_token": model_token}
+    if target_ids:
+        payload["target_ids"] = target_ids
+    if target_names:
+        payload["target_names"] = target_names
+    return exchange("delete_entities", 45, **payload)
+
+
+class ComponentPlacement(BaseModel):
+    file: str = Field(min_length=1, max_length=128)
+    origin_mm: tuple[float, float, float]
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    rotate_z_deg: float | None = Field(default=None, ge=-360, le=360)
+    rotate_deg: tuple[float, float, float] | None = None
+    mirror: Literal["X", "Y", "Z"] | None = None
+    scale: tuple[float, float, float] | None = None
+    tag: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+@mcp.tool()
+def place_component(
+    model_token: str,
+    placements: list[ComponentPlacement],
+    parent_group: str | None = None,
+    parent_path: list[str] | None = None,
+) -> dict:
+    """Load and place 1–16 local .skp components from ~/.ai_sketch_bridge/components/."""
+    if not 1 <= len(placements) <= 16:
+        raise ValueError("Send between 1 and 16 placements.")
+    payload: dict = {
+        "model_token": model_token,
+        "placements": [p.model_dump(mode="json", exclude_none=True) for p in placements],
+    }
+    if parent_group is not None:
+        payload["parent_group"] = parent_group
+    if parent_path is not None:
+        payload["parent_path"] = parent_path
+    return exchange("place_component", 45, **payload)
 
 
 if __name__ == "__main__":

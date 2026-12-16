@@ -242,6 +242,8 @@ module AISketchBridge
     target_ids = request['target_ids']
     target_names = request['target_names']
     tag_name = request['tag'] ? validate_visible_name(request['tag'], label: 'tag') : nil
+    as_component = request['as_component'] == true
+    path_segments = validate_parent_path(request['parent_group'], request['parent_path'])
 
     if target_ids.nil? && target_names.nil?
       raise ArgumentError, 'Provide target_ids or target_names.'
@@ -251,32 +253,43 @@ module AISketchBridge
     name_set = target_names ? target_names.map { |n| validate_visible_name(n, label: 'target_name') } : []
     raise ArgumentError, 'Provide 1–128 targets to group.' unless (1..128).cover?(id_set.size + name_set.size)
 
-    matched = model.entities.select do |e|
+    source_entities = path_segments ? resolve_parent_path_entities(model, path_segments) : model.entities
+    matched = source_entities.select do |e|
       id_set.include?(e.persistent_id.to_s) || (e.respond_to?(:name) && name_set.include?(e.name))
     end
-    raise ArgumentError, 'No matching top-level entities found to group.' if matched.empty?
+    raise ArgumentError, 'No matching entities found in target context to group.' if matched.empty?
 
+    kind_label = as_component ? 'Component' : 'Group'
     model_name = model.title.empty? ? 'Untitled' : model.title
-    choice = UI.messagebox("Group #{matched.size} entities into '#{group_name}' in #{model_name}?", MB_YESNO)
+    choice = UI.messagebox("Wrap #{matched.size} entities into #{kind_label} '#{group_name}' in #{model_name}?", MB_YESNO)
     raise 'User declined in SketchUp.' unless choice == IDYES
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
-    new_group = nil
-    model.start_operation('AI Sketch Bridge: Group entities', true)
+    result_entity = nil
+    model.start_operation("AI Sketch Bridge: Create #{kind_label}", true)
     begin
-      new_group = model.entities.add_group(matched)
+      new_group = source_entities.add_group(matched)
       new_group.name = group_name
-      apply_tag(model, new_group, tag_name) if tag_name
+      if as_component
+        comp = new_group.to_component
+        comp.definition.name = group_name
+        comp.name = group_name
+        result_entity = comp
+      else
+        result_entity = new_group
+      end
+      apply_tag(model, result_entity, tag_name) if tag_name
       model.commit_operation
     rescue StandardError
       model.abort_operation
       raise
     end
     {
-      'group_id' => new_group.persistent_id.to_s,
+      'group_id' => result_entity.persistent_id.to_s,
       'group_name' => group_name,
+      'type' => kind_label,
       'grouped_count' => matched.size
     }
   end
