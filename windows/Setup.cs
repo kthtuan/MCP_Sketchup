@@ -19,6 +19,8 @@ static partial class Bridge
     static readonly string CodexDir = Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(Home,".codex");
     static readonly string Target = Path.Combine(Local,"AI-Sketch-Bridge","1.0","Bridge.exe");
     static readonly string Config = Path.Combine(CodexDir,"config.toml");
+    static readonly string AntigravityDir = Path.Combine(Home,".gemini","config");
+    static readonly string AntigravityConfig = Path.Combine(AntigravityDir,"mcp_config.json");
 
     static string Block(string newline) {
         string path = Target.Replace('\\','/');
@@ -78,20 +80,155 @@ static partial class Bridge
         string nl=text.Contains("\n") && !text.Contains("\r\n") ? "\n" : "\r\n";
         return text+nl+Block(nl)+nl;
     }
+    static void CleanupOldBinaries(string dir) {
+        if (!Directory.Exists(dir) || !Plain(dir)) return;
+        foreach (string pattern in new[] { "Bridge.exe.old-*", "Bridge.exe~*.TMP" }) {
+            foreach (string stale in Directory.GetFiles(dir, pattern)) RemoveOwnFile(stale);
+        }
+    }
     static void Deploy() {
+        var dest=Path.GetDirectoryName(Target);
+        Directory.CreateDirectory(dest);
+        Require(Plain(dest),"Installation directory is a link.");
+        CleanupOldBinaries(dest);
         if(File.Exists(Target)) {
             Require(Plain(Target),"Unexpected link at installation path.");
             if(File.ReadAllBytes(Self).SequenceEqual(File.ReadAllBytes(Target))) return;
         }
-        var dest=Path.GetDirectoryName(Target);
-        Directory.CreateDirectory(dest);
-        Require(Plain(dest),"Installation directory is a link.");
         string tmp = Path.Combine(dest,Guid.NewGuid().ToString("N")+".tmp");
         try {
             File.Copy(Self,tmp,false);
-            if(File.Exists(Target)) File.Replace(tmp,Target,null);
-            else File.Move(tmp,Target);
+            if(File.Exists(Target)) {
+                try {
+                    File.Replace(tmp,Target,null);
+                } catch(Exception ex) {
+                    if (!(ex is IOException || ex is UnauthorizedAccessException)) throw;
+                    string oldPath = Target + ".old-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff");
+                    File.Move(Target, oldPath);
+                    File.Move(tmp, Target);
+                    Console.WriteLine("[LUU Y] Bridge.exe dang chay nen da doi ten ban cu; khoi dong lai AI client de nap ban moi.");
+                }
+            } else File.Move(tmp,Target);
         } finally { RemoveOwnFile(tmp); }
+    }
+    static bool SameCommandPath(string a, string b) {
+        if (String.IsNullOrWhiteSpace(a) || String.IsNullOrWhiteSpace(b)) return false;
+        return String.Equals(a.Trim().Replace('\\','/'), b.Trim().Replace('\\','/'), StringComparison.OrdinalIgnoreCase);
+    }
+    static void AppendJson(StringBuilder sb, object val, int indent) {
+        string pad = new string(' ', indent * 2);
+        string childPad = new string(' ', (indent + 1) * 2);
+        var map = val as Map;
+        if (map != null) {
+            if (map.Count == 0) { sb.Append("{}"); return; }
+            sb.Append("{\n");
+            int i = 0;
+            foreach (var kv in map) {
+                if (i++ > 0) sb.Append(",\n");
+                sb.Append(childPad).Append(Json.Serialize(kv.Key)).Append(": ");
+                AppendJson(sb, kv.Value, indent + 1);
+            }
+            sb.Append("\n").Append(pad).Append("}");
+            return;
+        }
+        var arr = val as object[];
+        if (arr != null) {
+            if (arr.Length == 0) { sb.Append("[]"); return; }
+            sb.Append("[\n");
+            for (int i = 0; i < arr.Length; i++) {
+                if (i > 0) sb.Append(",\n");
+                sb.Append(childPad);
+                AppendJson(sb, arr[i], indent + 1);
+            }
+            sb.Append("\n").Append(pad).Append("]");
+            return;
+        }
+        sb.Append(Json.Serialize(val));
+    }
+    static string FormatJson(Map root) {
+        var sb = new StringBuilder();
+        AppendJson(sb, root, 0);
+        sb.Append("\n");
+        return sb.ToString();
+    }
+    static bool HasAntigravityEntry() {
+        if (!File.Exists(AntigravityConfig) || !Plain(AntigravityConfig)) return false;
+        string raw = Utf8.GetString(File.ReadAllBytes(AntigravityConfig));
+        if (String.IsNullOrWhiteSpace(raw)) return false;
+        try {
+            var root = Parse(raw);
+            var servers = Read(root, "mcpServers") as Map;
+            var entry = Read(servers, Name) as Map;
+            return SameCommandPath(Read(entry, "command") as string, Target);
+        } catch { return false; }
+    }
+    static void SyncAntigravity(bool remove) {
+        if (!Directory.Exists(AntigravityDir) || !Plain(AntigravityDir)) return;
+        string before = "";
+        if (File.Exists(AntigravityConfig)) {
+            Require(Plain(AntigravityConfig), "Antigravity mcp_config.json is a link. No change made.");
+            before = Utf8.GetString(File.ReadAllBytes(AntigravityConfig));
+        } else if (remove) {
+            return;
+        }
+        Map root;
+        if (String.IsNullOrWhiteSpace(before)) {
+            if (remove) return;
+            root = new Map();
+        } else {
+            try { root = Parse(before); }
+            catch {
+                Console.WriteLine("[CAN KIEM TRA] Khong doc duoc " + AntigravityConfig + " (JSON khong hop le). Bo qua cap nhat Antigravity.");
+                return;
+            }
+            if (root == null) {
+                Console.WriteLine("[CAN KIEM TRA] " + AntigravityConfig + " khong phai JSON object. Bo qua cap nhat Antigravity.");
+                return;
+            }
+        }
+        var servers = Read(root, "mcpServers") as Map;
+        if (servers == null) {
+            if (remove) return;
+            servers = new Map();
+            root["mcpServers"] = servers;
+        }
+        string targetPath = Target.Replace('\\','/');
+        var existing = Read(servers, Name) as Map;
+        if (remove) {
+            if (existing == null || !SameCommandPath(Read(existing, "command") as string, Target)) return;
+            servers.Remove(Name);
+        } else {
+            if (existing != null) {
+                string existingCmd = Read(existing, "command") as string;
+                if (!SameCommandPath(existingCmd, Target)) {
+                    Console.WriteLine("[LUU Y] Antigravity da co cau hinh ai-sketch-bridge tuy chinh (" + existingCmd + "). Giu nguyen.");
+                    return;
+                }
+                if (Read(existing, "args") is object[]) {
+                    Console.WriteLine("[OK] ANTIGRAVITY/  " + AntigravityConfig);
+                    return;
+                }
+            }
+            servers[Name] = new Map { { "command", targetPath }, { "args", new object[0] } };
+        }
+        string after = FormatJson(root);
+        string tmp = Path.Combine(AntigravityDir, "ai-sketch-" + Guid.NewGuid().ToString("N") + ".tmp");
+        string backup = AntigravityConfig + ".bak-sketch-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff");
+        try {
+            File.WriteAllText(tmp, after, Utf8);
+            if (File.Exists(AntigravityConfig)) {
+                File.Replace(tmp, AntigravityConfig, backup);
+                Console.WriteLine("Ban sao luu: " + backup);
+            } else File.Move(tmp, AntigravityConfig);
+        } finally { RemoveOwnFile(tmp); }
+        Console.WriteLine(remove
+            ? "[OK] Da go dang ky MCP trong Antigravity (" + AntigravityConfig + ")."
+            : "[OK] ANTIGRAVITY/  " + AntigravityConfig);
+    }
+    static bool VersionAtLeast(string text, int major, int minor) {
+        System.Version parsed;
+        return !String.IsNullOrEmpty(text) && System.Version.TryParse(text, out parsed)
+            && parsed >= new System.Version(major, minor);
     }
     static Map Request(Process proc,int id,string method,object parameters) {
         proc.StandardInput.WriteLine(Json.Serialize(new {jsonrpc="2.0",id=id,method=method,@params=parameters}));
@@ -128,10 +265,12 @@ static partial class Bridge
                 string title = Read(result,"title") as string;
                 Require(title != null && Read(result,"selected_count") is int,"No valid model_info reply.");
                 Console.WriteLine("[OK] SKETCHUP   /  " + Read(result,"version"));
-                if ((Read(result,"bridge_extension_version") as string) != "0.2.0") {
-                    Console.WriteLine("[CAN KIEM TRA] Cai RBZ 0.2.0 va khoi dong lai SketchUp de dung create_extrusions.");
+                string extVer = Read(result,"bridge_extension_version") as string;
+                if (!VersionAtLeast(extVer, 0, 2)) {
+                    Console.WriteLine("[CAN KIEM TRA] Extension SketchUp dang o ban cu (" + (extVer ?? "< 0.2.0") + "). Cai RBZ moi nhat va chon Reload bridge hoac khoi dong lai SketchUp.");
                     return 2;
                 }
+                Console.WriteLine("Extension       v" + extVer);
                 Console.WriteLine("Model           " + (title.Length==0 ? "Untitled" : title));
                 Console.WriteLine("Dang chon       " + result["selected_count"]);
                 return 0;
@@ -147,6 +286,7 @@ static partial class Bridge
             case "--check":
                 if (OwnBlock(ConfigText()) != null) Console.WriteLine("[OK] CONFIG     /  "+Config);
                 else Console.WriteLine("[CAN KIEM TRA] Khong thay cau hinh goc cua goi nay. Kiem tra /mcp trong ChatGPT Desktop.");
+                if (HasAntigravityEntry()) Console.WriteLine("[OK] ANTIGRAVITY/  "+AntigravityConfig);
                 return Check(Self,true);
             case "--test-stdio": return Check(Self,false);
             case "--install":
@@ -160,15 +300,16 @@ static partial class Bridge
                 }
                 if(before!=after) SaveConfig(before,after);
                 Require(ConfigText()==after,"Cannot verify config.toml. Check your backup.");
+                SyncAntigravity(remove);
                 if(remove) {
-                    Console.WriteLine(before==after ? "Khong co cau hinh cua goi nay." : "[OK] Da go dong dang ky MCP. Khoi dong lai ChatGPT.");
+                    Console.WriteLine(before==after ? "Khong co cau hinh cua goi nay." : "[OK] Da go dong dang ky MCP. Khoi dong lai ChatGPT / Antigravity.");
                     Console.WriteLine("Plugin SketchUp va file chuong trinh duoc giu nguyen.");
                     return 0;
                 }
                 Console.WriteLine("[OK] CONFIG     /  "+Config);
                 Console.WriteLine("Server          "+Target);
                 int status = Check(Target,true);
-                Console.WriteLine("Mo ChatGPT Desktop > Settings > MCP servers > Restart. Kiem tra bang /mcp.");
+                Console.WriteLine("Mo ChatGPT Desktop > Settings > MCP servers > Restart (hoac tai lai Antigravity).");
                 return status;
             default: throw new InvalidDataException("Unknown option.");
         }

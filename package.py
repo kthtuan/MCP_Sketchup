@@ -6,6 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
 LOADER = ROOT / "ai_sketch_bridge.rb"
+MAIN_RB = ROOT / "ai_sketch_bridge" / "main.rb"
 
 
 def main() -> None:
@@ -13,10 +14,18 @@ def main() -> None:
                       LOADER.read_text(encoding="utf-8"))
     if not match:
         raise ValueError("Set extension.version to a major.minor.patch version in the loader.")
+    version = match.group(1)
+    main_match = re.search(r"def\s+self\.extension_version\s*\r?\n\s*['\"]([0-9]+\.[0-9]+\.[0-9]+)['\"]",
+                           MAIN_RB.read_text(encoding="utf-8"))
+    if not main_match or main_match.group(1) != version:
+        raise ValueError(
+            f"Version mismatch: ai_sketch_bridge.rb has {version}, "
+            f"but ai_sketch_bridge/main.rb has {main_match.group(1) if main_match else 'none'}."
+        )
 
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    stem = f"AI_Sketch_Bridge_{match.group(1)}"
+    stem = f"AI_Sketch_Bridge_{version}"
     rbz = dist / f"{stem}.rbz"
     bundle = dist / f"{stem}.zip"
 

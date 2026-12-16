@@ -39,8 +39,33 @@ def active_session() -> Path:
     return sessions[0]
 
 
+def session_meta(session: Path) -> dict | None:
+    meta_path = session / "meta.json"
+    try:
+        if meta_path.is_symlink() or not meta_path.is_file():
+            return None
+        if meta_path.stat().st_size > 16_384:
+            return None
+        data = json.loads(meta_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def unsupported_tool_message(tool: str, running_version: str | None = None) -> str:
+    ver = f" (running v{running_version})" if running_version else ""
+    return (
+        f"SketchUp is running an older AI Sketch Bridge extension in memory{ver} "
+        f"that does not support '{tool}'. Install the latest RBZ and select "
+        "Extensions > AI Sketch Bridge > Reload bridge (or restart SketchUp)."
+    )
+
+
 def exchange(tool: str, timeout: float, **arguments) -> dict:
     session = active_session()
+    meta = session_meta(session)
+    if meta is not None and isinstance(meta.get("tools"), list) and tool not in meta["tools"]:
+        raise RuntimeError(unsupported_tool_message(tool, meta.get("extension_version")))
     request_id = uuid.uuid4().hex
     pending = session / f"{request_id}.request"
     temporary = session / f"{request_id}.sending"
@@ -60,7 +85,10 @@ def exchange(tool: str, timeout: float, **arguments) -> dict:
                 time.sleep(0.1)
                 continue
             if not result["ok"]:
-                raise RuntimeError(result["error"])
+                error = result["error"]
+                if error == "Unknown tool.":
+                    raise RuntimeError(unsupported_tool_message(tool))
+                raise RuntimeError(error)
             return result["result"]
         raise TimeoutError("SketchUp did not respond in time. Inspect the model before retrying.")
     finally:

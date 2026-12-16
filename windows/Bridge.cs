@@ -1,4 +1,4 @@
-// Offline STDIO adapter for the two operations in AI Sketch Bridge 0.1.0.
+// Offline STDIO adapter for AI Sketch Bridge.
 // .NET Framework 4.8. No listeners, accounts, network access or Ruby evaluation.
 using System;
 using System.Collections.Generic;
@@ -20,7 +20,7 @@ static partial class Bridge
     static readonly string Home = Environment.GetEnvironmentVariable("USERPROFILE")
         ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     const string Name = "ai-sketch-bridge";
-    const string Version = "1.1.0";
+    const string Version = "1.2.0";
     static readonly string[] Protocols = { "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05" };
     static object Read(Map m, string key) {
         object v;
@@ -76,6 +76,20 @@ static partial class Bridge
             Vector(Read(b, "size_mm"), true);
         }
     }
+    static Map SessionMeta(string session) {
+        string metaPath = Path.Combine(session, "meta.json");
+        try {
+            if (!File.Exists(metaPath) || !Plain(metaPath) || new FileInfo(metaPath).Length > 16384) return null;
+            return Parse(File.ReadAllText(metaPath, Utf8));
+        } catch (IOException) { return null; }
+          catch (UnauthorizedAccessException) { return null; }
+          catch (ArgumentException) { return null; }
+    }
+    static string UnsupportedToolMessage(string tool, string runningVersion) {
+        string ver = String.IsNullOrEmpty(runningVersion) ? "" : " (running v" + runningVersion + ")";
+        return "SketchUp is running an older AI Sketch Bridge extension in memory" + ver +
+               " that does not support '" + tool + "'. Install the latest RBZ and select Extensions > AI Sketch Bridge > Reload bridge (or restart SketchUp).";
+    }
     static void RemoveOwnFile(string path) {
         try { if(File.Exists(path) && Plain(path)) File.Delete(path); }
         catch(IOException) {} catch(UnauthorizedAccessException) {}
@@ -85,6 +99,11 @@ static partial class Bridge
         Require(tool == "model_info" || edit, "Unknown tool.");
         Require(args != null && (edit || args.Count == 0), "Invalid tool arguments.");
         string session = LiveSession();
+        Map meta = SessionMeta(session);
+        var supported = Read(meta, "tools") as object[];
+        if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
+            throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
+        }
         int seconds = edit ? 45 : 8;
         var payload = new Map { { "tool", tool } };
         if(edit) {
@@ -109,7 +128,11 @@ static partial class Bridge
                 if(File.Exists(res)) {
                     Require(Plain(res) && new FileInfo(res).Length <= 1048576, "Unexpected response file.");
                     Map envelope = Parse(File.ReadAllText(res, Utf8));
-                    Require(Object.Equals(Read(envelope,"ok"),true), Read(envelope,"error") as string ?? "Invalid reply from SketchUp.");
+                    if (!Object.Equals(Read(envelope,"ok"),true)) {
+                        string err = Read(envelope,"error") as string ?? "Invalid reply from SketchUp.";
+                        if (err == "Unknown tool.") throw new InvalidDataException(UnsupportedToolMessage(tool, null));
+                        throw new InvalidDataException(err);
+                    }
                     var result = Read(envelope,"result") as Map;
                     Require(result != null, "Empty response from SketchUp.");
                     if(!edit) Require(Read(result,"title") is string && Read(result,"selected_count") is int,
