@@ -12,6 +12,19 @@ import sketchup_mcp_bridge as bridge
 
 
 class PythonGatewayTest(unittest.TestCase):
+    def test_http_requests_identify_application(self) -> None:
+        opener = mock.MagicMock()
+        response = opener.open.return_value.__enter__.return_value
+        response.headers = {"Content-Type": "application/json"}
+        response.read.return_value = b'{"jsonrpc":"2.0","id":2,"result":{}}'
+        with mock.patch.object(bridge.urllib.request, "build_opener", return_value=opener):
+            bridge._remote_rpc(bridge.DEFAULT_REMOTE_URL, "synthetic", "tools/list", {}, 1)
+            request = opener.open.call_args.args[0]
+            self.assertEqual(request.get_header("User-agent"), "ai-sketch-bridge/1.6.2")
+            bridge._remote_notify_initialized(bridge.DEFAULT_REMOTE_URL, "synthetic", 1)
+            request = opener.open.call_args.args[0]
+            self.assertEqual(request.get_header("User-agent"), "ai-sketch-bridge/1.6.2")
+
     def test_custom_host_rejected_without_explicit_approval(self) -> None:
         with mock.patch.dict(
             os.environ,
@@ -157,3 +170,4 @@ class PythonGatewayTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
