@@ -2,22 +2,23 @@
 
 Enable your AI agent to think like a senior artist—handling both illustration and the configuration of rendering parameters.
 
-## AI Sketch Bridge 0.3.0
+## AI Sketch Bridge 0.4.0
 
-Bản thử cho SketchUp Desktop và MCP client chạy trên cùng máy, cùng tài khoản hệ điều hành. SketchUp hỗ trợ 6 công cụ MCP: `model_info`, `list_materials`, `create_boxes`, `create_extrusions`, `apply_materials`, và `group_entities`. Tọa độ và kích thước tính bằng mm. SketchUp hỏi xác nhận trước khi dựng/chỉnh sửa; Undo hoàn tác cả lượt.
+Bản thử cho SketchUp Desktop và MCP client chạy trên cùng máy, cùng tài khoản hệ điều hành. SketchUp hỗ trợ **11 công cụ MCP** (5 công cụ đọc, 6 công cụ dựng/chỉnh sửa có xác nhận và Undo 1 lượt):
+- **Đọc & soi hình học (read-only)**: `model_info`, `list_materials`, `list_entities`, `inspect_entities`, `capture_view`.
+- **Dựng hình & chỉnh sửa**: `create_boxes`, `create_extrusions`, `apply_materials`, `group_entities`, `transform_entities`, `clone_entities`.
 
-Từ bản **0.3.0**, plugin hỗ trợ:
-- **Group tổng & Tag (Layer)**: truyền `parent_group` và `tag` trực tiếp khi dựng (`create_boxes` / `create_extrusions`), hoặc gom các khối có sẵn bằng `group_entities`.
-- **Vật liệu & Texture Map (`material`, `list_materials`, `apply_materials`)**: tái sử dụng vật liệu PBR (V-Ray / Enscape / D5) có sẵn trong file `.skp`, hoặc gắn ảnh map (`.png`, `.jpg`, `.webp`, ...) từ `~/.ai_sketch_bridge/materials/` kèm đúng kích thước thực tế `size_mm` (AI có thể tự sinh ảnh map seamless lưu vào thư mục này rồi gắn thẳng lên SketchUp).
-- **Cập nhật 1-click trong SketchUp + Auto Hot-Reload**:
-  - Tự động nạp lại nóng (Auto Hot-Reload) mỗi ~2 giây khi tệp Ruby thay đổi, kèm mục **Extensions → AI Sketch Bridge → Reload bridge**.
-  - Thêm mục **Extensions → AI Sketch Bridge → Check for updates...** kiểm tra bản phát hành mới nhất từ GitHub Releases, tải và cài đè `.rbz` trực tiếp trong SketchUp.
-- **Bắt tay kiểm tra phiên bản (`meta.json` & `protocol_version`)** và **cập nhật an toàn `Bridge.exe`** cho cả **ChatGPT Desktop / Codex** lẫn **Google Antigravity**.
+Từ bản **0.4.0**, plugin hỗ trợ đầy đủ quy trình đọc – dựng – chỉnh sửa dự án kiến trúc thực tế (kể cả nhà lô góc vát cạnh):
+- **Đọc cấu trúc & hình học mặt vát (`list_entities`, `inspect_entities`)**: đọc kích thước `bounds_mm`, góc xoay, vật liệu & texture đang dùng, group/component con, cao độ tầng ngang và tọa độ/góc của từng mặt đứng/cạnh vát mà không cần mở Ruby Console.
+- **Nhân bản & biến đổi Component có sẵn (`clone_entities`, `transform_entities`)**: lấy module chi tiết từ căn mẫu (ô cửa vòm, ban công, cột, pergola), copy, di chuyển, xoay góc bất kỳ và scale để lắp khớp lên các khối lô góc.
+- **Dựng khối theo góc vát (`rotation_z_deg`)**: xoay khối hộp và biên dạng đùn quanh trục Z tại gốc `origin_mm`.
+- **Tự kiểm tra bằng ảnh (`capture_view`)**: xuất nhanh góc nhìn viewport hiện tại (hoặc zoom tạm vào nhóm đối tượng rồi khôi phục camera) ra `~/.ai_sketch_bridge/captures/`.
+- **Group tổng, Tag, Texture Map & Cập nhật 1-click**: hỗ trợ `parent_group`, `tag`, gắn map từ `~/.ai_sketch_bridge/materials/` kèm `size_mm`, Auto Hot-Reload và nút **Extensions → AI Sketch Bridge → Check for updates...**.
 
 ## Cài trên Windows
 
 1. Chạy `python package.py` từ thư mục repo. Giải nén ZIP được tạo trong `dist/` vào thư mục cố định, ví dụ `C:\AI-SketchBridge`.
-2. SketchUp → Window → Extension Manager → Install Extension → chọn `AI_Sketch_Bridge_0.3.0.rbz`. Đây là bản phát triển chưa ký. SketchUp có thể yêu cầu xác nhận tin cậy hoặc từ chối theo chính sách máy.
+2. SketchUp → Window → Extension Manager → Install Extension → chọn `AI_Sketch_Bridge_0.4.0.rbz`. Đây là bản phát triển chưa ký. SketchUp có thể yêu cầu xác nhận tin cậy hoặc từ chối theo chính sách máy.
 3. Mở một file SKP thử. Vào Extensions → AI Sketch Bridge → Start bridge. Chỉ bật bridge ở một cửa sổ SketchUp. Khi repo có bản phát hành mới, bấm **Extensions → AI Sketch Bridge → Check for updates...** để tự tải/cài `.rbz` mới nhất và tự nạp nóng (không cần tắt SketchUp).
 4. Với ChatGPT Desktop và Google Antigravity trên Windows, có thể chạy `Cai-MCP.cmd` từ ZIP đã giải nén. Bộ cài dùng .NET Framework sẵn có, hỗ trợ cập nhật an toàn kể cả khi `Bridge.exe` đang chạy, và tự đăng ký cho cả Codex (`~/.codex/config.toml`) lẫn Antigravity (`~/.gemini/config/mcp_config.json` nếu đã cài). Mở lại ứng dụng (hoặc tải lại MCP) để nhận bản mới.
 5. Nếu dùng máy chủ Python, cài [uv](https://docs.astral.sh/uv/getting-started/installation/) và đăng nhập trong MCP client đã chọn. Các mục dưới **Open official sign-in guides** mở hướng dẫn trong trình duyệt mặc định. Luồng đăng nhập thực tế do client chính thức khởi chạy. Plugin không đọc cookie hay token tài khoản.

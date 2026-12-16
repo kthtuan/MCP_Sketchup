@@ -28,6 +28,7 @@ class Box(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     origin_mm: tuple[float, float, float] = Field(description="World X/Y/Z of the bottom corner in mm.")
     size_mm: tuple[float, float, float] = Field(description="Positive size along world X/Y/Z in mm.")
+    rotation_z_deg: float | None = Field(default=None, ge=-360, le=360)
     rgb: tuple[int, int, int] | None = None
     material: MaterialSpec | None = None
     tag: str | None = Field(default=None, min_length=1, max_length=64)
@@ -120,6 +121,46 @@ def list_materials() -> dict:
 
 
 @mcp.tool()
+def list_entities(
+    limit: int = 100,
+    name_contains: str | None = None,
+    only_selected: bool = False,
+) -> dict:
+    """List top-level Groups/ComponentInstances (or only_selected) with bounds_mm and grouped summary."""
+    payload: dict = {"limit": limit, "only_selected": only_selected}
+    if name_contains is not None:
+        payload["name_contains"] = name_contains
+    return exchange("list_entities", 8, **payload)
+
+
+@mcp.tool()
+def inspect_entities(target_ids: list[str] | None = None) -> dict:
+    """Deep-inspect selected Groups/ComponentInstances (or up to 12 target_ids): bounds, rotation,
+    nested materials, direct children, horizontal Z levels, and major vertical/chamfered faces.
+    """
+    payload: dict = {}
+    if target_ids is not None:
+        payload["target_ids"] = target_ids
+    return exchange("inspect_entities", 15, **payload)
+
+
+@mcp.tool()
+def capture_view(
+    filename: str | None = None,
+    width: int = 1280,
+    height: int = 720,
+    zoom_to_ids: list[str] | None = None,
+) -> dict:
+    """Export the SketchUp viewport to ~/.ai_sketch_bridge/captures/ for visual verification."""
+    payload: dict = {"width": width, "height": height}
+    if filename is not None:
+        payload["filename"] = filename
+    if zoom_to_ids is not None:
+        payload["zoom_to_ids"] = zoom_to_ids
+    return exchange("capture_view", 15, **payload)
+
+
+@mcp.tool()
 def create_boxes(
     model_token: str,
     boxes: list[Box],
@@ -145,6 +186,7 @@ class ExtrusionProfile(BaseModel):
     plane: Literal["XY", "XZ", "YZ"]
     points_mm: list[tuple[float, float]] = Field(min_length=3, max_length=96)
     depth_mm: float = Field(ge=1, le=1_000_000)
+    rotation_z_deg: float | None = Field(default=None, ge=-360, le=360)
     rgb: tuple[int, int, int] | None = None
     material: MaterialSpec | None = None
     tag: str | None = Field(default=None, min_length=1, max_length=64)
@@ -214,6 +256,59 @@ def group_entities(
     if tag is not None:
         payload["tag"] = tag
     return exchange("group_entities", 45, **payload)
+
+
+class TransformOp(BaseModel):
+    target_id: str | None = Field(default=None, min_length=1, max_length=64)
+    target_name: str | None = Field(default=None, min_length=1, max_length=64)
+    translate_mm: tuple[float, float, float] | None = None
+    rotate_z_deg: float | None = Field(default=None, ge=-360, le=360)
+    scale: tuple[float, float, float] | None = None
+    pivot_mm: tuple[float, float, float] | None = None
+
+
+@mcp.tool()
+def transform_entities(model_token: str, operations: list[TransformOp]) -> dict:
+    """Move, rotate around Z, and/or scale 1–32 top-level Groups/ComponentInstances after confirmation."""
+    if not 1 <= len(operations) <= 32:
+        raise ValueError("Send between 1 and 32 transform operations.")
+    return exchange(
+        "transform_entities",
+        45,
+        model_token=model_token,
+        operations=[op.model_dump(mode="json", exclude_none=True) for op in operations],
+    )
+
+
+class CloneItem(BaseModel):
+    source_id: str | None = Field(default=None, min_length=1, max_length=64)
+    source_name: str | None = Field(default=None, min_length=1, max_length=64)
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    translate_mm: tuple[float, float, float] | None = None
+    place_min_mm: tuple[float, float, float] | None = None
+    rotate_z_deg: float | None = Field(default=None, ge=-360, le=360)
+    scale: tuple[float, float, float] | None = None
+    rgb: tuple[int, int, int] | None = None
+    material: MaterialSpec | None = None
+    tag: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+@mcp.tool()
+def clone_entities(
+    model_token: str,
+    clones: list[CloneItem],
+    parent_group: str | None = None,
+) -> dict:
+    """Clone 1–32 existing Groups/ComponentInstances (including nested modules) and place/rotate/scale them."""
+    if not 1 <= len(clones) <= 32:
+        raise ValueError("Send between 1 and 32 clone items.")
+    payload: dict = {
+        "model_token": model_token,
+        "clones": [c.model_dump(mode="json", exclude_none=True) for c in clones],
+    }
+    if parent_group is not None:
+        payload["parent_group"] = parent_group
+    return exchange("clone_entities", 45, **payload)
 
 
 if __name__ == "__main__":

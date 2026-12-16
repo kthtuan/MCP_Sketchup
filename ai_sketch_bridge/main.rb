@@ -3,6 +3,7 @@ require 'json'
 require 'securerandom'
 require 'fileutils'
 require_relative 'materials'
+require_relative 'scene'
 require_relative 'extrusions'
 
 module AISketchBridge
@@ -17,21 +18,26 @@ module AISketchBridge
   unless defined?(PLUGIN_FILES)
     PLUGIN_FILES = [
       File.expand_path('materials.rb', __dir__),
+      File.expand_path('scene.rb', __dir__),
       File.expand_path('extrusions.rb', __dir__),
       File.expand_path('main.rb', __dir__)
     ].freeze
   end
 
   def self.extension_version
-    '0.3.0'
+    '0.4.0'
   end
 
   def self.protocol_version
-    3
+    4
   end
 
   def self.supported_tools
-    %w[model_info list_materials create_boxes create_extrusions apply_materials group_entities]
+    %w[
+      model_info list_materials list_entities inspect_entities capture_view
+      create_boxes create_extrusions apply_materials group_entities
+      transform_entities clone_entities
+    ]
   end
 
   def self.snapshot_mtimes
@@ -161,6 +167,7 @@ module AISketchBridge
         'protocol_version' => protocol_version,
         'supported_tools' => supported_tools,
         'materials_dir' => MATERIALS_DIR,
+        'captures_dir' => CAPTURES_DIR,
         'version' => Sketchup.version,
         'root_entity_count' => model.entities.length,
         'selected_count' => model.selection.length,
@@ -168,6 +175,12 @@ module AISketchBridge
       }
     when 'list_materials'
       list_materials(model)
+    when 'list_entities'
+      list_entities(model, request)
+    when 'inspect_entities'
+      inspect_entities(model, request)
+    when 'capture_view'
+      capture_view(model, request)
     when 'create_boxes'
       create_boxes(model, request)
     when 'create_extrusions'
@@ -176,6 +189,10 @@ module AISketchBridge
       apply_materials(model, request)
     when 'group_entities'
       group_entities(model, request)
+    when 'transform_entities'
+      transform_entities(model, request)
+    when 'clone_entities'
+      clone_entities(model, request)
     else
       raise ArgumentError, 'Unknown tool.'
     end
@@ -202,10 +219,11 @@ module AISketchBridge
       name = validate_visible_name(box.fetch('name'), label: 'Box name')
       mat_spec = validate_material_spec(box['material'], fallback_rgb: box['rgb'])
       tag_name = box['tag'] ? validate_visible_name(box['tag'], label: 'tag') : nil
-      [name, triple(box.fetch('origin_mm'), positive: false), triple(box.fetch('size_mm'), positive: true), mat_spec, tag_name]
+      rot_z = validate_rotation_z(box['rotation_z_deg'])
+      [name, triple(box.fetch('origin_mm'), positive: false), triple(box.fetch('size_mm'), positive: true), mat_spec, tag_name, rot_z]
     end
 
-    list = specs.map { |name, origin, size, _, _| "#{name}: #{size.join(' × ')} mm @ (#{origin.join(', ')})" }.join("\n")
+    list = specs.map { |name, origin, size, _, _, _| "#{name}: #{size.join(' × ')} mm @ (#{origin.join(', ')})" }.join("\n")
     parent_note = parent_group ? " inside group '#{parent_group}'" : ''
     choice = UI.messagebox("Create these boxes#{parent_note} in #{model.title.empty? ? 'Untitled' : model.title}?\n\n#{list}", MB_YESNO)
     raise 'User declined in SketchUp.' unless choice == IDYES
@@ -225,7 +243,7 @@ module AISketchBridge
     { 'created' => created, 'parent_group' => parent_group }
   end
 
-  def self.build_box(model, entities, name, origin, size, mat_spec = nil, tag_name = nil)
+  def self.build_box(model, entities, name, origin, size, mat_spec = nil, tag_name = nil, rot_z = nil)
     group = entities.add_group
     group.name = name
     w, d, h = size.map(&:mm)
@@ -234,8 +252,11 @@ module AISketchBridge
 
     face.reverse! if face.normal.z < 0
     face.pushpull(h)
-    translation = Geom::Vector3d.new(*origin.map(&:mm))
-    group.transform!(Geom::Transformation.translation(translation))
+    origin_pt = Geom::Point3d.new(*origin.map(&:mm))
+    group.transform!(Geom::Transformation.translation(Geom::Vector3d.new(*origin.map(&:mm))))
+    if rot_z && rot_z.abs > 1e-6
+      group.transform!(Geom::Transformation.rotation(origin_pt, Z_AXIS, rot_z.degrees))
+    end
     apply_material_spec(model, group, mat_spec) if mat_spec
     apply_tag(model, group, tag_name) if tag_name
     group.persistent_id.to_s
