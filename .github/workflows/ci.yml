@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Ruby 3.2 (SketchUp 2025 runtime)
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2'
+
+      - name: Check Ruby syntax
+        shell: pwsh
+        run: |
+          ruby -c ai_sketch_bridge.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby -c ai_sketch_bridge/main.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby -c ai_sketch_bridge/extrusions.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Check Python syntax and build RBZ/ZIP
+        shell: pwsh
+        run: |
+          python -m py_compile sketchup_mcp_bridge.py package.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python package.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist
+
+      - name: Compile Windows adapter and test MCP STDIO
+        shell: pwsh
+        run: |
+          $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          & $csc /nologo /codepage:65001 /target:exe /optimize+ /warn:4 /warnaserror /r:System.Web.Extensions.dll /out:build\Bridge-Setup.exe windows\Bridge.cs windows\Setup.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build\Bridge-Setup.exe --test-stdio
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
