@@ -540,6 +540,7 @@ def _remote_notify_initialized(endpoint: str, token: str, timeout: float = 1.5) 
     payload = json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}).encode("utf-8")
     headers = {
         "Content-Type": "application/json",
+        "User-Agent": "ai-sketch-bridge/1.6.2",
         "Accept": "application/json, text/event-stream",
         "Authorization": f"Bearer {token}",
     }
@@ -565,6 +566,7 @@ def _remote_rpc(endpoint: str, token: str, method: str, params: dict | None, tim
     ).encode("utf-8")
     headers = {
         "Content-Type": "application/json",
+        "User-Agent": "ai-sketch-bridge/1.6.2",
         "Accept": "application/json, text/event-stream",
         "Authorization": f"Bearer {token}",
     }
@@ -651,7 +653,7 @@ def _register_remote_tools() -> None:
             {
                 "protocolVersion": "2025-11-25",
                 "capabilities": {},
-                "clientInfo": {"name": "ai-sketch-bridge", "version": "1.6.1"},
+                "clientInfo": {"name": "ai-sketch-bridge", "version": "1.6.2"},
             },
             timeout=2.5,
         )
@@ -741,3 +743,4 @@ def _register_remote_tools() -> None:
 if __name__ == "__main__":
     _register_remote_tools()
     mcp.run(transport="stdio")
+

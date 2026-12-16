@@ -27,7 +27,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '0.6.1'
+    '0.6.2'
   end
 
   def self.protocol_version
@@ -341,3 +341,4 @@ module AISketchBridge
     file_loaded(__FILE__)
   end
 end
+
