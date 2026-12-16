@@ -274,11 +274,67 @@ module AISketchBridge
     group.persistent_id.to_s
   end
 
+  def self.bridge_exe_path
+    local_app_data = ENV['LOCALAPPDATA'].to_s
+    return nil if local_app_data.empty?
+
+    File.join(local_app_data, 'AI-Sketch-Bridge', '1.0', 'Bridge.exe')
+  end
+
+  def self.remote_mcp_settings
+    exe = bridge_exe_path
+    unless exe && File.file?(exe)
+      UI.messagebox(
+        "Bridge.exe was not found at:\n#{exe || '%LOCALAPPDATA%\\AI-Sketch-Bridge\\1.0\\Bridge.exe'}\n\n" \
+        "Run Cai-MCP.cmd on Windows first, or set AI_SKETCH_REMOTE_TOKEN when using sketchup_mcp_bridge.py."
+      )
+      return
+    end
+
+    prompts = ['Action', 'API Token (only for Set API Token)']
+    defaults = ['Set API Token', '']
+    list = ['Set API Token|Clear API Token|Check Remote Status', '']
+    values = UI.inputbox(prompts, defaults, list, 'AI Sketch Bridge - Remote MCP Settings')
+    return unless values
+
+    action = values[0].to_s
+    token_input = values[1].to_s.strip
+    values = nil
+
+    case action
+    when 'Set API Token'
+      if token_input.empty?
+        UI.messagebox('Please enter an API Token.')
+        return
+      end
+      output = IO.popen([exe, '--set-token'], 'r+', err: [:child, :out]) do |io|
+        io.write(token_input + "\n")
+        io.close_write
+        io.read.to_s
+      end
+      token_input = nil
+      UI.messagebox(
+        "#{output.strip}\n\nReminder: Restart your AI client (ChatGPT / Antigravity / Codex / Claude) to refresh the MCP tool list."
+      )
+    when 'Clear API Token'
+      output = IO.popen([exe, '--clear-token'], 'r', err: [:child, :out]) { |io| io.read.to_s }
+      UI.messagebox(
+        "#{output.strip}\n\nReminder: Restart your AI client (ChatGPT / Antigravity / Codex / Claude) to refresh the MCP tool list."
+      )
+    when 'Check Remote Status'
+      output = IO.popen([exe, '--check'], 'r', err: [:child, :out]) { |io| io.read.to_s }
+      UI.messagebox(output.strip.empty? ? 'No output from Bridge.exe --check.' : output.strip)
+    end
+  rescue StandardError => e
+    UI.messagebox("Remote MCP settings failed: #{e.message}")
+  end
+
   unless file_loaded?(__FILE__)
     menu = UI.menu('Extensions').add_submenu('AI Sketch Bridge')
     menu.add_item('Start bridge') { start }
     menu.add_item('Stop bridge') { stop }
     menu.add_item('Reload bridge') { reload_code!(interactive: true) }
+    menu.add_item('Remote MCP settings...') { remote_mcp_settings }
     menu.add_item('Check for updates...') { check_for_updates }
     browser = menu.add_submenu('Open official sign-in guides')
     BROWSER_PAGES.each { |name, url| browser.add_item(name) { UI.openURL(url) } }

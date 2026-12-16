@@ -15,7 +15,7 @@ if not exist "%CSC%" goto noframework
 set "BUILD=%~dp0build"
 if not exist "%BUILD%\" mkdir "%BUILD%"
 if not exist "%BUILD%\" goto failed
-"%CSC%" /nologo /codepage:65001 /target:exe /optimize+ /r:System.Web.Extensions.dll /out:"%BUILD%\Bridge-Setup.exe" "%~dp0Bridge.cs" "%~dp0Setup.cs"
+"%CSC%" /nologo /codepage:65001 /target:exe /optimize+ /r:System.Web.Extensions.dll /r:System.Security.dll /out:"%BUILD%\Bridge-Setup.exe" "%~dp0Bridge.cs" "%~dp0Setup.cs"
 if errorlevel 1 goto failed
 "%BUILD%\Bridge-Setup.exe" --install
 set "RC=%ERRORLEVEL%"
