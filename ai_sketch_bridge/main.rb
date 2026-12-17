@@ -2,13 +2,14 @@ require 'sketchup.rb'
 require 'json'
 require 'securerandom'
 require 'fileutils'
-require_relative 'materials'
-require_relative 'scene'
-require_relative 'geometry'
-require_relative 'extrusions'
-require_relative 'chat_dialog'
+Sketchup.require('ai_sketch_bridge/materials')
+Sketchup.require('ai_sketch_bridge/scene')
+Sketchup.require('ai_sketch_bridge/geometry')
+Sketchup.require('ai_sketch_bridge/extrusions')
+Sketchup.require('ai_sketch_bridge/chat_dialog')
 
 module AISketchBridge
+  EXTENSION_ROOT = File.expand_path(File.dirname(__FILE__)) unless defined?(EXTENSION_ROOT)
   ROOT = File.join(Dir.home, '.ai_sketch_bridge') unless defined?(ROOT)
   unless defined?(BROWSER_PAGES)
     BROWSER_PAGES = {
@@ -19,17 +20,17 @@ module AISketchBridge
   end
   unless defined?(PLUGIN_FILES)
     PLUGIN_FILES = [
-      File.expand_path('materials.rb', __dir__),
-      File.expand_path('scene.rb', __dir__),
-      File.expand_path('geometry.rb', __dir__),
-      File.expand_path('extrusions.rb', __dir__),
-      File.expand_path('chat_dialog.rb', __dir__),
-      File.expand_path('main.rb', __dir__)
+      File.expand_path('materials.rb', EXTENSION_ROOT),
+      File.expand_path('scene.rb', EXTENSION_ROOT),
+      File.expand_path('geometry.rb', EXTENSION_ROOT),
+      File.expand_path('extrusions.rb', EXTENSION_ROOT),
+      File.expand_path('chat_dialog.rb', EXTENSION_ROOT),
+      File.expand_path('main.rb', EXTENSION_ROOT)
     ].freeze
   end
 
   def self.extension_version
-    '1.1.0'
+    '1.1.1'
   end
 
   def self.protocol_version
@@ -69,7 +70,13 @@ module AISketchBridge
   end
 
   def self.reload_code!(interactive: false)
-    PLUGIN_FILES.each { |path| load(path) if File.exist?(path) }
+    rb_files = PLUGIN_FILES.select { |path| File.exist?(path) }
+    if rb_files.empty?
+      UI.messagebox("AI Sketch Bridge v#{extension_version} is running an encrypted (.rbe) build. Restart SketchUp to reload.") if interactive
+      return true
+    end
+
+    rb_files.each { |path| load(path) }
     @loaded_mtimes = snapshot_mtimes
     write_session_meta
     UI.messagebox("AI Sketch Bridge reloaded (v#{extension_version}).") if interactive
@@ -262,7 +269,7 @@ module AISketchBridge
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
-    model.start_operation('AI Sketch Bridge: Create boxes', true)
+    model.start_operation('Create Boxes', true)
     begin
       target_entities = resolve_parent_path_entities(model, path_segments)
       created = specs.map { |spec| build_box(model, target_entities, *spec) }
@@ -340,7 +347,7 @@ module AISketchBridge
   end
 
   def self.bundled_node_script_path
-    File.join(__dir__, 'node', 'bin', 'ai-sketch-bridge.mjs')
+    File.join(EXTENSION_ROOT, 'node', 'bin', 'ai-sketch-bridge.mjs')
   end
 
   def self.remote_cli_command(require_node: false)

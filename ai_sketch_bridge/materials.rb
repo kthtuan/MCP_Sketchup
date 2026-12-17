@@ -1,7 +1,4 @@
 require 'json'
-require 'net/http'
-require 'uri'
-require 'tmpdir'
 
 module AISketchBridge
   ROOT = File.join(Dir.home, '.ai_sketch_bridge') unless defined?(ROOT)
@@ -217,7 +214,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     updated_ids = []
-    model.start_operation('AI Sketch Bridge: Apply materials', true)
+    model.start_operation('Apply Materials', true)
     begin
       resolved.each do |r|
         r[:targets].each do |g|
@@ -268,7 +265,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     result_entity = nil
-    model.start_operation("AI Sketch Bridge: Create #{kind_label}", true)
+    model.start_operation("Create #{kind_label}", true)
     begin
       if source_entities == model.entities
         new_group = source_entities.add_group(matched)
@@ -325,74 +322,10 @@ module AISketchBridge
     }
   end
 
-  def self.http_get_follow(url, limit = 5)
-    raise 'Too many redirects.' if limit <= 0
-
-    uri = URI.parse(url)
-    http = Net::HTTP.new(uri.host, uri.port)
-    http.use_ssl = (uri.scheme == 'https')
-    http.open_timeout = 8
-    http.read_timeout = 15
-    req = Net::HTTP::Get.new(uri.request_uri)
-    req['User-Agent'] = "AI-Sketch-Bridge/#{extension_version}"
-    req['Accept'] = 'application/vnd.github+json'
-    res = http.request(req)
-    case res
-    when Net::HTTPRedirection
-      http_get_follow(res['location'], limit - 1)
-    else
-      res
-    end
-  end
-
   def self.check_for_updates
-    res = http_get_follow("https://api.github.com/repos/#{GITHUB_REPO}/releases/latest")
-    if res.code == '200'
-      release = JSON.parse(res.body)
-      tag = release['tag_name'].to_s.sub(/\Av/i, '')
-      rbz_asset = (release['assets'] || []).find { |a| a['name'].to_s.downcase.end_with?('.rbz') }
-      if !tag.empty? && Gem::Version.new(tag) > Gem::Version.new(extension_version)
-        if rbz_asset && rbz_asset['browser_download_url']
-          msg = "AI Sketch Bridge v#{tag} is available (current: v#{extension_version}).\nDownload and install now?"
-          return unless UI.messagebox(msg, MB_YESNO) == IDYES
-
-          dl = http_get_follow(rbz_asset['browser_download_url'])
-          raise "Download failed (HTTP #{dl.code})." unless dl.code == '200'
-
-          tmp_rbz = File.join(Dir.tmpdir, "AI_Sketch_Bridge_#{tag}.rbz")
-          File.binwrite(tmp_rbz, dl.body)
-          begin
-            Sketchup.install_from_archive(tmp_rbz)
-          ensure
-            File.delete(tmp_rbz) if File.exist?(tmp_rbz)
-          end
-          reload_code!(interactive: false)
-          UI.messagebox("Updated AI Sketch Bridge to v#{extension_version}!")
-        else
-          msg = "AI Sketch Bridge v#{tag} is available (current: v#{extension_version}). Open GitHub Releases?"
-          UI.openURL("https://github.com/#{GITHUB_REPO}/releases") if UI.messagebox(msg, MB_YESNO) == IDYES
-        end
-        return
-      else
-        UI.messagebox("AI Sketch Bridge v#{extension_version} is up to date.")
-        return
-      end
-    end
-
-    # Fallback: check version in main branch if no GitHub Release is published yet
-    raw_res = http_get_follow("https://raw.githubusercontent.com/#{GITHUB_REPO}/main/ai_sketch_bridge.rb")
-    if raw_res.code == '200' && raw_res.body =~ /extension\.version\s*=\s*['"]([0-9]+\.[0-9]+\.[0-9]+)['"]/
-      remote_ver = Regexp.last_match(1)
-      if Gem::Version.new(remote_ver) > Gem::Version.new(extension_version)
-        msg = "Version v#{remote_ver} is on GitHub main (current: v#{extension_version}). Open GitHub repo?"
-        UI.openURL("https://github.com/#{GITHUB_REPO}") if UI.messagebox(msg, MB_YESNO) == IDYES
-      else
-        UI.messagebox("AI Sketch Bridge v#{extension_version} is up to date.")
-      end
-    else
-      UI.messagebox("Could not check GitHub updates right now (HTTP #{res.code}).")
-    end
-  rescue StandardError => e
-    UI.messagebox("Update check failed: #{e.message}")
+    msg = "AI Sketch Bridge v#{extension_version}.\n\n" \
+          "Updates are distributed through SketchUp Extension Warehouse.\n" \
+          'Open the project page in your browser to view release notes?'
+    UI.openURL("https://github.com/#{GITHUB_REPO}") if UI.messagebox(msg, MB_YESNO) == IDYES
   end
 end

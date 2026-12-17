@@ -46,7 +46,7 @@ module AISketchBridge
 
       register_callbacks(@dialog)
       @dialog.set_on_closed { cleanup_timers }
-      @dialog.set_file(File.join(__dir__, 'ui', 'chat.html'))
+      @dialog.set_file(File.join(AISketchBridge::EXTENSION_ROOT, 'ui', 'chat.html'))
       @dialog.show
       @dialog
     end

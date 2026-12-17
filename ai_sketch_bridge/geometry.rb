@@ -127,7 +127,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     created = []
-    model.start_operation('AI Sketch Bridge: Create 3D meshes', true)
+    model.start_operation('Create 3D Meshes', true)
     begin
       target_entities = resolve_parent_path_entities(model, path_segments)
       specs.each do |s|
@@ -207,7 +207,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     created = []
-    model.start_operation('AI Sketch Bridge: Follow Me sweeps', true)
+    model.start_operation('Follow Me Sweeps', true)
     begin
       target_entities = resolve_parent_path_entities(model, path_segments)
       specs.each do |s|
@@ -324,7 +324,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     results = []
-    model.start_operation('AI Sketch Bridge: Solid Boolean', true)
+    model.start_operation('Solid Boolean', true)
     begin
       validated.each do |v|
         target_obj = find_solid_instance(model, v[:target_id], v[:target_name])
@@ -391,7 +391,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     deleted_ids = []
-    model.start_operation('AI Sketch Bridge: Delete entities', true)
+    model.start_operation('Delete Entities', true)
     begin
       matched.each do |e|
         next unless e.valid?
@@ -453,7 +453,7 @@ module AISketchBridge
 
     created_ids = []
     loaded_defs = {}
-    model.start_operation('AI Sketch Bridge: Place components', true)
+    model.start_operation('Place Components', true)
     begin
       target_entities = resolve_parent_path_entities(model, path_segments)
       specs.each do |s|
@@ -511,7 +511,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     created_ids = []
-    model.start_operation('AI Sketch Bridge: Create 3D curves', true)
+    model.start_operation('Create 3D Curves', true)
     begin
       target_entities = resolve_parent_path_entities(model, path_segments)
       specs.each do |s|

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -166,6 +167,30 @@ class PythonGatewayTest(unittest.TestCase):
             bridge.mcp._mcp_server.request_handlers[mcp_types.ListToolsRequest] = orig_list
             bridge.mcp._mcp_server.request_handlers[mcp_types.CallToolRequest] = orig_call
             bridge.mcp._mcp_server.instructions = orig_instr
+
+    def test_rbe_encryption_compatibility(self):
+        repo_root = Path(__file__).resolve().parent.parent
+        rb_dir = repo_root / "ai_sketch_bridge"
+        for rb_file in sorted(rb_dir.glob("*.rb")):
+            text = rb_file.read_text(encoding="utf-8")
+            self.assertNotIn(
+                "require_relative",
+                text,
+                f"{rb_file.name} must use Sketchup.require instead of require_relative for .rbe compatibility",
+            )
+            self.assertNotIn(
+                "__dir__",
+                text,
+                f"{rb_file.name} must use EXTENSION_ROOT instead of __dir__ for .rbe compatibility",
+            )
+            self.assertNotIn(
+                "install_from_archive",
+                text,
+                f"{rb_file.name} must not self-install archives (Trimble Extension Warehouse policy)",
+            )
+        pkg_ver = json.loads((repo_root / "package.json").read_text(encoding="utf-8"))["version"]
+        self.assertIn(f"extension.version = '{pkg_ver}'", (repo_root / "ai_sketch_bridge.rb").read_text(encoding="utf-8"))
+        self.assertIn(f"'{pkg_ver}'", (rb_dir / "main.rb").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
