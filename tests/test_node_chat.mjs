@@ -74,7 +74,7 @@ test('--cli-status returns expected JSON shape via CLI binary and getCliStatus()
       existsSyncImpl: () => false,
     });
     assert.equal(status.node_version, process.version);
-    assert.deepEqual(Object.keys(status.cli).sort(), ['claude', 'codex', 'gemini']);
+    assert.deepEqual(Object.keys(status.cli).sort(), ['agy', 'claude', 'codex', 'gemini']);
     for (const k of ['gemini', 'codex', 'claude']) {
       assert.equal(typeof status.cli[k].installed, 'boolean');
       assert.equal(status.cli[k].cmd, null);
@@ -423,5 +423,41 @@ test('runChat in CLI mode handles missing CLI, timeout, and successful CLI outpu
     assert.equal(okRes.ok, true);
     assert.equal(okRes.reply, 'Da kiem tra model: 12 nhom.');
     assert.equal(okRes.error, null);
+  });
+});
+
+test('registerMcpForCli deduplicates legacy [mcp_servers.ai-sketch-bridge] in codex config.toml and supports agy', async () => {
+  await withTempSettingsEnv(async ({ tmpDir }) => {
+    const codexDir = path.join(tmpDir, '.codex');
+    fs.mkdirSync(codexDir, { recursive: true });
+    const cfgPath = path.join(codexDir, 'config.toml');
+    fs.writeFileSync(
+      cfgPath,
+      [
+        'model = "gpt-5"',
+        '',
+        '# AI Sketch Bridge managed',
+        '[mcp_servers.ai-sketch-bridge]',
+        'command = "C:\\\\old\\\\Bridge.exe"',
+        'args = []',
+        '',
+        '[mcp_servers.other]',
+        'command = "other"',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+
+    registerMcpForCli('codex', { homeDir: tmpDir, binFile: '/tmp/ai-sketch-bridge.mjs' });
+    const after = fs.readFileSync(cfgPath, 'utf8');
+    const matches = after.match(/\[mcp_servers\.ai-sketch-bridge\]/g) || [];
+    assert.equal(matches.length, 1);
+    assert.match(after, /\[mcp_servers\.other\]/);
+    assert.doesNotMatch(after, /Bridge\.exe/);
+
+    const agyCfg = registerMcpForCli('agy', { homeDir: tmpDir, binFile: '/tmp/ai-sketch-bridge.mjs' });
+    assert.ok(fs.existsSync(agyCfg));
+    const parsed = JSON.parse(fs.readFileSync(agyCfg, 'utf8'));
+    assert.deepEqual(parsed.mcpServers['ai-sketch-bridge'].args, ['/tmp/ai-sketch-bridge.mjs']);
   });
 });

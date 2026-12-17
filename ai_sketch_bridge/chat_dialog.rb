@@ -12,7 +12,7 @@ module AISketchBridge
     MAX_PREVIEW_BYTES = 2 * 1024 * 1024 unless defined?(MAX_PREVIEW_BYTES)
 
     unless defined?(ALLOWED_PROVIDERS)
-      ALLOWED_PROVIDERS = %w[gemini codex claude].freeze
+      ALLOWED_PROVIDERS = %w[agy gemini codex claude].freeze
     end
 
     unless defined?(IMAGE_EXT_MIME)
@@ -193,6 +193,7 @@ module AISketchBridge
     def self.build_state_payload(cli_data, error_msg: nil)
       base = {
         'cli' => {
+          'agy' => { 'installed' => false, 'cmd' => nil },
           'gemini' => { 'installed' => false, 'cmd' => nil },
           'codex' => { 'installed' => false, 'cmd' => nil },
           'claude' => { 'installed' => false, 'cmd' => nil }
