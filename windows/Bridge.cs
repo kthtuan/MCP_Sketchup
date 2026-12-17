@@ -24,7 +24,7 @@ static partial class Bridge
     static readonly string Home = Environment.GetEnvironmentVariable("USERPROFILE")
         ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     const string Name = "ai-sketch-bridge";
-    const string Version = "1.6.2";
+    const string Version = "1.7.0";
     const string DefaultRemoteUrl = "https://mcp.ktsdata.com/mcp";
     const string StaticRemoteFallbackInstructions =
         "AI Sketch Bridge provides 16 local SketchUp tools and optional read-only remote planning tools. " +

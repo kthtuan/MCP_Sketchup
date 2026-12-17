@@ -52,11 +52,19 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Build RBZ and ZIP distribution
+      - name: Set up Node.js
+        if: steps.ver.outputs.should_release == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build RBZ, ZIP and Node.js tarball distribution
         if: steps.ver.outputs.should_release == 'true'
         shell: pwsh
         run: |
           python package.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm pack --pack-destination dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist
 
