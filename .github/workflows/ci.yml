@@ -61,3 +61,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Bridge-Setup.exe --test-stdio
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Set up Node.js and test zero-dependency npx gateway
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run Node.js gateway tests and STDIO self-test
+        shell: pwsh
+        run: |
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node node/bin/ai-sketch-bridge.mjs --test-stdio
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

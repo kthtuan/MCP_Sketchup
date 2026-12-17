@@ -1,0 +1,207 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import {
+  ALLOWED_REMOTE_TOOLS,
+  DEFAULT_REMOTE_URL,
+  KNOWN_TOOLS,
+  RemoteClient,
+  createStdioHandler,
+  isDefaultRemoteHost,
+  maskTokenHint,
+  rejectLocalSecrets,
+  resolveRemoteConfig,
+  validateRemoteUrl,
+} from '../node/lib/gateway.mjs';
+
+test('maskTokenHint masks tokens safely without leaking secrets', () => {
+  assert.equal(maskTokenHint(''), '(not set)');
+  assert.equal(maskTokenHint(null), '(not set)');
+  assert.equal(maskTokenHint('short'), '****');
+  assert.equal(maskTokenHint('12345678'), '12****78');
+  assert.equal(maskTokenHint('kts_live_1234567890abcdef7e36'), 'kts_live_****7e36');
+});
+
+test('validateRemoteUrl enforces https and no embedded credentials', () => {
+  const u = validateRemoteUrl(DEFAULT_REMOTE_URL);
+  assert.equal(isDefaultRemoteHost(u), true);
+  assert.equal(isDefaultRemoteHost(validateRemoteUrl('https://example.com/mcp')), false);
+  assert.throws(() => validateRemoteUrl('http://mcp.ktsdata.com/mcp'));
+  assert.throws(() => validateRemoteUrl('https://user:pass@mcp.ktsdata.com/mcp'));
+  assert.throws(() => validateRemoteUrl(''));
+});
+
+test('rejectLocalSecrets blocks model_token, session keys, and local paths', () => {
+  assert.doesNotThrow(() => rejectLocalSecrets({ width_mm: 1000, name: 'Box_1' }));
+  assert.throws(() => rejectLocalSecrets({ model_token: 'abc' }));
+  assert.throws(() => rejectLocalSecrets({ nested: [{ session_dir: '/tmp' }] }));
+  assert.throws(() => rejectLocalSecrets({ note: '7efad5eca036610add823d682baaa00f:1060' }));
+  assert.throws(() => rejectLocalSecrets({ path: 'C:/Users/test/.ai_sketch_bridge/x' }));
+});
+
+test('resolveRemoteConfig enforces host approval policy and offline mode', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aisb-node-test-'));
+  const cfgPath = path.join(tmpDir, 'remote.json');
+  const prev = {
+    AI_SKETCH_REMOTE_CONFIG: process.env.AI_SKETCH_REMOTE_CONFIG,
+    AI_SKETCH_REMOTE_TOKEN: process.env.AI_SKETCH_REMOTE_TOKEN,
+    AI_SKETCH_REMOTE_URL: process.env.AI_SKETCH_REMOTE_URL,
+    AI_SKETCH_ALLOW_CUSTOM_HOST: process.env.AI_SKETCH_ALLOW_CUSTOM_HOST,
+    AI_SKETCH_OFFLINE_ONLY: process.env.AI_SKETCH_OFFLINE_ONLY,
+  };
+  try {
+    process.env.AI_SKETCH_REMOTE_CONFIG = cfgPath;
+    delete process.env.AI_SKETCH_REMOTE_TOKEN;
+    delete process.env.AI_SKETCH_REMOTE_URL;
+    delete process.env.AI_SKETCH_ALLOW_CUSTOM_HOST;
+    delete process.env.AI_SKETCH_OFFLINE_ONLY;
+
+    // Unconfigured -> null
+    assert.equal(resolveRemoteConfig(), null);
+
+    // Env token + default URL -> accepted
+    process.env.AI_SKETCH_REMOTE_TOKEN = 'kts_live_testtoken1234';
+    const c1 = resolveRemoteConfig();
+    assert.equal(c1.endpoint, DEFAULT_REMOTE_URL);
+    assert.equal(c1.source, 'env');
+
+    // Custom host without AI_SKETCH_ALLOW_CUSTOM_HOST -> rejected
+    process.env.AI_SKETCH_REMOTE_URL = 'https://custom.example.com/mcp';
+    assert.equal(resolveRemoteConfig(), null);
+
+    // Custom host with AI_SKETCH_ALLOW_CUSTOM_HOST=1 + env token -> accepted
+    process.env.AI_SKETCH_ALLOW_CUSTOM_HOST = '1';
+    const c2 = resolveRemoteConfig();
+    assert.equal(c2.endpoint, 'https://custom.example.com/mcp');
+
+    // Offline mode overrides everything
+    process.env.AI_SKETCH_OFFLINE_ONLY = '1';
+    assert.equal(resolveRemoteConfig(), null);
+  } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('STDIO handler proxies allowlisted read-only remote tools and preserves arguments/isError/structuredContent', async () => {
+  const seenCalls = [];
+  const fakeFetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    assert.equal(opts.headers.Accept, 'application/json, text/event-stream');
+    assert.equal(opts.headers.Authorization, 'Bearer kts_live_fake00001111');
+    if (body.method === 'notifications/initialized') {
+      return new Response('', { status: 202 });
+    }
+    if (body.method === 'initialize') {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: { protocolVersion: '2025-11-25', instructions: 'Remote workflow instructions' },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    if (body.method === 'tools/list') {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            tools: [
+              { name: 'plan_box', description: 'Plan box', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
+              { name: 'remote_status', description: 'Status', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
+              { name: 'plan_opening', description: 'Writable rejected', inputSchema: { type: 'object' }, annotations: { readOnlyHint: false } },
+              { name: 'evil_tool', description: 'Not allowlisted', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
+            ],
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    if (body.method === 'tools/call') {
+      seenCalls.push(body.params);
+      if (body.params.name === 'plan_box') {
+        const sc = { executed: false, width_mm: body.params.arguments.width_mm };
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: body.id,
+            result: { content: [{ type: 'text', text: JSON.stringify(sc) }], structuredContent: sc, isError: false },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: { content: [{ type: 'text', text: 'remote validation failed' }], isError: true },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    throw new Error(`Unexpected method: ${body.method}`);
+  };
+
+  const remoteClient = new RemoteClient(fakeFetch);
+  const handle = createStdioHandler({
+    remoteClient,
+    configResolver: () => ({ endpoint: DEFAULT_REMOTE_URL, token: 'kts_live_fake00001111', fromEnv: true, source: 'env' }),
+    localCaller: async (tool) => ({ ok: true, tool }),
+  });
+
+  const init = await handle({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } },
+  });
+  assert.equal(init.result.instructions, 'Remote workflow instructions');
+
+  assert.equal(await handle({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
+
+  const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+  const names = list.result.tools.map((t) => t.name);
+  assert.equal(names.length, KNOWN_TOOLS.length + 2);
+  assert.ok(names.includes('plan_box'));
+  assert.ok(names.includes('remote_status'));
+  assert.ok(!names.includes('plan_opening')); // readOnlyHint: false filtered out
+  assert.ok(!names.includes('evil_tool')); // not in allowlist
+
+  // Forwarded arguments & structuredContent preserved
+  const callOk = await handle({
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'tools/call',
+    params: { name: 'plan_box', arguments: { width_mm: 1000, depth_mm: 1000, height_mm: 1000 } },
+  });
+  assert.equal(callOk.result.isError, false);
+  assert.equal(callOk.result.structuredContent.width_mm, 1000);
+  assert.equal(seenCalls[0].arguments.width_mm, 1000);
+
+  // Remote isError: true preserved
+  const callErr = await handle({
+    jsonrpc: '2.0',
+    id: 4,
+    method: 'tools/call',
+    params: { name: 'remote_status', arguments: {} },
+  });
+  assert.equal(callErr.result.isError, true);
+
+  // Forbidden local secret rejected before hitting remote
+  const callLeak = await handle({
+    jsonrpc: '2.0',
+    id: 5,
+    method: 'tools/call',
+    params: { name: 'plan_box', arguments: { model_token: '7efad5eca036610add823d682baaa00f:1060' } },
+  });
+  assert.equal(callLeak.result.isError, true);
+  assert.match(callLeak.result.content[0].text, /model_token/);
+});
