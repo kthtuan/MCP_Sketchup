@@ -284,6 +284,13 @@ static partial class Bridge
         }
         return sb.ToString();
     }
+    static string MaskTokenHint(string token) {
+        if (String.IsNullOrWhiteSpace(token)) return "(not set)";
+        string t = token.Trim();
+        if (t.Length >= 16) return t.Substring(0, 9) + "****" + t.Substring(t.Length - 4);
+        if (t.Length >= 8) return t.Substring(0, 2) + "****" + t.Substring(t.Length - 2);
+        return "****";
+    }
     static void TestRemoteConnection() {
         RemoteConfig cfg = ResolveRemoteConfig();
         if (cfg == null) {
@@ -292,6 +299,7 @@ static partial class Bridge
         }
         Uri uri = new Uri(cfg.Endpoint);
         Console.WriteLine("Remote host     " + uri.Host + (cfg.FromEnv ? " (env)" : " (DPAPI)"));
+        Console.WriteLine("API Token       " + MaskTokenHint(cfg.Token));
         try {
             RemoteInitialize(cfg, Protocols[0], 2500);
             Map res = RemoteRpc(cfg, "tools/call", new { name = "remote_status", arguments = new Map() }, 5000);
@@ -395,6 +403,15 @@ static partial class Bridge
             case "--test-stdio":
                 Require(args.Length==1,"Invalid arguments.");
                 return Check(Self,false);
+            case "--token-hint":
+                Require(args.Length==1,"Invalid arguments.");
+                RemoteConfig hintCfg = ResolveRemoteConfig();
+                if (hintCfg == null) {
+                    Console.WriteLine("(not set)");
+                } else {
+                    Console.WriteLine(MaskTokenHint(hintCfg.Token) + (hintCfg.FromEnv ? " (env)" : " (DPAPI)"));
+                }
+                return 0;
             case "--set-token":
                 Require(args.Length==1,"Invalid arguments.");
                 string inputToken;
