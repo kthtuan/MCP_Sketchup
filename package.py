@@ -38,8 +38,11 @@ def main() -> None:
     rbz = dist / f"{stem}.rbz"
     bundle = dist / f"{stem}.zip"
 
+    ui_dir = ROOT / "ai_sketch_bridge" / "ui"
+    ui_files = sorted(p for p in ui_dir.rglob("*") if p.is_file()) if ui_dir.is_dir() else []
+
     with ZipFile(rbz, "w", ZIP_DEFLATED) as package:
-        for source in [LOADER, *sorted((ROOT / "ai_sketch_bridge").rglob("*.rb"))]:
+        for source in [LOADER, *sorted((ROOT / "ai_sketch_bridge").rglob("*.rb")), *ui_files]:
             package.write(source, source.relative_to(ROOT))
 
     with ZipFile(bundle, "w", ZIP_DEFLATED) as package:

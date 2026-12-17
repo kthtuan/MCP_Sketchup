@@ -6,6 +6,7 @@ require_relative 'materials'
 require_relative 'scene'
 require_relative 'geometry'
 require_relative 'extrusions'
+require_relative 'chat_dialog'
 
 module AISketchBridge
   ROOT = File.join(Dir.home, '.ai_sketch_bridge') unless defined?(ROOT)
@@ -22,12 +23,13 @@ module AISketchBridge
       File.expand_path('scene.rb', __dir__),
       File.expand_path('geometry.rb', __dir__),
       File.expand_path('extrusions.rb', __dir__),
+      File.expand_path('chat_dialog.rb', __dir__),
       File.expand_path('main.rb', __dir__)
     ].freeze
   end
 
   def self.extension_version
-    '0.7.2'
+    '1.0.0'
   end
 
   def self.protocol_version
@@ -89,8 +91,15 @@ module AISketchBridge
     reload_code!(interactive: false) if changed
   end
 
-  def self.start
-    return UI.messagebox('AI Sketch Bridge is already running.') if @timer
+  def self.running?
+    !@timer.nil?
+  end
+
+  def self.start(silent: false)
+    if @timer
+      UI.messagebox('AI Sketch Bridge is already running.') unless silent
+      return true
+    end
 
     FileUtils.mkdir_p(ROOT, :mode => 0700)
     @session = File.join(ROOT, SecureRandom.hex(16))
@@ -101,7 +110,8 @@ module AISketchBridge
     @last_reload_check = Time.now
     write_session_meta
     @timer = UI.start_timer(0.25, true) { poll }
-    UI.messagebox("AI Sketch Bridge v#{extension_version} is running. Keep this model open and connect your MCP client.")
+    UI.messagebox("AI Sketch Bridge v#{extension_version} is running. Keep this model open and connect your MCP client.") unless silent
+    true
   end
 
   def self.stop
@@ -402,6 +412,8 @@ module AISketchBridge
 
   unless file_loaded?(__FILE__)
     menu = UI.menu('Extensions').add_submenu('AI Sketch Bridge')
+    menu.add_item('Open AI Chat...') { ChatDialog.open }
+    menu.add_separator
     menu.add_item('Start bridge') { start }
     menu.add_item('Stop bridge') { stop }
     menu.add_item('Reload bridge') { reload_code!(interactive: true) }
