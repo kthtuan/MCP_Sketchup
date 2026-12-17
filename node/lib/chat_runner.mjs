@@ -37,7 +37,7 @@ export const CLI_PROVIDERS = {
     pkg: null,
     installUrl: 'https://antigravity.google',
     bin: 'agy',
-    loginCmd: 'agy',
+    loginCmd: 'agy login',
   },
   gemini: {
     id: 'gemini',
@@ -259,6 +259,8 @@ export function detectCli(provider, { platform = process.platform, spawnSyncImpl
       ? [
           path.join(appData, 'npm', `${spec.bin}.cmd`),
           path.join(appData, 'npm', `${spec.bin}.exe`),
+          path.join(localAppData, 'agy', 'bin', `${spec.bin}.exe`),
+          path.join(localAppData, 'agy', 'bin', `${spec.bin}.cmd`),
           path.join(localAppData, 'Programs', 'OpenAI', 'Codex', 'bin', `${spec.bin}.exe`),
           path.join(localAppData, 'Programs', 'Antigravity', 'bin', `${spec.bin}.cmd`),
           path.join(localAppData, 'Programs', 'Antigravity', 'bin', `${spec.bin}.exe`),
@@ -527,7 +529,10 @@ export function buildCliChatCommand(provider, cliCmd, prompt, model = '', { plat
   const cleanModel = typeof model === 'string' ? model.trim() : '';
 
   let cliArgs;
-  if (provider === 'agy' || provider === 'gemini') {
+  if (provider === 'agy') {
+    cliArgs = ['-p', prompt, '--mode', 'auto', '--output-format', 'text'];
+    if (cleanModel) cliArgs.push('--model', cleanModel);
+  } else if (provider === 'gemini') {
     cliArgs = ['-p', prompt];
     if (cleanModel) cliArgs.push('-m', cleanModel);
   } else if (provider === 'codex') {

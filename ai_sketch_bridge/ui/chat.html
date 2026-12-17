@@ -2769,6 +2769,9 @@
           if (els.settingsDrawer.classList.contains('open')) {
             syncDrawerFromState();
           }
+          if (typeof stateObj.cli_error === 'string' && stateObj.cli_error.trim()) {
+            showToast(false, stateObj.cli_error.trim());
+          }
         },
 
         addAttachments: function (list) {
@@ -2831,8 +2834,11 @@
       var readySent = false;
       function notifyReady() {
         if (readySent) return;
-        readySent = true;
-        callRuby('ready');
+        if (callRuby('ready')) {
+          readySent = true;
+        } else {
+          setTimeout(notifyReady, 300);
+        }
       }
 
       initTheme();
