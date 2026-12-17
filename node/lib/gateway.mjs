@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 export const NAME = 'ai-sketch-bridge';
-export const VERSION = '1.7.1';
+export const VERSION = '1.7.2';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
   'AI Sketch Bridge provides 16 local SketchUp tools and optional read-only remote planning tools. ' +
@@ -1334,7 +1334,7 @@ function upsertJsonMcpConfig(configPath, remove, binFile) {
     delete data.mcpServers[NAME];
   } else {
     data.mcpServers[NAME] = {
-      command: 'node',
+      command: process.execPath,
       args: [binFile],
     };
   }
@@ -1354,11 +1354,12 @@ function upsertCodexToml(configPath, remove, binFile) {
   const re = new RegExp(`\\r?\\n?${markerStart}[\\s\\S]*?${markerEnd}\\r?\\n?`, 'g');
   let cleaned = existing.replace(re, '').trimEnd();
   if (!remove) {
+    const escapedCmd = process.execPath.replace(/\\/g, '\\\\');
     const escaped = binFile.replace(/\\/g, '\\\\');
     const block = [
       markerStart,
       `[mcp_servers.${NAME}]`,
-      'command = "node"',
+      `command = "${escapedCmd}"`,
       `args = ["${escaped}"]`,
       markerEnd,
     ].join('\n');

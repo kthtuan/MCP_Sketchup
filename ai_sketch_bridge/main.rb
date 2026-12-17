@@ -27,7 +27,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '0.7.1'
+    '0.7.2'
   end
 
   def self.protocol_version
@@ -305,11 +305,27 @@ module AISketchBridge
     end
   end
 
+  def self.find_node_executable(is_win)
+    found = find_executable(is_win ? ['node.exe', 'node'] : ['node'])
+    return found if found
+
+    if is_win
+      candidates = [
+        File.join(ENV['ProgramFiles'].to_s, 'nodejs', 'node.exe'),
+        File.join(ENV['LOCALAPPDATA'].to_s, 'Programs', 'nodejs', 'node.exe')
+      ]
+      candidates.each { |c| return c if File.file?(c) }
+    else
+      ['/usr/local/bin/node', '/opt/homebrew/bin/node'].each { |c| return c if File.file?(c) }
+    end
+    nil
+  end
+
   def self.remote_cli_command
     is_win = RUBY_PLATFORM =~ /mswin|mingw|cygwin/i
     node_script = installed_node_script_path
     if node_script && File.file?(node_script)
-      node_bin = find_executable(is_win ? ['node.exe', 'node'] : ['node'])
+      node_bin = find_node_executable(is_win)
       return [node_bin, node_script] if node_bin
     end
 
