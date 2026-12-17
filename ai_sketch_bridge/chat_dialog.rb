@@ -2,6 +2,7 @@ require 'sketchup.rb'
 require 'json'
 require 'base64'
 require 'fileutils'
+require 'open3'
 require 'securerandom'
 
 module AISketchBridge
@@ -149,17 +150,9 @@ module AISketchBridge
 
       Thread.new do
         begin
-          if payload_str.nil?
-            out = IO.popen(cmd + args, 'r', err: [:child, :out]) { |io| io.read.to_s }
-          else
-            out = IO.popen(cmd + args, 'r+', err: [:child, :out]) do |io|
-              io.write(payload_str)
-              io.close_write
-              io.read.to_s
-            end
-          end
+          out, status_obj = Open3.capture2e(*cmd, *args, stdin_data: payload_str || '')
           payload_str = nil
-          status = $?.nil? ? 0 : $?.exitstatus.to_i
+          status = status_obj ? status_obj.exitstatus.to_i : 0
           state[:stdout] = sanitize_utf8(out)
           state[:exit_status] = status
           state[:ok] = (status == 0)
