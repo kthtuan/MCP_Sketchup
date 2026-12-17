@@ -1,5 +1,6 @@
 """Build the SketchUp extension and its local MCP distribution."""
 
+import json
 import re
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -7,6 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parent
 LOADER = ROOT / "ai_sketch_bridge.rb"
 MAIN_RB = ROOT / "ai_sketch_bridge" / "main.rb"
+PACKAGE_JSON = ROOT / "package.json"
 
 
 def main() -> None:
@@ -22,6 +24,13 @@ def main() -> None:
             f"Version mismatch: ai_sketch_bridge.rb has {version}, "
             f"but ai_sketch_bridge/main.rb has {main_match.group(1) if main_match else 'none'}."
         )
+    if PACKAGE_JSON.is_file():
+        pkg_ver = json.loads(PACKAGE_JSON.read_text(encoding="utf-8")).get("version")
+        if pkg_ver != version:
+            raise ValueError(
+                f"Version mismatch: ai_sketch_bridge.rb has {version}, "
+                f"but package.json has {pkg_ver}."
+            )
 
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
@@ -45,6 +54,10 @@ def main() -> None:
             else:
                 package.write(source, filename)
         package.write(ROOT / "examples" / "Mat_da_R35.json", "Mat_da_R35.json")
+        if PACKAGE_JSON.is_file():
+            package.write(PACKAGE_JSON, "package.json")
+        for node_file in sorted((ROOT / "node").rglob("*.mjs")):
+            package.write(node_file, node_file.relative_to(ROOT))
 
     print(rbz)
     print(bundle)
