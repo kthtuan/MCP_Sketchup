@@ -479,4 +479,58 @@ module AISketchBridge
     end
     { 'created' => created_ids, 'parent_path' => path_segments }
   end
+
+  def self.create_curves(model, request)
+    raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
+    raise 'Exit group/component editing first.' if model.active_path
+
+    raw_curves = request.fetch('curves')
+    raise ArgumentError, 'Provide 1–16 curves.' unless raw_curves.is_a?(Array) && (1..16).cover?(raw_curves.size)
+
+    path_segments = parse_parent_path(request)
+    specs = raw_curves.map do |c|
+      raise ArgumentError, 'Each curve must be an object.' unless c.is_a?(Hash)
+
+      name = validate_visible_name(c.fetch('name'), label: 'curve name')
+      pts_raw = c.fetch('points_3d_mm')
+      unless pts_raw.is_a?(Array) && (2..256).cover?(pts_raw.size)
+        raise ArgumentError, "Curve '#{name}' needs 2–256 points_3d_mm."
+      end
+      pts = pts_raw.map { |p| triple(p, positive: false) }
+      closed = !!c['closed']
+      weld = c.key?('weld') ? !!c['weld'] : true
+      tag_name = c['tag'] ? validate_visible_name(c['tag'], label: 'tag') : nil
+      { name: name, pts: pts, closed: closed, weld: weld, tag: tag_name }
+    end
+
+    preview = specs.map { |s| "#{s[:name]} (#{s[:pts].size} pts#{s[:closed] ? ', closed' : ''})" }.join("\n")
+    model_name = model.title.empty? ? 'Untitled' : model.title
+    raise 'User declined in SketchUp.' unless UI.messagebox("Create 3D guide curves in #{model_name}?\n\n#{preview}", MB_YESNO) == IDYES
+
+    check_deadline(request)
+    raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
+
+    created_ids = []
+    model.start_operation('AI Sketch Bridge: Create 3D curves', true)
+    begin
+      target_entities = resolve_parent_path_entities(model, path_segments)
+      specs.each do |s|
+        grp = target_entities.add_group
+        grp.name = s[:name]
+        pts3d = s[:pts].map { |x, y, z| Geom::Point3d.new(x.mm, y.mm, z.mm) }
+        pts3d << pts3d.first if s[:closed] && pts3d.first.distance(pts3d.last) > 1e-4
+        edges = s[:weld] ? grp.entities.add_curve(pts3d) : grp.entities.add_edges(pts3d)
+        raise "Failed to create curve '#{s[:name]}'." unless edges && !edges.empty?
+
+        apply_tag(model, grp, s[:tag]) if s[:tag]
+        created_ids << grp.persistent_id.to_s
+      end
+      model.commit_operation
+    rescue StandardError
+      model.abort_operation
+      raise
+    end
+
+    { 'created' => created_ids, 'parent_path' => path_segments }
+  end
 end

@@ -529,4 +529,57 @@ module AISketchBridge
 
     { 'created' => created_ids, 'parent_path' => path_segments }
   end
+
+  def self.list_extensions
+    exts = []
+    Sketchup.extensions.each do |ext|
+      desc = ext.respond_to?(:description) ? ext.description.to_s.strip : ''
+      desc = desc[0, 157] + '...' if desc.length > 160
+      exts << {
+        'name' => ext.name.to_s,
+        'version' => ext.respond_to?(:version) ? ext.version.to_s : '',
+        'creator' => ext.respond_to?(:creator) ? ext.creator.to_s : '',
+        'loaded' => ext.respond_to?(:loaded?) ? !!ext.loaded? : false,
+        'load_on_start' => ext.respond_to?(:load_on_start?) ? !!ext.load_on_start? : false,
+        'description' => desc
+      }
+    end
+    exts.sort_by! { |e| e['name'].downcase }
+    { 'count' => exts.size, 'extensions' => exts }
+  end
+
+  def self.select_entities(model, request)
+    clear_first = request.key?('clear') ? !!request['clear'] : true
+    target_ids = request['target_ids']
+    target_names = request['target_names']
+    if target_ids && (!target_ids.is_a?(Array) || target_ids.size > 128)
+      raise ArgumentError, 'target_ids must be an array of at most 128 IDs.'
+    end
+    if target_names && (!target_names.is_a?(Array) || target_names.size > 128)
+      raise ArgumentError, 'target_names must be an array of at most 128 names.'
+    end
+
+    id_set = target_ids ? target_ids.map(&:to_s) : []
+    name_set = target_names ? target_names.map(&:to_s) : []
+
+    matched = []
+    if !id_set.empty? || !name_set.empty?
+      all_pairs = collect_instances_with_tr(model.entities)
+      all_pairs.each do |ent, _ptr|
+        if id_set.include?(ent.persistent_id.to_s) || (!ent.name.to_s.empty? && name_set.include?(ent.name.to_s))
+          matched << ent
+        end
+      end
+    end
+
+    model.selection.clear if clear_first
+    matched.each { |ent| model.selection.add(ent) if ent.valid? }
+
+    selected_ids = model.selection.map { |e| e.respond_to?(:persistent_id) ? e.persistent_id.to_s : e.entityID.to_s }.first(128)
+    {
+      'selected_count' => model.selection.length,
+      'matched_count' => matched.size,
+      'selected_ids' => selected_ids
+    }
+  end
 end

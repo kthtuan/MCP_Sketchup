@@ -192,6 +192,27 @@ def capture_view(
 
 
 @mcp.tool()
+def list_extensions() -> dict:
+    """List installed SketchUp extensions (name, version, creator, loaded status)."""
+    return exchange("list_extensions", 8)
+
+
+@mcp.tool()
+def select_entities(
+    target_ids: list[str] | None = None,
+    target_names: list[str] | None = None,
+    clear: bool = True,
+) -> dict:
+    """Select Groups/ComponentInstances in SketchUp by ID or name."""
+    payload: dict = {"clear": clear}
+    if target_ids is not None:
+        payload["target_ids"] = target_ids
+    if target_names is not None:
+        payload["target_names"] = target_names
+    return exchange("select_entities", 8, **payload)
+
+
+@mcp.tool()
 def create_boxes(
     model_token: str,
     boxes: list[Box],
@@ -276,6 +297,35 @@ def create_mesh(
     if parent_path is not None:
         payload["parent_path"] = parent_path
     return exchange("create_mesh", 45, **payload)
+
+
+class CurveSpec(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    points_3d_mm: list[tuple[float, float, float]] = Field(min_length=2, max_length=256)
+    closed: bool = False
+    weld: bool = True
+    tag: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+@mcp.tool()
+def create_curves(
+    model_token: str,
+    curves: list[CurveSpec],
+    parent_group: str | None = None,
+    parent_path: list[str] | None = None,
+) -> dict:
+    """Create 1–16 named 3D guide curves/polylines in mm."""
+    if not 1 <= len(curves) <= 16:
+        raise ValueError("Send between 1 and 16 curves.")
+    payload: dict = {
+        "model_token": model_token,
+        "curves": [c.model_dump(mode="json", exclude_none=True) for c in curves],
+    }
+    if parent_group is not None:
+        payload["parent_group"] = parent_group
+    if parent_path is not None:
+        payload["parent_path"] = parent_path
+    return exchange("create_curves", 45, **payload)
 
 
 class FollowMeSweep(BaseModel):
@@ -540,7 +590,7 @@ def _remote_notify_initialized(endpoint: str, token: str, timeout: float = 1.5) 
     payload = json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}).encode("utf-8")
     headers = {
         "Content-Type": "application/json",
-        "User-Agent": "ai-sketch-bridge/2.0.4",
+        "User-Agent": "ai-sketch-bridge/2.1.0",
         "Accept": "application/json, text/event-stream",
         "Authorization": f"Bearer {token}",
     }
@@ -566,7 +616,7 @@ def _remote_rpc(endpoint: str, token: str, method: str, params: dict | None, tim
     ).encode("utf-8")
     headers = {
         "Content-Type": "application/json",
-        "User-Agent": "ai-sketch-bridge/2.0.4",
+        "User-Agent": "ai-sketch-bridge/2.1.0",
         "Accept": "application/json, text/event-stream",
         "Authorization": f"Bearer {token}",
     }
@@ -653,7 +703,7 @@ def _register_remote_tools() -> None:
             {
                 "protocolVersion": "2025-11-25",
                 "capabilities": {},
-                "clientInfo": {"name": "ai-sketch-bridge", "version": "2.0.4"},
+                "clientInfo": {"name": "ai-sketch-bridge", "version": "2.1.0"},
             },
             timeout=2.5,
         )
