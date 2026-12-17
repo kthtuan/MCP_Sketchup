@@ -1463,9 +1463,10 @@
       <div class="topbar-controls">
         <div class="provider-select-wrap" title="Chọn công cụ AI">
           <select id="topProviderSelect" class="provider-select" aria-label="Chọn nhà cung cấp AI">
-            <option value="cli:gemini">Gemini</option>
+            <option value="cli:agy">Antigravity</option>
             <option value="cli:codex">ChatGPT</option>
             <option value="cli:claude">Claude</option>
+            <option value="cli:gemini">Gemini CLI</option>
             <option value="api">API</option>
           </select>
           <span class="provider-chevron" aria-hidden="true">
@@ -1634,25 +1635,25 @@
           <div id="cliSection" class="field-group">
             <span class="field-label">
               <span>Chọn CLI chính thức</span>
-              <span class="field-hint">Tự động gắn MCP</span>
+              <button id="refreshCliBtn" type="button" class="btn btn-sm" style="padding:2px 8px;font-size:11px;">Làm mới</button>
             </span>
 
             <div class="cli-list">
-              <!-- Gemini CLI -->
-              <div class="cli-card" data-cli="gemini">
-                <div class="cli-card-top" data-select-cli="gemini">
+              <!-- Antigravity CLI -->
+              <div class="cli-card" data-cli="agy">
+                <div class="cli-card-top" data-select-cli="agy">
                   <div class="cli-card-id">
                     <span class="cli-radio"></span>
                     <div>
-                      <div class="cli-name">Gemini CLI</div>
-                      <div id="cliCmd-gemini" class="cli-sub">@google/gemini-cli</div>
+                      <div class="cli-name">Antigravity CLI (Google)</div>
+                      <div id="cliCmd-agy" class="cli-sub">agy · Continue with Google</div>
                     </div>
                   </div>
-                  <span id="cliPill-gemini" class="cli-pill">Chưa cài</span>
+                  <span id="cliPill-agy" class="cli-pill">Chưa cài</span>
                 </div>
                 <div class="cli-card-actions">
-                  <button type="button" class="btn btn-sm btn-accent" data-cli-install="gemini">Cài đặt</button>
-                  <button type="button" class="btn btn-sm" data-cli-login="gemini">Đăng nhập trình duyệt</button>
+                  <button type="button" class="btn btn-sm btn-accent" data-cli-install="agy">Gắn MCP</button>
+                  <button type="button" class="btn btn-sm" data-cli-login="agy">Đăng nhập trình duyệt</button>
                 </div>
               </div>
 
@@ -1663,7 +1664,7 @@
                     <span class="cli-radio"></span>
                     <div>
                       <div class="cli-name">Codex CLI (ChatGPT)</div>
-                      <div id="cliCmd-codex" class="cli-sub">@openai/codex</div>
+                      <div id="cliCmd-codex" class="cli-sub">@openai/codex · Sign in with ChatGPT</div>
                     </div>
                   </div>
                   <span id="cliPill-codex" class="cli-pill">Chưa cài</span>
@@ -1681,7 +1682,7 @@
                     <span class="cli-radio"></span>
                     <div>
                       <div class="cli-name">Claude CLI</div>
-                      <div id="cliCmd-claude" class="cli-sub">@anthropic-ai/claude-code</div>
+                      <div id="cliCmd-claude" class="cli-sub">@anthropic-ai/claude-code · Sign in with Claude</div>
                     </div>
                   </div>
                   <span id="cliPill-claude" class="cli-pill">Chưa cài</span>
@@ -1691,10 +1692,28 @@
                   <button type="button" class="btn btn-sm" data-cli-login="claude">Đăng nhập trình duyệt</button>
                 </div>
               </div>
+
+              <!-- Gemini CLI -->
+              <div class="cli-card" data-cli="gemini">
+                <div class="cli-card-top" data-select-cli="gemini">
+                  <div class="cli-card-id">
+                    <span class="cli-radio"></span>
+                    <div>
+                      <div class="cli-name">Gemini CLI (Enterprise / API)</div>
+                      <div id="cliCmd-gemini" class="cli-sub">@google/gemini-cli</div>
+                    </div>
+                  </div>
+                  <span id="cliPill-gemini" class="cli-pill">Chưa cài</span>
+                </div>
+                <div class="cli-card-actions">
+                  <button type="button" class="btn btn-sm btn-accent" data-cli-install="gemini">Cài đặt</button>
+                  <button type="button" class="btn btn-sm" data-cli-login="gemini">Đăng nhập trình duyệt</button>
+                </div>
+              </div>
             </div>
 
             <div class="note-box">
-              Đăng nhập bằng tài khoản Google, ChatGPT hoặc Claude qua trình duyệt. Khi cài đặt, bridge tự đăng ký MCP để AI điều khiển trực tiếp SketchUp.
+              Đăng nhập bằng tài khoản Google (Antigravity), ChatGPT (Codex) hoặc Claude qua trình duyệt. Riêng Gemini cá nhân không dùng Antigravity có thể chọn tab "API Key trực tiếp" (khóa miễn phí tại aistudio.google.com/apikey).
             </div>
           </div>
 
@@ -1798,6 +1817,7 @@
       };
 
       var PROVIDER_LABELS = {
+        agy: 'Antigravity',
         gemini: 'Gemini',
         codex: 'ChatGPT',
         claude: 'Claude',
@@ -1807,6 +1827,7 @@
 
       var state = {
         cli: {
+          agy: { installed: false, cmd: '' },
           gemini: { installed: false, cmd: '' },
           codex: { installed: false, cmd: '' },
           claude: { installed: false, cmd: '' }
@@ -2176,7 +2197,7 @@
         els.metaBridgeLabel.textContent = state.bridge_running ? 'Bridge sẵn sàng' : 'Bridge tự khởi chạy';
 
         // Sync Settings Drawer CLI cards
-        ['gemini', 'codex', 'claude'].forEach(function (key) {
+        ['agy', 'gemini', 'codex', 'claude'].forEach(function (key) {
           var info = (state.cli && state.cli[key]) || { installed: false, cmd: '' };
           var pill = document.getElementById('cliPill-' + key);
           var cmdEl = document.getElementById('cliCmd-' + key);
@@ -2799,6 +2820,14 @@
       };
 
       // Init
+      var refreshCliBtn = document.getElementById('refreshCliBtn');
+      if (refreshCliBtn) {
+        refreshCliBtn.addEventListener('click', function () {
+          showToast(true, 'Đang kiểm tra lại trạng thái CLI...');
+          callRuby('ready');
+        });
+      }
+
       var readySent = false;
       function notifyReady() {
         if (readySent) return;

@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 export const NAME = 'ai-sketch-bridge';
-export const VERSION = '2.0.3';
+export const VERSION = '2.0.4';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
   'AI Sketch Bridge provides 16 local SketchUp tools and optional read-only remote planning tools. ' +
@@ -1342,6 +1342,38 @@ function upsertJsonMcpConfig(configPath, remove, binFile) {
   return true;
 }
 
+export function stripCodexMcpSections(existing) {
+  const markerStart = '# BEGIN AI-SKETCH-BRIDGE';
+  const markerEnd = '# END AI-SKETCH-BRIDGE';
+  const markerRe = new RegExp(`\\r?\\n?${markerStart}[\\s\\S]*?${markerEnd}\\r?\\n?`, 'g');
+  let text = String(existing || '').replace(markerRe, '\n');
+  // Also strip any legacy [mcp_servers.ai-sketch-bridge] or [mcp_servers."ai-sketch-bridge"] sections
+  // (e.g. written by older Bridge-Setup.exe without BEGIN/END markers) to prevent TOML duplicate key errors.
+  const lines = text.split(/\r?\n/);
+  const out = [];
+  let skipping = false;
+  const targetHeader = new RegExp(`^\\s*\\[mcp_servers\\.(?:"${NAME}"|'${NAME}'|${NAME})\\]\\s*(?:#.*)?$`);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (targetHeader.test(line)) {
+      if (out.length > 0 && /^\s*#\s*AI\s+Sketch\s+Bridge/i.test(out[out.length - 1])) {
+        out.pop();
+      }
+      skipping = true;
+      continue;
+    }
+    if (skipping) {
+      if (/^\s*\[/.test(line)) {
+        skipping = false;
+      } else {
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd();
+}
+
 function upsertCodexToml(configPath, remove, binFile) {
   const dir = path.dirname(configPath);
   if (!fs.existsSync(dir)) {
@@ -1350,8 +1382,7 @@ function upsertCodexToml(configPath, remove, binFile) {
   const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
   const markerStart = '# BEGIN AI-SKETCH-BRIDGE';
   const markerEnd = '# END AI-SKETCH-BRIDGE';
-  const re = new RegExp(`\\r?\\n?${markerStart}[\\s\\S]*?${markerEnd}\\r?\\n?`, 'g');
-  let cleaned = existing.replace(re, '').trimEnd();
+  let cleaned = stripCodexMcpSections(existing);
   if (!remove) {
     const escapedCmd = process.execPath.replace(/\\/g, '\\\\');
     const escaped = binFile.replace(/\\/g, '\\\\');

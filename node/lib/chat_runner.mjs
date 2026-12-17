@@ -18,6 +18,7 @@ import {
   protectTokenDpapi,
   requireCond,
   resolveRemoteConfig,
+  stripCodexMcpSections,
   unprotectTokenDpapi,
 } from './gateway.mjs';
 
@@ -30,6 +31,14 @@ export const CHAT_CLI_COMMANDS = new Set([
 ]);
 
 export const CLI_PROVIDERS = {
+  agy: {
+    id: 'agy',
+    label: 'Antigravity',
+    pkg: null,
+    installUrl: 'https://antigravity.google',
+    bin: 'agy',
+    loginCmd: 'agy',
+  },
   gemini: {
     id: 'gemini',
     label: 'Gemini',
@@ -241,17 +250,26 @@ export function detectCli(provider, { platform = process.platform, spawnSyncImpl
     }
   } catch {}
 
-  // Fallback check in common npm global bin locations.
+  // Fallback check in common npm global & native app bin locations (SketchUp PATH often omits user PATH).
+  const home = getHomeDir();
+  const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+  const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
   const candidates =
     platform === 'win32'
       ? [
-          path.join(process.env.APPDATA || path.join(getHomeDir(), 'AppData', 'Roaming'), 'npm', `${spec.bin}.cmd`),
-          path.join(process.env.APPDATA || path.join(getHomeDir(), 'AppData', 'Roaming'), 'npm', `${spec.bin}.exe`),
+          path.join(appData, 'npm', `${spec.bin}.cmd`),
+          path.join(appData, 'npm', `${spec.bin}.exe`),
+          path.join(localAppData, 'Programs', 'OpenAI', 'Codex', 'bin', `${spec.bin}.exe`),
+          path.join(localAppData, 'Programs', 'Antigravity', 'bin', `${spec.bin}.cmd`),
+          path.join(localAppData, 'Programs', 'Antigravity', 'bin', `${spec.bin}.exe`),
+          path.join(home, '.local', 'bin', `${spec.bin}.exe`),
+          path.join(home, '.local', 'bin', `${spec.bin}.cmd`),
         ]
       : [
           path.join('/opt/homebrew/bin', spec.bin),
           path.join('/usr/local/bin', spec.bin),
-          path.join(getHomeDir(), '.npm-global', 'bin', spec.bin),
+          path.join(home, '.local', 'bin', spec.bin),
+          path.join(home, '.npm-global', 'bin', spec.bin),
         ];
 
   for (const candidate of candidates) {
@@ -272,6 +290,7 @@ export function getCliStatus(deps = {}) {
   return {
     node_version: process.version,
     cli: {
+      agy: detectCli('agy', deps),
       gemini: detectCli('gemini', deps),
       codex: detectCli('codex', deps),
       claude: detectCli('claude', deps),
@@ -315,8 +334,7 @@ function upsertCodexMcpServer(configPath, binFile) {
   const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
   const markerStart = '# BEGIN AI-SKETCH-BRIDGE';
   const markerEnd = '# END AI-SKETCH-BRIDGE';
-  const re = new RegExp(`\\r?\\n?${markerStart}[\\s\\S]*?${markerEnd}\\r?\\n?`, 'g');
-  let cleaned = existing.replace(re, '').trimEnd();
+  let cleaned = stripCodexMcpSections(existing);
   const escapedCmd = process.execPath.replace(/\\/g, '\\\\');
   const escapedBin = binFile.replace(/\\/g, '\\\\');
   const block = [
@@ -332,6 +350,10 @@ function upsertCodexMcpServer(configPath, binFile) {
 }
 
 export function registerMcpForCli(provider, { homeDir = getHomeDir(), binFile = resolveBridgeBinFile() } = {}) {
+  if (provider === 'agy') {
+    const cfgPath = path.join(homeDir, '.gemini', 'antigravity', 'mcp_config.json');
+    return upsertJsonMcpServer(cfgPath, { command: process.execPath, args: [binFile] });
+  }
   if (provider === 'gemini') {
     const cfgPath = path.join(homeDir, '.gemini', 'settings.json');
     return upsertJsonMcpServer(cfgPath, { command: process.execPath, args: [binFile] });
@@ -349,7 +371,18 @@ export function registerMcpForCli(provider, { homeDir = getHomeDir(), binFile = 
 
 export function installCliProvider(provider, deps = {}) {
   const spec = CLI_PROVIDERS[provider];
-  requireCond(Boolean(spec), `Unsupported CLI provider: ${provider}. Use gemini, codex, or claude.`);
+  requireCond(Boolean(spec), `Unsupported CLI provider: ${provider}. Use agy, gemini, codex, or claude.`);
+
+  if (!spec.pkg) {
+    const configPath = registerMcpForCli(provider, deps);
+    return {
+      ok: true,
+      provider,
+      install_url: spec.installUrl || 'https://antigravity.google',
+      mcp_config: configPath,
+      message: `Đã đăng ký MCP cho ${spec.label}. Cài đặt ${spec.label} tại ${spec.installUrl || 'https://antigravity.google'} rồi bấm Làm mới.`,
+    };
+  }
 
   const platform = deps.platform || process.platform;
   const spawnSyncImpl = deps.spawnSyncImpl || spawnSync;
@@ -494,7 +527,7 @@ export function buildCliChatCommand(provider, cliCmd, prompt, model = '', { plat
   const cleanModel = typeof model === 'string' ? model.trim() : '';
 
   let cliArgs;
-  if (provider === 'gemini') {
+  if (provider === 'agy' || provider === 'gemini') {
     cliArgs = ['-p', prompt];
     if (cleanModel) cliArgs.push('-m', cleanModel);
   } else if (provider === 'codex') {
