@@ -9,10 +9,11 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import readline from 'node:readline';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 
 export const NAME = 'ai-sketch-bridge';
-export const VERSION = '1.7.0';
+export const VERSION = '1.7.1';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
   'AI Sketch Bridge provides 16 local SketchUp tools and optional read-only remote planning tools. ' +
@@ -1292,12 +1293,136 @@ async function runStdioSelfTest(live) {
     const info = await handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'model_info', arguments: {} } });
     if (info?.result?.isError) {
       console.log(`[INFO] SKETCHUP /  ${info.result.content?.[0]?.text || 'Not connected'}`);
-    } else {
-      const parsed = JSON.parse(info.result.content[0].text);
-      console.log(`[OK] SKETCHUP   /  v${parsed.version} | extension v${parsed.bridge_extension_version} | title="${parsed.title || 'Untitled'}"`);
+      return 2;
     }
+    const parsed = JSON.parse(info.result.content[0].text);
+    console.log(`[OK] SKETCHUP   /  v${parsed.version} | extension v${parsed.bridge_extension_version} | title="${parsed.title || 'Untitled'}"`);
   }
   return 0;
+}
+
+function getInstalledNodePaths() {
+  const { dir } = getRemoteConfigPaths();
+  const nodeRoot = path.join(dir, 'node');
+  return {
+    root: nodeRoot,
+    binDir: path.join(nodeRoot, 'bin'),
+    libDir: path.join(nodeRoot, 'lib'),
+    binFile: path.join(nodeRoot, 'bin', 'ai-sketch-bridge.mjs'),
+    libFile: path.join(nodeRoot, 'lib', 'gateway.mjs'),
+  };
+}
+
+function upsertJsonMcpConfig(configPath, remove, binFile) {
+  const dir = path.dirname(configPath);
+  if (!fs.existsSync(dir)) {
+    if (remove) return false;
+    return false;
+  }
+  let data = {};
+  if (fs.existsSync(configPath)) {
+    try {
+      data = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    } catch {
+      return false;
+    }
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
+  if (!data.mcpServers || typeof data.mcpServers !== 'object') data.mcpServers = {};
+  if (remove) {
+    if (!Object.prototype.hasOwnProperty.call(data.mcpServers, NAME)) return false;
+    delete data.mcpServers[NAME];
+  } else {
+    data.mcpServers[NAME] = {
+      command: 'node',
+      args: [binFile],
+    };
+  }
+  fs.writeFileSync(configPath, JSON.stringify(data, null, 2) + '\n', 'utf8');
+  return true;
+}
+
+function upsertCodexToml(configPath, remove, binFile) {
+  const dir = path.dirname(configPath);
+  if (!fs.existsSync(dir)) {
+    if (remove) return false;
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
+  const markerStart = '# BEGIN AI-SKETCH-BRIDGE';
+  const markerEnd = '# END AI-SKETCH-BRIDGE';
+  const re = new RegExp(`\\r?\\n?${markerStart}[\\s\\S]*?${markerEnd}\\r?\\n?`, 'g');
+  let cleaned = existing.replace(re, '').trimEnd();
+  if (!remove) {
+    const escaped = binFile.replace(/\\/g, '\\\\');
+    const block = [
+      markerStart,
+      `[mcp_servers.${NAME}]`,
+      'command = "node"',
+      `args = ["${escaped}"]`,
+      markerEnd,
+    ].join('\n');
+    cleaned = cleaned ? `${cleaned}\n\n${block}\n` : `${block}\n`;
+  } else if (cleaned) {
+    cleaned += '\n';
+  }
+  fs.writeFileSync(configPath, cleaned, 'utf8');
+  return true;
+}
+
+export async function runInstallFlow(remove = false) {
+  const home = getHomeDir();
+  const dest = getInstalledNodePaths();
+  if (!remove) {
+    const thisLib = fileURLToPath(import.meta.url);
+    const srcNodeDir = path.resolve(path.dirname(thisLib), '..');
+    const srcBin = path.join(srcNodeDir, 'bin', 'ai-sketch-bridge.mjs');
+    const srcLib = path.join(srcNodeDir, 'lib', 'gateway.mjs');
+    requireCond(fs.existsSync(srcBin) && fs.existsSync(srcLib), 'Missing node gateway source files.');
+    fs.mkdirSync(dest.binDir, { recursive: true });
+    fs.mkdirSync(dest.libDir, { recursive: true });
+    if (path.resolve(srcBin) !== path.resolve(dest.binFile)) fs.copyFileSync(srcBin, dest.binFile);
+    if (path.resolve(srcLib) !== path.resolve(dest.libFile)) fs.copyFileSync(srcLib, dest.libFile);
+    console.log(`[OK] NODE MCP   /  Installed zero-exe gateway at ${dest.binFile}`);
+  }
+
+  const agyPath = path.join(home, '.gemini', 'antigravity', 'mcp_config.json');
+  if (upsertJsonMcpConfig(agyPath, remove, dest.binFile)) {
+    console.log(`[OK] ANTIGRAVITY/  ${remove ? 'Removed from' : 'Registered in'} ${agyPath}`);
+  }
+
+  const codexPath = path.join(home, '.codex', 'config.toml');
+  if (upsertCodexToml(codexPath, remove, dest.binFile)) {
+    console.log(`[OK] CHATGPT    /  ${remove ? 'Removed from' : 'Registered in'} ${codexPath}`);
+  }
+
+  const claudeDir = process.platform === 'win32'
+    ? path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude')
+    : path.join(home, 'Library', 'Application Support', 'Claude');
+  const claudePath = path.join(claudeDir, 'claude_desktop_config.json');
+  if (upsertJsonMcpConfig(claudePath, remove, dest.binFile)) {
+    console.log(`[OK] CLAUDE     /  ${remove ? 'Removed from' : 'Registered in'} ${claudePath}`);
+  }
+
+  if (remove) {
+    try {
+      if (fs.existsSync(dest.root)) fs.rmSync(dest.root, { recursive: true, force: true });
+    } catch {}
+    console.log('[OK] REMOVED    /  AI Sketch Bridge Node.js gateway removed.');
+    return 0;
+  }
+
+  if (!resolveRemoteConfig() && process.stdin.isTTY) {
+    const token = await readTokenFromStdin();
+    if (token) {
+      await setTokenFlow(token);
+    } else {
+      console.log('[INFO] REMOTE   /  Skipped API Token. Running in Offline mode (16 local tools).');
+    }
+  } else {
+    await testRemoteConnection();
+  }
+  return await runStdioSelfTest(true);
 }
 
 export async function main(args) {
@@ -1307,6 +1432,12 @@ export async function main(args) {
   }
   const cmd = args[0];
   switch (cmd) {
+    case '--install':
+      requireCond(args.length === 1, 'Invalid arguments.');
+      return await runInstallFlow(false);
+    case '--remove':
+      requireCond(args.length === 1, 'Invalid arguments.');
+      return await runInstallFlow(true);
     case '--version':
     case '-v':
       console.log(`${NAME} ${VERSION} (Node.js ${process.version})`);

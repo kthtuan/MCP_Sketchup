@@ -27,7 +27,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '0.7.0'
+    '0.7.1'
   end
 
   def self.protocol_version
@@ -294,13 +294,30 @@ module AISketchBridge
     nil
   end
 
+  def self.installed_node_script_path
+    if RUBY_PLATFORM =~ /mswin|mingw|cygwin/i
+      base = ENV['LOCALAPPDATA'].to_s
+      return nil if base.empty?
+
+      File.join(base, 'AI-Sketch-Bridge', 'node', 'bin', 'ai-sketch-bridge.mjs')
+    else
+      File.join(Dir.home, '.ai_sketch_bridge', 'node', 'bin', 'ai-sketch-bridge.mjs')
+    end
+  end
+
   def self.remote_cli_command
+    is_win = RUBY_PLATFORM =~ /mswin|mingw|cygwin/i
+    node_script = installed_node_script_path
+    if node_script && File.file?(node_script)
+      node_bin = find_executable(is_win ? ['node.exe', 'node'] : ['node'])
+      return [node_bin, node_script] if node_bin
+    end
+
+    npx = find_executable(is_win ? ['npx.cmd', 'npx'] : ['npx'])
+    return [npx, '-y', 'ai-sketch-bridge'] if npx
+
     exe = bridge_exe_path
     return [exe] if exe && File.file?(exe)
-
-    npx_names = RUBY_PLATFORM =~ /mswin|mingw|cygwin/i ? ['npx.cmd', 'npx'] : ['npx']
-    npx = find_executable(npx_names)
-    return [npx, '-y', 'ai-sketch-bridge'] if npx
 
     nil
   end
