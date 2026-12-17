@@ -49,13 +49,8 @@ def main() -> None:
         package.write(rbz, rbz.name)
         package.write(ROOT / "sketchup_mcp_bridge.py", "sketchup_mcp_bridge.py")
         package.write(ROOT / "README.md", "HUONG_DAN.md")
-        for filename in ("Bridge.cs", "Setup.cs", "Cai-MCP.cmd"):
-            source = ROOT / "windows" / filename
-            if source.suffix == ".cmd":
-                content = source.read_text(encoding="utf-8").replace("\n", "\r\n")
-                package.writestr(filename, content.encode("utf-8"))
-            else:
-                package.write(source, filename)
+        cai_cmd = ROOT / "windows" / "Cai-MCP.cmd"
+        package.writestr("Cai-MCP.cmd", cai_cmd.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8"))
         package.write(ROOT / "examples" / "Mat_da_R35.json", "Mat_da_R35.json")
         if PACKAGE_JSON.is_file():
             package.write(PACKAGE_JSON, "package.json")

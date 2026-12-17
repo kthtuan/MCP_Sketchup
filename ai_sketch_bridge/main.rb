@@ -29,7 +29,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.0.0'
+    '1.0.1'
   end
 
   def self.protocol_version
@@ -321,6 +321,7 @@ module AISketchBridge
 
     if is_win
       candidates = [
+        File.join(ENV['LOCALAPPDATA'].to_s, 'AI-Sketch-Bridge', 'runtime', 'node', 'node.exe'),
         File.join(ENV['ProgramFiles'].to_s, 'nodejs', 'node.exe'),
         File.join(ENV['LOCALAPPDATA'].to_s, 'Programs', 'nodejs', 'node.exe')
       ]
