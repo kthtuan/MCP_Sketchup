@@ -29,7 +29,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.0.4'
+    '1.1.0'
   end
 
   def self.protocol_version
@@ -39,7 +39,8 @@ module AISketchBridge
   def self.supported_tools
     %w[
       model_info list_materials list_entities inspect_entities capture_view
-      create_boxes create_extrusions create_mesh follow_me boolean_solid
+      list_extensions select_entities
+      create_boxes create_extrusions create_mesh create_curves follow_me boolean_solid
       apply_materials group_entities transform_entities clone_entities
       delete_entities place_component
     ]
@@ -195,12 +196,18 @@ module AISketchBridge
       inspect_entities(model, request)
     when 'capture_view'
       capture_view(model, request)
+    when 'list_extensions'
+      list_extensions
+    when 'select_entities'
+      select_entities(model, request)
     when 'create_boxes'
       create_boxes(model, request)
     when 'create_extrusions'
       create_extrusions(model, request)
     when 'create_mesh'
       create_mesh(model, request)
+    when 'create_curves'
+      create_curves(model, request)
     when 'follow_me'
       follow_me(model, request)
     when 'boolean_solid'

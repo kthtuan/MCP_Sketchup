@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 export const NAME = 'ai-sketch-bridge';
-export const VERSION = '2.0.4';
+export const VERSION = '2.1.0';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
   'AI Sketch Bridge provides 16 local SketchUp tools and optional read-only remote planning tools. ' +
@@ -33,9 +33,12 @@ export const KNOWN_TOOLS = [
   'list_entities',
   'inspect_entities',
   'capture_view',
+  'list_extensions',
+  'select_entities',
   'create_boxes',
   'create_extrusions',
   'create_mesh',
+  'create_curves',
   'follow_me',
   'boolean_solid',
   'apply_materials',
@@ -52,6 +55,8 @@ const READ_ONLY_TOOLS = new Set([
   'list_entities',
   'inspect_entities',
   'capture_view',
+  'list_extensions',
+  'select_entities',
 ]);
 const EDIT_TOOLS = new Set(KNOWN_TOOLS.filter((t) => !READ_ONLY_TOOLS.has(t)));
 const FORBIDDEN_REMOTE_KEYS = new Set([
@@ -366,6 +371,18 @@ export function buildCatalog() {
       tag: tagSchema,
     },
   };
+  const curveSchema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name', 'points_3d_mm'],
+    properties: {
+      name: tagSchema,
+      points_3d_mm: { type: 'array', minItems: 2, maxItems: 256, items: xyz },
+      closed: { type: 'boolean' },
+      weld: { type: 'boolean' },
+      tag: tagSchema,
+    },
+  };
   const sweepSchema = {
     type: 'object',
     additionalProperties: false,
@@ -516,6 +533,26 @@ export function buildCatalog() {
       annotations: ro,
     },
     {
+      name: 'list_extensions',
+      description: 'List installed SketchUp extensions (name, version, creator, loaded status) via official Sketchup.extensions API.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations: ro,
+    },
+    {
+      name: 'select_entities',
+      description: 'Select Groups/ComponentInstances in SketchUp by target_ids or target_names (optionally clearing current selection first) so users or installed extensions can act on them.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          clear: { type: 'boolean' },
+          target_ids: idList128,
+          target_names: idList128,
+        },
+      },
+      annotations: ro,
+    },
+    {
       name: 'create_boxes',
       description: 'Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.',
       inputSchema: {
@@ -580,6 +617,22 @@ export function buildCatalog() {
           parent_group: tagSchema,
           parent_path: parentPathSchema,
           meshes: { type: 'array', minItems: 1, maxItems: 8, items: meshSchema },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'create_curves',
+      description: 'Create 1–16 named 3D guide curves/polylines (welded by default) in mm for Curviloft, ClothWorks, Follow Me, or Profile Builder workflows.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'curves'],
+        properties: {
+          model_token: { type: 'string' },
+          parent_group: tagSchema,
+          parent_path: parentPathSchema,
+          curves: { type: 'array', minItems: 1, maxItems: 16, items: curveSchema },
         },
       },
       annotations: wr,
@@ -785,7 +838,7 @@ export async function callLocalTool(tool, args) {
   const edit = EDIT_TOOLS.has(tool);
   requireCond(readOnly || edit, 'Unknown tool.');
   requireCond(args && typeof args === 'object' && !Array.isArray(args), 'Invalid tool arguments.');
-  if (tool === 'model_info' || tool === 'list_materials') {
+  if (tool === 'model_info' || tool === 'list_materials' || tool === 'list_extensions') {
     requireCond(Object.keys(args).length === 0, 'Invalid tool arguments.');
   }
 
@@ -814,6 +867,10 @@ export async function callLocalTool(tool, args) {
       if ('width' in args) payload.width = args.width;
       if ('height' in args) payload.height = args.height;
       if ('zoom_to_ids' in args) payload.zoom_to_ids = args.zoom_to_ids;
+    } else if (tool === 'select_entities') {
+      if ('clear' in args) payload.clear = args.clear;
+      if ('target_ids' in args) payload.target_ids = args.target_ids;
+      if ('target_names' in args) payload.target_names = args.target_names;
     }
   }
 
@@ -840,6 +897,9 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'create_mesh') {
       requireCond(Array.isArray(args.meshes), 'Provide model_token and meshes.');
       payload.meshes = args.meshes;
+    } else if (tool === 'create_curves') {
+      requireCond(Array.isArray(args.curves), 'Provide model_token and curves.');
+      payload.curves = args.curves;
     } else if (tool === 'follow_me') {
       requireCond(Array.isArray(args.sweeps), 'Provide model_token and sweeps.');
       payload.sweeps = args.sweeps;

@@ -24,7 +24,7 @@ static partial class Bridge
     static readonly string Home = Environment.GetEnvironmentVariable("USERPROFILE")
         ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     const string Name = "ai-sketch-bridge";
-    const string Version = "2.0.4";
+    const string Version = "2.1.0";
     const string DefaultRemoteUrl = "https://mcp.ktsdata.com/mcp";
     const string StaticRemoteFallbackInstructions =
         "AI Sketch Bridge provides 16 local SketchUp tools and optional read-only remote planning tools. " +
@@ -401,20 +401,22 @@ static partial class Bridge
     }
     static readonly string[] KnownTools = {
         "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
-        "create_boxes", "create_extrusions", "create_mesh", "follow_me", "boolean_solid",
+        "list_extensions", "select_entities",
+        "create_boxes", "create_extrusions", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component"
     };
     static Map Call(string tool, Map args) {
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
-            || tool == "inspect_entities" || tool == "capture_view";
+            || tool == "inspect_entities" || tool == "capture_view"
+            || tool == "list_extensions" || tool == "select_entities";
         bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_mesh"
-            || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
+            || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
             || tool == "delete_entities" || tool == "place_component";
         Require(readOnly || edit, "Unknown tool.");
         Require(args != null, "Invalid tool arguments.");
-        if (tool == "model_info" || tool == "list_materials") Require(args.Count == 0, "Invalid tool arguments.");
+        if (tool == "model_info" || tool == "list_materials" || tool == "list_extensions") Require(args.Count == 0, "Invalid tool arguments.");
         string session = LiveSession();
         Map meta = SessionMeta(session);
         var supported = Read(meta, "tools") as object[];
@@ -435,6 +437,10 @@ static partial class Bridge
                 if (args.ContainsKey("width")) payload["width"] = args["width"];
                 if (args.ContainsKey("height")) payload["height"] = args["height"];
                 if (args.ContainsKey("zoom_to_ids")) payload["zoom_to_ids"] = args["zoom_to_ids"];
+            } else if (tool == "select_entities") {
+                if (args.ContainsKey("clear")) payload["clear"] = args["clear"];
+                if (args.ContainsKey("target_ids")) payload["target_ids"] = args["target_ids"];
+                if (args.ContainsKey("target_names")) payload["target_names"] = args["target_names"];
             }
         }
         if(edit) {
@@ -451,6 +457,9 @@ static partial class Bridge
             } else if(tool == "create_mesh") {
                 Require(Read(args, "meshes") is object[], "Provide model_token and meshes.");
                 payload["meshes"] = args["meshes"];
+            } else if(tool == "create_curves") {
+                Require(Read(args, "curves") is object[], "Provide model_token and curves.");
+                payload["curves"] = args["curves"];
             } else if(tool == "follow_me") {
                 Require(Read(args, "sweeps") is object[], "Provide model_token and sweeps.");
                 payload["sweeps"] = args["sweeps"];
@@ -556,6 +565,16 @@ static partial class Bridge
                 rgb = rgbSchema, material = matSchema, tag = tagSchema
             }
         };
+        var curveSchema = new {
+            type = "object", additionalProperties = false, required = new[]{"name","points_3d_mm"},
+            properties = new {
+                name = tagSchema,
+                points_3d_mm = new { type = "array", minItems = 2, maxItems = 256, items = xyz },
+                closed = new { type = "boolean" },
+                weld = new { type = "boolean" },
+                tag = tagSchema
+            }
+        };
         var sweepSchema = new {
             type = "object", additionalProperties = false, required = new[]{"name","path_3d_mm","profile_2d_mm"},
             properties = new {
@@ -643,6 +662,17 @@ static partial class Bridge
                           zoom_to_ids = new { type = "array", minItems = 1, maxItems = 64, items = tagSchema }
                       } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
+            new { name = "list_extensions", description = "List installed SketchUp extensions (name, version, creator, loaded status) via official Sketchup.extensions API.",
+                  inputSchema = new {type="object", properties=new Map(), additionalProperties=false},
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
+            new { name = "select_entities", description = "Select Groups/ComponentInstances in SketchUp by target_ids or target_names (optionally clearing current selection first).",
+                  inputSchema = new {type="object", additionalProperties=false,
+                      properties = new {
+                          clear = new { type = "boolean" },
+                          target_ids = idList128,
+                          target_names = idList128
+                      } },
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
             new { name = "create_boxes", description = "Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","boxes"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
@@ -662,6 +692,11 @@ static partial class Bridge
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","meshes"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           meshes = new {type="array", minItems=1, maxItems=8, items=meshSchema} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "create_curves", description = "Create 1–16 named 3D guide curves/polylines (welded by default) in mm for Curviloft, ClothWorks, Follow Me, or Profile Builder workflows.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","curves"},
+                      properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
+                          curves = new {type="array", minItems=1, maxItems=16, items=curveSchema} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
             new { name = "follow_me", description = "Sweep 1–8 2D cross-section profiles [right_mm, up_mm] along 3D paths using SketchUp Follow Me (ideal for belt moldings, roof cornices, arch trims, handrails and eaves).",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","sweeps"},

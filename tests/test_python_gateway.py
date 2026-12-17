@@ -20,10 +20,10 @@ class PythonGatewayTest(unittest.TestCase):
         with mock.patch.object(bridge.urllib.request, "build_opener", return_value=opener):
             bridge._remote_rpc(bridge.DEFAULT_REMOTE_URL, "synthetic", "tools/list", {}, 1)
             request = opener.open.call_args.args[0]
-            self.assertEqual(request.get_header("User-agent"), "ai-sketch-bridge/2.0.4")
+            self.assertEqual(request.get_header("User-agent"), "ai-sketch-bridge/2.1.0")
             bridge._remote_notify_initialized(bridge.DEFAULT_REMOTE_URL, "synthetic", 1)
             request = opener.open.call_args.args[0]
-            self.assertEqual(request.get_header("User-agent"), "ai-sketch-bridge/2.0.4")
+            self.assertEqual(request.get_header("User-agent"), "ai-sketch-bridge/2.1.0")
 
     def test_custom_host_rejected_without_explicit_approval(self) -> None:
         with mock.patch.dict(
