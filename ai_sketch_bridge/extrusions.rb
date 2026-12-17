@@ -85,7 +85,7 @@ module AISketchBridge
     raise 'User declined in SketchUp.' unless UI.messagebox("Draw these profiles#{parent_note} in #{model_name}?\n\n#{plan}", MB_YESNO) == IDYES
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
-    model.start_operation('AI Sketch Bridge: Extrude profiles', true)
+    model.start_operation('Extrude Profiles', true)
     begin
       target_entities = resolve_parent_path_entities(model, path_segments)
       created = specs.map do |spec|

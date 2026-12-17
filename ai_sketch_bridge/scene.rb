@@ -371,7 +371,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     updated = []
-    model.start_operation('AI Sketch Bridge: Transform entities', true)
+    model.start_operation('Transform Entities', true)
     begin
       resolved.each do |r|
         r[:targets].each do |e|
@@ -478,7 +478,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     created_ids = []
-    model.start_operation('AI Sketch Bridge: Clone entities', true)
+    model.start_operation('Clone Entities', true)
     begin
       target_entities = resolve_parent_path_entities(model, path_segments)
       resolved.each do |r|

@@ -183,6 +183,11 @@ class PythonGatewayTest(unittest.TestCase):
                 text,
                 f"{rb_file.name} must use EXTENSION_ROOT instead of __dir__ for .rbe compatibility",
             )
+            self.assertNotIn(
+                "install_from_archive",
+                text,
+                f"{rb_file.name} must not self-install archives (Trimble Extension Warehouse policy)",
+            )
         pkg_ver = json.loads((repo_root / "package.json").read_text(encoding="utf-8"))["version"]
         self.assertIn(f"extension.version = '{pkg_ver}'", (repo_root / "ai_sketch_bridge.rb").read_text(encoding="utf-8"))
         self.assertIn(f"'{pkg_ver}'", (rb_dir / "main.rb").read_text(encoding="utf-8"))

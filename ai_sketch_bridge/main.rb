@@ -269,7 +269,7 @@ module AISketchBridge
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
-    model.start_operation('AI Sketch Bridge: Create boxes', true)
+    model.start_operation('Create Boxes', true)
     begin
       target_entities = resolve_parent_path_entities(model, path_segments)
       created = specs.map { |spec| build_box(model, target_entities, *spec) }
