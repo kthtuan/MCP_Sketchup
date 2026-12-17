@@ -1,0 +1,1364 @@
+// Zero-dependency local STDIO MCP adapter & optional stateless Remote MCP gateway for AI Sketch Bridge.
+// Node.js >= 18.17 (Windows & macOS). Zero native binaries, zero .exe compilation.
+// Offline with zero network access when no API token is configured; when a token is configured,
+// sends only allowlisted read-only remote planning tool arguments over HTTPS.
+// No local TCP listeners, no arbitrary Ruby evaluation, and no local session/model_token sent remotely.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import readline from 'node:readline';
+import { execFileSync, spawnSync } from 'node:child_process';
+
+export const NAME = 'ai-sketch-bridge';
+export const VERSION = '1.7.0';
+export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
+export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
+  'AI Sketch Bridge provides 16 local SketchUp tools and optional read-only remote planning tools. ' +
+  'Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation.';
+export const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+export const ALLOWED_REMOTE_TOOLS = [
+  'remote_status',
+  'plan_box',
+  'plan_hip_roof',
+  'plan_opening',
+  'plan_molding',
+  'check_assembly',
+];
+export const KNOWN_TOOLS = [
+  'model_info',
+  'list_materials',
+  'list_entities',
+  'inspect_entities',
+  'capture_view',
+  'create_boxes',
+  'create_extrusions',
+  'create_mesh',
+  'follow_me',
+  'boolean_solid',
+  'apply_materials',
+  'group_entities',
+  'transform_entities',
+  'clone_entities',
+  'delete_entities',
+  'place_component',
+];
+
+const READ_ONLY_TOOLS = new Set([
+  'model_info',
+  'list_materials',
+  'list_entities',
+  'inspect_entities',
+  'capture_view',
+]);
+const EDIT_TOOLS = new Set(KNOWN_TOOLS.filter((t) => !READ_ONLY_TOOLS.has(t)));
+const FORBIDDEN_REMOTE_KEYS = new Set([
+  'model_token',
+  'session',
+  'session_id',
+  'session_dir',
+  'local_session',
+]);
+const LOCAL_TOKEN_PATTERN = /\b[a-f0-9]{32}:[0-9]+\b/;
+const TOKEN_ENTROPY = 'AI-Sketch-Bridge.RemoteToken.v1';
+
+export function requireCond(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+export function isPlainPath(p) {
+  try {
+    return !fs.lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+export function getHomeDir() {
+  return process.env.AI_SKETCH_HOME || os.homedir();
+}
+
+export function getRemoteConfigPaths() {
+  if (process.env.AI_SKETCH_REMOTE_CONFIG) {
+    const file = process.env.AI_SKETCH_REMOTE_CONFIG;
+    return { dir: path.dirname(file), file };
+  }
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || path.join(getHomeDir(), 'AppData', 'Local');
+    const dir = path.join(localAppData, 'AI-Sketch-Bridge');
+    return { dir, file: path.join(dir, 'remote.json') };
+  }
+  const dir = path.join(getHomeDir(), '.ai_sketch_bridge');
+  return { dir, file: path.join(dir, 'remote.json') };
+}
+
+export function validateRemoteUrl(rawUrl) {
+  requireCond(typeof rawUrl === 'string' && rawUrl.trim().length > 0, 'Remote URL must not be empty.');
+  let url;
+  try {
+    url = new URL(rawUrl.trim());
+  } catch {
+    throw new Error('Remote URL must be a valid https:// URL without embedded credentials.');
+  }
+  requireCond(
+    url.protocol === 'https:' && Boolean(url.hostname) && !url.username && !url.password,
+    'Remote URL must be a valid https:// URL without embedded credentials.'
+  );
+  return url;
+}
+
+export function isDefaultRemoteHost(url) {
+  const def = new URL(DEFAULT_REMOTE_URL);
+  return url.hostname.toLowerCase() === def.hostname.toLowerCase();
+}
+
+export function maskTokenHint(token) {
+  if (typeof token !== 'string' || !token.trim()) return '(not set)';
+  const t = token.trim();
+  if (t.length >= 16) return `${t.slice(0, 9)}****${t.slice(-4)}`;
+  if (t.length >= 8) return `${t.slice(0, 2)}****${t.slice(-2)}`;
+  return '****';
+}
+
+// Windows DPAPI protect/unprotect via built-in PowerShell (passing secret via stdin, NEVER CLI args).
+export function protectTokenDpapi(token) {
+  const psScript = [
+    'Add-Type -AssemblyName System.Security;',
+    '$t = [Console]::In.ReadToEnd().Trim();',
+    '$e = [Text.Encoding]::UTF8.GetBytes("' + TOKEN_ENTROPY + '");',
+    '$b = [Text.Encoding]::UTF8.GetBytes($t);',
+    '$c = [Security.Cryptography.ProtectedData]::Protect($b, $e, [Security.Cryptography.DataProtectionScope]::CurrentUser);',
+    '[Console]::Out.Write([Convert]::ToBase64String($c))',
+  ].join(' ');
+  const res = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+    { input: token, encoding: 'utf8', windowsHide: true, timeout: 10000 }
+  );
+  if (res.status !== 0 || !res.stdout) {
+    throw new Error('Failed to encrypt token with Windows DPAPI.');
+  }
+  return res.stdout.trim();
+}
+
+export function unprotectTokenDpapi(b64) {
+  const psScript = [
+    'Add-Type -AssemblyName System.Security;',
+    '$s = [Console]::In.ReadToEnd().Trim();',
+    '$e = [Text.Encoding]::UTF8.GetBytes("' + TOKEN_ENTROPY + '");',
+    '$c = [Convert]::FromBase64String($s);',
+    '$p = [Security.Cryptography.ProtectedData]::Unprotect($c, $e, [Security.Cryptography.DataProtectionScope]::CurrentUser);',
+    '[Console]::Out.Write([Text.Encoding]::UTF8.GetString($p))',
+  ].join(' ');
+  const res = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+    { input: b64, encoding: 'utf8', windowsHide: true, timeout: 10000 }
+  );
+  if (res.status !== 0) return null;
+  return (res.stdout || '').trim() || null;
+}
+
+export function readRemoteConfigFile() {
+  try {
+    const { dir, file } = getRemoteConfigPaths();
+    if (!fs.existsSync(dir) || !isPlainPath(dir)) return null;
+    if (!fs.existsSync(file) || !isPlainPath(file)) return null;
+    if (fs.statSync(file).size > 16384) return null;
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveRemoteConfigFile({ endpoint, tokenDpapi, tokenPlain, approvedCustomHost }) {
+  const { dir, file } = getRemoteConfigPaths();
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  requireCond(isPlainPath(dir), 'Remote config directory is a link.');
+  if (fs.existsSync(file)) requireCond(isPlainPath(file), 'remote.json is a link.');
+  const payload = { endpoint };
+  if (approvedCustomHost) payload.approved_custom_host = true;
+  if (tokenDpapi) payload.token_dpapi = tokenDpapi;
+  else if (tokenPlain) payload.token = tokenPlain;
+  const tmp = path.join(dir, `remote-${crypto.randomBytes(8).toString('hex')}.tmp`);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } finally {
+    try {
+      if (fs.existsSync(tmp) && isPlainPath(tmp)) fs.unlinkSync(tmp);
+    } catch {}
+  }
+}
+
+export function resolveRemoteConfig() {
+  if (process.env.AI_SKETCH_OFFLINE_ONLY === '1') return null;
+  const envToken = (process.env.AI_SKETCH_REMOTE_TOKEN || '').trim();
+  const envUrl = (process.env.AI_SKETCH_REMOTE_URL || '').trim();
+  const stored = readRemoteConfigFile();
+
+  let token = null;
+  let fromEnv = false;
+  let source = 'none';
+  if (envToken) {
+    token = envToken;
+    fromEnv = true;
+    source = 'env';
+  } else if (stored) {
+    if (typeof stored.token_dpapi === 'string' && stored.token_dpapi.trim() && process.platform === 'win32') {
+      token = unprotectTokenDpapi(stored.token_dpapi.trim());
+      if (token) source = 'DPAPI';
+    } else if (typeof stored.token === 'string' && stored.token.trim()) {
+      token = stored.token.trim();
+      source = 'file';
+    }
+  }
+  if (!token) return null;
+
+  const urlFromEnv = Boolean(envUrl);
+  const rawEndpoint = urlFromEnv
+    ? envUrl
+    : typeof stored?.endpoint === 'string' && stored.endpoint.trim()
+      ? stored.endpoint.trim()
+      : DEFAULT_REMOTE_URL;
+
+  let uri;
+  try {
+    uri = validateRemoteUrl(rawEndpoint);
+  } catch {
+    return null;
+  }
+
+  if (!isDefaultRemoteHost(uri)) {
+    if (urlFromEnv) {
+      const envApproved = process.env.AI_SKETCH_ALLOW_CUSTOM_HOST === '1';
+      if (!envApproved || !fromEnv) return null;
+    } else {
+      if (stored?.approved_custom_host !== true) return null;
+    }
+  }
+
+  return { endpoint: uri.toString(), token, fromEnv, source };
+}
+
+export function rejectLocalSecrets(node) {
+  if (Array.isArray(node)) {
+    for (const item of node) rejectLocalSecrets(item);
+    return;
+  }
+  if (node && typeof node === 'object') {
+    for (const [k, v] of Object.entries(node)) {
+      requireCond(
+        !FORBIDDEN_REMOTE_KEYS.has(k.toLowerCase()),
+        'Remote tools must not receive model_token or local session info.'
+      );
+      rejectLocalSecrets(v);
+    }
+    return;
+  }
+  if (typeof node === 'string') {
+    requireCond(
+      !LOCAL_TOKEN_PATTERN.test(node) && !node.toLowerCase().includes('.ai_sketch_bridge'),
+      'Remote tools must not receive model_token or local session info.'
+    );
+  }
+}
+
+export function buildCatalog() {
+  const xyz = {
+    type: 'array',
+    items: { type: 'number', minimum: -1000000, maximum: 1000000 },
+    minItems: 3,
+    maxItems: 3,
+  };
+  const dims = {
+    type: 'array',
+    items: { type: 'number', minimum: 1, maximum: 1000000 },
+    minItems: 3,
+    maxItems: 3,
+  };
+  const scaleSchema = {
+    type: 'array',
+    items: { type: 'number', minimum: 0.01, maximum: 100 },
+    minItems: 3,
+    maxItems: 3,
+  };
+  const rotSchema = { type: 'number', minimum: -360, maximum: 360 };
+  const rot3Schema = { type: 'array', minItems: 3, maxItems: 3, items: rotSchema };
+  const mirrorSchema = { type: 'string', enum: ['X', 'Y', 'Z'] };
+  const rgbSchema = {
+    type: 'array',
+    minItems: 3,
+    maxItems: 3,
+    items: { type: 'integer', minimum: 0, maximum: 255 },
+  };
+  const matSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      name: { type: 'string', minLength: 1, maxLength: 64 },
+      rgb: rgbSchema,
+      texture: { type: 'string', minLength: 1, maxLength: 128 },
+      size_mm: {
+        type: 'array',
+        minItems: 2,
+        maxItems: 2,
+        items: { type: 'number', minimum: 1, maximum: 1000000 },
+      },
+      alpha: { type: 'number', minimum: 0.0, maximum: 1.0 },
+    },
+  };
+  const tagSchema = { type: 'string', minLength: 1, maxLength: 64 };
+  const parentPathSchema = { type: 'array', minItems: 1, maxItems: 6, items: tagSchema };
+  const idList12 = { type: 'array', minItems: 1, maxItems: 12, items: tagSchema };
+  const idList128 = { type: 'array', minItems: 1, maxItems: 128, items: tagSchema };
+  const pts2dSchema = {
+    type: 'array',
+    minItems: 3,
+    maxItems: 96,
+    items: {
+      type: 'array',
+      minItems: 2,
+      maxItems: 2,
+      items: { type: 'number', minimum: -1000000, maximum: 1000000 },
+    },
+  };
+  const box = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name', 'origin_mm', 'size_mm'],
+    properties: {
+      name: tagSchema,
+      origin_mm: xyz,
+      size_mm: dims,
+      rotation_z_deg: rotSchema,
+      rotate_deg: rot3Schema,
+      rgb: rgbSchema,
+      material: matSchema,
+      tag: tagSchema,
+    },
+  };
+  const meshSchema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name', 'vertices_mm', 'faces'],
+    properties: {
+      name: tagSchema,
+      vertices_mm: { type: 'array', minItems: 3, maxItems: 512, items: xyz },
+      faces: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 512,
+        items: {
+          type: 'array',
+          minItems: 3,
+          maxItems: 64,
+          items: { type: 'integer', minimum: 0, maximum: 511 },
+        },
+      },
+      smooth_angle_deg: { type: 'number', minimum: 0, maximum: 180 },
+      require_solid: { type: 'boolean' },
+      rgb: rgbSchema,
+      material: matSchema,
+      tag: tagSchema,
+    },
+  };
+  const sweepSchema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name', 'path_3d_mm', 'profile_2d_mm'],
+    properties: {
+      name: tagSchema,
+      path_3d_mm: { type: 'array', minItems: 2, maxItems: 128, items: xyz },
+      closed: { type: 'boolean' },
+      profile_2d_mm: pts2dSchema,
+      rgb: rgbSchema,
+      material: matSchema,
+      tag: tagSchema,
+    },
+  };
+  const boolOpSchema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['operation'],
+    properties: {
+      operation: { type: 'string', enum: ['subtract', 'trim', 'union', 'intersect'] },
+      target_id: tagSchema,
+      target_name: tagSchema,
+      tool_id: tagSchema,
+      tool_name: tagSchema,
+      result_name: tagSchema,
+    },
+  };
+  const assignSchema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['material'],
+    properties: {
+      target_id: tagSchema,
+      target_name: tagSchema,
+      material: matSchema,
+      tag: tagSchema,
+    },
+  };
+  const transformOpSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      target_id: tagSchema,
+      target_name: tagSchema,
+      translate_mm: xyz,
+      rotate_z_deg: rotSchema,
+      rotate_deg: rot3Schema,
+      mirror: mirrorSchema,
+      scale: scaleSchema,
+      pivot_mm: xyz,
+    },
+  };
+  const linearArraySchema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['count', 'step_mm'],
+    properties: {
+      count: { type: 'integer', minimum: 2, maximum: 64 },
+      step_mm: xyz,
+      step_rotate_z_deg: rotSchema,
+    },
+  };
+  const cloneSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      source_id: tagSchema,
+      source_name: tagSchema,
+      name: tagSchema,
+      translate_mm: xyz,
+      place_min_mm: xyz,
+      rotate_z_deg: rotSchema,
+      rotate_deg: rot3Schema,
+      mirror: mirrorSchema,
+      scale: scaleSchema,
+      linear_array: linearArraySchema,
+      rgb: rgbSchema,
+      material: matSchema,
+      tag: tagSchema,
+    },
+  };
+  const placementSchema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['file', 'origin_mm'],
+    properties: {
+      file: { type: 'string', minLength: 1, maxLength: 128 },
+      name: tagSchema,
+      origin_mm: xyz,
+      rotate_z_deg: rotSchema,
+      rotate_deg: rot3Schema,
+      mirror: mirrorSchema,
+      scale: scaleSchema,
+      tag: tagSchema,
+    },
+  };
+
+  const ro = { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true };
+  const wr = { readOnlyHint: false, destructiveHint: false, openWorldHint: false, idempotentHint: false };
+  const de = { readOnlyHint: false, destructiveHint: true, openWorldHint: false, idempotentHint: false };
+
+  return [
+    {
+      name: 'model_info',
+      description: 'Read active SketchUp model title, version, entity count, materials_dir, captures_dir, components_dir and model_token.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations: ro,
+    },
+    {
+      name: 'list_materials',
+      description: 'List materials in the active SketchUp model and texture image files in ~/.ai_sketch_bridge/materials/.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations: ro,
+    },
+    {
+      name: 'list_entities',
+      description: 'List top-level Groups and ComponentInstances (or only_selected) with persistent_id, name, definition, material, tag, world bounds_mm, and grouped summary.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          limit: { type: 'integer', minimum: 1, maximum: 200 },
+          name_contains: { type: 'string', maxLength: 64 },
+          only_selected: { type: 'boolean' },
+        },
+      },
+      annotations: ro,
+    },
+    {
+      name: 'inspect_entities',
+      description: 'Deep-inspect selected Groups/ComponentInstances (or up to 12 target_ids): world bounds_mm, origin_mm, rotation_z_deg, nested materials with texture sizes, direct children, horizontal Z levels, and major vertical/chamfered faces.',
+      inputSchema: { type: 'object', additionalProperties: false, properties: { target_ids: idList12 } },
+      annotations: ro,
+    },
+    {
+      name: 'capture_view',
+      description: 'Export the current SketchUp viewport (optionally framing zoom_to_ids temporarily and restoring camera) to ~/.ai_sketch_bridge/captures/.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          filename: { type: 'string', minLength: 1, maxLength: 128 },
+          width: { type: 'integer', minimum: 320, maximum: 1920 },
+          height: { type: 'integer', minimum: 240, maximum: 1080 },
+          zoom_to_ids: { type: 'array', minItems: 1, maxItems: 64, items: tagSchema },
+        },
+      },
+      annotations: ro,
+    },
+    {
+      name: 'create_boxes',
+      description: 'Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'boxes'],
+        properties: {
+          model_token: { type: 'string' },
+          parent_group: tagSchema,
+          parent_path: parentPathSchema,
+          boxes: { type: 'array', minItems: 1, maxItems: 12, items: box },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'create_extrusions',
+      description: 'Extrude 1–12 closed 2D profiles as solid groups with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'profiles'],
+        properties: {
+          model_token: { type: 'string' },
+          parent_group: tagSchema,
+          parent_path: parentPathSchema,
+          profiles: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 12,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['name', 'origin_mm', 'plane', 'points_mm', 'depth_mm'],
+              properties: {
+                name: tagSchema,
+                origin_mm: xyz,
+                plane: { type: 'string', enum: ['XY', 'XZ', 'YZ'] },
+                depth_mm: { type: 'number', minimum: 1, maximum: 1000000 },
+                points_mm: pts2dSchema,
+                rotation_z_deg: rotSchema,
+                rotate_deg: rot3Schema,
+                rgb: rgbSchema,
+                material: matSchema,
+                tag: tagSchema,
+              },
+            },
+          },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'create_mesh',
+      description: 'Create 1–8 true 3D polygon meshes/solids from 3D vertices_mm and face index lists (ideal for sloped hip/L-shaped roofs, gables, chamfers, stairs and angled planes).',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'meshes'],
+        properties: {
+          model_token: { type: 'string' },
+          parent_group: tagSchema,
+          parent_path: parentPathSchema,
+          meshes: { type: 'array', minItems: 1, maxItems: 8, items: meshSchema },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'follow_me',
+      description: 'Sweep 1–8 2D cross-section profiles [right_mm, up_mm] along 3D paths using SketchUp Follow Me (ideal for belt moldings, roof cornices, arch trims, handrails and eaves).',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'sweeps'],
+        properties: {
+          model_token: { type: 'string' },
+          parent_group: tagSchema,
+          parent_path: parentPathSchema,
+          sweeps: { type: 'array', minItems: 1, maxItems: 8, items: sweepSchema },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'boolean_solid',
+      description: 'Run 1–16 SketchUp Pro Solid Tools boolean operations (subtract, trim, union, intersect) on manifold solids in the same context. Preserves target name/material/tag.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'operations'],
+        properties: {
+          model_token: { type: 'string' },
+          operations: { type: 'array', minItems: 1, maxItems: 16, items: boolOpSchema },
+        },
+      },
+      annotations: de,
+    },
+    {
+      name: 'apply_materials',
+      description: 'Apply named materials, texture maps (from ~/.ai_sketch_bridge/materials/ with size_mm), and optional tags to up to 64 existing groups.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'assignments'],
+        properties: {
+          model_token: { type: 'string' },
+          assignments: { type: 'array', minItems: 1, maxItems: 64, items: assignSchema },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'group_entities',
+      description: 'Wrap existing entities (in model root or parent_path) into a named Group or reusable Component (as_component: true) with optional tag.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'group_name'],
+        properties: {
+          model_token: { type: 'string' },
+          group_name: tagSchema,
+          tag: tagSchema,
+          as_component: { type: 'boolean' },
+          parent_group: tagSchema,
+          parent_path: parentPathSchema,
+          target_ids: idList128,
+          target_names: idList128,
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'transform_entities',
+      description: 'Move (translate_mm), 3D-rotate (rotate_deg [rx,ry,rz] or rotate_z_deg), mirror (X/Y/Z), and/or scale up to 32 existing Groups/ComponentInstances.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'operations'],
+        properties: {
+          model_token: { type: 'string' },
+          operations: { type: 'array', minItems: 1, maxItems: 32, items: transformOpSchema },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'clone_entities',
+      description: 'Clone up to 32 existing Groups/Components (including nested modules) with 3D rotation, mirror, scale, parent_path and optional linear_array (up to 64 copies per item).',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'clones'],
+        properties: {
+          model_token: { type: 'string' },
+          parent_group: tagSchema,
+          parent_path: parentPathSchema,
+          clones: { type: 'array', minItems: 1, maxItems: 32, items: cloneSchema },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'delete_entities',
+      description: 'Delete 1–128 Groups or ComponentInstances matched by target_ids or target_names after SketchUp confirmation (undoable).',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token'],
+        properties: {
+          model_token: { type: 'string' },
+          target_ids: idList128,
+          target_names: idList128,
+        },
+      },
+      annotations: de,
+    },
+    {
+      name: 'place_component',
+      description: 'Load and place 1–16 local .skp library components from ~/.ai_sketch_bridge/components/ with world origin_mm, 3D rotation, mirror, scale, tag and parent_path.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'placements'],
+        properties: {
+          model_token: { type: 'string' },
+          parent_group: tagSchema,
+          parent_path: parentPathSchema,
+          placements: { type: 'array', minItems: 1, maxItems: 16, items: placementSchema },
+        },
+      },
+      annotations: wr,
+    },
+  ];
+}
+
+// --- Local SketchUp File-IPC ---
+
+function liveSession() {
+  const root = path.join(getHomeDir(), '.ai_sketch_bridge');
+  const live = [];
+  if (fs.existsSync(root) && isPlainPath(root)) {
+    for (const entry of fs.readdirSync(root)) {
+      if (!/^[a-f0-9]{32}$/.test(entry)) continue;
+      const dir = path.join(root, entry);
+      const beat = path.join(dir, 'alive');
+      try {
+        if (!isPlainPath(dir) || !fs.existsSync(beat) || !isPlainPath(beat)) continue;
+        const ageSec = (Date.now() - fs.statSync(beat).mtimeMs) / 1000;
+        if (ageSec >= -2 && ageSec < 15) live.push(dir);
+      } catch {}
+    }
+  }
+  requireCond(
+    live.length > 0,
+    'Open one SketchUp window, select Extensions > AI Sketch Bridge > Start bridge and close the OK dialog.'
+  );
+  requireCond(
+    live.length === 1,
+    'More than one active bridge. Keep Start bridge enabled in exactly one SketchUp window.'
+  );
+  return live[0];
+}
+
+function sessionMeta(sessionDir) {
+  const metaPath = path.join(sessionDir, 'meta.json');
+  try {
+    if (!fs.existsSync(metaPath) || !isPlainPath(metaPath) || fs.statSync(metaPath).size > 16384) return null;
+    return JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function validateModelToken(args, sessionDir) {
+  const t = args?.model_token;
+  const sessionId = path.basename(sessionDir);
+  requireCond(
+    typeof t === 'string' && /^[a-f0-9]{32}:[0-9]+$/.test(t) && t.startsWith(`${sessionId}:`),
+    'Call model_info for the active SketchUp session first.'
+  );
+}
+
+function validateVector(v, isSize) {
+  requireCond(Array.isArray(v) && v.length === 3, 'Each vector must contain three numbers in mm.');
+  for (const x of v) {
+    requireCond(typeof x === 'number' && Number.isFinite(x), 'Use numeric coordinates.');
+    requireCond(
+      Math.abs(x) <= 1000000 && (!isSize || x >= 1),
+      'Coordinate limit +/-1000000 mm. Each size must be at least 1 mm.'
+    );
+  }
+}
+
+function removeOwnFile(p) {
+  try {
+    if (fs.existsSync(p) && isPlainPath(p)) fs.unlinkSync(p);
+  } catch {}
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+export async function callLocalTool(tool, args) {
+  const readOnly = READ_ONLY_TOOLS.has(tool);
+  const edit = EDIT_TOOLS.has(tool);
+  requireCond(readOnly || edit, 'Unknown tool.');
+  requireCond(args && typeof args === 'object' && !Array.isArray(args), 'Invalid tool arguments.');
+  if (tool === 'model_info' || tool === 'list_materials') {
+    requireCond(Object.keys(args).length === 0, 'Invalid tool arguments.');
+  }
+
+  const session = liveSession();
+  const meta = sessionMeta(session);
+  if (Array.isArray(meta?.tools) && !meta.tools.includes(tool)) {
+    const ver = meta.extension_version ? ` (running v${meta.extension_version})` : '';
+    throw new Error(
+      `SketchUp is running an older AI Sketch Bridge extension in memory${ver} that does not support '${tool}'. ` +
+        'Install the latest RBZ and select Extensions > AI Sketch Bridge > Reload bridge (or restart SketchUp).'
+    );
+  }
+
+  const seconds = edit ? 45 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const payload = { tool };
+
+  if (readOnly) {
+    if (tool === 'list_entities') {
+      if ('limit' in args) payload.limit = args.limit;
+      if ('name_contains' in args) payload.name_contains = args.name_contains;
+      if ('only_selected' in args) payload.only_selected = args.only_selected;
+    } else if (tool === 'inspect_entities') {
+      if ('target_ids' in args) payload.target_ids = args.target_ids;
+    } else if (tool === 'capture_view') {
+      if ('filename' in args) payload.filename = args.filename;
+      if ('width' in args) payload.width = args.width;
+      if ('height' in args) payload.height = args.height;
+      if ('zoom_to_ids' in args) payload.zoom_to_ids = args.zoom_to_ids;
+    }
+  }
+
+  if (edit) {
+    validateModelToken(args, session);
+    payload.model_token = args.model_token;
+    if ('parent_group' in args) payload.parent_group = args.parent_group;
+    if ('parent_path' in args) payload.parent_path = args.parent_path;
+
+    if (tool === 'create_boxes') {
+      requireCond(Array.isArray(args.boxes) && args.boxes.length >= 1 && args.boxes.length <= 12, 'Provide 1 to 12 boxes and the current model_token.');
+      for (const b of args.boxes) {
+        requireCond(
+          typeof b?.name === 'string' && b.name.trim().length > 0 && b.name.length <= 64 && !/[\x00-\x1f]/.test(b.name),
+          'Use a visible box name of 1 to 64 characters and two vectors.'
+        );
+        validateVector(b.origin_mm, false);
+        validateVector(b.size_mm, true);
+      }
+      payload.boxes = args.boxes;
+    } else if (tool === 'create_extrusions') {
+      requireCond(Array.isArray(args.profiles), 'Provide model_token and profiles.');
+      payload.profiles = args.profiles;
+    } else if (tool === 'create_mesh') {
+      requireCond(Array.isArray(args.meshes), 'Provide model_token and meshes.');
+      payload.meshes = args.meshes;
+    } else if (tool === 'follow_me') {
+      requireCond(Array.isArray(args.sweeps), 'Provide model_token and sweeps.');
+      payload.sweeps = args.sweeps;
+    } else if (tool === 'boolean_solid') {
+      requireCond(Array.isArray(args.operations), 'Provide model_token and operations.');
+      payload.operations = args.operations;
+    } else if (tool === 'apply_materials') {
+      requireCond(Array.isArray(args.assignments), 'Provide model_token and assignments.');
+      payload.assignments = args.assignments;
+    } else if (tool === 'group_entities') {
+      requireCond(
+        typeof args.group_name === 'string' && (Array.isArray(args.target_ids) || Array.isArray(args.target_names)),
+        'Provide model_token, group_name, and target_ids or target_names.'
+      );
+      payload.group_name = args.group_name;
+      if ('target_ids' in args) payload.target_ids = args.target_ids;
+      if ('target_names' in args) payload.target_names = args.target_names;
+      if ('tag' in args) payload.tag = args.tag;
+      if ('as_component' in args) payload.as_component = args.as_component;
+    } else if (tool === 'transform_entities') {
+      requireCond(Array.isArray(args.operations), 'Provide model_token and operations.');
+      payload.operations = args.operations;
+    } else if (tool === 'clone_entities') {
+      requireCond(Array.isArray(args.clones), 'Provide model_token and clones.');
+      payload.clones = args.clones;
+    } else if (tool === 'delete_entities') {
+      requireCond(Array.isArray(args.target_ids) || Array.isArray(args.target_names), 'Provide target_ids or target_names.');
+      if ('target_ids' in args) payload.target_ids = args.target_ids;
+      if ('target_names' in args) payload.target_names = args.target_names;
+    } else if (tool === 'place_component') {
+      requireCond(Array.isArray(args.placements), 'Provide model_token and placements.');
+      payload.placements = args.placements;
+    }
+  }
+
+  payload.deadline = Date.now() / 1000 + seconds;
+  const data = Buffer.from(JSON.stringify(payload), 'utf8');
+  requireCond(data.length <= 65536, 'Request exceeds 64 KiB.');
+
+  const prefix = path.join(session, crypto.randomBytes(16).toString('hex'));
+  const tmp = `${prefix}.sending`;
+  const req = `${prefix}.request`;
+  const res = `${prefix}.response`;
+
+  const started = Date.now();
+  try {
+    fs.writeFileSync(tmp, data, { flag: 'wx' });
+    fs.renameSync(tmp, req);
+    while ((Date.now() - started) / 1000 < seconds) {
+      if (fs.existsSync(res)) {
+        requireCond(isPlainPath(res) && fs.statSync(res).size <= 1048576, 'Unexpected response file.');
+        const envelope = JSON.parse(fs.readFileSync(res, 'utf8'));
+        if (envelope?.ok !== true) {
+          throw new Error(typeof envelope?.error === 'string' ? envelope.error : 'Invalid reply from SketchUp.');
+        }
+        requireCond(envelope.result && typeof envelope.result === 'object', 'Empty response from SketchUp.');
+        if (tool === 'model_info') {
+          requireCond(
+            typeof envelope.result.title === 'string' && typeof envelope.result.selected_count === 'number',
+            'Missing model title or selected_count.'
+          );
+        }
+        return envelope.result;
+      }
+      await sleep(75);
+    }
+    throw new Error(
+      edit
+        ? 'SketchUp timed out. Inspect the model before any retry.'
+        : 'No reply in 8 seconds. Close dialogs in SketchUp and check Start bridge.'
+    );
+  } finally {
+    removeOwnFile(tmp);
+    removeOwnFile(req);
+    removeOwnFile(res);
+  }
+}
+
+// --- Remote MCP Stateless HTTP Client ---
+
+export class RemoteClient {
+  constructor(fetchImpl = globalThis.fetch) {
+    this.fetch = fetchImpl;
+    this.protocolVersion = null;
+    this.toolsCache = null;
+    this.toolsCached = false;
+    this.reqId = 1;
+  }
+
+  reset() {
+    this.protocolVersion = null;
+    this.toolsCache = null;
+    this.toolsCached = false;
+  }
+
+  async rpc(cfg, method, params, timeoutMs) {
+    requireCond(cfg && cfg.token, 'Remote MCP token is not configured.');
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      Authorization: `Bearer ${cfg.token}`,
+      'User-Agent': `${NAME}/${VERSION}`,
+    };
+    if (this.protocolVersion) headers['MCP-Protocol-Version'] = this.protocolVersion;
+
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    let resp;
+    try {
+      resp = await this.fetch(cfg.endpoint, {
+        method: 'POST',
+        headers,
+        redirect: 'manual',
+        signal: ac.signal,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: this.reqId++,
+          method,
+          params: params || {},
+        }),
+      });
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        throw new Error('Remote MCP request timed out. Local SketchUp tools remain available.');
+      }
+      throw new Error('Remote MCP unreachable. Local SketchUp tools remain available.');
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const code = resp.status;
+    if (code >= 300 && code < 400) {
+      throw new Error(`Remote MCP redirect blocked (HTTP ${code}).`);
+    }
+    if (!resp.ok) {
+      let errDetail = null;
+      try {
+        const errJson = await resp.json();
+        if (typeof errJson?.error === 'string') errDetail = errJson.error;
+      } catch {}
+      if (code === 401 || code === 403) {
+        throw new Error(`Remote MCP authentication failed (HTTP ${code}): ${errDetail || 'API token is invalid or revoked.'}`);
+      }
+      if (code === 429) throw new Error('Remote MCP rate limit exceeded (HTTP 429). Please retry later.');
+      if (code === 400 || code === 406) throw new Error(`Remote MCP protocol/bridge compatibility error (HTTP ${code}).`);
+      if (code === 413) throw new Error('Remote MCP payload too large (HTTP 413). Split the request into smaller parts.');
+      if (code >= 500 && code <= 599) throw new Error(`Remote MCP server unavailable (HTTP ${code}). Local SketchUp tools remain available.`);
+      throw new Error(`Remote MCP HTTP error (${code}). Local SketchUp tools remain available.`);
+    }
+
+    const ct = resp.headers.get('content-type') || '';
+    if (!ct.toLowerCase().includes('application/json')) {
+      throw new Error('Remote MCP returned unsupported content type (expected application/json).');
+    }
+    const raw = await resp.text();
+    requireCond(Buffer.byteLength(raw, 'utf8') <= 1048576, 'Remote MCP response exceeds 1 MiB.');
+    const envelope = JSON.parse(raw);
+    if (envelope?.error) {
+      throw new Error(`Remote MCP error: ${envelope.error.message || 'Remote MCP returned an error.'}`);
+    }
+    requireCond(envelope && typeof envelope.result === 'object' && envelope.result !== null, 'Missing result in Remote MCP response.');
+    return envelope.result;
+  }
+
+  async notifyInitialized(cfg, timeoutMs) {
+    try {
+      const headers = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        Authorization: `Bearer ${cfg.token}`,
+        'User-Agent': `${NAME}/${VERSION}`,
+      };
+      if (this.protocolVersion) headers['MCP-Protocol-Version'] = this.protocolVersion;
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), timeoutMs);
+      try {
+        await this.fetch(cfg.endpoint, {
+          method: 'POST',
+          headers,
+          redirect: 'manual',
+          signal: ac.signal,
+          body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {}
+  }
+
+  async initialize(cfg, clientProtocol, timeoutMs = 2500) {
+    try {
+      const res = await this.rpc(
+        cfg,
+        'initialize',
+        { protocolVersion: clientProtocol, capabilities: {}, clientInfo: { name: NAME, version: VERSION } },
+        timeoutMs
+      );
+      this.protocolVersion = typeof res.protocolVersion === 'string' && res.protocolVersion.trim()
+        ? res.protocolVersion.trim()
+        : clientProtocol;
+      await this.notifyInitialized(cfg, Math.min(timeoutMs, 1500));
+      return typeof res.instructions === 'string' && res.instructions.trim()
+        ? res.instructions.trim()
+        : STATIC_REMOTE_FALLBACK_INSTRUCTIONS;
+    } catch {
+      this.protocolVersion = null;
+      return STATIC_REMOTE_FALLBACK_INSTRUCTIONS;
+    }
+  }
+
+  async fetchAllowedTools(cfg) {
+    if (this.toolsCached) return this.toolsCache || [];
+    try {
+      const res = await this.rpc(cfg, 'tools/list', {}, 5000);
+      const rawTools = Array.isArray(res.tools) ? res.tools : [];
+      const filtered = [];
+      const seen = new Set();
+      for (const item of rawTools) {
+        if (!item || typeof item !== 'object') continue;
+        const name = item.name;
+        if (typeof name !== 'string' || !name) continue;
+        if (!ALLOWED_REMOTE_TOOLS.includes(name)) continue;
+        if (KNOWN_TOOLS.includes(name)) continue;
+        if (item.annotations?.readOnlyHint !== true) continue;
+        if (seen.has(name)) continue;
+        seen.add(name);
+        filtered.push(item);
+      }
+      this.toolsCache = filtered;
+      this.toolsCached = true;
+      return filtered;
+    } catch {
+      return [];
+    }
+  }
+}
+
+// --- MCP STDIO Server ---
+
+export function createStdioHandler({
+  remoteClient = new RemoteClient(),
+  localCaller = callLocalTool,
+  configResolver = resolveRemoteConfig,
+} = {}) {
+  let protocol = null;
+  let ready = false;
+
+  return async function handleMessage(msg) {
+    if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
+      return { jsonrpc: '2.0', id: msg?.id ?? null, error: { code: -32600, message: 'Invalid request' } };
+    }
+    const hasId = Object.prototype.hasOwnProperty.call(msg, 'id');
+    const id = msg.id;
+    const method = msg.method;
+    const params = msg.params && typeof msg.params === 'object' ? msg.params : {};
+
+    if (!hasId) {
+      if (method === 'notifications/initialized' && protocol) ready = true;
+      return null;
+    }
+
+    try {
+      if (method === 'initialize') {
+        const requested = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
+        protocol = PROTOCOLS.includes(requested) ? requested : PROTOCOLS[0];
+        ready = false;
+        remoteClient.reset();
+        const initRes = {
+          protocolVersion: protocol,
+          capabilities: { tools: { listChanged: false } },
+          serverInfo: { name: NAME, version: VERSION },
+        };
+        const cfg = configResolver();
+        if (cfg) {
+          const instructions = await remoteClient.initialize(cfg, protocol, 2500);
+          if (instructions) initRes.instructions = instructions;
+        }
+        return { jsonrpc: '2.0', id, result: initRes };
+      }
+
+      if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
+      if (!ready) return { jsonrpc: '2.0', id, error: { code: -32600, message: 'Complete initialization first.' } };
+
+      if (method === 'tools/list') {
+        const localTools = buildCatalog();
+        const cfg = configResolver();
+        if (!cfg) return { jsonrpc: '2.0', id, result: { tools: localTools } };
+        const remoteTools = await remoteClient.fetchAllowedTools(cfg);
+        return { jsonrpc: '2.0', id, result: { tools: [...localTools, ...remoteTools] } };
+      }
+
+      if (method === 'tools/call') {
+        const tool = typeof params.name === 'string' ? params.name : '';
+        const args = 'arguments' in params ? params.arguments : {};
+        if (!args || typeof args !== 'object' || Array.isArray(args)) {
+          return { jsonrpc: '2.0', id, error: { code: -32602, message: 'arguments must be an object' } };
+        }
+        if (KNOWN_TOOLS.includes(tool)) {
+          try {
+            const values = await localCaller(tool, args);
+            const result = {
+              content: [{ type: 'text', text: JSON.stringify(values) }],
+              isError: false,
+            };
+            if (protocol === '2025-06-18' || protocol === '2025-11-25') result.structuredContent = values;
+            return { jsonrpc: '2.0', id, result };
+          } catch (err) {
+            return {
+              jsonrpc: '2.0',
+              id,
+              result: { isError: true, content: [{ type: 'text', text: err?.message || String(err) }] },
+            };
+          }
+        }
+        const cfg = configResolver();
+        if (cfg && ALLOWED_REMOTE_TOOLS.includes(tool)) {
+          try {
+            rejectLocalSecrets(args);
+            if (!remoteClient.protocolVersion) remoteClient.protocolVersion = protocol;
+            const remoteRes = await remoteClient.rpc(cfg, 'tools/call', { name: tool, arguments: args }, 15000);
+            const outRes = {
+              content: remoteRes.content ?? [{ type: 'text', text: JSON.stringify(remoteRes) }],
+              isError: remoteRes.isError === true,
+            };
+            if (remoteRes.structuredContent != null && (protocol === '2025-06-18' || protocol === '2025-11-25')) {
+              outRes.structuredContent = remoteRes.structuredContent;
+            }
+            return { jsonrpc: '2.0', id, result: outRes };
+          } catch (err) {
+            return {
+              jsonrpc: '2.0',
+              id,
+              result: { isError: true, content: [{ type: 'text', text: err?.message || String(err) }] },
+            };
+          }
+        }
+        return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Tool not found' } };
+      }
+
+      return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } };
+    } catch {
+      return { jsonrpc: '2.0', id, error: { code: -32603, message: 'Request failed.' } };
+    }
+  };
+}
+
+export async function serveStdio() {
+  const handle = createStdioHandler();
+  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  for await (const line of rl) {
+    if (!line.trim()) continue;
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }) + '\n');
+      continue;
+    }
+    const reply = await handle(msg);
+    if (reply) process.stdout.write(JSON.stringify(reply) + '\n');
+  }
+}
+
+// --- CLI Commands ---
+
+async function testRemoteConnection() {
+  const cfg = resolveRemoteConfig();
+  if (!cfg) {
+    console.log('[INFO] REMOTE   /  Offline mode (no API Token configured; 16 local tools).');
+    return;
+  }
+  const uri = new URL(cfg.endpoint);
+  console.log(`Remote host     ${uri.hostname} (${cfg.source})`);
+  console.log(`API Token       ${maskTokenHint(cfg.token)}`);
+  const client = new RemoteClient();
+  try {
+    await client.initialize(cfg, PROTOCOLS[0], 2500);
+    const res = await client.rpc(cfg, 'tools/call', { name: 'remote_status', arguments: {} }, 5000);
+    let summary = 'Connected';
+    const text = res?.content?.[0]?.text;
+    if (typeof text === 'string' && text.trim()) {
+      summary = text.replace(/[\r\n]+/g, ' ').trim();
+      if (summary.length > 180) summary = summary.slice(0, 177) + '...';
+    }
+    if (res?.isError === true) {
+      console.log(`[WARN] REMOTE   /  ${summary}`);
+    } else {
+      console.log(`[OK] REMOTE     /  ${summary}`);
+    }
+  } catch (err) {
+    console.log(`[WARN] REMOTE   /  ${err?.message || String(err)}`);
+  }
+}
+
+async function readTokenFromStdin() {
+  if (!process.stdin.isTTY) {
+    const chunks = [];
+    for await (const c of process.stdin) chunks.push(c);
+    return Buffer.concat(chunks).toString('utf8').split(/\r?\n/)[0].trim();
+  }
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  return await new Promise((resolve) => {
+    rl.question('Enter API Token for Remote MCP: ', (ans) => {
+      rl.close();
+      resolve(ans.trim());
+    });
+  });
+}
+
+async function setTokenFlow(rawToken) {
+  const token = (rawToken || '').trim();
+  requireCond(token.length > 0 && !/[\x00-\x1f]/.test(token), 'API token must be non-empty and contain no control characters.');
+  const existing = readRemoteConfigFile();
+  const endpoint = typeof existing?.endpoint === 'string' && existing.endpoint.trim() ? existing.endpoint.trim() : DEFAULT_REMOTE_URL;
+  const uri = validateRemoteUrl(endpoint);
+  const approvedCustom = !isDefaultRemoteHost(uri) && existing?.approved_custom_host === true;
+  if (!isDefaultRemoteHost(uri) && !approvedCustom) {
+    throw new Error(`Custom remote host '${uri.hostname}' is not approved. Run --remote-url with --allow-custom-host first.`);
+  }
+  const { file } = getRemoteConfigPaths();
+  if (process.platform === 'win32') {
+    const encrypted = protectTokenDpapi(token);
+    saveRemoteConfigFile({ endpoint: uri.toString(), tokenDpapi: encrypted, approvedCustomHost: approvedCustom });
+    console.log(`[OK] TOKEN      /  Encrypted with DPAPI and saved at ${file}`);
+  } else {
+    saveRemoteConfigFile({ endpoint: uri.toString(), tokenPlain: token, approvedCustomHost: approvedCustom });
+    console.log(`[OK] TOKEN      /  Saved (0600) at ${file}`);
+  }
+  await testRemoteConnection();
+  console.log('[NOTE] Restart your AI client (Antigravity / ChatGPT / Claude / Cursor) to refresh the MCP tool list.');
+}
+
+async function runStdioSelfTest(live) {
+  const handle = createStdioHandler();
+  const init = await handle({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: PROTOCOLS[0], capabilities: {}, clientInfo: { name: 'self-test', version: '1.0' } },
+  });
+  requireCond(init?.result?.serverInfo?.name === NAME, 'Invalid initialize response.');
+  await handle({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  const listed = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+  const names = (listed?.result?.tools || []).map((t) => t.name);
+  for (const k of KNOWN_TOOLS) requireCond(names.includes(k), `Missing local tool: ${k}`);
+  const remoteCount = names.length - KNOWN_TOOLS.length;
+  console.log(
+    `[OK] MCP STDIO  /  ${KNOWN_TOOLS.length} local${remoteCount > 0 ? ` + ${remoteCount} remote = ${names.length}` : ''} tools (Node.js ${process.version})`
+  );
+  if (live) {
+    const info = await handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'model_info', arguments: {} } });
+    if (info?.result?.isError) {
+      console.log(`[INFO] SKETCHUP /  ${info.result.content?.[0]?.text || 'Not connected'}`);
+    } else {
+      const parsed = JSON.parse(info.result.content[0].text);
+      console.log(`[OK] SKETCHUP   /  v${parsed.version} | extension v${parsed.bridge_extension_version} | title="${parsed.title || 'Untitled'}"`);
+    }
+  }
+  return 0;
+}
+
+export async function main(args) {
+  if (!args || args.length === 0) {
+    await serveStdio();
+    return 0;
+  }
+  const cmd = args[0];
+  switch (cmd) {
+    case '--version':
+    case '-v':
+      console.log(`${NAME} ${VERSION} (Node.js ${process.version})`);
+      return 0;
+    case '--token-hint': {
+      requireCond(args.length === 1, 'Invalid arguments.');
+      const cfg = resolveRemoteConfig();
+      if (!cfg) console.log('(not set)');
+      else console.log(`${maskTokenHint(cfg.token)} (${cfg.source})`);
+      return 0;
+    }
+    case '--set-token': {
+      requireCond(args.length === 1, 'Invalid arguments.');
+      const token = await readTokenFromStdin();
+      await setTokenFlow(token);
+      return 0;
+    }
+    case '--clear-token': {
+      requireCond(args.length === 1, 'Invalid arguments.');
+      const { file } = getRemoteConfigPaths();
+      removeOwnFile(file);
+      console.log('[OK] TOKEN      /  Cleared API Token. Bridge switched to Offline mode (16 local tools).');
+      return 0;
+    }
+    case '--remote-url': {
+      requireCond(args.length === 2 || args.length === 3, 'Usage: --remote-url <https://...> [--allow-custom-host]');
+      const allowCustom = args.length === 3;
+      if (allowCustom) requireCond(args[2] === '--allow-custom-host', `Unknown option: ${args[2]}`);
+      const uri = validateRemoteUrl(args[1]);
+      console.log(`Remote host     ${uri.hostname}`);
+      if (!isDefaultRemoteHost(uri) && !allowCustom) {
+        throw new Error(`Custom remote host '${uri.hostname}' requires --allow-custom-host.`);
+      }
+      const existing = readRemoteConfigFile();
+      saveRemoteConfigFile({
+        endpoint: uri.toString(),
+        tokenDpapi: existing?.token_dpapi,
+        tokenPlain: existing?.token,
+        approvedCustomHost: !isDefaultRemoteHost(uri) && allowCustom,
+      });
+      console.log(`[OK] REMOTE URL /  ${uri.toString()}`);
+      return 0;
+    }
+    case '--test-stdio':
+      requireCond(args.length === 1, 'Invalid arguments.');
+      return await runStdioSelfTest(false);
+    case '--check':
+      requireCond(args.length === 1, 'Invalid arguments.');
+      await runStdioSelfTest(true);
+      await testRemoteConnection();
+      return 0;
+    default:
+      throw new Error(`Unknown option: ${cmd}`);
+  }
+}

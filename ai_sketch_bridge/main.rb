@@ -281,24 +281,62 @@ module AISketchBridge
     File.join(local_app_data, 'AI-Sketch-Bridge', '1.0', 'Bridge.exe')
   end
 
-  def self.remote_mcp_settings
+  def self.find_executable(names)
+    paths = ENV['PATH'].to_s.split(File::PATH_SEPARATOR)
+    paths.each do |dir|
+      next if dir.empty?
+
+      names.each do |name|
+        candidate = File.join(dir, name)
+        return candidate if File.file?(candidate)
+      end
+    end
+    nil
+  end
+
+  def self.remote_cli_command
     exe = bridge_exe_path
-    unless exe && File.file?(exe)
+    return [exe] if exe && File.file?(exe)
+
+    npx_names = RUBY_PLATFORM =~ /mswin|mingw|cygwin/i ? ['npx.cmd', 'npx'] : ['npx']
+    npx = find_executable(npx_names)
+    return [npx, '-y', 'ai-sketch-bridge'] if npx
+
+    nil
+  end
+
+  def self.remote_mcp_settings
+    cmd = remote_cli_command
+    unless cmd
       UI.messagebox(
-        "Bridge.exe was not found at:\n#{exe || '%LOCALAPPDATA%\\AI-Sketch-Bridge\\1.0\\Bridge.exe'}\n\n" \
-        "Run Cai-MCP.cmd on Windows first, or set AI_SKETCH_REMOTE_TOKEN when using sketchup_mcp_bridge.py."
+        "No AI Sketch Bridge CLI was found.\n\n" \
+        "Recommended (no antivirus / no Code Signing issues, Windows & macOS):\n" \
+        "1. Install Node.js LTS from https://nodejs.org\n" \
+        "2. Configure your AI client MCP with: npx -y ai-sketch-bridge\n\n" \
+        "Or run Cai-MCP.cmd on Windows to use Bridge.exe."
       )
       return
     end
 
-    prompts = ['Action', 'API Token (only for Set API Token)']
-    defaults = ['Set API Token', '']
-    list = ['Set API Token|Clear API Token|Check Remote Status', '']
+    current_hint = '(not set)'
+    begin
+      hint_out = IO.popen(cmd + ['--token-hint'], 'r', err: [:child, :out]) { |io| io.read.to_s }.strip
+      if $?.exitstatus == 0 && !hint_out.empty? && !hint_out.start_with?('[LOI]')
+        current_hint = hint_out.lines.last.to_s.strip
+      end
+    rescue StandardError
+      current_hint = '(unknown)'
+    end
+
+    default_action = current_hint == '(not set)' ? 'Set API Token' : 'Check Remote Status'
+    prompts = ['Current API Token', 'Action', 'New API Token (only for Set API Token)']
+    defaults = [current_hint, default_action, '']
+    list = ['', 'Set API Token|Clear API Token|Check Remote Status', '']
     values = UI.inputbox(prompts, defaults, list, 'AI Sketch Bridge - Remote MCP Settings')
     return unless values
 
-    action = values[0].to_s
-    token_input = values[1].to_s.strip
+    action = values[1].to_s
+    token_input = values[2].to_s.strip
     values = nil
 
     case action
@@ -307,7 +345,7 @@ module AISketchBridge
         UI.messagebox('Please enter an API Token.')
         return
       end
-      output = IO.popen([exe, '--set-token'], 'r+', err: [:child, :out]) do |io|
+      output = IO.popen(cmd + ['--set-token'], 'r+', err: [:child, :out]) do |io|
         io.write(token_input + "\n")
         io.close_write
         io.read.to_s
@@ -317,13 +355,13 @@ module AISketchBridge
         "#{output.strip}\n\nReminder: Restart your AI client (ChatGPT / Antigravity / Codex / Claude) to refresh the MCP tool list."
       )
     when 'Clear API Token'
-      output = IO.popen([exe, '--clear-token'], 'r', err: [:child, :out]) { |io| io.read.to_s }
+      output = IO.popen(cmd + ['--clear-token'], 'r', err: [:child, :out]) { |io| io.read.to_s }
       UI.messagebox(
         "#{output.strip}\n\nReminder: Restart your AI client (ChatGPT / Antigravity / Codex / Claude) to refresh the MCP tool list."
       )
     when 'Check Remote Status'
-      output = IO.popen([exe, '--check'], 'r', err: [:child, :out]) { |io| io.read.to_s }
-      UI.messagebox(output.strip.empty? ? 'No output from Bridge.exe --check.' : output.strip)
+      output = IO.popen(cmd + ['--check'], 'r', err: [:child, :out]) { |io| io.read.to_s }
+      UI.messagebox(output.strip.empty? ? 'No output from --check.' : output.strip)
     end
   rescue StandardError => e
     UI.messagebox("Remote MCP settings failed: #{e.message}")
