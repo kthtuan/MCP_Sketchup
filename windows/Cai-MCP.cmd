@@ -68,19 +68,19 @@ if not defined NODE_EXE (
 )
 
 rem 4. Chay cai dat Zero-EXE bang Node.js (khong bao gio bien dich Bridge-Setup.exe)
-if defined NODE_EXE (
-    echo [OK] Su dung Node.js: %NODE_EXE%
-    echo [OK] Cai dat che do Zero-EXE ^(khong tao Bridge-Setup.exe / Bridge.exe^)...
-    echo.
-    "%NODE_EXE%" "%~dp0node\bin\ai-sketch-bridge.mjs" --install
-    set "RC=%ERRORLEVEL%"
-    if "%RC%"=="0" echo [OK] Da cai xong va nhan phan hoi truc tiep tu SketchUp.
-    if "%RC%"=="2" echo [OK] Da dang ky MCP xong. Hay mo SketchUp va bam Start bridge de bat dau.
-    if not "%RC%"=="0" if not "%RC%"=="2" echo Chua xac nhan cai dat. Xem dong LOI o tren.
-    goto done
-)
+if not defined NODE_EXE goto no_node
+echo [OK] Su dung Node.js: %NODE_EXE%
+echo [OK] Cai dat che do Zero-EXE (khong tao Bridge-Setup.exe / Bridge.exe)...
+echo.
+"%NODE_EXE%" "%~dp0node\bin\ai-sketch-bridge.mjs" --install
+set "RC=%ERRORLEVEL%"
+if "%RC%"=="0" echo [OK] Da cai xong va nhan phan hoi truc tiep tu SketchUp.
+if "%RC%"=="2" echo [OK] Da cai dat va dang ky MCP thanh cong! Hay mo SketchUp va bam Start bridge de bat dau.
+if not "%RC%"=="0" if not "%RC%"=="2" echo Chua xac nhan cai dat. Xem dong LOI o tren.
+goto done
 
-echo [LOI] Khong tu dong tai duoc Node.js ^(kiem tra ket noi Internet^).
+:no_node
+echo [LOI] Khong tu dong tai duoc Node.js (kiem tra ket noi Internet).
 echo       Vui long tai Node.js LTS tai https://nodejs.org roi chay lai Cai-MCP.cmd.
 set "RC=1"
 goto done
