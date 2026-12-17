@@ -291,14 +291,25 @@ module AISketchBridge
       return
     end
 
-    prompts = ['Action', 'API Token (only for Set API Token)']
-    defaults = ['Set API Token', '']
-    list = ['Set API Token|Clear API Token|Check Remote Status', '']
+    current_hint = '(not set)'
+    begin
+      hint_out = IO.popen([exe, '--token-hint'], 'r', err: [:child, :out]) { |io| io.read.to_s }.strip
+      if $?.exitstatus == 0 && !hint_out.empty? && !hint_out.start_with?('[LOI]')
+        current_hint = hint_out
+      end
+    rescue StandardError
+      current_hint = '(unknown)'
+    end
+
+    default_action = current_hint == '(not set)' ? 'Set API Token' : 'Check Remote Status'
+    prompts = ['Current API Token', 'Action', 'New API Token (only for Set API Token)']
+    defaults = [current_hint, default_action, '']
+    list = ['', 'Set API Token|Clear API Token|Check Remote Status', '']
     values = UI.inputbox(prompts, defaults, list, 'AI Sketch Bridge - Remote MCP Settings')
     return unless values
 
-    action = values[0].to_s
-    token_input = values[1].to_s.strip
+    action = values[1].to_s
+    token_input = values[2].to_s.strip
     values = nil
 
     case action
