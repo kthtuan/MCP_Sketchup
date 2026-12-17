@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 export const NAME = 'ai-sketch-bridge';
-export const VERSION = '2.0.0';
+export const VERSION = '2.0.1';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
   'AI Sketch Bridge provides 16 local SketchUp tools and optional read-only remote planning tools. ' +
