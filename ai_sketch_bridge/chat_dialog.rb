@@ -131,7 +131,7 @@ module AISketchBridge
     end
 
     def self.run_cli_async(args, stdin_data: nil, &on_done)
-      cmd = AISketchBridge.remote_cli_command
+      cmd = AISketchBridge.remote_cli_command(require_node: true)
       unless cmd
         result = {
           done: true,

@@ -29,7 +29,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.0.1'
+    '1.0.2'
   end
 
   def self.protocol_version
@@ -332,19 +332,28 @@ module AISketchBridge
     nil
   end
 
-  def self.remote_cli_command
+  def self.bundled_node_script_path
+    File.join(__dir__, 'node', 'bin', 'ai-sketch-bridge.mjs')
+  end
+
+  def self.remote_cli_command(require_node: false)
     is_win = RUBY_PLATFORM =~ /mswin|mingw|cygwin/i
-    node_script = installed_node_script_path
-    if node_script && File.file?(node_script)
-      node_bin = find_node_executable(is_win)
-      return [node_bin, node_script] if node_bin
+    node_bin = find_node_executable(is_win)
+    if node_bin
+      bundled = bundled_node_script_path
+      return [node_bin, bundled] if File.file?(bundled)
+
+      installed = installed_node_script_path
+      return [node_bin, installed] if installed && File.file?(installed)
     end
 
     npx = find_executable(is_win ? ['npx.cmd', 'npx'] : ['npx'])
     return [npx, '-y', 'ai-sketch-bridge'] if npx
 
-    exe = bridge_exe_path
-    return [exe] if exe && File.file?(exe)
+    unless require_node
+      exe = bridge_exe_path
+      return [exe] if exe && File.file?(exe)
+    end
 
     nil
   end

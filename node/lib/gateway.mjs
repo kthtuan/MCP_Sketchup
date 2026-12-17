@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 export const NAME = 'ai-sketch-bridge';
-export const VERSION = '2.0.1';
+export const VERSION = '2.0.2';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
   'AI Sketch Bridge provides 16 local SketchUp tools and optional read-only remote planning tools. ' +
@@ -1345,8 +1345,7 @@ function upsertJsonMcpConfig(configPath, remove, binFile) {
 function upsertCodexToml(configPath, remove, binFile) {
   const dir = path.dirname(configPath);
   if (!fs.existsSync(dir)) {
-    if (remove) return false;
-    fs.mkdirSync(dir, { recursive: true });
+    return false;
   }
   const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
   const markerStart = '# BEGIN AI-SKETCH-BRIDGE';
@@ -1391,21 +1390,33 @@ export async function runInstallFlow(remove = false) {
   }
 
   const agyPath = path.join(home, '.gemini', 'antigravity', 'mcp_config.json');
-  if (upsertJsonMcpConfig(agyPath, remove, dest.binFile)) {
-    console.log(`[OK] ANTIGRAVITY/  ${remove ? 'Removed from' : 'Registered in'} ${agyPath}`);
+  try {
+    if (upsertJsonMcpConfig(agyPath, remove, dest.binFile)) {
+      console.log(`[OK] ANTIGRAVITY/  ${remove ? 'Removed from' : 'Registered in'} ${agyPath}`);
+    }
+  } catch (err) {
+    console.log(`[WARN] ANTIGRAVITY/  Skipped (${err?.code || err?.message || 'permission denied'}).`);
   }
 
   const codexPath = path.join(home, '.codex', 'config.toml');
-  if (upsertCodexToml(codexPath, remove, dest.binFile)) {
-    console.log(`[OK] CHATGPT    /  ${remove ? 'Removed from' : 'Registered in'} ${codexPath}`);
+  try {
+    if (upsertCodexToml(codexPath, remove, dest.binFile)) {
+      console.log(`[OK] CHATGPT    /  ${remove ? 'Removed from' : 'Registered in'} ${codexPath}`);
+    }
+  } catch (err) {
+    console.log(`[WARN] CHATGPT  /  Skipped ${codexPath} (${err?.code || err?.message || 'permission denied'}).`);
   }
 
   const claudeDir = process.platform === 'win32'
     ? path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude')
     : path.join(home, 'Library', 'Application Support', 'Claude');
   const claudePath = path.join(claudeDir, 'claude_desktop_config.json');
-  if (upsertJsonMcpConfig(claudePath, remove, dest.binFile)) {
-    console.log(`[OK] CLAUDE     /  ${remove ? 'Removed from' : 'Registered in'} ${claudePath}`);
+  try {
+    if (upsertJsonMcpConfig(claudePath, remove, dest.binFile)) {
+      console.log(`[OK] CLAUDE     /  ${remove ? 'Removed from' : 'Registered in'} ${claudePath}`);
+    }
+  } catch (err) {
+    console.log(`[WARN] CLAUDE   /  Skipped (${err?.code || err?.message || 'permission denied'}).`);
   }
 
   if (remove) {

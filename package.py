@@ -44,6 +44,8 @@ def main() -> None:
     with ZipFile(rbz, "w", ZIP_DEFLATED) as package:
         for source in [LOADER, *sorted((ROOT / "ai_sketch_bridge").rglob("*.rb")), *ui_files]:
             package.write(source, source.relative_to(ROOT))
+        for node_file in sorted((ROOT / "node").rglob("*.mjs")):
+            package.write(node_file, Path("ai_sketch_bridge") / node_file.relative_to(ROOT))
 
     with ZipFile(bundle, "w", ZIP_DEFLATED) as package:
         package.write(rbz, rbz.name)
