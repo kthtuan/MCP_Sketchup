@@ -6,6 +6,7 @@ Sketchup.require('ai_sketch_bridge/materials')
 Sketchup.require('ai_sketch_bridge/scene')
 Sketchup.require('ai_sketch_bridge/geometry')
 Sketchup.require('ai_sketch_bridge/extrusions')
+Sketchup.require('ai_sketch_bridge/tags')
 Sketchup.require('ai_sketch_bridge/chat_dialog')
 
 module AISketchBridge
@@ -24,13 +25,14 @@ module AISketchBridge
       File.expand_path('scene.rb', EXTENSION_ROOT),
       File.expand_path('geometry.rb', EXTENSION_ROOT),
       File.expand_path('extrusions.rb', EXTENSION_ROOT),
+      File.expand_path('tags.rb', EXTENSION_ROOT),
       File.expand_path('chat_dialog.rb', EXTENSION_ROOT),
       File.expand_path('main.rb', EXTENSION_ROOT)
     ].freeze
   end
 
   def self.extension_version
-    '1.1.4'
+    '1.2.0'
   end
 
   def self.protocol_version
@@ -43,7 +45,7 @@ module AISketchBridge
       list_extensions select_entities
       create_boxes create_extrusions create_mesh create_curves follow_me boolean_solid
       apply_materials group_entities transform_entities clone_entities
-      delete_entities place_component
+      delete_entities place_component setup_tags
     ]
   end
 
@@ -215,6 +217,8 @@ module AISketchBridge
       create_mesh(model, request)
     when 'create_curves'
       create_curves(model, request)
+    when 'setup_tags'
+      setup_tags(request)
     when 'follow_me'
       follow_me(model, request)
     when 'boolean_solid'
@@ -437,6 +441,7 @@ module AISketchBridge
   unless file_loaded?(__FILE__)
     menu = UI.menu('Extensions').add_submenu('AI Sketch Bridge')
     menu.add_item('Open AI Chat...') { ChatDialog.open }
+    menu.add_item('Load Tag Template...') { load_tag_template_dialog }
     menu.add_separator
     menu.add_item('Start bridge') { start }
     menu.add_item('Stop bridge') { stop }
