@@ -32,7 +32,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.2.0'
+    '1.2.1'
   end
 
   def self.protocol_version
@@ -365,9 +365,6 @@ module AISketchBridge
       return [node_bin, installed] if installed && File.file?(installed)
     end
 
-    npx = find_executable(is_win ? ['npx.cmd', 'npx'] : ['npx'])
-    return [npx, '-y', 'ai-sketch-bridge'] if npx
-
     unless require_node
       exe = bridge_exe_path
       return [exe] if exe && File.file?(exe)
@@ -447,7 +444,6 @@ module AISketchBridge
     menu.add_item('Stop bridge') { stop }
     menu.add_item('Reload bridge') { reload_code!(interactive: true) }
     menu.add_item('Remote MCP settings...') { remote_mcp_settings }
-    menu.add_item('Check for updates...') { check_for_updates }
     browser = menu.add_submenu('Open official sign-in guides')
     BROWSER_PAGES.each { |name, url| browser.add_item(name) { UI.openURL(url) } }
     file_loaded(__FILE__)
