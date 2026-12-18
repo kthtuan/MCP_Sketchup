@@ -163,7 +163,7 @@ module AISketchBridge
 
   def self.apply_materials(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
-    raise 'Exit group/component editing first.' if model.active_path
+    ensure_root_editing_context(model)
 
     assignments = request.fetch('assignments')
     unless assignments.is_a?(Array) && (1..64).cover?(assignments.size)
@@ -233,7 +233,7 @@ module AISketchBridge
 
   def self.group_entities(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
-    raise 'Exit group/component editing first.' if model.active_path
+    ensure_root_editing_context(model)
 
     group_name = validate_visible_name(request.fetch('group_name'), label: 'group_name')
     target_ids = request['target_ids']

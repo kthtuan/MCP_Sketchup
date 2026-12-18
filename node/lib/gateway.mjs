@@ -16,7 +16,10 @@ export const NAME = 'ai-sketch-bridge';
 export const VERSION = '2.1.0';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
-  'AI Sketch Bridge provides 16 local SketchUp tools and optional read-only remote planning tools. ' +
+  'AI Sketch Bridge provides 20 local SketchUp tools and optional read-only remote planning tools. ' +
+  'Always start with model_info to inspect installed_extensions and tags_summary automatically (without asking the user). ' +
+  'Assign matching VBO/project tags on every created Group/Component from the start (call setup_tags with preset "vbo_storey" or "kts_bim_ifc" first if tags_summary.standard_detected is "none"), ' +
+  'and leverage installed third-party extensions when appropriate. ' +
   'Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation.';
 export const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 export const ALLOWED_REMOTE_TOOLS = [
@@ -25,6 +28,9 @@ export const ALLOWED_REMOTE_TOOLS = [
   'plan_hip_roof',
   'plan_opening',
   'plan_molding',
+  'plan_stair',
+  'plan_lathe',
+  'plan_loft',
   'check_assembly',
 ];
 export const KNOWN_TOOLS = [
@@ -488,7 +494,7 @@ export function buildCatalog() {
   return [
     {
       name: 'model_info',
-      description: 'Read active SketchUp model title, version, entity count, materials_dir, captures_dir, components_dir and model_token.',
+      description: 'Read active SketchUp model title, version, entity count, installed_extensions (loaded plugins), tags_summary (existing tags/folders and detected VBO/5D+/AIA standard), materials_dir, captures_dir, components_dir and model_token.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations: ro,
     },
@@ -514,7 +520,7 @@ export function buildCatalog() {
     },
     {
       name: 'inspect_entities',
-      description: 'Deep-inspect selected Groups/ComponentInstances (or up to 12 target_ids): world bounds_mm, origin_mm, rotation_z_deg, nested materials with texture sizes, direct children, horizontal Z levels, and major vertical/chamfered faces.',
+      description: 'Deep-inspect selected Groups/ComponentInstances (or up to 12 target_ids): world bounds_mm, origin_mm, rotation_z_deg, nested materials with texture sizes, direct children (with tags), horizontal Z levels, and major vertical faces (with automatic large-group face/time budget guard).',
       inputSchema: { type: 'object', additionalProperties: false, properties: { target_ids: idList12 } },
       annotations: ro,
     },
@@ -1220,6 +1226,7 @@ export function createStdioHandler({
           protocolVersion: protocol,
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: NAME, version: VERSION },
+          instructions: STATIC_REMOTE_FALLBACK_INSTRUCTIONS,
         };
         const cfg = configResolver();
         if (cfg) {

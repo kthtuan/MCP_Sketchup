@@ -74,7 +74,7 @@ module AISketchBridge
 
   def self.create_mesh(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
-    raise 'Exit group/component editing first.' if model.active_path
+    ensure_root_editing_context(model)
 
     path_segments = validate_parent_path(request['parent_group'], request['parent_path'])
     meshes = request.fetch('meshes')
@@ -169,7 +169,7 @@ module AISketchBridge
 
   def self.follow_me(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
-    raise 'Exit group/component editing first.' if model.active_path
+    ensure_root_editing_context(model)
 
     path_segments = validate_parent_path(request['parent_group'], request['parent_path'])
     sweeps = request.fetch('sweeps')
@@ -288,7 +288,7 @@ module AISketchBridge
 
   def self.boolean_solid(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
-    raise 'Exit group/component editing first.' if model.active_path
+    ensure_root_editing_context(model)
 
     ops = request.fetch('operations')
     raise ArgumentError, 'Provide 1–16 solid boolean operations.' unless ops.is_a?(Array) && (1..16).cover?(ops.size)
@@ -366,7 +366,7 @@ module AISketchBridge
 
   def self.delete_entities(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
-    raise 'Exit group/component editing first.' if model.active_path
+    ensure_root_editing_context(model)
 
     target_ids = request['target_ids']
     target_names = request['target_names']
@@ -424,7 +424,7 @@ module AISketchBridge
 
   def self.place_component(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
-    raise 'Exit group/component editing first.' if model.active_path
+    ensure_root_editing_context(model)
 
     path_segments = validate_parent_path(request['parent_group'], request['parent_path'])
     placements = request.fetch('placements')
@@ -482,7 +482,7 @@ module AISketchBridge
 
   def self.create_curves(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
-    raise 'Exit group/component editing first.' if model.active_path
+    ensure_root_editing_context(model)
 
     raw_curves = request.fetch('curves')
     raise ArgumentError, 'Provide 1–16 curves.' unless raw_curves.is_a?(Array) && (1..16).cover?(raw_curves.size)

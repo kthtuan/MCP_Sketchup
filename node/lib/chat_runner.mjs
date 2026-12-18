@@ -90,7 +90,8 @@ const DEFAULT_SETTINGS = {
 const SKETCHUP_SYSTEM_PROMPT =
   'You are an AI assistant integrated inside SketchUp via AI Sketch Bridge. ' +
   'Respond concisely and practically in the user language. ' +
-  'When editing a SketchUp model via MCP tools, use millimeter (mm) coordinates and call model_info first.';
+  'When editing a SketchUp model via MCP tools, use millimeter (mm) coordinates, call model_info first to inspect installed_extensions and tags_summary automatically, ' +
+  'and assign matching VBO/project tags (calling setup_tags first if standard_detected is "none") on every created Group/Component.';
 
 const IMAGE_MIME_BY_EXT = {
   '.png': 'image/png',

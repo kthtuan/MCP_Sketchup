@@ -72,7 +72,7 @@ module AISketchBridge
 
   def self.create_extrusions(model, request)
     raise 'The active model changed. Call model_info again.' if request['model_token'] != model_token(model)
-    raise 'Exit group/component editing first.' if model.active_path
+    ensure_root_editing_context(model)
     path_segments = validate_parent_path(request['parent_group'], request['parent_path'])
     profiles = request.fetch('profiles')
     raise 'Provide 1–12 profiles.' unless profiles.is_a?(Array) && (1..12).cover?(profiles.size)

@@ -39,12 +39,15 @@ module AISketchBridge
     (Math.atan2(xaxis.y, xaxis.x) * 180.0 / Math::PI).round(2)
   end
 
-  def self.collect_instances_with_tr(entities, parent_tr = IDENTITY, out = [])
+  def self.collect_instances_with_tr(entities, parent_tr = IDENTITY, out = [], depth = 0, max_nodes = 4000, max_depth = 8)
+    return out if depth > max_depth || out.size >= max_nodes
+
     entities.each do |e|
+      break if out.size >= max_nodes
       next unless e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)
 
       out << [e, parent_tr]
-      collect_instances_with_tr(e.definition.entities, parent_tr * e.transformation, out)
+      collect_instances_with_tr(e.definition.entities, parent_tr * e.transformation, out, depth + 1, max_nodes, max_depth)
     end
     out
   end
@@ -106,10 +109,36 @@ module AISketchBridge
     }
   end
 
-  def self.scan_entity_geometry(ent, cur_tr, depth, mats, h_levels, v_faces, children)
+  def self.scan_entity_geometry(ent, cur_tr, depth, mats, h_levels, v_faces, children, budget = nil)
+    budget ||= { faces: 0, nodes: 0, max_faces: 4000, max_nodes: 400, deadline: Time.now.to_f + 3.0, truncated: false }
+    budget[:nodes] += 1
+    if budget[:nodes] > budget[:max_nodes] || Time.now.to_f >= budget[:deadline]
+      budget[:truncated] = true
+      return
+    end
+
     mats[ent.material.name] = ent.material if ent.material
+    sub_instances = []
     ent.definition.entities.each do |sub|
-      if sub.is_a?(Sketchup::Face)
+      if sub.is_a?(Sketchup::Group) || sub.is_a?(Sketchup::ComponentInstance)
+        if depth == 0 && children.size < 32
+          children << {
+            'id' => sub.persistent_id.to_s,
+            'type' => sub.class.name.split('::').last,
+            'name' => sub.name,
+            'definition' => sub.definition.name,
+            'tag' => sub.layer ? sub.layer.name : nil,
+            'material' => sub.material ? sub.material.name : nil,
+            'bounds_mm' => world_bounds_mm(sub, cur_tr)
+          }
+        end
+        sub_instances << sub
+      elsif sub.is_a?(Sketchup::Face)
+        if budget[:faces] >= budget[:max_faces] || Time.now.to_f >= budget[:deadline]
+          budget[:truncated] = true
+          next
+        end
+        budget[:faces] += 1
         mats[sub.material.name] = sub.material if sub.material
         mats[sub.back_material.name] = sub.back_material if sub.back_material
         n = sub.normal.transform(cur_tr)
@@ -154,21 +183,15 @@ module AISketchBridge
             'area_m2' => area_m2
           }
         end
-      elsif sub.is_a?(Sketchup::Group) || sub.is_a?(Sketchup::ComponentInstance)
-        if depth == 0 && children.size < 32
-          children << {
-            'id' => sub.persistent_id.to_s,
-            'type' => sub.class.name.split('::').last,
-            'name' => sub.name,
-            'definition' => sub.definition.name,
-            'material' => sub.material ? sub.material.name : nil,
-            'bounds_mm' => world_bounds_mm(sub, cur_tr)
-          }
-        end
-        if depth < 4
-          scan_entity_geometry(sub, cur_tr * sub.transformation, depth + 1, mats, h_levels, v_faces, children)
-        end
       end
+    end
+
+    return unless depth < 4
+
+    sub_instances.each do |sub|
+      break if budget[:truncated]
+
+      scan_entity_geometry(sub, cur_tr * sub.transformation, depth + 1, mats, h_levels, v_faces, children, budget)
     end
   end
 
@@ -199,7 +222,8 @@ module AISketchBridge
       h_levels = []
       v_faces = []
       children = []
-      scan_entity_geometry(ent, world_tr, 0, mats, h_levels, v_faces, children)
+      budget = { faces: 0, nodes: 0, max_faces: 4000, max_nodes: 400, deadline: Time.now.to_f + 3.0, truncated: false }
+      scan_entity_geometry(ent, world_tr, 0, mats, h_levels, v_faces, children, budget)
 
       mat_list = mats.values.first(32).map do |m|
         c = m.color
@@ -234,7 +258,9 @@ module AISketchBridge
         'children_count' => ent.definition.entities.count { |s| s.is_a?(Sketchup::Group) || s.is_a?(Sketchup::ComponentInstance) },
         'children' => children,
         'horizontal_levels_mm' => h_levels.uniq.sort.first(32),
-        'vertical_faces' => dedup_v
+        'vertical_faces' => dedup_v,
+        'scanned_faces' => budget[:faces],
+        'truncated' => budget[:truncated]
       }
     end
 
@@ -313,7 +339,7 @@ module AISketchBridge
 
   def self.transform_entities(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
-    raise 'Exit group/component editing first.' if model.active_path
+    ensure_root_editing_context(model)
 
     ops = request.fetch('operations')
     raise ArgumentError, 'Provide 1–32 transform operations.' unless ops.is_a?(Array) && (1..32).cover?(ops.size)
@@ -400,7 +426,7 @@ module AISketchBridge
 
   def self.clone_entities(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
-    raise 'Exit group/component editing first.' if model.active_path
+    ensure_root_editing_context(model)
 
     path_segments = validate_parent_path(request['parent_group'], request['parent_path'])
     clones = request.fetch('clones')
