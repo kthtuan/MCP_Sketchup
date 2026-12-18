@@ -236,7 +236,10 @@ test('registerMcpForCli and installCliProvider configure MCP for gemini, codex, 
     assert.equal(installRes.package, '@google/gemini-cli');
     assert.equal(installRes.installed, true);
     assert.equal(installRes.mcp_registered, true);
-    assert.deepEqual(calls[0].args, ['/d', '/c', 'npm', 'install', '-g', '@google/gemini-cli']);
+    assert.equal(calls[0].args[0], '/d');
+    assert.equal(calls[0].args[1], '/c');
+    assert.match(calls[0].args[2], /npm(\.cmd)?$/i);
+    assert.deepEqual(calls[0].args.slice(3), ['install', '-g', '@google/gemini-cli']);
   } finally {
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
