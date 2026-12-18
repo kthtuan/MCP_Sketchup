@@ -2177,7 +2177,7 @@
 
         // KTS Badge
         var ktsHint = (state.kts_hint || '').trim();
-        if (ktsHint) {
+        if (ktsHint && ktsHint !== '(not set)') {
           els.ktsBadgeBtn.className = 'kts-badge active';
           els.ktsBadgeText.textContent = 'KTS Pro ' + ktsHint;
           els.ktsDrawerStatus.textContent = 'Đã kích hoạt (Pro)';
@@ -2185,8 +2185,8 @@
           els.ktsDrawerHint.textContent = ktsHint;
         } else {
           els.ktsBadgeBtn.className = 'kts-badge';
-          els.ktsBadgeText.textContent = 'Offline 16 tools';
-          els.ktsDrawerStatus.textContent = 'Offline 16 tools';
+          els.ktsBadgeText.textContent = 'Offline 19 tools';
+          els.ktsDrawerStatus.textContent = 'Offline 19 tools';
           els.ktsDrawerStatus.style.color = 'var(--muted)';
           els.ktsDrawerHint.textContent = 'Chưa kích hoạt';
         }

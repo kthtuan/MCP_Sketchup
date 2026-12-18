@@ -4,6 +4,7 @@ require 'base64'
 require 'fileutils'
 require 'open3'
 require 'securerandom'
+require 'tmpdir'
 
 module AISketchBridge
   module ChatDialog
@@ -149,11 +150,20 @@ module AISketchBridge
       state = { done: false, ok: false, stdout: '', exit_status: -1, error: nil }
 
       Thread.new do
+        in_path = nil
+        out_path = File.join(Dir.tmpdir, "asb_chat_#{SecureRandom.hex(8)}_out.json")
         begin
-          out, status_obj = Open3.capture2e(*cmd, *args, stdin_data: payload_str || '')
+          extra_args = ['--out-file', out_path]
+          unless payload_str.nil?
+            in_path = File.join(Dir.tmpdir, "asb_chat_#{SecureRandom.hex(8)}_in.json")
+            File.write(in_path, payload_str, encoding: 'UTF-8')
+            extra_args += ['--in-file', in_path]
+          end
+          out, status_obj = Open3.capture2e(*cmd, *args, *extra_args, stdin_data: payload_str || '')
           payload_str = nil
           status = status_obj ? status_obj.exitstatus.to_i : 0
-          state[:stdout] = sanitize_utf8(out)
+          file_out = File.file?(out_path) ? File.read(out_path, encoding: 'UTF-8') : ''
+          state[:stdout] = sanitize_utf8(file_out.empty? ? out : file_out)
           state[:exit_status] = status
           state[:ok] = (status == 0)
         rescue StandardError => e
@@ -161,6 +171,8 @@ module AISketchBridge
           state[:ok] = false
           state[:error] = e.message
         ensure
+          File.delete(in_path) if in_path && File.exist?(in_path)
+          File.delete(out_path) if out_path && File.exist?(out_path)
           state[:done] = true
         end
       end

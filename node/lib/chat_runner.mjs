@@ -856,9 +856,23 @@ export async function runChat(payload, deps = {}) {
 }
 
 async function readStdinText() {
+  const inFile = process.env.ASB_IN_FILE;
+  if (inFile && fs.existsSync(inFile)) {
+    return fs.readFileSync(inFile, 'utf8').trim();
+  }
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
   return Buffer.concat(chunks).toString('utf8').trim();
+}
+
+function writeCliOutput(obj) {
+  const text = JSON.stringify(obj) + '\n';
+  const outFile = process.env.ASB_OUT_FILE;
+  if (outFile) {
+    fs.writeFileSync(outFile, text, 'utf8');
+  } else {
+    process.stdout.write(text);
+  }
 }
 
 export async function runChatCliCommand(args) {
@@ -866,21 +880,21 @@ export async function runChatCliCommand(args) {
 
   if (cmd === '--cli-status') {
     requireCond(args.length === 1, 'Usage: --cli-status');
-    process.stdout.write(JSON.stringify(getCliStatus()) + '\n');
+    writeCliOutput(getCliStatus());
     return 0;
   }
 
   if (cmd === '--cli-install') {
-    requireCond(args.length === 2, 'Usage: --cli-install <gemini|codex|claude>');
+    requireCond(args.length === 2, 'Usage: --cli-install <agy|gemini|codex|claude>');
     const res = installCliProvider(args[1].trim().toLowerCase());
-    process.stdout.write(JSON.stringify(res) + '\n');
+    writeCliOutput(res);
     return res.ok ? 0 : 1;
   }
 
   if (cmd === '--cli-login') {
-    requireCond(args.length === 2, 'Usage: --cli-login <gemini|codex|claude>');
+    requireCond(args.length === 2, 'Usage: --cli-login <agy|gemini|codex|claude>');
     const res = launchCliLogin(args[1].trim().toLowerCase());
-    process.stdout.write(JSON.stringify(res) + '\n');
+    writeCliOutput(res);
     return res.ok ? 0 : 1;
   }
 
@@ -890,7 +904,7 @@ export async function runChatCliCommand(args) {
     requireCond(raw.length > 0, 'Expected JSON settings on stdin.');
     const parsed = JSON.parse(raw);
     saveChatSettings(parsed);
-    process.stdout.write(JSON.stringify(getCliStatus()) + '\n');
+    writeCliOutput(getCliStatus());
     return 0;
   }
 
@@ -900,7 +914,7 @@ export async function runChatCliCommand(args) {
     requireCond(raw.length > 0, 'Expected JSON chat payload on stdin.');
     const parsed = JSON.parse(raw);
     const res = await runChat(parsed);
-    process.stdout.write(JSON.stringify(res) + '\n');
+    writeCliOutput(res);
     return res.ok ? 0 : 1;
   }
 
