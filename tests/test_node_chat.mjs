@@ -174,7 +174,7 @@ test('buildCliPrompt & buildCliChatCommand construct valid non-interactive CLI i
   assert.deepEqual(g.args, ['-p', 'hello', '-m', 'gemini-2.5-pro']);
 
   const c = buildCliChatCommand('codex', '/usr/local/bin/codex', 'hello', '', { platform: 'darwin' });
-  assert.deepEqual(c.args, ['exec', 'hello']);
+  assert.deepEqual(c.args, ['exec', '--skip-git-repo-check', 'hello']);
 
   const cl = buildCliChatCommand('claude', '/usr/local/bin/claude', 'hello', 'claude-sonnet-4-5', { platform: 'darwin' });
   assert.deepEqual(cl.args, ['-p', 'hello', '--model', 'claude-sonnet-4-5']);
@@ -198,7 +198,7 @@ test('buildCliPrompt & buildCliChatCommand construct valid non-interactive CLI i
     existsSyncImpl: () => false,
   });
   assert.equal(winFallback.command, 'cmd.exe');
-  assert.deepEqual(winFallback.args, ['/d', '/c', 'C:\\custom\\codex.cmd', 'exec', '-']);
+  assert.deepEqual(winFallback.args, ['/d', '/c', 'C:\\custom\\codex.cmd', 'exec', '--skip-git-repo-check', '-']);
   assert.equal(winFallback.stdinInput, 'prompt & echo pwned');
 });
 

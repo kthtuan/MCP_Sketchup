@@ -536,7 +536,7 @@ export function buildCliChatCommand(provider, cliCmd, prompt, model = '', { plat
     cliArgs = ['-p', prompt];
     if (cleanModel) cliArgs.push('-m', cleanModel);
   } else if (provider === 'codex') {
-    cliArgs = ['exec', prompt];
+    cliArgs = ['exec', '--skip-git-repo-check', prompt];
     if (cleanModel) cliArgs.push('-m', cleanModel);
   } else {
     // claude
@@ -551,7 +551,7 @@ export function buildCliChatCommand(provider, cliCmd, prompt, model = '', { plat
     }
     // Fallback for non-npm .cmd shims: pass prompt via stdin to avoid cmd.exe metacharacter injection.
     if (provider === 'codex') {
-      const safeArgs = ['exec', '-'];
+      const safeArgs = ['exec', '--skip-git-repo-check', '-'];
       if (cleanModel) safeArgs.push('-m', cleanModel);
       return { command: 'cmd.exe', args: ['/d', '/c', cliCmd, ...safeArgs], stdinInput: prompt };
     }
@@ -736,7 +736,7 @@ export async function runChat(payload, deps = {}) {
     const timeoutMs = deps.timeoutMs || DEFAULT_CLI_TIMEOUT_MS;
 
     const res = spawnSyncImpl(inv.command, inv.args, {
-      input: inv.stdinInput ?? undefined,
+      input: inv.stdinInput ?? '',
       encoding: 'utf8',
       windowsHide: true,
       timeout: timeoutMs,
