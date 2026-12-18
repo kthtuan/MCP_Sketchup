@@ -388,16 +388,49 @@ export function installCliProvider(provider, deps = {}) {
 
   const platform = deps.platform || process.platform;
   const spawnSyncImpl = deps.spawnSyncImpl || spawnSync;
+  const existsSyncImpl = deps.existsSyncImpl || fs.existsSync;
+  const execPath = deps.execPath || process.execPath;
+  const nodeDir = path.dirname(execPath);
+
+  let npmBin = 'npm';
+  if (platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || path.join(getHomeDir(), 'AppData', 'Local');
+    const progFiles = process.env.ProgramFiles || 'C:\\Program Files';
+    const npmCandidates = [
+      path.join(nodeDir, 'npm.cmd'),
+      path.join(localAppData, 'AI-Sketch-Bridge', 'runtime', 'node', 'npm.cmd'),
+      path.join(progFiles, 'nodejs', 'npm.cmd'),
+      path.join(localAppData, 'Programs', 'nodejs', 'npm.cmd'),
+    ];
+    for (const c of npmCandidates) {
+      try {
+        if (existsSyncImpl(c)) {
+          npmBin = c;
+          break;
+        }
+      } catch {}
+    }
+  }
+
+  const npmDir = npmBin !== 'npm' ? path.dirname(npmBin) : nodeDir;
+  const pathSep = platform === 'win32' ? ';' : ':';
+  const curPath = process.env.PATH || process.env.Path || '';
+  const mergedPath = [nodeDir, npmDir, curPath].filter(Boolean).join(pathSep);
+  const childEnv = { ...process.env, PATH: mergedPath };
+  if (platform === 'win32') childEnv.Path = mergedPath;
+
   const res =
     platform === 'win32'
-      ? spawnSyncImpl('cmd.exe', ['/d', '/c', 'npm', 'install', '-g', spec.pkg], {
+      ? spawnSyncImpl('cmd.exe', ['/d', '/c', npmBin, 'install', '-g', spec.pkg], {
           encoding: 'utf8',
           windowsHide: true,
           timeout: 180_000,
+          env: childEnv,
         })
-      : spawnSyncImpl('npm', ['install', '-g', spec.pkg], {
+      : spawnSyncImpl(npmBin, ['install', '-g', spec.pkg], {
           encoding: 'utf8',
           timeout: 180_000,
+          env: childEnv,
         });
 
   if (!res || res.status !== 0) {
