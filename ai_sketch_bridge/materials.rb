@@ -321,11 +321,4 @@ module AISketchBridge
       'grouped_count' => matched.size
     }
   end
-
-  def self.check_for_updates
-    msg = "AI Sketch Bridge v#{extension_version}.\n\n" \
-          "Updates are distributed through SketchUp Extension Warehouse and GitHub Releases.\n" \
-          'Open the latest release page in your browser?'
-    UI.openURL("https://github.com/#{GITHUB_REPO}/releases/latest") if UI.messagebox(msg, MB_YESNO) == IDYES
-  end
 end
