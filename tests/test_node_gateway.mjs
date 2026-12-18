@@ -205,3 +205,22 @@ test('STDIO handler proxies allowlisted read-only remote tools and preserves arg
   assert.equal(callLeak.result.isError, true);
   assert.match(callLeak.result.content[0].text, /model_token/);
 });
+
+test('ALLOWED_REMOTE_TOOLS includes plan_stair/plan_lathe/plan_loft and offline initialize provides auto-plugin/tag instructions', async () => {
+  for (const name of ['plan_stair', 'plan_lathe', 'plan_loft']) {
+    assert.ok(ALLOWED_REMOTE_TOOLS.includes(name), `missing ${name}`);
+  }
+  const handle = createStdioHandler({
+    configResolver: () => null,
+    localCaller: async (tool) => ({ ok: true, tool }),
+  });
+  const init = await handle({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } },
+  });
+  assert.match(init.result.instructions, /installed_extensions/);
+  assert.match(init.result.instructions, /tags_summary/);
+  assert.match(init.result.instructions, /setup_tags/);
+});

@@ -31,7 +31,8 @@ LOCAL_TOOLS = frozenset({
     "delete_entities", "place_component",
 })
 ALLOWED_REMOTE_TOOLS = frozenset({
-    "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding", "check_assembly",
+    "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
+    "plan_stair", "plan_lathe", "plan_loft", "check_assembly",
 })
 FORBIDDEN_REMOTE_KEYS = frozenset({
     "model_token", "session", "session_id", "session_dir", "local_session",
@@ -40,7 +41,9 @@ LOCAL_TOKEN_PATTERN = re.compile(r"\b[0-9a-f]{32}:[0-9]+\b")
 _REMOTE_PROTOCOL_VERSION: str | None = None
 _REMOTE_REQ_ID = 1
 _STATIC_REMOTE_INSTRUCTIONS = (
-    "AI Sketch Bridge provides 16 local SketchUp tools and optional read-only remote planning tools. "
+    "AI Sketch Bridge provides 20 local SketchUp tools and optional read-only remote planning tools. "
+    "Always start with model_info to inspect installed_extensions and tags_summary automatically; "
+    "assign matching VBO/project tags (or call setup_tags first if none exist) on every created Group/Component. "
     "Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation."
 )
 mcp = FastMCP("AI Sketch Bridge")

@@ -32,7 +32,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.2.1'
+    '1.2.2'
   end
 
   def self.protocol_version
@@ -177,6 +177,68 @@ module AISketchBridge
     File.basename(@session) + ':' + model.object_id.to_s
   end
 
+  def self.ensure_root_editing_context(model)
+    return false unless model.active_path
+
+    steps = 0
+    while model.active_path && steps < 32
+      break unless model.close_active
+
+      steps += 1
+    end
+    raise 'Exit group/component editing first.' if model.active_path
+
+    true
+  end
+
+  def self.model_extensions_summary
+    loaded = []
+    Sketchup.extensions.each do |ext|
+      next unless ext.respond_to?(:loaded?) && ext.loaded?
+
+      loaded << {
+        'name' => ext.name.to_s,
+        'version' => ext.respond_to?(:version) ? ext.version.to_s : ''
+      }
+    end
+    loaded.sort_by! { |e| e['name'].downcase }
+    loaded.first(60)
+  end
+
+  def self.model_tags_summary(model)
+    layers = model.layers
+    non_default = []
+    layers.each do |l|
+      name = l.name.to_s
+      next if name.empty? || name.casecmp('untagged').zero? || name.casecmp('layer0').zero?
+
+      non_default << name
+    end
+    folders = []
+    if layers.respond_to?(:folders)
+      layers.folders.each { |f| folders << f.name.to_s unless f.name.to_s.empty? }
+    end
+
+    standard = if non_default.empty?
+                 'none'
+               elsif non_default.any? { |n| n.match?(/\A(m_|Ifc|5D\+)/i) } || folders.any? { |f| f.match?(/5D\+|IFC|Curic/i) }
+                 '5d_plus'
+               elsif non_default.any? { |n| n.match?(/\A(\d+_[A-Z0-9]|VBO|T\d+_)/i) } || folders.any? { |f| f.match?(/VBO|^\d+_/i) }
+                 'vbo'
+               elsif non_default.any? { |n| n.match?(/\A[ASME]-[A-Z]{3,}/) }
+                 'aia'
+               else
+                 'custom'
+               end
+
+    {
+      'total_tags' => layers.size,
+      'standard_detected' => standard,
+      'folders' => folders.first(40),
+      'tags' => non_default.first(120)
+    }
+  end
+
   def self.dispatch(request)
     check_deadline(request)
     model = Sketchup.active_model
@@ -195,7 +257,9 @@ module AISketchBridge
         'version' => Sketchup.version,
         'root_entity_count' => model.entities.length,
         'selected_count' => model.selection.length,
-        'editing_nested_group' => !model.active_path.nil?
+        'editing_nested_group' => !model.active_path.nil?,
+        'installed_extensions' => model_extensions_summary,
+        'tags_summary' => model_tags_summary(model)
       }
     when 'list_materials'
       list_materials(model)
@@ -251,7 +315,7 @@ module AISketchBridge
 
   def self.create_boxes(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
-    raise 'Exit group/component editing first.' if model.active_path
+    ensure_root_editing_context(model)
 
     path_segments = validate_parent_path(request['parent_group'], request['parent_path'])
     boxes = request.fetch('boxes')
