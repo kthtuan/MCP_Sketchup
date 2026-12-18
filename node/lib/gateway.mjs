@@ -47,6 +47,7 @@ export const KNOWN_TOOLS = [
   'clone_entities',
   'delete_entities',
   'place_component',
+  'setup_tags',
 ];
 
 const READ_ONLY_TOOLS = new Set([
@@ -638,6 +639,47 @@ export function buildCatalog() {
       annotations: wr,
     },
     {
+      name: 'setup_tags',
+      description: 'Create SketchUp Tag Folders, Tags, RGB colors, and dash line styles from a built-in BIM preset ("kts_bim_ifc", "vbo_storey", "aia_arch") and/or custom folders array in one undoable step.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token'],
+        properties: {
+          model_token: { type: 'string' },
+          preset: { type: 'string', enum: ['kts_bim_ifc', 'vbo_storey', 'aia_arch'] },
+          folders: {
+            type: 'array',
+            maxItems: 50,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['tags'],
+              properties: {
+                name: { type: 'string', maxLength: 64 },
+                tags: {
+                  type: 'array',
+                  minItems: 1,
+                  maxItems: 100,
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['name'],
+                    properties: {
+                      name: { type: 'string', minLength: 1, maxLength: 64 },
+                      rgb: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'integer', minimum: 0, maximum: 255 } },
+                      dash: { type: 'string', maxLength: 32 },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      annotations: wr,
+    },
+    {
       name: 'follow_me',
       description: 'Sweep 1–8 2D cross-section profiles [right_mm, up_mm] along 3D paths using SketchUp Follow Me (ideal for belt moldings, roof cornices, arch trims, handrails and eaves).',
       inputSchema: {
@@ -900,6 +942,13 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'create_curves') {
       requireCond(Array.isArray(args.curves), 'Provide model_token and curves.');
       payload.curves = args.curves;
+    } else if (tool === 'setup_tags') {
+      requireCond(
+        typeof args.preset === 'string' || Array.isArray(args.folders),
+        'Provide model_token and preset ("kts_bim_ifc", "vbo_storey", "aia_arch") or folders.'
+      );
+      if (typeof args.preset === 'string') payload.preset = args.preset;
+      if (Array.isArray(args.folders)) payload.folders = args.folders;
     } else if (tool === 'follow_me') {
       requireCond(Array.isArray(args.sweeps), 'Provide model_token and sweeps.');
       payload.sweeps = args.sweeps;

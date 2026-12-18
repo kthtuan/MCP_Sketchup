@@ -328,6 +328,23 @@ def create_curves(
     return exchange("create_curves", 45, **payload)
 
 
+@mcp.tool()
+def setup_tags(
+    model_token: str,
+    preset: str | None = None,
+    folders: list[dict] | None = None,
+) -> dict:
+    """Create SketchUp Tag Folders, Tags, RGB colors, and dash styles from a preset or custom folders."""
+    if not preset and not folders:
+        raise ValueError('Provide preset ("kts_bim_ifc", "vbo_storey", "aia_arch") or folders.')
+    payload: dict = {"model_token": model_token}
+    if preset is not None:
+        payload["preset"] = preset
+    if folders is not None:
+        payload["folders"] = folders
+    return exchange("setup_tags", 20, **payload)
+
+
 class FollowMeSweep(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     path_3d_mm: list[tuple[float, float, float]] = Field(min_length=2, max_length=128)
