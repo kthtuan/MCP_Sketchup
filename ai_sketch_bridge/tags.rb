@@ -24,6 +24,8 @@ module AISketchBridge
         { 'name' => 'ANNO-ZONE', 'rgb' => [40, 110, 150], 'ifc' => 'IfcZone' },
         { 'name' => 'LINE-CENTER', 'rgb' => [230, 170, 0], 'dash' => 'Long-dash dash' },
         { 'name' => 'LINE-HIDDEN', 'rgb' => [200, 0, 170], 'dash' => 'Short dash' },
+        { 'name' => 'PHASE-EXISTING', 'rgb' => [130, 130, 130] },
+        { 'name' => 'PHASE-DEMOLISH', 'rgb' => [220, 60, 60], 'dash' => 'Short dash' },
         { 'name' => 'GEOM-PROXY', 'rgb' => [200, 90, 30], 'ifc' => 'IfcBuildingElementProxy' }
       ]
     },
@@ -53,8 +55,17 @@ module AISketchBridge
       'tags' => [
         { 'name' => 'LVL-B1', 'rgb' => [100, 100, 115], 'ifc' => 'IfcBuildingStorey' },
         { 'name' => 'LVL-01', 'rgb' => [65, 130, 195], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-MZ', 'rgb' => [75, 140, 200], 'ifc' => 'IfcBuildingStorey' },
         { 'name' => 'LVL-02', 'rgb' => [85, 155, 210], 'ifc' => 'IfcBuildingStorey' },
         { 'name' => 'LVL-03', 'rgb' => [110, 175, 225], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-04', 'rgb' => [142, 196, 228], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-05', 'rgb' => [150, 200, 228], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-06', 'rgb' => [158, 204, 228], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-07', 'rgb' => [166, 208, 228], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-08', 'rgb' => [174, 212, 228], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-09', 'rgb' => [182, 216, 228], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-ATTIC', 'rgb' => [150, 120, 100], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-TOP', 'rgb' => [155, 115, 90], 'ifc' => 'IfcBuildingStorey' },
         { 'name' => 'LVL-ROOF', 'rgb' => [160, 110, 85], 'ifc' => 'IfcBuildingStorey' }
       ]
     },
@@ -62,6 +73,8 @@ module AISketchBridge
       'name' => '04 Architecture',
       'tags' => [
         { 'name' => 'A-WALL', 'rgb' => [200, 105, 45], 'ifc' => 'IfcWall' },
+        { 'name' => 'A-PARTITION', 'rgb' => [215, 150, 95], 'ifc' => 'IfcWall' },
+        { 'name' => 'A-OPENING', 'rgb' => [240, 200, 60], 'ifc' => 'IfcOpeningElement' },
         { 'name' => 'A-WALL-CURTAIN', 'rgb' => [95, 180, 220], 'ifc' => 'IfcCurtainWall' },
         { 'name' => 'A-DOOR', 'rgb' => [175, 120, 60], 'ifc' => 'IfcDoor' },
         { 'name' => 'A-WINDOW', 'rgb' => [110, 190, 230], 'ifc' => 'IfcWindow' },
@@ -69,6 +82,8 @@ module AISketchBridge
         { 'name' => 'A-STAIR', 'rgb' => [160, 130, 95], 'ifc' => 'IfcStair' },
         { 'name' => 'A-RAMP', 'rgb' => [150, 140, 110], 'ifc' => 'IfcRamp' },
         { 'name' => 'A-RAILING', 'rgb' => [120, 120, 130], 'ifc' => 'IfcRailing' },
+        { 'name' => 'A-CHIMNEY', 'rgb' => [130, 100, 90], 'ifc' => 'IfcChimney' },
+        { 'name' => 'A-ELEVATOR', 'rgb' => [120, 140, 160], 'ifc' => 'IfcTransportElement' },
         { 'name' => 'A-SHADING', 'rgb' => [140, 150, 100], 'ifc' => 'IfcShadingDevice' },
         { 'name' => 'A-FINISH-FLOOR', 'rgb' => [190, 180, 160], 'ifc' => 'IfcCovering' },
         { 'name' => 'A-FINISH-WALL', 'rgb' => [225, 195, 150], 'ifc' => 'IfcCovering' },
@@ -98,7 +113,9 @@ module AISketchBridge
         { 'name' => 'S-BEAM', 'rgb' => [155, 155, 155], 'ifc' => 'IfcBeam' },
         { 'name' => 'S-SLAB', 'rgb' => [175, 175, 175], 'ifc' => 'IfcSlab' },
         { 'name' => 'S-WALL', 'rgb' => [125, 125, 135], 'ifc' => 'IfcWall' },
-        { 'name' => 'S-STAIR', 'rgb' => [165, 135, 100], 'ifc' => 'IfcStair' }
+        { 'name' => 'S-STAIR', 'rgb' => [165, 135, 100], 'ifc' => 'IfcStair' },
+        { 'name' => 'S-PLATE', 'rgb' => [140, 150, 165], 'ifc' => 'IfcPlate' },
+        { 'name' => 'S-REBAR', 'rgb' => [180, 60, 60], 'ifc' => 'IfcReinforcingBar' }
       ]
     },
     {
@@ -117,23 +134,69 @@ module AISketchBridge
       'name' => '08 Materials',
       'tags' => [
         { 'name' => 'MAT-CONCRETE', 'rgb' => [150, 150, 150] },
-        { 'name' => 'MAT-MASONRY', 'rgb' => [205, 115, 95] },
-        { 'name' => 'MAT-STEEL', 'rgb' => [120, 130, 140] },
+        { 'name' => 'MAT-CONCRETE-LEAN', 'rgb' => [190, 190, 190] },
+        { 'name' => 'MAT-BRICK', 'rgb' => [205, 115, 95] },
+        { 'name' => 'MAT-BRICK-LIGHT', 'rgb' => [225, 160, 140] },
+        { 'name' => 'MAT-BLOCK', 'rgb' => [200, 195, 185] },
+        { 'name' => 'MAT-PLASTER', 'rgb' => [225, 220, 210] },
+        { 'name' => 'MAT-SCREED', 'rgb' => [185, 185, 180] },
+        { 'name' => 'MAT-WATERPROOF', 'rgb' => [60, 90, 140] },
+        { 'name' => 'MAT-INSULATION', 'rgb' => [225, 200, 130] },
+        { 'name' => 'MAT-TILE', 'rgb' => [215, 190, 175] },
+        { 'name' => 'MAT-FLOORING', 'rgb' => [205, 195, 180] },
+        { 'name' => 'MAT-STONE', 'rgb' => [210, 210, 205] },
         { 'name' => 'MAT-TIMBER', 'rgb' => [145, 105, 65] },
         { 'name' => 'MAT-BOARD', 'rgb' => [190, 160, 120] },
-        { 'name' => 'MAT-GLASS', 'rgb' => [130, 210, 255] },
-        { 'name' => 'MAT-STONE', 'rgb' => [210, 210, 205] },
-        { 'name' => 'MAT-TILE', 'rgb' => [215, 190, 175] },
         { 'name' => 'MAT-GYPSUM', 'rgb' => [245, 245, 245] },
-        { 'name' => 'MAT-INSULATION', 'rgb' => [225, 200, 130] },
+        { 'name' => 'MAT-GLASS', 'rgb' => [130, 210, 255] },
+        { 'name' => 'MAT-STEEL', 'rgb' => [120, 130, 140] },
+        { 'name' => 'MAT-STEEL-RHS', 'rgb' => [115, 125, 135] },
+        { 'name' => 'MAT-ALUMINIUM', 'rgb' => [175, 180, 190] },
+        { 'name' => 'MAT-FRAME', 'rgb' => [145, 145, 145] },
+        { 'name' => 'MAT-ROOFING', 'rgb' => [150, 90, 80] },
+        { 'name' => 'MAT-PLASTIC', 'rgb' => [230, 230, 230] },
         { 'name' => 'MAT-FABRIC', 'rgb' => [235, 225, 215] },
         { 'name' => 'MAT-EARTH', 'rgb' => [130, 100, 75] },
+        { 'name' => 'MAT-FILL', 'rgb' => [180, 165, 145] },
+        { 'name' => 'MAT-SAND', 'rgb' => [215, 195, 155] },
+        { 'name' => 'MAT-WATER', 'rgb' => [75, 165, 225] },
+        { 'name' => 'MAT-SIGNAGE', 'rgb' => [120, 120, 150] },
         { 'name' => 'MAT-OTHER', 'rgb' => [170, 170, 170] }
+      ]
+    },
+    {
+      'name' => '09 Line & Surface',
+      'tags' => [
+        { 'name' => 'LINE-HEAVY', 'rgb' => [0, 0, 200] },
+        { 'name' => 'LINE-MEDIUM', 'rgb' => [240, 110, 0] },
+        { 'name' => 'LINE-THIN', 'rgb' => [240, 70, 0] },
+        { 'name' => 'LINE-DOT', 'rgb' => [150, 0, 220], 'dash' => 'Dot' },
+        { 'name' => 'LINE-DASH', 'rgb' => [0, 150, 130], 'dash' => 'Short dash' },
+        { 'name' => 'FACE-COLOR', 'rgb' => [90, 140, 220] },
+        { 'name' => 'FACE-HATCH', 'rgb' => [160, 160, 160] },
+        { 'name' => 'FACE-SAND', 'rgb' => [215, 195, 155] },
+        { 'name' => 'FACE-GLASS', 'rgb' => [170, 215, 235] },
+        { 'name' => 'FACE-GRASS', 'rgb' => [120, 175, 90] },
+        { 'name' => 'FACE-STONE', 'rgb' => [185, 180, 170] },
+        { 'name' => 'FACE-WATER', 'rgb' => [110, 180, 225] },
+        { 'name' => 'FACE-WOOD', 'rgb' => [180, 135, 90] },
+        { 'name' => 'FACE-TILE-300X300-A', 'rgb' => [225, 225, 215] },
+        { 'name' => 'FACE-TILE-300X300-B', 'rgb' => [215, 215, 205] },
+        { 'name' => 'FACE-TILE-300X600-A', 'rgb' => [225, 220, 210] },
+        { 'name' => 'FACE-TILE-300X600-B', 'rgb' => [215, 210, 200] },
+        { 'name' => 'FACE-TILE-600X600-A', 'rgb' => [230, 228, 220] },
+        { 'name' => 'FACE-TILE-600X600-B', 'rgb' => [220, 218, 210] },
+        { 'name' => 'FACE-WOOD-FLOOR-01', 'rgb' => [195, 150, 100] },
+        { 'name' => 'FACE-WOOD-FLOOR-02', 'rgb' => [180, 135, 90] },
+        { 'name' => 'FACE-WOOD-FLOOR-03', 'rgb' => [160, 115, 75] },
+        { 'name' => 'FACE-CEILING-01', 'rgb' => [240, 240, 240] },
+        { 'name' => 'FACE-CEILING-02', 'rgb' => [230, 230, 230] },
+        { 'name' => 'FACE-CEILING-03', 'rgb' => [220, 220, 220] }
       ]
     }
   ].freeze
 
-  COMPACT_FOLDER_NAMES = ['00 Annotation', '03 Storeys', '04 Architecture', '05 Interior', '06 Structure'].freeze
+  COMPACT_FOLDER_NAMES = ['00 Annotation', '03 Storeys', '04 Architecture', '05 Interior', '06 Structure', '08 Materials'].freeze
 
   TAG_PRESETS = {
     'ifc_bim' => IFC_BIM_FOLDERS,
@@ -214,30 +277,83 @@ module AISketchBridge
     [layers.add_folder(clean), true]
   end
 
+  NAME_HEADERS = ['name', 'tag', 'tag name', 'layer', 'aia layer', 'tag trong sketchup'].freeze
+  FOLDER_HEADERS = ['tag folder', 'folder', "th\u01B0 m\u1EE5c", 'thu muc'].freeze
+  COLOR_HEADERS = ['color', 'colour', 'rgb', "m\u00E0u", 'mau'].freeze
+  DASH_HEADERS = ['dash', 'dashes', 'line_style', 'line style'].freeze
+  IFC_HEADERS = ['ifc', 'ifc_class', 'ifc class', 'ifc entity'].freeze
+  SKIPPED_TAG_NAMES = ['untagged', 'unttagged', 'layer0'].freeze
+
+  # Finds a header row in the first rows of a sheet. A column whose header names a tag wins over a
+  # plain "Name" column, so sheets with both (English name + tag) use the tag column.
+  def self.detect_tag_header(rows)
+    rows.first(20).each_with_index do |row, index|
+      heads = row.map { |c| c.to_s.strip.downcase }
+      name_col = heads.index { |h| NAME_HEADERS.include?(h) && h != 'name' && h != 'layer' } ||
+                 heads.index { |h| h.end_with?(' tags') } ||
+                 heads.index { |h| NAME_HEADERS.include?(h) }
+      next unless name_col
+
+      return {
+        'row' => index,
+        'name' => name_col,
+        'folder' => heads.index { |h| FOLDER_HEADERS.include?(h) },
+        'color' => heads.index { |h| COLOR_HEADERS.include?(h) },
+        'dash' => heads.index { |h| DASH_HEADERS.include?(h) },
+        'ifc' => heads.index { |h| IFC_HEADERS.include?(h) }
+      }
+    end
+    nil
+  end
+
   def self.parse_tag_rows_to_folders(rows)
+    header = detect_tag_header(rows)
+    return parse_legacy_tag_rows(rows) unless header
+
+    folders = []
+    by_name = {}
+    seen = {}
+    current_folder = ''
+    rows.drop(header['row'] + 1).each do |row|
+      cells = row.map { |c| c.to_s.strip }
+      name = cells[header['name']].to_s
+      next if name.empty?
+
+      # "<> Folder" rows (original layout) start a folder when the sheet has no folder column.
+      if !header['folder'] && (name.start_with?('<') || cells[header['name'] + 1] == '<>')
+        current_folder = name.sub(/\A<>\s*/, '').strip
+        current_folder = name if current_folder.empty?
+        next
+      end
+      next if SKIPPED_TAG_NAMES.include?(name.downcase) || seen[name.downcase]
+
+      seen[name.downcase] = true
+      fname = header['folder'] ? cells[header['folder']].to_s : current_folder
+      folder = by_name[fname] ||= begin
+        f = { 'name' => fname, 'tags' => [] }
+        folders << f
+        f
+      end
+      entry = { 'name' => name }
+      %w[color dash ifc].each do |key|
+        col = header[key]
+        entry[key] = cells[col] if col && cells[col] && !cells[col].empty?
+      end
+      folder['tags'] << entry
+    end
+    folders.reject { |f| f['tags'].empty? }
+  end
+
+  # Original layout: tag name in column 0, colour in 1, dash in 2, folders as "<> Folder" rows.
+  def self.parse_legacy_tag_rows(rows)
     folders = []
     current = nil
-    header_seen = false
-    color_col = 1
-    dash_col = 2
-    ifc_col = nil
 
     rows.each do |row|
       cells = row.map { |c| c.to_s.strip }
       next if cells.empty? || cells[0].empty?
 
       first = cells[0]
-      if !header_seen && %w[name tag aia\ layer].include?(first.downcase)
-        header_seen = true
-        cells.each_with_index do |h, idx|
-          hl = h.downcase
-          color_col = idx if hl == 'color' || hl == 'rgb'
-          dash_col = idx if hl == 'dashes' || hl == 'dash' || hl == 'line_style'
-          ifc_col = idx if hl == 'ifc' || hl == 'ifc_class'
-        end
-        next
-      end
-
       if first.start_with?('<') || (cells[1] && cells[1] == '<>')
         fname = first.sub(/\A<>\s*/, '').strip
         fname = first if fname.empty?
@@ -245,6 +361,7 @@ module AISketchBridge
         folders << current
         next
       end
+      next if SKIPPED_TAG_NAMES.include?(first.downcase)
 
       unless current
         current = { 'name' => '', 'tags' => [] }
@@ -252,9 +369,8 @@ module AISketchBridge
       end
 
       tag_entry = { 'name' => first }
-      tag_entry['color'] = cells[color_col] if color_col && cells[color_col] && !cells[color_col].empty?
-      tag_entry['dash'] = cells[dash_col] if dash_col && cells[dash_col] && !cells[dash_col].empty?
-      tag_entry['ifc'] = cells[ifc_col] if ifc_col && cells[ifc_col] && !cells[ifc_col].empty?
+      tag_entry['color'] = cells[1] if cells[1] && !cells[1].empty?
+      tag_entry['dash'] = cells[2] if cells[2] && !cells[2].empty?
       current['tags'] << tag_entry
     end
 
@@ -274,12 +390,12 @@ module AISketchBridge
 
     while pos < limit && data[pos, 4] == "PK\x01\x02".b
       method, comp_size, _uncomp_size, name_len, extra_len, comment_len =
-        data[pos + 10, 24].unpack('v x6 V V v v v')
+        data[pos + 10, 24].unpack('v x8 V V v v v')
       local_offset = data[pos + 42, 4].unpack1('V')
       name = data[pos + 46, name_len].force_encoding('UTF-8')
       pos += 46 + name_len + extra_len + comment_len
 
-      next unless name == 'xl/sharedStrings.xml' || name == 'xl/worksheets/sheet1.xml'
+      next unless name == 'xl/sharedStrings.xml' || name.match?(%r{\Axl/worksheets/sheet\d+\.xml\z})
 
       lh_name_len, lh_extra_len = data[local_offset + 26, 4].unpack('vv')
       payload_start = local_offset + 30 + lh_name_len + lh_extra_len
@@ -297,37 +413,56 @@ module AISketchBridge
 
   def self.parse_xlsx_tag_file(path)
     entries = read_zip_entries(path)
-    sheet_xml = entries['xl/worksheets/sheet1.xml']
-    raise ArgumentError, 'No worksheet found in .xlsx file.' unless sheet_xml
+    sheets = entries.keys.grep(%r{\Axl/worksheets/sheet\d+\.xml\z}).sort_by { |n| n[/\d+/].to_i }
+    raise ArgumentError, 'No worksheet found in .xlsx file.' if sheets.empty?
 
     shared = []
     if entries['xl/sharedStrings.xml']
       ss_doc = REXML::Document.new(entries['xl/sharedStrings.xml'])
-      ss_doc.elements.each('sst/si') do |si|
+      ss_doc.elements.each("//*[local-name()='si']") do |si|
         buf = +''
-        si.elements.each('.//t') { |t| buf << t.text.to_s }
+        si.elements.each(".//*[local-name()='t']") { |t| buf << t.text.to_s }
         shared << buf
       end
     end
 
+    # Use the first sheet that has a recognised header row (e.g. a "Tags" sheet after an intro sheet);
+    # fall back to the first sheet in the original column layout.
+    tables = sheets.map { |name| xlsx_sheet_rows(entries[name], shared) }
+    table = tables.find { |rows| detect_tag_header(rows) } || tables.first
+    parse_tag_rows_to_folders(table)
+  end
+
+  def self.xlsx_sheet_rows(sheet_xml, shared)
     rows = []
-    sh_doc = REXML::Document.new(sheet_xml)
-    sh_doc.elements.each('worksheet/sheetData/row') do |row_el|
+    # local-name() so sheets written with a namespace prefix (<x:row>) parse the same as plain ones.
+    REXML::Document.new(sheet_xml).elements.each("//*[local-name()='sheetData']/*[local-name()='row']") do |row_el|
       vals = []
-      row_el.elements.each('c') do |c_el|
-        v_el = c_el.elements['v']
-        if v_el.nil? || v_el.text.nil?
-          vals << ''
-        elsif c_el.attributes['t'] == 's'
-          vals << shared[v_el.text.to_i].to_s
-        else
-          vals << v_el.text.to_s
-        end
+      row_el.elements.each("*[local-name()='c']") do |c_el|
+        col = xlsx_column_index(c_el.attributes['r'])
+        vals.fill('', vals.size...col) if col && col > vals.size
+        v_el = c_el.elements["*[local-name()='v']"]
+        vals << if c_el.attributes['t'] == 'inlineStr'
+                  c_el.elements.to_a(".//*[local-name()='t']").map { |t| t.text.to_s }.join
+                elsif v_el.nil? || v_el.text.nil?
+                  ''
+                elsif c_el.attributes['t'] == 's'
+                  shared[v_el.text.to_i].to_s
+                else
+                  v_el.text.to_s
+                end
       end
       rows << vals if vals.any? { |x| !x.strip.empty? }
     end
+    rows
+  end
 
-    parse_tag_rows_to_folders(rows)
+  # "C12" -> 2 (zero-based column). Keeps columns aligned when empty cells are omitted from the XML.
+  def self.xlsx_column_index(ref)
+    letters = ref.to_s[/\A[A-Z]+/]
+    return nil unless letters
+
+    letters.each_char.reduce(0) { |acc, ch| acc * 26 + (ch.ord - 64) } - 1
   end
 
   def self.parse_tag_template_file(path)
@@ -347,6 +482,25 @@ module AISketchBridge
     else
       raise ArgumentError, "Unsupported tag template format: #{ext}. Use .xlsx, .csv, or .json."
     end
+  end
+
+  # MCP entry point: same token check and Yes/No confirmation as the geometry tools.
+  # The Load Tag Template menu calls setup_tags directly because the user started it.
+  def self.setup_tags_via_mcp(model, request)
+    raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
+
+    preset = request['preset'].to_s.strip.downcase
+    preset = LEGACY_PRESET_ALIASES.fetch(preset, preset)
+    folders = []
+    folders.concat(TAG_PRESETS.fetch(preset, [])) unless preset.empty?
+    folders.concat(request['folders']) if request['folders'].is_a?(Array)
+    tag_count = folders.sum { |f| f.is_a?(Hash) && f['tags'].is_a?(Array) ? f['tags'].size : 0 }
+    names = folders.map { |f| f.is_a?(Hash) ? f['name'].to_s : '' }.reject(&:empty?).first(12)
+    model_name = model.title.empty? ? 'Untitled' : model.title
+    preview = "#{preset.empty? ? 'Custom folders' : "Preset: #{preset}"}\n#{folders.size} folders, #{tag_count} tags\n#{names.join("\n")}"
+    raise 'User declined in SketchUp.' unless UI.messagebox("Create or update tags in #{model_name}?\n\n#{preview}", MB_YESNO) == IDYES
+
+    setup_tags(request)
   end
 
   def self.setup_tags(params)
