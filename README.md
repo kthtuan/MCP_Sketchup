@@ -96,12 +96,12 @@ Chọn **Yes** trong SketchUp rồi kiểm tra Group mới. Một lần Undo ho�
 
 `setup_tags` và menu **Load Tag Template** có hai preset do AI Sketch Bridge tự soạn, dựa trên cấu trúc không gian mở của IFC4 (ISO 16739-1): Site > Building > Storey > cấu kiện.
 
-- `ifc_bim`: đầy đủ 10 thư mục, 132 tag (ghi chú, hiện trạng/phá dỡ, bối cảnh, khu đất, 14 tầng, kiến trúc, nội thất, kết cấu, MEP, 29 tag vật liệu `MAT-*`, nét và mặt hoàn thiện `LINE-*` / `FACE-*` (gạch ốp lát, sàn gỗ, cỏ, đá, nước, kính)).
-- `ifc_compact`: 6 thư mục, 89 tag cho mô hình kiến trúc và nội thất (có đủ tag vật liệu).
+- `ifc_bim`: đầy đủ 10 thư mục, 138 tag (ghi chú, hiện trạng/phá dỡ, bối cảnh, khu đất, 14 tầng, kiến trúc, nội thất, kết cấu, MEP, 31 tag vật liệu `m_*`, nét `edge_*` và mặt hoàn thiện `face_*` (gạch ốp lát, sàn gỗ, cỏ, đá, nước, kính)).
+- `ifc_compact`: 6 thư mục, 91 tag cho mô hình kiến trúc và nội thất (có đủ tag vật liệu).
 
-Tên tag theo dạng `BỘMÔN-CẤUKIỆN[-CHITIẾT]`, ví dụ `A-WALL`, `S-SLAB`, `I-CABINET`, `MAT-CONCRETE`. Mỗi tag lưu lớp IFC4 tương ứng trong attribute `ai_sketch_bridge/ifc_class`.
+Tên tag theo dạng `BỘMÔN-CẤUKIỆN[-CHITIẾT]`, ví dụ `A-WALL`, `S-SLAB`, `I-CABINET`, `LVL-01`. Tag vật liệu, nét và mặt dùng tiền tố thông dụng `m_*` / `edge_*` / `face_*` (ví dụ `m_brick#1`, `m_concrete#1`, `edge_dash`, `face_tile_300x300a`), trùng với các template hatch mặt cắt đang dùng phổ biến. Mỗi tag lưu lớp IFC4 tương ứng trong attribute `ai_sketch_bridge/ifc_class`.
 
-Để plugin cắt mặt cắt tự hatch, gán vật liệu mặt cắt cho từng tag `MAT-*` một lần trong plugin đó rồi lưu file làm template.
+Để plugin cắt mặt cắt tự hatch, gán vật liệu mặt cắt cho từng tag `m_*` một lần trong plugin đó rồi lưu file làm template.
 
 Template riêng của công ty không đóng gói trong plugin. Chọn **Import Company Template** để nạp tệp `.xlsx`, `.csv` hoặc `.json` trên máy. Plugin tự tìm dòng tiêu đề trong 20 dòng đầu và tìm sheet đầu tiên có tiêu đề hợp lệ (bỏ qua sheet hướng dẫn). Cột tên tag: `Name`, `Tag`, `Tag Name`, `Layer` hoặc `Tag trong SketchUp`; cột thư mục: `Tag Folder` hoặc `Folder`; tùy chọn `Color`, `Dash`, `IFC` / `Ifc Entity`. Nếu không có cột thư mục, dòng bắt đầu bằng `<>` là tên thư mục. Dòng `Untagged` được bỏ qua.
 

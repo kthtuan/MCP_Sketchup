@@ -265,6 +265,9 @@ module AISketchBridge
     {
       'total_tags' => layers.size,
       'standard_detected' => standard,
+      # Material tags present in this model (m_* convention, or legacy MAT-*). Use these exact names
+      # for the innermost material groups so the model's own section-hatch mapping applies.
+      'material_tags' => non_default.select { |n| n.match?(/\Am_[a-z]/) || n.start_with?('MAT-') }.first(60),
       'folders' => folders.first(40),
       'tags' => non_default.first(120)
     }

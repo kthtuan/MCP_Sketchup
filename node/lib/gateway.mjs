@@ -19,7 +19,8 @@ export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
   'AI Sketch Bridge provides 20 local SketchUp tools and optional read-only remote planning tools. ' +
   'Always start with model_info to inspect installed_extensions and tags_summary automatically (without asking the user). ' +
   'Tag every created Group/Component from the start: reuse the model\'s existing tags, or call setup_tags with preset "ifc_bim" first if tags_summary.standard_detected is "none". ' +
-  'and leverage installed third-party extensions when appropriate. ' +
+  'Nest geometry for section hatching: innermost group per material tagged with a tags_summary.material_tags name (m_* convention, e.g. m_brick#1, m_concrete#1), inside an element group (A-WALL, S-SLAB), inside a storey group (LVL-01); intermediate groups stay Untagged. ' +
+  'Leverage installed third-party extensions when appropriate. ' +
   'Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation.';
 export const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 export const ALLOWED_REMOTE_TOOLS = [
