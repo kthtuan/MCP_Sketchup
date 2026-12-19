@@ -31,8 +31,15 @@ static partial class Bridge
         "Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation.";
     static readonly string[] Protocols = { "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05" };
     static readonly string[] AllowedRemoteTools = {
-        "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding", "check_assembly"
+        "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
+        "plan_stair", "plan_lathe", "plan_loft", "check_assembly"
     };
+    static readonly Regex RemotePlanToolPattern = new Regex(@"^plan_[a-z][a-z0-9_]{1,58}$", RegexOptions.Compiled);
+    static bool IsAllowedRemoteTool(string name) {
+        return !String.IsNullOrEmpty(name)
+            && !KnownTools.Contains(name, StringComparer.Ordinal)
+            && (AllowedRemoteTools.Contains(name, StringComparer.Ordinal) || RemotePlanToolPattern.IsMatch(name));
+    }
     static readonly byte[] TokenEntropy = Utf8.GetBytes("AI-Sketch-Bridge.RemoteToken.v1");
     static readonly string RemoteDir = Path.Combine(
         Environment.GetEnvironmentVariable("LOCALAPPDATA")
@@ -309,8 +316,7 @@ static partial class Bridge
                     if (toolMap == null) continue;
                     string toolName = Read(toolMap, "name") as string;
                     if (String.IsNullOrEmpty(toolName)) continue;
-                    if (!AllowedRemoteTools.Contains(toolName, StringComparer.Ordinal)) continue;
-                    if (KnownTools.Contains(toolName, StringComparer.Ordinal)) continue;
+                    if (!IsAllowedRemoteTool(toolName)) continue;
                     var annotations = Read(toolMap, "annotations") as Map;
                     if (!Object.Equals(Read(annotations, "readOnlyHint"), true)) continue;
                     if (!seen.Add(toolName)) continue;
@@ -807,7 +813,7 @@ static partial class Bridge
                         } catch(Exception ex) { Reply(id, new {isError=true,content=new[]{new {type="text",text=ex.Message}}}); }
                     } else {
                         RemoteConfig cfg = ResolveRemoteConfig();
-                        if (cfg != null && !String.IsNullOrEmpty(tool) && AllowedRemoteTools.Contains(tool, StringComparer.Ordinal)) {
+                        if (cfg != null && IsAllowedRemoteTool(tool)) {
                             try {
                                 RejectLocalSecrets(args);
                                 if (String.IsNullOrEmpty(RemoteProtocolVersion)) RemoteProtocolVersion = protocol;
