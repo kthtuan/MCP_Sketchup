@@ -96,8 +96,8 @@ Chọn **Yes** trong SketchUp rồi kiểm tra Group mới. Một lần Undo ho�
 
 `setup_tags` và menu **Load Tag Template** có hai preset do AI Sketch Bridge tự soạn, dựa trên cấu trúc không gian mở của IFC4 (ISO 16739-1): Site > Building > Storey > cấu kiện.
 
-- `ifc_bim`: đầy đủ 10 thư mục, 99 tag (ghi chú, bối cảnh, khu đất, tầng, kiến trúc, nội thất, kết cấu, MEP, 28 tag vật liệu `MAT-*`, nét và mặt `LINE-*` / `FACE-*`).
-- `ifc_compact`: 6 thư mục, 71 tag cho mô hình kiến trúc và nội thất (có đủ tag vật liệu).
+- `ifc_bim`: đầy đủ 10 thư mục, 100 tag (ghi chú, bối cảnh, khu đất, tầng, kiến trúc, nội thất, kết cấu, MEP, 29 tag vật liệu `MAT-*`, nét và mặt `LINE-*` / `FACE-*`).
+- `ifc_compact`: 6 thư mục, 72 tag cho mô hình kiến trúc và nội thất (có đủ tag vật liệu).
 
 Tên tag theo dạng `BỘMÔN-CẤUKIỆN[-CHITIẾT]`, ví dụ `A-WALL`, `S-SLAB`, `I-CABINET`, `MAT-CONCRETE`. Mỗi tag lưu lớp IFC4 tương ứng trong attribute `ai_sketch_bridge/ifc_class`.
 

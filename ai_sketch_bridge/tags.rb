@@ -118,8 +118,9 @@ module AISketchBridge
       'tags' => [
         { 'name' => 'MAT-CONCRETE', 'rgb' => [150, 150, 150] },
         { 'name' => 'MAT-CONCRETE-LEAN', 'rgb' => [190, 190, 190] },
-        { 'name' => 'MAT-MASONRY', 'rgb' => [205, 115, 95] },
-        { 'name' => 'MAT-MASONRY-LIGHT', 'rgb' => [225, 160, 140] },
+        { 'name' => 'MAT-BRICK', 'rgb' => [205, 115, 95] },
+        { 'name' => 'MAT-BRICK-LIGHT', 'rgb' => [225, 160, 140] },
+        { 'name' => 'MAT-BLOCK', 'rgb' => [200, 195, 185] },
         { 'name' => 'MAT-PLASTER', 'rgb' => [225, 220, 210] },
         { 'name' => 'MAT-SCREED', 'rgb' => [185, 185, 180] },
         { 'name' => 'MAT-WATERPROOF', 'rgb' => [60, 90, 140] },
