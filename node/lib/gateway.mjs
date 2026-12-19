@@ -33,6 +33,14 @@ export const ALLOWED_REMOTE_TOOLS = [
   'plan_loft',
   'check_assembly',
 ];
+export const REMOTE_PLAN_TOOL_PATTERN = /^plan_[a-z][a-z0-9_]{1,58}$/;
+export function isAllowedRemoteTool(name) {
+  return (
+    typeof name === 'string' &&
+    !KNOWN_TOOLS.includes(name) &&
+    (ALLOWED_REMOTE_TOOLS.includes(name) || REMOTE_PLAN_TOOL_PATTERN.test(name))
+  );
+}
 export const KNOWN_TOOLS = [
   'model_info',
   'list_materials',
@@ -1176,8 +1184,7 @@ export class RemoteClient {
         if (!item || typeof item !== 'object') continue;
         const name = item.name;
         if (typeof name !== 'string' || !name) continue;
-        if (!ALLOWED_REMOTE_TOOLS.includes(name)) continue;
-        if (KNOWN_TOOLS.includes(name)) continue;
+        if (!isAllowedRemoteTool(name)) continue;
         if (item.annotations?.readOnlyHint !== true) continue;
         if (seen.has(name)) continue;
         seen.add(name);
@@ -1271,7 +1278,7 @@ export function createStdioHandler({
           }
         }
         const cfg = configResolver();
-        if (cfg && ALLOWED_REMOTE_TOOLS.includes(tool)) {
+        if (cfg && isAllowedRemoteTool(tool)) {
           try {
             rejectLocalSecrets(args);
             if (!remoteClient.protocolVersion) remoteClient.protocolVersion = protocol;

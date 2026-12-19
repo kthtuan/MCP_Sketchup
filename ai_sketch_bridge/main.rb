@@ -32,7 +32,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.2.2'
+    '1.2.3'
   end
 
   def self.protocol_version
