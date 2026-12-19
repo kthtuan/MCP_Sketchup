@@ -280,7 +280,7 @@ module AISketchBridge
     when 'create_curves'
       create_curves(model, request)
     when 'setup_tags'
-      setup_tags(request)
+      setup_tags_via_mcp(model, request)
     when 'follow_me'
       follow_me(model, request)
     when 'boolean_solid'

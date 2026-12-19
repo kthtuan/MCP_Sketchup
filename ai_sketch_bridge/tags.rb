@@ -157,6 +157,7 @@ module AISketchBridge
         { 'name' => 'LINE-DASH', 'rgb' => [0, 150, 130], 'dash' => 'Short dash' },
         { 'name' => 'FACE-COLOR', 'rgb' => [90, 140, 220] },
         { 'name' => 'FACE-HATCH', 'rgb' => [160, 160, 160] },
+        { 'name' => 'FACE-SAND', 'rgb' => [215, 195, 155] },
         { 'name' => 'FACE-CEILING-01', 'rgb' => [240, 240, 240] },
         { 'name' => 'FACE-CEILING-02', 'rgb' => [230, 230, 230] },
         { 'name' => 'FACE-CEILING-03', 'rgb' => [220, 220, 220] }
@@ -378,6 +379,25 @@ module AISketchBridge
     else
       raise ArgumentError, "Unsupported tag template format: #{ext}. Use .xlsx, .csv, or .json."
     end
+  end
+
+  # MCP entry point: same token check and Yes/No confirmation as the geometry tools.
+  # The Load Tag Template menu calls setup_tags directly because the user started it.
+  def self.setup_tags_via_mcp(model, request)
+    raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
+
+    preset = request['preset'].to_s.strip.downcase
+    preset = LEGACY_PRESET_ALIASES.fetch(preset, preset)
+    folders = []
+    folders.concat(TAG_PRESETS.fetch(preset, [])) unless preset.empty?
+    folders.concat(request['folders']) if request['folders'].is_a?(Array)
+    tag_count = folders.sum { |f| f.is_a?(Hash) && f['tags'].is_a?(Array) ? f['tags'].size : 0 }
+    names = folders.map { |f| f.is_a?(Hash) ? f['name'].to_s : '' }.reject(&:empty?).first(12)
+    model_name = model.title.empty? ? 'Untitled' : model.title
+    preview = "#{preset.empty? ? 'Custom folders' : "Preset: #{preset}"}\n#{folders.size} folders, #{tag_count} tags\n#{names.join("\n")}"
+    raise 'User declined in SketchUp.' unless UI.messagebox("Create or update tags in #{model_name}?\n\n#{preview}", MB_YESNO) == IDYES
+
+    setup_tags(request)
   end
 
   def self.setup_tags(params)
