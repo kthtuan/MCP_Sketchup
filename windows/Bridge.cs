@@ -35,10 +35,23 @@ static partial class Bridge
         "plan_stair", "plan_lathe", "plan_loft", "check_assembly"
     };
     static readonly Regex RemotePlanToolPattern = new Regex(@"^plan_[a-z][a-z0-9_]{1,58}$", RegexOptions.Compiled);
-    static bool IsAllowedRemoteTool(string name) {
+    const int MaxRemoteTools = 32;
+    // plan_* names beyond the static allowlist are accepted only from the default host.
+    static bool IsAllowedRemoteTool(string name, bool allowPattern) {
         return !String.IsNullOrEmpty(name)
             && !KnownTools.Contains(name, StringComparer.Ordinal)
-            && (AllowedRemoteTools.Contains(name, StringComparer.Ordinal) || RemotePlanToolPattern.IsMatch(name));
+            && (AllowedRemoteTools.Contains(name, StringComparer.Ordinal) || (allowPattern && RemotePlanToolPattern.IsMatch(name)));
+    }
+    static bool AllowRemotePattern(RemoteConfig cfg) {
+        try { return cfg != null && IsDefaultRemoteHost(new Uri(cfg.Endpoint)); } catch { return false; }
+    }
+    // A remote call is forwarded only for a name the server advertised (read-only) in its latest tools/list.
+    static bool IsAdvertisedRemoteTool(RemoteConfig cfg, string name) {
+        foreach (var item in FetchAllowedRemoteTools(cfg)) {
+            var toolMap = item as Map;
+            if (toolMap != null && String.Equals(Read(toolMap, "name") as string, name, StringComparison.Ordinal)) return true;
+        }
+        return false;
     }
     static readonly byte[] TokenEntropy = Utf8.GetBytes("AI-Sketch-Bridge.RemoteToken.v1");
     static readonly string RemoteDir = Path.Combine(
@@ -310,13 +323,15 @@ static partial class Bridge
             var rawTools = Read(res, "tools") as object[];
             var filtered = new List<object>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            bool allowPattern = AllowRemotePattern(cfg);
             if (rawTools != null) {
                 foreach (var item in rawTools) {
+                    if (filtered.Count >= MaxRemoteTools) break;
                     var toolMap = item as Map;
                     if (toolMap == null) continue;
                     string toolName = Read(toolMap, "name") as string;
                     if (String.IsNullOrEmpty(toolName)) continue;
-                    if (!IsAllowedRemoteTool(toolName)) continue;
+                    if (!IsAllowedRemoteTool(toolName, allowPattern)) continue;
                     var annotations = Read(toolMap, "annotations") as Map;
                     if (!Object.Equals(Read(annotations, "readOnlyHint"), true)) continue;
                     if (!seen.Add(toolName)) continue;
@@ -813,7 +828,7 @@ static partial class Bridge
                         } catch(Exception ex) { Reply(id, new {isError=true,content=new[]{new {type="text",text=ex.Message}}}); }
                     } else {
                         RemoteConfig cfg = ResolveRemoteConfig();
-                        if (cfg != null && IsAllowedRemoteTool(tool)) {
+                        if (cfg != null && IsAllowedRemoteTool(tool, AllowRemotePattern(cfg)) && IsAdvertisedRemoteTool(cfg, tool)) {
                             try {
                                 RejectLocalSecrets(args);
                                 if (String.IsNullOrEmpty(RemoteProtocolVersion)) RemoteProtocolVersion = protocol;

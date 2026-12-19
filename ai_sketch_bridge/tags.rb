@@ -4,225 +4,146 @@ require 'rexml/document'
 require 'zlib'
 
 module AISketchBridge
+  # Built-in tag presets authored for AI Sketch Bridge.
+  # Structure follows the open IFC4 spatial hierarchy (ISO 16739-1): Site > Building > Storey > Element.
+  # Tag names use a neutral DISCIPLINE-ELEMENT[-DETAIL] scheme; each tag records its IFC4 class in the
+  # "ai_sketch_bridge" attribute dictionary (key "ifc_class") so IFC export does not depend on the name.
+  # Company or course templates are loaded by the user from their own .xlsx/.csv/.json file and are never bundled.
+  TAG_DICTIONARY = 'ai_sketch_bridge'.freeze
+
+  IFC_BIM_FOLDERS = [
+    {
+      'name' => '00 Annotation',
+      'tags' => [
+        { 'name' => 'ANNO-GRID', 'rgb' => [150, 60, 180], 'dash' => 'Long-dash dash', 'ifc' => 'IfcGrid' },
+        { 'name' => 'ANNO-DIMS', 'rgb' => [60, 90, 200], 'ifc' => 'IfcAnnotation' },
+        { 'name' => 'ANNO-TEXT', 'rgb' => [120, 110, 100], 'ifc' => 'IfcAnnotation' },
+        { 'name' => 'ANNO-SYMBOL', 'rgb' => [0, 140, 130], 'ifc' => 'IfcAnnotation' },
+        { 'name' => 'ANNO-2D', 'rgb' => [90, 160, 150], 'ifc' => 'IfcAnnotation' },
+        { 'name' => 'ANNO-SPACE', 'rgb' => [230, 110, 110], 'ifc' => 'IfcSpace' },
+        { 'name' => 'ANNO-ZONE', 'rgb' => [40, 110, 150], 'ifc' => 'IfcZone' },
+        { 'name' => 'LINE-CENTER', 'rgb' => [230, 170, 0], 'dash' => 'Long-dash dash' },
+        { 'name' => 'LINE-HIDDEN', 'rgb' => [200, 0, 170], 'dash' => 'Short dash' },
+        { 'name' => 'GEOM-PROXY', 'rgb' => [200, 90, 30], 'ifc' => 'IfcBuildingElementProxy' }
+      ]
+    },
+    {
+      'name' => '01 Context',
+      'tags' => [
+        { 'name' => 'CTX-TERRAIN', 'rgb' => [140, 120, 90], 'ifc' => 'IfcGeographicElement' },
+        { 'name' => 'CTX-WATER', 'rgb' => [80, 160, 220], 'ifc' => 'IfcGeographicElement' },
+        { 'name' => 'CTX-VEGETATION', 'rgb' => [90, 150, 80], 'ifc' => 'IfcGeographicElement' },
+        { 'name' => 'CTX-NEIGHBOUR', 'rgb' => [175, 175, 175], 'ifc' => 'IfcBuildingElementProxy' },
+        { 'name' => 'CTX-PEOPLE', 'rgb' => [210, 150, 120] },
+        { 'name' => 'CTX-VEHICLE', 'rgb' => [110, 120, 140] }
+      ]
+    },
+    {
+      'name' => '02 Site',
+      'tags' => [
+        { 'name' => 'SITE', 'rgb' => [120, 150, 90], 'ifc' => 'IfcSite' },
+        { 'name' => 'SITE-BOUNDARY', 'rgb' => [200, 60, 60], 'dash' => 'Long-dash dash', 'ifc' => 'IfcSite' },
+        { 'name' => 'SITE-HARDSCAPE', 'rgb' => [165, 160, 150], 'ifc' => 'IfcCivilElement' },
+        { 'name' => 'SITE-LANDSCAPE', 'rgb' => [110, 170, 95], 'ifc' => 'IfcGeographicElement' },
+        { 'name' => 'BLDG', 'rgb' => [90, 110, 140], 'ifc' => 'IfcBuilding' }
+      ]
+    },
+    {
+      'name' => '03 Storeys',
+      'tags' => [
+        { 'name' => 'LVL-B1', 'rgb' => [100, 100, 115], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-01', 'rgb' => [65, 130, 195], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-02', 'rgb' => [85, 155, 210], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-03', 'rgb' => [110, 175, 225], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-ROOF', 'rgb' => [160, 110, 85], 'ifc' => 'IfcBuildingStorey' }
+      ]
+    },
+    {
+      'name' => '04 Architecture',
+      'tags' => [
+        { 'name' => 'A-WALL', 'rgb' => [200, 105, 45], 'ifc' => 'IfcWall' },
+        { 'name' => 'A-WALL-CURTAIN', 'rgb' => [95, 180, 220], 'ifc' => 'IfcCurtainWall' },
+        { 'name' => 'A-DOOR', 'rgb' => [175, 120, 60], 'ifc' => 'IfcDoor' },
+        { 'name' => 'A-WINDOW', 'rgb' => [110, 190, 230], 'ifc' => 'IfcWindow' },
+        { 'name' => 'A-ROOF', 'rgb' => [150, 80, 65], 'ifc' => 'IfcRoof' },
+        { 'name' => 'A-STAIR', 'rgb' => [160, 130, 95], 'ifc' => 'IfcStair' },
+        { 'name' => 'A-RAMP', 'rgb' => [150, 140, 110], 'ifc' => 'IfcRamp' },
+        { 'name' => 'A-RAILING', 'rgb' => [120, 120, 130], 'ifc' => 'IfcRailing' },
+        { 'name' => 'A-SHADING', 'rgb' => [140, 150, 100], 'ifc' => 'IfcShadingDevice' },
+        { 'name' => 'A-FINISH-FLOOR', 'rgb' => [190, 180, 160], 'ifc' => 'IfcCovering' },
+        { 'name' => 'A-FINISH-WALL', 'rgb' => [225, 195, 150], 'ifc' => 'IfcCovering' },
+        { 'name' => 'A-FINISH-CEILING', 'rgb' => [235, 235, 235], 'ifc' => 'IfcCovering' },
+        { 'name' => 'A-FINISH-SKIRTING', 'rgb' => [170, 150, 130], 'ifc' => 'IfcCovering' }
+      ]
+    },
+    {
+      'name' => '05 Interior',
+      'tags' => [
+        { 'name' => 'I-FURNITURE', 'rgb' => [165, 115, 70], 'ifc' => 'IfcFurniture' },
+        { 'name' => 'I-CABINET', 'rgb' => [180, 130, 80], 'ifc' => 'IfcFurniture' },
+        { 'name' => 'I-MOLDING', 'rgb' => [200, 160, 110], 'ifc' => 'IfcMember' },
+        { 'name' => 'I-SANITARY', 'rgb' => [100, 175, 215], 'ifc' => 'IfcSanitaryTerminal' },
+        { 'name' => 'I-APPLIANCE', 'rgb' => [130, 140, 150], 'ifc' => 'IfcElectricAppliance' },
+        { 'name' => 'I-LIGHTING', 'rgb' => [240, 200, 80], 'ifc' => 'IfcLightFixture' },
+        { 'name' => 'I-DECOR', 'rgb' => [190, 120, 150], 'ifc' => 'IfcFurnishingElement' }
+      ]
+    },
+    {
+      'name' => '06 Structure',
+      'tags' => [
+        { 'name' => 'S-FOOTING', 'rgb' => [110, 110, 110], 'ifc' => 'IfcFooting' },
+        { 'name' => 'S-PILE', 'rgb' => [95, 95, 95], 'ifc' => 'IfcPile' },
+        { 'name' => 'S-COLUMN', 'rgb' => [140, 140, 140], 'ifc' => 'IfcColumn' },
+        { 'name' => 'S-BEAM', 'rgb' => [155, 155, 155], 'ifc' => 'IfcBeam' },
+        { 'name' => 'S-SLAB', 'rgb' => [175, 175, 175], 'ifc' => 'IfcSlab' },
+        { 'name' => 'S-WALL', 'rgb' => [125, 125, 135], 'ifc' => 'IfcWall' },
+        { 'name' => 'S-STAIR', 'rgb' => [165, 135, 100], 'ifc' => 'IfcStair' }
+      ]
+    },
+    {
+      'name' => '07 MEP',
+      'tags' => [
+        { 'name' => 'M-DUCT', 'rgb' => [80, 160, 120], 'ifc' => 'IfcDuctSegment' },
+        { 'name' => 'M-EQUIPMENT', 'rgb' => [60, 140, 100], 'ifc' => 'IfcUnitaryEquipment' },
+        { 'name' => 'P-PIPE', 'rgb' => [60, 120, 200], 'ifc' => 'IfcPipeSegment' },
+        { 'name' => 'P-DRAIN', 'rgb' => [90, 100, 160], 'ifc' => 'IfcWasteTerminal' },
+        { 'name' => 'E-CABLE', 'rgb' => [220, 150, 40], 'ifc' => 'IfcCableSegment' },
+        { 'name' => 'E-OUTLET', 'rgb' => [230, 120, 40], 'ifc' => 'IfcOutlet' },
+        { 'name' => 'F-SPRINKLER', 'rgb' => [210, 50, 50], 'ifc' => 'IfcFireSuppressionTerminal' }
+      ]
+    },
+    {
+      'name' => '08 Materials',
+      'tags' => [
+        { 'name' => 'MAT-CONCRETE', 'rgb' => [150, 150, 150] },
+        { 'name' => 'MAT-MASONRY', 'rgb' => [205, 115, 95] },
+        { 'name' => 'MAT-STEEL', 'rgb' => [120, 130, 140] },
+        { 'name' => 'MAT-TIMBER', 'rgb' => [145, 105, 65] },
+        { 'name' => 'MAT-BOARD', 'rgb' => [190, 160, 120] },
+        { 'name' => 'MAT-GLASS', 'rgb' => [130, 210, 255] },
+        { 'name' => 'MAT-STONE', 'rgb' => [210, 210, 205] },
+        { 'name' => 'MAT-TILE', 'rgb' => [215, 190, 175] },
+        { 'name' => 'MAT-GYPSUM', 'rgb' => [245, 245, 245] },
+        { 'name' => 'MAT-INSULATION', 'rgb' => [225, 200, 130] },
+        { 'name' => 'MAT-FABRIC', 'rgb' => [235, 225, 215] },
+        { 'name' => 'MAT-EARTH', 'rgb' => [130, 100, 75] },
+        { 'name' => 'MAT-OTHER', 'rgb' => [170, 170, 170] }
+      ]
+    }
+  ].freeze
+
+  COMPACT_FOLDER_NAMES = ['00 Annotation', '03 Storeys', '04 Architecture', '05 Interior', '06 Structure'].freeze
+
   TAG_PRESETS = {
-    'kts_bim_ifc' => [
-      {
-        'name' => '00 Info & Grids',
-        'tags' => [
-          { 'name' => '!grid', 'rgb' => [186, 0, 204], 'dash' => 'Long-dash dash' },
-          { 'name' => '!dimension', 'rgb' => [68, 84, 204] },
-          { 'name' => '!annotation', 'rgb' => [177, 154, 120] },
-          { 'name' => '!label', 'rgb' => [186, 0, 255] },
-          { 'name' => '!space', 'rgb' => [255, 84, 84] },
-          { 'name' => '!zone', 'rgb' => [0, 102, 153] },
-          { 'name' => '!opening', 'rgb' => [102, 68, 0] },
-          { 'name' => '#2d_graphic', 'rgb' => [0, 153, 135] },
-          { 'name' => '#proxy', 'rgb' => [204, 68, 0] },
-          { 'name' => 'edge_bold', 'rgb' => [0, 0, 204] },
-          { 'name' => 'edge_medium', 'rgb' => [255, 102, 0] },
-          { 'name' => 'edge_thin', 'rgb' => [255, 68, 0] },
-          { 'name' => 'edge_center', 'rgb' => [255, 186, 0], 'dash' => 'Long-dash dash' },
-          { 'name' => 'edge_dash', 'rgb' => [255, 0, 204], 'dash' => 'Short dash' }
-        ]
-      },
-      {
-        'name' => '01 Status',
-        'tags' => [
-          { 'name' => '@existing', 'rgb' => [128, 128, 128] },
-          { 'name' => '@demolition', 'rgb' => [220, 50, 47], 'dash' => 'Short dash' },
-          { 'name' => '@new', 'rgb' => [46, 158, 92] },
-          { 'name' => '@reuse', 'rgb' => [38, 139, 210] },
-          { 'name' => '@temporary', 'rgb' => [181, 137, 0], 'dash' => 'Short dash' }
-        ]
-      },
-      {
-        'name' => '02 Site',
-        'tags' => [
-          { 'name' => '2. SITE', 'rgb' => [120, 150, 90] },
-          { 'name' => '2. BUILDING', 'rgb' => [90, 110, 140] },
-          { 'name' => '2. PROPERTY', 'rgb' => [200, 60, 60], 'dash' => 'Long-dash dash' }
-        ]
-      },
-      {
-        'name' => '03 Storeys',
-        'tags' => [
-          { 'name' => '3. LEVEL BF', 'rgb' => [100, 100, 115] },
-          { 'name' => '3. LEVEL 1', 'rgb' => [65, 130, 195] },
-          { 'name' => '3. LEVEL 2', 'rgb' => [85, 155, 210] },
-          { 'name' => '3. LEVEL 3', 'rgb' => [110, 175, 225] },
-          { 'name' => '3. LEVEL ROOF', 'rgb' => [160, 110, 85] }
-        ]
-      },
-      {
-        'name' => '04 Architecture',
-        'tags' => [
-          { 'name' => 'A. WALL', 'rgb' => [204, 102, 38] },
-          { 'name' => 'A. CURTAIN WALL', 'rgb' => [90, 180, 220] },
-          { 'name' => 'A. DOOR', 'rgb' => [180, 120, 60] },
-          { 'name' => 'A. WINDOW', 'rgb' => [110, 190, 230] },
-          { 'name' => 'A. STAIR', 'rgb' => [160, 130, 95] },
-          { 'name' => 'A. RAILING', 'rgb' => [120, 120, 130] },
-          { 'name' => 'A. ROOF', 'rgb' => [150, 75, 60] },
-          { 'name' => 'A. SHADING', 'rgb' => [190, 150, 90] },
-          { 'name' => 'A. FINISHING WALL', 'rgb' => [225, 195, 150] },
-          { 'name' => 'A. FINISHING FLOOR', 'rgb' => [185, 175, 160] },
-          { 'name' => 'A. FINISHING CEILING', 'rgb' => [235, 235, 235] }
-        ]
-      },
-      {
-        'name' => '05 Interior',
-        'tags' => [
-          { 'name' => 'I. FURNITURE', 'rgb' => [165, 115, 70] },
-          { 'name' => 'I. PARTITION', 'rgb' => [210, 165, 120] },
-          { 'name' => 'I. COVERING', 'rgb' => [195, 175, 145] },
-          { 'name' => 'I. DECORATION', 'rgb' => [195, 130, 155] },
-          { 'name' => 'I. EQUIPMENT', 'rgb' => [110, 145, 165] },
-          { 'name' => 'Q. SANITARY', 'rgb' => [100, 175, 215] }
-        ]
-      },
-      {
-        'name' => '06 Structure',
-        'tags' => [
-          { 'name' => 'S. FOOTING', 'rgb' => [110, 110, 110] },
-          { 'name' => 'S. COLUMN', 'rgb' => [140, 140, 140] },
-          { 'name' => 'S. BEAM', 'rgb' => [155, 155, 155] },
-          { 'name' => 'S. SLAB', 'rgb' => [175, 175, 175] }
-        ]
-      },
-      {
-        'name' => '07 MEPF',
-        'tags' => [
-          { 'name' => 'E. LIGHT FIXTURE', 'rgb' => [245, 200, 60] },
-          { 'name' => 'M. AIR TERMINAL', 'rgb' => [70, 170, 190] },
-          { 'name' => 'P. PIPE SEGMENT', 'rgb' => [50, 125, 210] },
-          { 'name' => 'F. FIRE SUPPRESSION', 'rgb' => [225, 45, 45] }
-        ]
-      },
-      {
-        'name' => '08 Materials',
-        'tags' => [
-          { 'name' => 'm_brick#1', 'rgb' => [250, 110, 110] },
-          { 'name' => 'm_brick#2', 'rgb' => [195, 124, 93] },
-          { 'name' => 'm_ceiling', 'rgb' => [240, 240, 240] },
-          { 'name' => 'm_ceramic', 'rgb' => [215, 190, 175] },
-          { 'name' => 'm_cladding', 'rgb' => [180, 165, 150] },
-          { 'name' => 'm_concrete#1', 'rgb' => [128, 128, 128] },
-          { 'name' => 'm_concrete#2', 'rgb' => [192, 192, 192] },
-          { 'name' => 'm_earth', 'rgb' => [130, 100, 75] },
-          { 'name' => 'm_fabric', 'rgb' => [235, 225, 215] },
-          { 'name' => 'm_fill', 'rgb' => [180, 165, 145] },
-          { 'name' => 'm_flooring', 'rgb' => [205, 195, 180] },
-          { 'name' => 'm_frame', 'rgb' => [145, 145, 145] },
-          { 'name' => 'm_glass', 'rgb' => [130, 210, 255] },
-          { 'name' => 'm_gypsum', 'rgb' => [245, 245, 245] },
-          { 'name' => 'm_insulation', 'rgb' => [225, 200, 130] },
-          { 'name' => 'm_metal', 'rgb' => [192, 192, 192] },
-          { 'name' => 'm_others', 'rgb' => [170, 170, 170] },
-          { 'name' => 'm_plastic', 'rgb' => [230, 230, 230] },
-          { 'name' => 'm_rhs', 'rgb' => [115, 125, 135] },
-          { 'name' => 'm_roofing', 'rgb' => [150, 90, 80] },
-          { 'name' => 'm_sand', 'rgb' => [215, 195, 155] },
-          { 'name' => 'm_screed', 'rgb' => [184, 184, 181] },
-          { 'name' => 'm_stone', 'rgb' => [213, 214, 212] },
-          { 'name' => 'm_water', 'rgb' => [75, 165, 225] },
-          { 'name' => 'm_wood', 'rgb' => [145, 105, 65] }
-        ]
-      }
-    ].freeze,
+    'ifc_bim' => IFC_BIM_FOLDERS,
+    'ifc_compact' => IFC_BIM_FOLDERS.select { |f| COMPACT_FOLDER_NAMES.include?(f['name']) }.freeze
+  }.freeze
 
-    'vbo_storey' => [
-      {
-        'name' => 'VBO-Storeys',
-        'tags' => [
-          { 'name' => '3_00-BF', 'rgb' => [100, 100, 115] },
-          { 'name' => '3_01-GF', 'rgb' => [65, 130, 195] },
-          { 'name' => '3_03-1F', 'rgb' => [85, 155, 210] },
-          { 'name' => '3_04-2F', 'rgb' => [110, 175, 225] },
-          { 'name' => '3_13-TF', 'rgb' => [135, 190, 235] },
-          { 'name' => '3_99-RF', 'rgb' => [160, 110, 85] }
-        ]
-      },
-      {
-        'name' => 'VBO-Structure',
-        'tags' => [
-          { 'name' => '4_struc_column', 'rgb' => [140, 140, 140] },
-          { 'name' => '4_struc_beam', 'rgb' => [155, 155, 155] },
-          { 'name' => '4_struc_slab', 'rgb' => [175, 175, 175] },
-          { 'name' => '4_brick_wall', 'rgb' => [215, 105, 85] },
-          { 'name' => '4_struc_stair', 'rgb' => [165, 135, 100] }
-        ]
-      },
-      {
-        'name' => 'VBO-Finishing',
-        'tags' => [
-          { 'name' => '7_finishing_wall', 'rgb' => [225, 195, 150] },
-          { 'name' => '7_finishing_floor', 'rgb' => [185, 175, 160] },
-          { 'name' => '7_finishing_ceiling', 'rgb' => [235, 235, 235] },
-          { 'name' => '7_finishing_door', 'rgb' => [180, 120, 60] },
-          { 'name' => '7_finishing_furniture', 'rgb' => [165, 115, 70] },
-          { 'name' => '7_finishing_sanitary', 'rgb' => [100, 175, 215] }
-        ]
-      },
-      {
-        'name' => 'VBO-Millwork',
-        'tags' => [
-          { 'name' => 'KEO DONG', 'rgb' => [155, 115, 75] },
-          { 'name' => 'KEO', 'rgb' => [220, 140, 55] },
-          { 'name' => 'm_wood', 'rgb' => [145, 105, 65] }
-        ]
-      },
-      {
-        'name' => 'VBO-2D',
-        'tags' => [
-          { 'name' => 'A-Grid', 'rgb' => [186, 0, 204], 'dash' => 'Long-dash dash' },
-          { 'name' => 'A-Door Swing', 'rgb' => [0, 153, 135], 'dash' => 'Short dash' },
-          { 'name' => 'A-Level', 'rgb' => [68, 84, 204] },
-          { 'name' => 'X-CAD', 'rgb' => [160, 160, 160] }
-        ]
-      }
-    ].freeze,
-
-    'aia_arch' => [
-      {
-        'name' => 'A-Architectural',
-        'tags' => [
-          { 'name' => 'A-WALL', 'rgb' => [204, 102, 38] },
-          { 'name' => 'A-DOOR', 'rgb' => [180, 120, 60] },
-          { 'name' => 'A-GLAZ', 'rgb' => [110, 190, 230] },
-          { 'name' => 'A-CLNG', 'rgb' => [225, 225, 225] },
-          { 'name' => 'A-FLOR', 'rgb' => [185, 175, 160] },
-          { 'name' => 'A-STAIR', 'rgb' => [160, 130, 95] },
-          { 'name' => 'A-ROOF', 'rgb' => [150, 75, 60] }
-        ]
-      },
-      {
-        'name' => 'I-Interior',
-        'tags' => [
-          { 'name' => 'I-FURN', 'rgb' => [165, 115, 70] },
-          { 'name' => 'I-WALL', 'rgb' => [215, 170, 125] },
-          { 'name' => 'I-CLNG', 'rgb' => [235, 235, 235] },
-          { 'name' => 'I-FLOR', 'rgb' => [195, 185, 165] }
-        ]
-      },
-      {
-        'name' => 'S-Structural',
-        'tags' => [
-          { 'name' => 'S-COLS', 'rgb' => [140, 140, 140] },
-          { 'name' => 'S-BEAM', 'rgb' => [155, 155, 155] },
-          { 'name' => 'S-SLAB', 'rgb' => [175, 175, 175] },
-          { 'name' => 'S-FNDN', 'rgb' => [110, 110, 110] }
-        ]
-      },
-      {
-        'name' => 'A-Annotation',
-        'tags' => [
-          { 'name' => 'A-GRID', 'rgb' => [186, 0, 204], 'dash' => 'Long-dash dash' },
-          { 'name' => 'A-ANNO-DIMS', 'rgb' => [68, 84, 204] },
-          { 'name' => 'A-ANNO-NOTE', 'rgb' => [177, 154, 120] },
-          { 'name' => 'A-ANNO-SYMB', 'rgb' => [0, 153, 135] }
-        ]
-      }
-    ].freeze
+  # Older preset identifiers are still accepted so existing prompts keep working; they map to the neutral presets.
+  LEGACY_PRESET_ALIASES = {
+    'kts_bim_ifc' => 'ifc_bim',
+    'vbo_storey' => 'ifc_bim',
+    'aia_arch' => 'ifc_compact'
   }.freeze
 
   def self.parse_tag_color(raw)
@@ -298,6 +219,7 @@ module AISketchBridge
     header_seen = false
     color_col = 1
     dash_col = 2
+    ifc_col = nil
 
     rows.each do |row|
       cells = row.map { |c| c.to_s.strip }
@@ -310,6 +232,7 @@ module AISketchBridge
           hl = h.downcase
           color_col = idx if hl == 'color' || hl == 'rgb'
           dash_col = idx if hl == 'dashes' || hl == 'dash' || hl == 'line_style'
+          ifc_col = idx if hl == 'ifc' || hl == 'ifc_class'
         end
         next
       end
@@ -330,6 +253,7 @@ module AISketchBridge
       tag_entry = { 'name' => first }
       tag_entry['color'] = cells[color_col] if color_col && cells[color_col] && !cells[color_col].empty?
       tag_entry['dash'] = cells[dash_col] if dash_col && cells[dash_col] && !cells[dash_col].empty?
+      tag_entry['ifc'] = cells[ifc_col] if ifc_col && cells[ifc_col] && !cells[ifc_col].empty?
       current['tags'] << tag_entry
     end
 
@@ -429,6 +353,7 @@ module AISketchBridge
     raise 'No active SketchUp model.' unless model
 
     preset = params['preset'].to_s.strip.downcase
+    preset = LEGACY_PRESET_ALIASES.fetch(preset, preset)
     custom_folders = params['folders']
     folder_specs = []
 
@@ -446,7 +371,7 @@ module AISketchBridge
       folder_specs.concat(custom_folders)
     end
 
-    raise ArgumentError, 'Provide preset ("kts_bim_ifc", "vbo_storey", "aia_arch") or a non-empty folders array.' if folder_specs.empty?
+    raise ArgumentError, 'Provide preset ("ifc_bim", "ifc_compact") or a non-empty folders array.' if folder_specs.empty?
 
     layers = model.layers
     created_folders = 0
@@ -487,6 +412,11 @@ module AISketchBridge
 
             dash_style = find_line_style(model, tspec['dash'] || tspec['dashes'])
             tag.line_style = dash_style if dash_style && tag.respond_to?(:line_style=)
+
+            ifc_class = tspec['ifc'].to_s.strip
+            if ifc_class.match?(/\AIfc[A-Za-z]{2,60}\z/) && tag.respond_to?(:set_attribute)
+              tag.set_attribute(TAG_DICTIONARY, 'ifc_class', ifc_class)
+            end
           end
 
           folder_obj.add_layer(tag) if folder_obj && folder_obj.respond_to?(:add_layer)
@@ -510,10 +440,9 @@ module AISketchBridge
 
   def self.load_tag_template_dialog
     choices = [
-      'KTS BIM / IFC4 + Curic Materials (Full)',
-      'VBO Storey & Millwork (TAHOME)',
-      'AIA Architecture v3.0',
-      'Import Custom File (.xlsx / .csv / .json)...'
+      'IFC4 BIM (Full)',
+      'IFC4 BIM (Compact)',
+      'Import Company Template (.xlsx / .csv / .json)...'
     ]
     res = UI.inputbox(['Tag Template:'], [choices[0]], [choices.join('|')], 'AI Sketch Bridge — Load Tag Template')
     return unless res
@@ -521,11 +450,9 @@ module AISketchBridge
     selected = res[0].to_s
     summary = case selected
               when choices[0]
-                setup_tags({ 'preset' => 'kts_bim_ifc' })
+                setup_tags({ 'preset' => 'ifc_bim' })
               when choices[1]
-                setup_tags({ 'preset' => 'vbo_storey' })
-              when choices[2]
-                setup_tags({ 'preset' => 'aia_arch' })
+                setup_tags({ 'preset' => 'ifc_compact' })
               else
                 path = UI.openpanel('Select Tag Template (.xlsx / .csv / .json)', '', 'Tag Templates|*.xlsx;*.csv;*.json||')
                 return if path.nil? || path.empty? || !File.file?(path)

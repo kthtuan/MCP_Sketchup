@@ -91,7 +91,7 @@ const SKETCHUP_SYSTEM_PROMPT =
   'You are an AI assistant integrated inside SketchUp via AI Sketch Bridge. ' +
   'Respond concisely and practically in the user language. ' +
   'When editing a SketchUp model via MCP tools, use millimeter (mm) coordinates, call model_info first to inspect installed_extensions and tags_summary automatically, ' +
-  'and assign matching VBO/project tags (calling setup_tags first if standard_detected is "none") on every created Group/Component.';
+  'and tag every created Group/Component, reusing existing tags or calling setup_tags with preset "ifc_bim" first if standard_detected is "none".';
 
 const IMAGE_MIME_BY_EXT = {
   '.png': 'image/png',

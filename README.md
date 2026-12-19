@@ -93,6 +93,17 @@ Dùng `model_info` lấy token, sau đó dùng `create_extrusions` với `profil
 
 Chọn **Yes** trong SketchUp rồi kiểm tra Group mới. Một lần Undo hoàn tác cả lượt. Mỗi lượt nhận 1–12 biên dạng, mỗi biên dạng có 3–96 đỉnh. Gửi mỗi đỉnh một lần. Mặt phẳng XY đùn theo +Z, XZ theo +Y và YZ theo +X. Bản này hỗ trợ đa giác kín đơn và tùy chọn màu RGB.
 
+## Bộ tag mẫu
+
+`setup_tags` và menu **Load Tag Template** có hai preset do AI Sketch Bridge tự soạn, dựa trên cấu trúc không gian mở của IFC4 (ISO 16739-1): Site > Building > Storey > cấu kiện.
+
+- `ifc_bim`: đầy đủ 9 thư mục (ghi chú, bối cảnh, khu đất, tầng, kiến trúc, nội thất, kết cấu, MEP, vật liệu).
+- `ifc_compact`: 5 thư mục cho mô hình kiến trúc và nội thất.
+
+Tên tag theo dạng `BỘMÔN-CẤUKIỆN[-CHITIẾT]`, ví dụ `A-WALL`, `S-SLAB`, `I-CABINET`, `MAT-CONCRETE`. Mỗi tag lưu lớp IFC4 tương ứng trong attribute `ai_sketch_bridge/ifc_class`.
+
+Template riêng của công ty không đóng gói trong plugin. Chọn **Import Company Template** để nạp tệp `.xlsx`, `.csv` hoặc `.json` trên máy. Tệp bảng tính dùng các cột `Name`, `Color`, `Dash` và tùy chọn `IFC`; dòng bắt đầu bằng `<>` là tên thư mục.
+
 ## Cập nhật plugin
 
 - `ai_sketch_bridge.rb` khai báo extension và phiên bản. Khi phát hành bản mới, đổi phiên bản ở đây và cập nhật hướng dẫn tương ứng.

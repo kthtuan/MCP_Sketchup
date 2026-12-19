@@ -168,6 +168,13 @@ class PythonGatewayTest(unittest.TestCase):
             bridge.mcp._mcp_server.request_handlers[mcp_types.CallToolRequest] = orig_call
             bridge.mcp._mcp_server.instructions = orig_instr
 
+    def test_plan_pattern_only_for_default_host(self) -> None:
+        self.assertTrue(bridge._is_allowed_remote_tool("plan_flow", allow_pattern=True))
+        self.assertFalse(bridge._is_allowed_remote_tool("plan_flow", allow_pattern=False))
+        self.assertTrue(bridge._is_allowed_remote_tool("plan_box", allow_pattern=False))
+        self.assertFalse(bridge._is_allowed_remote_tool("model_info", allow_pattern=True))
+        self.assertEqual(bridge.MAX_REMOTE_TOOLS, 32)
+
     def test_rbe_encryption_compatibility(self):
         repo_root = Path(__file__).resolve().parent.parent
         rb_dir = repo_root / "ai_sketch_bridge"
