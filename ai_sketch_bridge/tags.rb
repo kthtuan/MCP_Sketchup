@@ -117,23 +117,53 @@ module AISketchBridge
       'name' => '08 Materials',
       'tags' => [
         { 'name' => 'MAT-CONCRETE', 'rgb' => [150, 150, 150] },
+        { 'name' => 'MAT-CONCRETE-LEAN', 'rgb' => [190, 190, 190] },
         { 'name' => 'MAT-MASONRY', 'rgb' => [205, 115, 95] },
-        { 'name' => 'MAT-STEEL', 'rgb' => [120, 130, 140] },
+        { 'name' => 'MAT-MASONRY-LIGHT', 'rgb' => [225, 160, 140] },
+        { 'name' => 'MAT-PLASTER', 'rgb' => [225, 220, 210] },
+        { 'name' => 'MAT-SCREED', 'rgb' => [185, 185, 180] },
+        { 'name' => 'MAT-WATERPROOF', 'rgb' => [60, 90, 140] },
+        { 'name' => 'MAT-INSULATION', 'rgb' => [225, 200, 130] },
+        { 'name' => 'MAT-TILE', 'rgb' => [215, 190, 175] },
+        { 'name' => 'MAT-FLOORING', 'rgb' => [205, 195, 180] },
+        { 'name' => 'MAT-STONE', 'rgb' => [210, 210, 205] },
         { 'name' => 'MAT-TIMBER', 'rgb' => [145, 105, 65] },
         { 'name' => 'MAT-BOARD', 'rgb' => [190, 160, 120] },
-        { 'name' => 'MAT-GLASS', 'rgb' => [130, 210, 255] },
-        { 'name' => 'MAT-STONE', 'rgb' => [210, 210, 205] },
-        { 'name' => 'MAT-TILE', 'rgb' => [215, 190, 175] },
         { 'name' => 'MAT-GYPSUM', 'rgb' => [245, 245, 245] },
-        { 'name' => 'MAT-INSULATION', 'rgb' => [225, 200, 130] },
+        { 'name' => 'MAT-GLASS', 'rgb' => [130, 210, 255] },
+        { 'name' => 'MAT-STEEL', 'rgb' => [120, 130, 140] },
+        { 'name' => 'MAT-STEEL-RHS', 'rgb' => [115, 125, 135] },
+        { 'name' => 'MAT-ALUMINIUM', 'rgb' => [175, 180, 190] },
+        { 'name' => 'MAT-FRAME', 'rgb' => [145, 145, 145] },
+        { 'name' => 'MAT-ROOFING', 'rgb' => [150, 90, 80] },
+        { 'name' => 'MAT-PLASTIC', 'rgb' => [230, 230, 230] },
         { 'name' => 'MAT-FABRIC', 'rgb' => [235, 225, 215] },
         { 'name' => 'MAT-EARTH', 'rgb' => [130, 100, 75] },
+        { 'name' => 'MAT-FILL', 'rgb' => [180, 165, 145] },
+        { 'name' => 'MAT-SAND', 'rgb' => [215, 195, 155] },
+        { 'name' => 'MAT-WATER', 'rgb' => [75, 165, 225] },
+        { 'name' => 'MAT-SIGNAGE', 'rgb' => [120, 120, 150] },
         { 'name' => 'MAT-OTHER', 'rgb' => [170, 170, 170] }
+      ]
+    },
+    {
+      'name' => '09 Line & Surface',
+      'tags' => [
+        { 'name' => 'LINE-HEAVY', 'rgb' => [0, 0, 200] },
+        { 'name' => 'LINE-MEDIUM', 'rgb' => [240, 110, 0] },
+        { 'name' => 'LINE-THIN', 'rgb' => [240, 70, 0] },
+        { 'name' => 'LINE-DOT', 'rgb' => [150, 0, 220], 'dash' => 'Dot' },
+        { 'name' => 'LINE-DASH', 'rgb' => [0, 150, 130], 'dash' => 'Short dash' },
+        { 'name' => 'FACE-COLOR', 'rgb' => [90, 140, 220] },
+        { 'name' => 'FACE-HATCH', 'rgb' => [160, 160, 160] },
+        { 'name' => 'FACE-CEILING-01', 'rgb' => [240, 240, 240] },
+        { 'name' => 'FACE-CEILING-02', 'rgb' => [230, 230, 230] },
+        { 'name' => 'FACE-CEILING-03', 'rgb' => [220, 220, 220] }
       ]
     }
   ].freeze
 
-  COMPACT_FOLDER_NAMES = ['00 Annotation', '03 Storeys', '04 Architecture', '05 Interior', '06 Structure'].freeze
+  COMPACT_FOLDER_NAMES = ['00 Annotation', '03 Storeys', '04 Architecture', '05 Interior', '06 Structure', '08 Materials'].freeze
 
   TAG_PRESETS = {
     'ifc_bim' => IFC_BIM_FOLDERS,

@@ -96,10 +96,12 @@ Chọn **Yes** trong SketchUp rồi kiểm tra Group mới. Một lần Undo ho�
 
 `setup_tags` và menu **Load Tag Template** có hai preset do AI Sketch Bridge tự soạn, dựa trên cấu trúc không gian mở của IFC4 (ISO 16739-1): Site > Building > Storey > cấu kiện.
 
-- `ifc_bim`: đầy đủ 9 thư mục (ghi chú, bối cảnh, khu đất, tầng, kiến trúc, nội thất, kết cấu, MEP, vật liệu).
-- `ifc_compact`: 5 thư mục cho mô hình kiến trúc và nội thất.
+- `ifc_bim`: đầy đủ 10 thư mục, 99 tag (ghi chú, bối cảnh, khu đất, tầng, kiến trúc, nội thất, kết cấu, MEP, 28 tag vật liệu `MAT-*`, nét và mặt `LINE-*` / `FACE-*`).
+- `ifc_compact`: 6 thư mục, 71 tag cho mô hình kiến trúc và nội thất (có đủ tag vật liệu).
 
 Tên tag theo dạng `BỘMÔN-CẤUKIỆN[-CHITIẾT]`, ví dụ `A-WALL`, `S-SLAB`, `I-CABINET`, `MAT-CONCRETE`. Mỗi tag lưu lớp IFC4 tương ứng trong attribute `ai_sketch_bridge/ifc_class`.
+
+Để plugin cắt mặt cắt tự hatch, gán vật liệu mặt cắt cho từng tag `MAT-*` một lần trong plugin đó rồi lưu file làm template.
 
 Template riêng của công ty không đóng gói trong plugin. Chọn **Import Company Template** để nạp tệp `.xlsx`, `.csv` hoặc `.json` trên máy. Tệp bảng tính dùng các cột `Name`, `Color`, `Dash` và tùy chọn `IFC`; dòng bắt đầu bằng `<>` là tên thư mục.
 
