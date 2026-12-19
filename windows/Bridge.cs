@@ -27,7 +27,9 @@ static partial class Bridge
     const string Version = "2.1.0";
     const string DefaultRemoteUrl = "https://mcp.ktsdata.com/mcp";
     const string StaticRemoteFallbackInstructions =
-        "AI Sketch Bridge provides 16 local SketchUp tools and optional read-only remote planning tools. " +
+        "AI Sketch Bridge provides 20 local SketchUp tools and optional read-only remote planning tools. " +
+        "Always start with model_info; tag every created Group/Component, reusing existing tags or calling setup_tags with preset \"ifc_bim\" first if none exist. " +
+        "Nest geometry for section hatching: innermost group per material tagged with a tags_summary.material_tags name (m_* convention, e.g. m_brick#1, m_concrete#1), inside an element group (A-WALL, S-SLAB), inside a storey group (LVL-01); intermediate groups stay Untagged. " +
         "Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation.";
     static readonly string[] Protocols = { "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05" };
     static readonly string[] AllowedRemoteTools = {

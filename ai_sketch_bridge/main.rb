@@ -32,7 +32,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.2.3'
+    '1.3.0'
   end
 
   def self.protocol_version
@@ -119,6 +119,7 @@ module AISketchBridge
     @loaded_mtimes = snapshot_mtimes
     @last_reload_check = Time.now
     write_session_meta
+    install_model_observer
     @timer = UI.start_timer(0.25, true) { poll }
     UI.messagebox("AI Sketch Bridge v#{extension_version} is running. Keep this model open and connect your MCP client.") unless silent
     true
@@ -173,8 +174,40 @@ module AISketchBridge
     raise ArgumentError, 'Request expired. Inspect the model before retrying.' if Time.now.to_f >= request.fetch('deadline')
   end
 
+  # On Windows, File > New / File > Open can reuse the same Sketchup::Model object, so object_id
+  # alone does not change when the document changes. The epoch counter does.
+  class ModelSwitchObserver < Sketchup::AppObserver
+    def onNewModel(_model)
+      AISketchBridge.bump_model_epoch
+    end
+
+    def onOpenModel(_model)
+      AISketchBridge.bump_model_epoch
+    end
+
+    def onActivateModel(_model)
+      AISketchBridge.bump_model_epoch
+    end
+  end
+
+  def self.bump_model_epoch
+    @model_epoch = model_epoch + 1
+  end
+
+  def self.model_epoch
+    @model_epoch ||= 0
+  end
+
+  def self.install_model_observer
+    return if @model_observer
+
+    @model_observer = ModelSwitchObserver.new
+    Sketchup.add_observer(@model_observer)
+  end
+
   def self.model_token(model)
-    File.basename(@session) + ':' + model.object_id.to_s
+    install_model_observer
+    [File.basename(@session), model.object_id, model_epoch, model.path.to_s].join(':')
   end
 
   def self.ensure_root_editing_context(model)
@@ -232,6 +265,9 @@ module AISketchBridge
     {
       'total_tags' => layers.size,
       'standard_detected' => standard,
+      # Material tags present in this model (m_* convention, or legacy MAT-*). Use these exact names
+      # for the innermost material groups so the model's own section-hatch mapping applies.
+      'material_tags' => non_default.select { |n| n.match?(/\Am_[a-z]/) || n.start_with?('MAT-') }.first(60),
       'folders' => folders.first(40),
       'tags' => non_default.first(120)
     }
@@ -280,7 +316,7 @@ module AISketchBridge
     when 'create_curves'
       create_curves(model, request)
     when 'setup_tags'
-      setup_tags(request)
+      setup_tags_via_mcp(model, request)
     when 'follow_me'
       follow_me(model, request)
     when 'boolean_solid'
@@ -508,6 +544,17 @@ module AISketchBridge
     menu.add_item('Remote MCP settings...') { remote_mcp_settings }
     browser = menu.add_submenu('Open official sign-in guides')
     BROWSER_PAGES.each { |name, url| browser.add_item(name) { UI.openURL(url) } }
+
+    # One-click toolbar button for the chat dialog (View > Toolbars > AI Sketch Bridge).
+    icons = File.join(EXTENSION_ROOT, 'ui', 'icons')
+    chat_cmd = UI::Command.new('Open AI Chat') { ChatDialog.open }
+    chat_cmd.small_icon = File.join(icons, 'chat_16.png')
+    chat_cmd.large_icon = File.join(icons, 'chat_24.png')
+    chat_cmd.tooltip = 'AI Sketch Bridge: Open AI Chat'
+    chat_cmd.status_bar_text = 'Open the AI Sketch Bridge chat panel.'
+    toolbar = UI::Toolbar.new('AI Sketch Bridge')
+    toolbar.add_item(chat_cmd)
+    toolbar.get_last_state == TB_NEVER_SHOWN ? toolbar.show : toolbar.restore
     file_loaded(__FILE__)
   end
 end

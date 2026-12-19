@@ -39,15 +39,26 @@ module AISketchBridge
     (Math.atan2(xaxis.y, xaxis.x) * 180.0 / Math::PI).round(2)
   end
 
-  def self.collect_instances_with_tr(entities, parent_tr = IDENTITY, out = [], depth = 0, max_nodes = 4000, max_depth = 8)
-    return out if depth > max_depth || out.size >= max_nodes
+  # Breadth-first, so every top-level instance (the ones list_entities returns) is found before any
+  # nested one; depth-first used to spend the whole budget inside the first large group.
+  def self.collect_instances_with_tr(entities, parent_tr = IDENTITY, max_nodes = 20_000, max_depth = 8)
+    out = []
+    level = [[entities, parent_tr]]
+    deadline = Time.now.to_f + 2.5
+    (0..max_depth).each do
+      next_level = []
+      level.each do |ents, tr|
+        ents.each do |e|
+          next unless e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)
+          return out if out.size >= max_nodes || Time.now.to_f > deadline
 
-    entities.each do |e|
-      break if out.size >= max_nodes
-      next unless e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)
+          out << [e, tr]
+          next_level << [e.definition.entities, tr * e.transformation]
+        end
+      end
+      break if next_level.empty?
 
-      out << [e, parent_tr]
-      collect_instances_with_tr(e.definition.entities, parent_tr * e.transformation, out, depth + 1, max_nodes, max_depth)
+      level = next_level
     end
     out
   end
