@@ -24,6 +24,8 @@ module AISketchBridge
         { 'name' => 'ANNO-ZONE', 'rgb' => [40, 110, 150], 'ifc' => 'IfcZone' },
         { 'name' => 'LINE-CENTER', 'rgb' => [230, 170, 0], 'dash' => 'Long-dash dash' },
         { 'name' => 'LINE-HIDDEN', 'rgb' => [200, 0, 170], 'dash' => 'Short dash' },
+        { 'name' => 'PHASE-EXISTING', 'rgb' => [130, 130, 130] },
+        { 'name' => 'PHASE-DEMOLISH', 'rgb' => [220, 60, 60], 'dash' => 'Short dash' },
         { 'name' => 'GEOM-PROXY', 'rgb' => [200, 90, 30], 'ifc' => 'IfcBuildingElementProxy' }
       ]
     },
@@ -53,8 +55,17 @@ module AISketchBridge
       'tags' => [
         { 'name' => 'LVL-B1', 'rgb' => [100, 100, 115], 'ifc' => 'IfcBuildingStorey' },
         { 'name' => 'LVL-01', 'rgb' => [65, 130, 195], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-MZ', 'rgb' => [75, 140, 200], 'ifc' => 'IfcBuildingStorey' },
         { 'name' => 'LVL-02', 'rgb' => [85, 155, 210], 'ifc' => 'IfcBuildingStorey' },
         { 'name' => 'LVL-03', 'rgb' => [110, 175, 225], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-04', 'rgb' => [142, 196, 228], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-05', 'rgb' => [150, 200, 228], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-06', 'rgb' => [158, 204, 228], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-07', 'rgb' => [166, 208, 228], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-08', 'rgb' => [174, 212, 228], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-09', 'rgb' => [182, 216, 228], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-ATTIC', 'rgb' => [150, 120, 100], 'ifc' => 'IfcBuildingStorey' },
+        { 'name' => 'LVL-TOP', 'rgb' => [155, 115, 90], 'ifc' => 'IfcBuildingStorey' },
         { 'name' => 'LVL-ROOF', 'rgb' => [160, 110, 85], 'ifc' => 'IfcBuildingStorey' }
       ]
     },
@@ -62,6 +73,8 @@ module AISketchBridge
       'name' => '04 Architecture',
       'tags' => [
         { 'name' => 'A-WALL', 'rgb' => [200, 105, 45], 'ifc' => 'IfcWall' },
+        { 'name' => 'A-PARTITION', 'rgb' => [215, 150, 95], 'ifc' => 'IfcWall' },
+        { 'name' => 'A-OPENING', 'rgb' => [240, 200, 60], 'ifc' => 'IfcOpeningElement' },
         { 'name' => 'A-WALL-CURTAIN', 'rgb' => [95, 180, 220], 'ifc' => 'IfcCurtainWall' },
         { 'name' => 'A-DOOR', 'rgb' => [175, 120, 60], 'ifc' => 'IfcDoor' },
         { 'name' => 'A-WINDOW', 'rgb' => [110, 190, 230], 'ifc' => 'IfcWindow' },
@@ -158,6 +171,20 @@ module AISketchBridge
         { 'name' => 'FACE-COLOR', 'rgb' => [90, 140, 220] },
         { 'name' => 'FACE-HATCH', 'rgb' => [160, 160, 160] },
         { 'name' => 'FACE-SAND', 'rgb' => [215, 195, 155] },
+        { 'name' => 'FACE-GLASS', 'rgb' => [170, 215, 235] },
+        { 'name' => 'FACE-GRASS', 'rgb' => [120, 175, 90] },
+        { 'name' => 'FACE-STONE', 'rgb' => [185, 180, 170] },
+        { 'name' => 'FACE-WATER', 'rgb' => [110, 180, 225] },
+        { 'name' => 'FACE-WOOD', 'rgb' => [180, 135, 90] },
+        { 'name' => 'FACE-TILE-300X300-A', 'rgb' => [225, 225, 215] },
+        { 'name' => 'FACE-TILE-300X300-B', 'rgb' => [215, 215, 205] },
+        { 'name' => 'FACE-TILE-300X600-A', 'rgb' => [225, 220, 210] },
+        { 'name' => 'FACE-TILE-300X600-B', 'rgb' => [215, 210, 200] },
+        { 'name' => 'FACE-TILE-600X600-A', 'rgb' => [230, 228, 220] },
+        { 'name' => 'FACE-TILE-600X600-B', 'rgb' => [220, 218, 210] },
+        { 'name' => 'FACE-WOOD-FLOOR-01', 'rgb' => [195, 150, 100] },
+        { 'name' => 'FACE-WOOD-FLOOR-02', 'rgb' => [180, 135, 90] },
+        { 'name' => 'FACE-WOOD-FLOOR-03', 'rgb' => [160, 115, 75] },
         { 'name' => 'FACE-CEILING-01', 'rgb' => [240, 240, 240] },
         { 'name' => 'FACE-CEILING-02', 'rgb' => [230, 230, 230] },
         { 'name' => 'FACE-CEILING-03', 'rgb' => [220, 220, 220] }
