@@ -2,20 +2,19 @@
 
 Enable your AI agent to think like a senior artist—handling both illustration and the configuration of rendering parameters.
 
-## AI Sketch Bridge 0.5.0
+## AI Sketch Bridge 1.3.0
 
-Bản thử cho SketchUp Desktop và MCP client chạy trên cùng máy, cùng tài khoản hệ điều hành. SketchUp hỗ trợ **16 công cụ MCP CAD 3D đầy đủ** (5 công cụ đọc/soi, 11 công cụ dựng/cắt/gộp/chỉnh sửa có xác nhận và Undo 1 lượt):
-- **Đọc & soi hình học (5)**: `model_info`, `list_materials`, `list_entities`, `inspect_entities`, `capture_view`.
-- **Dựng hình 2D/3D (4)**: `create_boxes`, `create_extrusions`, **`create_mesh`** (mặt nghiêng 3D, mái dốc chữ L / mái Nhật / mái Thái, khối đa diện), **`follow_me`** (chạy mặt cắt phào chỉ, gờ phân tầng, phào cổ mái, viền vòm cửa dọc đường dẫn 3D).
-- **Cắt & Gộp Solid Tools (1)**: **`boolean_solid`** (`subtract`, `trim`, `union`, `intersect` — đục lỗ cửa trên tường, cắt vát góc, gộp khối liền mạch).
-- **Tổ chức, Biến đổi & Thư viện (6)**: `apply_materials`, `group_entities` (hỗ trợ `as_component: true` & cây phân cấp đa cấp `parent_path`), `transform_entities` (xoay 3D `[rx, ry, rz]`, lật đối xứng `mirror: X/Y/Z`, di chuyển, scale), `clone_entities` (hỗ trợ `linear_array` dựng hàng loạt song lan can/lam/bậc thang), **`delete_entities`**, **`place_component`** (chèn `.skp` từ `~/.ai_sketch_bridge/components/`).
-- **Auto Hot-Reload & Cập nhật 1-click**: tự nạp nóng sau ~2 giây khi cập nhật file Ruby, nút **Extensions → AI Sketch Bridge → Check for updates...**, và tự động đóng gói Release trên GitHub khi tăng phiên bản.
-- **Chế độ Offline mặc định & tùy chọn Remote MCP (Gateway thống nhất)**:
-  - **Chế độ Offline (mặc định)**: khi chưa cấu hình API Token, `Bridge.exe` và `sketchup_mcp_bridge.py` hoạt động 100% cục bộ với đúng **16 công cụ hình học**, **không mở bất kỳ kết nối mạng nào**.
-  - **Chế độ Remote MCP (tùy chọn, 1 bước nhập API Token)**: khi người dùng nhập API Token (qua `Cai-MCP.cmd`, menu SketchUp **Extensions → AI Sketch Bridge → Remote MCP settings...**, hoặc lệnh `Bridge.exe --set-token`), token được mã hóa bằng **Windows DPAPI (`DataProtectionScope.CurrentUser`)** và lưu riêng tại `%LOCALAPPDATA%\AI-Sketch-Bridge\remote.json` (tuyệt đối không lưu trong `mcp_config.json`, `config.toml`, file `.skp` hay log).
-  - Bridge chỉ chuyển tiếp tham số của 6 công cụ chỉ-đọc (`readOnlyHint: true`) trong danh sách cho phép (`remote_status`, `plan_box`, `plan_hip_roof`, `plan_opening`, `plan_molding`, `check_assembly`) qua HTTPS (TLS 1.2, stateless), từ chối gửi `model_token` hay thông tin phiên cục bộ, và tự động dự phòng về 16 công cụ cục bộ nếu mất mạng/quá hạn. Mọi thao tác dựng hình thực tế vẫn chạy cục bộ trong SketchUp với xác nhận `UI.messagebox` và Undo 1 lượt.
-  - Sau khi đặt hoặc xóa token, hãy **khởi động lại AI client** (ChatGPT / Antigravity / Codex / Claude) để nạp danh sách công cụ mới (`listChanged: false`).
-  - Lệnh CLI quản lý trên Windows (`Bridge.exe`): `--set-token`, `--clear-token`, `--remote-url <https://...> [--allow-custom-host]`, `--check`, `--test-stdio`. Với `sketchup_mcp_bridge.py` (hoặc CI), hỗ trợ biến môi trường `AI_SKETCH_REMOTE_TOKEN` và `AI_SKETCH_REMOTE_URL` (bắt buộc `https://`).
+Dành cho SketchUp Desktop và MCP client chạy trên cùng máy, cùng tài khoản hệ điều hành. Có **20 công cụ cục bộ**. Mọi lệnh ghi đều hỏi xác nhận trong SketchUp và hoàn tác được bằng một lần Undo.
+- **Đọc & soi (7)**: `model_info`, `list_materials`, `list_entities`, `inspect_entities`, `capture_view`, `list_extensions`, `select_entities`.
+- **Dựng hình (5)**: `create_boxes`, `create_extrusions`, `create_mesh`, `create_curves`, `follow_me`.
+- **Solid, tổ chức & thư viện (8)**: `boolean_solid`, `apply_materials`, `group_entities`, `transform_entities`, `clone_entities`, `delete_entities`, `place_component`, `setup_tags`.
+- **Bộ tag mẫu**: preset `ifc_bim` / `ifc_compact` theo IFC4, hoặc nạp template riêng của công ty. Xem mục [Bộ tag mẫu](#bộ-tag-mẫu).
+- **Chế độ Offline (mặc định)**: khi chưa có API Token, bridge chỉ chạy 20 công cụ cục bộ và không mở kết nối mạng.
+- **Remote MCP (tùy chọn)**: nhập API Token qua `Cai-MCP.cmd`, menu **Extensions → AI Sketch Bridge → Remote MCP settings...** hoặc `Bridge.exe --set-token`. Token được mã hóa bằng Windows DPAPI và lưu tại `%LOCALAPPDATA%\AI-Sketch-Bridge\remote.json`.
+  - Chỉ chuyển tiếp các công cụ chỉ đọc mà máy chủ công bố với `readOnlyHint: true`: `remote_status`, `plan_box`, `plan_hip_roof`, `plan_opening`, `plan_molding`, `plan_stair`, `plan_lathe`, `plan_loft`, `check_assembly`. Với host mặc định, nhận thêm công cụ `plan_*` mới; tối đa 32 công cụ remote.
+  - Không bao giờ gửi `model_token` hay thông tin phiên cục bộ. Mất mạng thì tự quay về 20 công cụ cục bộ.
+  - Sau khi đặt hoặc xóa token, khởi động lại AI client để nạp lại danh sách công cụ.
+  - CLI trên Windows (`Bridge.exe`): `--set-token`, `--clear-token`, `--remote-url <https://...> [--allow-custom-host]`, `--check`, `--test-stdio`. Với `sketchup_mcp_bridge.py`, dùng biến môi trường `AI_SKETCH_REMOTE_TOKEN` và `AI_SKETCH_REMOTE_URL` (bắt buộc `https://`).
 
 ## Cài trên Windows
 
