@@ -544,6 +544,17 @@ module AISketchBridge
     menu.add_item('Remote MCP settings...') { remote_mcp_settings }
     browser = menu.add_submenu('Open official sign-in guides')
     BROWSER_PAGES.each { |name, url| browser.add_item(name) { UI.openURL(url) } }
+
+    # One-click toolbar button for the chat dialog (View > Toolbars > AI Sketch Bridge).
+    icons = File.join(EXTENSION_ROOT, 'ui', 'icons')
+    chat_cmd = UI::Command.new('Open AI Chat') { ChatDialog.open }
+    chat_cmd.small_icon = File.join(icons, 'chat_16.png')
+    chat_cmd.large_icon = File.join(icons, 'chat_24.png')
+    chat_cmd.tooltip = 'AI Sketch Bridge: Open AI Chat'
+    chat_cmd.status_bar_text = 'Open the AI Sketch Bridge chat panel.'
+    toolbar = UI::Toolbar.new('AI Sketch Bridge')
+    toolbar.add_item(chat_cmd)
+    toolbar.get_last_state == TB_NEVER_SHOWN ? toolbar.show : toolbar.restore
     file_loaded(__FILE__)
   end
 end
