@@ -7,6 +7,8 @@ import path from 'node:path';
 import {
   ALLOWED_REMOTE_TOOLS,
   isAllowedRemoteTool,
+  MAX_REMOTE_TOOLS,
+  remoteToolPolicy,
   DEFAULT_REMOTE_URL,
   KNOWN_TOOLS,
   RemoteClient,
@@ -207,6 +209,39 @@ test('STDIO handler proxies allowlisted read-only remote tools and preserves arg
   });
   assert.equal(callLeak.result.isError, true);
   assert.match(callLeak.result.content[0].text, /model_token/);
+
+  // Names the server did not advertise as read-only are never forwarded, even if they match plan_*
+  const callsBefore = seenCalls.length;
+  for (const [i, name] of ['plan_opening', 'plan_unlisted'].entries()) {
+    const res = await handle({ jsonrpc: '2.0', id: 10 + i, method: 'tools/call', params: { name, arguments: {} } });
+    assert.equal(res.error?.message, 'Tool not found', `${name} must not be forwarded`);
+  }
+  assert.equal(seenCalls.length, callsBefore);
+});
+
+test('custom remote hosts get only the static allowlist and the remote tool list is capped', async () => {
+  const custom = { endpoint: 'https://mcp.example.org/mcp', token: 'kts_live_fake00001111' };
+  assert.deepEqual(remoteToolPolicy(custom), { allowPattern: false });
+  assert.deepEqual(remoteToolPolicy({ endpoint: DEFAULT_REMOTE_URL }), { allowPattern: true });
+  assert.equal(isAllowedRemoteTool('plan_flow', remoteToolPolicy(custom)), false);
+  assert.equal(isAllowedRemoteTool('plan_box', remoteToolPolicy(custom)), true);
+
+  const many = Array.from({ length: MAX_REMOTE_TOOLS + 10 }, (_, i) => ({
+    name: `plan_auto_${i}`,
+    inputSchema: { type: 'object' },
+    annotations: { readOnlyHint: true },
+  }));
+  const fetchList = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { tools: many } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  const capped = await new RemoteClient(fetchList).fetchAllowedTools({ endpoint: DEFAULT_REMOTE_URL, token: 't' });
+  assert.equal(capped.length, MAX_REMOTE_TOOLS);
+  const none = await new RemoteClient(fetchList).fetchAllowedTools(custom);
+  assert.equal(none.length, 0);
 });
 
 test('isAllowedRemoteTool allows read-only plan_* planners and rejects arbitrary or local tool names', () => {

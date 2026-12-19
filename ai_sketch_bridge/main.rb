@@ -221,12 +221,10 @@ module AISketchBridge
 
     standard = if non_default.empty?
                  'none'
-               elsif non_default.any? { |n| n.match?(/\A(m_|Ifc|5D\+)/i) } || folders.any? { |f| f.match?(/5D\+|IFC|Curic/i) }
-                 '5d_plus'
-               elsif non_default.any? { |n| n.match?(/\A(\d+_[A-Z0-9]|VBO|T\d+_)/i) } || folders.any? { |f| f.match?(/VBO|^\d+_/i) }
-                 'vbo'
-               elsif non_default.any? { |n| n.match?(/\A[ASME]-[A-Z]{3,}/) }
-                 'aia'
+               elsif non_default.count { |n| n.match?(/\A(ANNO|LVL|MAT|CTX|SITE|BLDG|[AISMEPF])-[A-Z0-9]/) } >= 3
+                 'ifc_bim'
+               elsif non_default.any? { |n| n.match?(/\A[A-Z]-[A-Z]{3,}/) }
+                 'discipline_codes'
                else
                  'custom'
                end

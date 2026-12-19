@@ -35,13 +35,15 @@ ALLOWED_REMOTE_TOOLS = frozenset({
     "plan_stair", "plan_lathe", "plan_loft", "check_assembly",
 })
 REMOTE_PLAN_TOOL_PATTERN = re.compile(r"^plan_[a-z][a-z0-9_]{1,58}$")
+MAX_REMOTE_TOOLS = 32
 
 
-def _is_allowed_remote_tool(name: object) -> bool:
+def _is_allowed_remote_tool(name: object, allow_pattern: bool = True) -> bool:
+    """plan_* names beyond the static allowlist are accepted only from the default host."""
     return (
         isinstance(name, str)
         and name not in LOCAL_TOOLS
-        and (name in ALLOWED_REMOTE_TOOLS or bool(REMOTE_PLAN_TOOL_PATTERN.match(name)))
+        and (name in ALLOWED_REMOTE_TOOLS or (allow_pattern and bool(REMOTE_PLAN_TOOL_PATTERN.match(name))))
     )
 FORBIDDEN_REMOTE_KEYS = frozenset({
     "model_token", "session", "session_id", "session_dir", "local_session",
@@ -52,7 +54,7 @@ _REMOTE_REQ_ID = 1
 _STATIC_REMOTE_INSTRUCTIONS = (
     "AI Sketch Bridge provides 20 local SketchUp tools and optional read-only remote planning tools. "
     "Always start with model_info to inspect installed_extensions and tags_summary automatically; "
-    "assign matching VBO/project tags (or call setup_tags first if none exist) on every created Group/Component. "
+    "tag every created Group/Component, reusing existing tags or calling setup_tags with preset \"ifc_bim\" first if none exist. "
     "Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation."
 )
 mcp = FastMCP("AI Sketch Bridge")
@@ -348,7 +350,7 @@ def setup_tags(
 ) -> dict:
     """Create SketchUp Tag Folders, Tags, RGB colors, and dash styles from a preset or custom folders."""
     if not preset and not folders:
-        raise ValueError('Provide preset ("kts_bim_ifc", "vbo_storey", "aia_arch") or folders.')
+        raise ValueError('Provide preset ("ifc_bim", "ifc_compact") or folders.')
     payload: dict = {"model_token": model_token}
     if preset is not None:
         payload["preset"] = preset
@@ -756,11 +758,14 @@ def _register_remote_tools() -> None:
 
     remote_tools: list[mcp_types.Tool] = []
     remote_names: set[str] = set()
+    allow_pattern = _is_default_remote_host(urllib.parse.urlparse(endpoint))
     for tool_def in raw_tools:
+        if len(remote_tools) >= MAX_REMOTE_TOOLS:
+            break
         if not isinstance(tool_def, dict):
             continue
         name = tool_def.get("name")
-        if not _is_allowed_remote_tool(name) or name in remote_names:
+        if not _is_allowed_remote_tool(name, allow_pattern) or name in remote_names:
             continue
         annotations_raw = tool_def.get("annotations")
         if not isinstance(annotations_raw, dict) or annotations_raw.get("readOnlyHint") is not True:

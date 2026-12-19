@@ -18,7 +18,7 @@ export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
   'AI Sketch Bridge provides 20 local SketchUp tools and optional read-only remote planning tools. ' +
   'Always start with model_info to inspect installed_extensions and tags_summary automatically (without asking the user). ' +
-  'Assign matching VBO/project tags on every created Group/Component from the start (call setup_tags with preset "vbo_storey" or "kts_bim_ifc" first if tags_summary.standard_detected is "none"), ' +
+  'Tag every created Group/Component from the start: reuse the model\'s existing tags, or call setup_tags with preset "ifc_bim" first if tags_summary.standard_detected is "none". ' +
   'and leverage installed third-party extensions when appropriate. ' +
   'Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation.';
 export const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -34,12 +34,23 @@ export const ALLOWED_REMOTE_TOOLS = [
   'check_assembly',
 ];
 export const REMOTE_PLAN_TOOL_PATTERN = /^plan_[a-z][a-z0-9_]{1,58}$/;
-export function isAllowedRemoteTool(name) {
+export const MAX_REMOTE_TOOLS = 32;
+// plan_* names beyond the static allowlist are accepted only from the default (owner-operated) host.
+export function isAllowedRemoteTool(name, { allowPattern = true } = {}) {
   return (
     typeof name === 'string' &&
     !KNOWN_TOOLS.includes(name) &&
-    (ALLOWED_REMOTE_TOOLS.includes(name) || REMOTE_PLAN_TOOL_PATTERN.test(name))
+    (ALLOWED_REMOTE_TOOLS.includes(name) || (allowPattern && REMOTE_PLAN_TOOL_PATTERN.test(name)))
   );
+}
+export function remoteToolPolicy(cfg) {
+  let allowPattern = false;
+  try {
+    allowPattern = Boolean(cfg?.endpoint) && isDefaultRemoteHost(new URL(cfg.endpoint));
+  } catch {
+    allowPattern = false;
+  }
+  return { allowPattern };
 }
 export const KNOWN_TOOLS = [
   'model_info',
@@ -502,7 +513,7 @@ export function buildCatalog() {
   return [
     {
       name: 'model_info',
-      description: 'Read active SketchUp model title, version, entity count, installed_extensions (loaded plugins), tags_summary (existing tags/folders and detected VBO/5D+/AIA standard), materials_dir, captures_dir, components_dir and model_token.',
+      description: 'Read active SketchUp model title, version, entity count, installed_extensions (loaded plugins), tags_summary (existing tags/folders and detected naming scheme: none, ifc_bim, discipline_codes or custom), materials_dir, captures_dir, components_dir and model_token.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations: ro,
     },
@@ -654,14 +665,14 @@ export function buildCatalog() {
     },
     {
       name: 'setup_tags',
-      description: 'Create SketchUp Tag Folders, Tags, RGB colors, and dash line styles from a built-in BIM preset ("kts_bim_ifc", "vbo_storey", "aia_arch") and/or custom folders array in one undoable step.',
+      description: 'Create SketchUp Tag Folders, Tags, RGB colors, and dash line styles from a built-in IFC4-based preset ("ifc_bim" full, "ifc_compact") and/or a custom folders array (e.g. a company template) in one undoable step. Each tag may carry an IFC4 class (ifc) stored as a tag attribute.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
         required: ['model_token'],
         properties: {
           model_token: { type: 'string' },
-          preset: { type: 'string', enum: ['kts_bim_ifc', 'vbo_storey', 'aia_arch'] },
+          preset: { type: 'string', enum: ['ifc_bim', 'ifc_compact'] },
           folders: {
             type: 'array',
             maxItems: 50,
@@ -683,6 +694,7 @@ export function buildCatalog() {
                       name: { type: 'string', minLength: 1, maxLength: 64 },
                       rgb: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'integer', minimum: 0, maximum: 255 } },
                       dash: { type: 'string', maxLength: 32 },
+                      ifc: { type: 'string', pattern: '^Ifc[A-Za-z]{2,60}$' },
                     },
                   },
                 },
@@ -959,7 +971,7 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'setup_tags') {
       requireCond(
         typeof args.preset === 'string' || Array.isArray(args.folders),
-        'Provide model_token and preset ("kts_bim_ifc", "vbo_storey", "aia_arch") or folders.'
+        'Provide model_token and preset ("ifc_bim", "ifc_compact") or folders.'
       );
       if (typeof args.preset === 'string') payload.preset = args.preset;
       if (Array.isArray(args.folders)) payload.folders = args.folders;
@@ -1056,6 +1068,12 @@ export class RemoteClient {
     this.protocolVersion = null;
     this.toolsCache = null;
     this.toolsCached = false;
+  }
+
+  // A remote call is forwarded only for a name the server advertised (read-only) in its latest tools/list.
+  async isAdvertised(cfg, name) {
+    const tools = await this.fetchAllowedTools(cfg);
+    return tools.some((t) => t.name === name);
   }
 
   async rpc(cfg, method, params, timeoutMs) {
@@ -1180,11 +1198,13 @@ export class RemoteClient {
       const rawTools = Array.isArray(res.tools) ? res.tools : [];
       const filtered = [];
       const seen = new Set();
+      const policy = remoteToolPolicy(cfg);
       for (const item of rawTools) {
+        if (filtered.length >= MAX_REMOTE_TOOLS) break;
         if (!item || typeof item !== 'object') continue;
         const name = item.name;
         if (typeof name !== 'string' || !name) continue;
-        if (!isAllowedRemoteTool(name)) continue;
+        if (!isAllowedRemoteTool(name, policy)) continue;
         if (item.annotations?.readOnlyHint !== true) continue;
         if (seen.has(name)) continue;
         seen.add(name);
@@ -1278,7 +1298,7 @@ export function createStdioHandler({
           }
         }
         const cfg = configResolver();
-        if (cfg && isAllowedRemoteTool(tool)) {
+        if (cfg && isAllowedRemoteTool(tool, remoteToolPolicy(cfg)) && (await remoteClient.isAdvertised(cfg, tool))) {
           try {
             rejectLocalSecrets(args);
             if (!remoteClient.protocolVersion) remoteClient.protocolVersion = protocol;
