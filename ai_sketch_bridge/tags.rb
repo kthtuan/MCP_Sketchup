@@ -81,6 +81,7 @@ module AISketchBridge
       'tags' => [
         { 'name' => 'I-FURNITURE', 'rgb' => [165, 115, 70], 'ifc' => 'IfcFurniture' },
         { 'name' => 'I-CABINET', 'rgb' => [180, 130, 80], 'ifc' => 'IfcFurniture' },
+        { 'name' => 'I-CABINET-OPEN', 'rgb' => [215, 165, 110], 'ifc' => 'IfcFurniture' },
         { 'name' => 'I-MOLDING', 'rgb' => [200, 160, 110], 'ifc' => 'IfcMember' },
         { 'name' => 'I-SANITARY', 'rgb' => [100, 175, 215], 'ifc' => 'IfcSanitaryTerminal' },
         { 'name' => 'I-APPLIANCE', 'rgb' => [130, 140, 150], 'ifc' => 'IfcElectricAppliance' },
