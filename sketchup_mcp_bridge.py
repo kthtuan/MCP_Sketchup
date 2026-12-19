@@ -34,6 +34,15 @@ ALLOWED_REMOTE_TOOLS = frozenset({
     "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
     "plan_stair", "plan_lathe", "plan_loft", "check_assembly",
 })
+REMOTE_PLAN_TOOL_PATTERN = re.compile(r"^plan_[a-z][a-z0-9_]{1,58}$")
+
+
+def _is_allowed_remote_tool(name: object) -> bool:
+    return (
+        isinstance(name, str)
+        and name not in LOCAL_TOOLS
+        and (name in ALLOWED_REMOTE_TOOLS or bool(REMOTE_PLAN_TOOL_PATTERN.match(name)))
+    )
 FORBIDDEN_REMOTE_KEYS = frozenset({
     "model_token", "session", "session_id", "session_dir", "local_session",
 })
@@ -751,7 +760,7 @@ def _register_remote_tools() -> None:
         if not isinstance(tool_def, dict):
             continue
         name = tool_def.get("name")
-        if not isinstance(name, str) or name not in ALLOWED_REMOTE_TOOLS or name in LOCAL_TOOLS or name in remote_names:
+        if not _is_allowed_remote_tool(name) or name in remote_names:
             continue
         annotations_raw = tool_def.get("annotations")
         if not isinstance(annotations_raw, dict) or annotations_raw.get("readOnlyHint") is not True:

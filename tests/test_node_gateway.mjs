@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import {
   ALLOWED_REMOTE_TOOLS,
+  isAllowedRemoteTool,
   DEFAULT_REMOTE_URL,
   KNOWN_TOOLS,
   RemoteClient,
@@ -117,6 +118,7 @@ test('STDIO handler proxies allowlisted read-only remote tools and preserves arg
             tools: [
               { name: 'plan_box', description: 'Plan box', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
               { name: 'remote_status', description: 'Status', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
+              { name: 'plan_flow', description: 'Future flow planner', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
               { name: 'plan_opening', description: 'Writable rejected', inputSchema: { type: 'object' }, annotations: { readOnlyHint: false } },
               { name: 'evil_tool', description: 'Not allowlisted', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
             ],
@@ -169,11 +171,12 @@ test('STDIO handler proxies allowlisted read-only remote tools and preserves arg
 
   const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
   const names = list.result.tools.map((t) => t.name);
-  assert.equal(names.length, KNOWN_TOOLS.length + 2);
+  assert.equal(names.length, KNOWN_TOOLS.length + 3);
   assert.ok(names.includes('plan_box'));
+  assert.ok(names.includes('plan_flow')); // future read-only plan_* allowed automatically
   assert.ok(names.includes('remote_status'));
   assert.ok(!names.includes('plan_opening')); // readOnlyHint: false filtered out
-  assert.ok(!names.includes('evil_tool')); // not in allowlist
+  assert.ok(!names.includes('evil_tool')); // not in allowlist or plan_*
 
   // Forwarded arguments & structuredContent preserved
   const callOk = await handle({
@@ -204,6 +207,15 @@ test('STDIO handler proxies allowlisted read-only remote tools and preserves arg
   });
   assert.equal(callLeak.result.isError, true);
   assert.match(callLeak.result.content[0].text, /model_token/);
+});
+
+test('isAllowedRemoteTool allows read-only plan_* planners and rejects arbitrary or local tool names', () => {
+  for (const name of ['plan_flow', 'plan_shell', 'plan_bend', 'plan_subdiv']) {
+    assert.equal(isAllowedRemoteTool(name), true, `should allow ${name}`);
+  }
+  for (const bad of ['evil_tool', 'plan_', 'plan_A', 'plan_foo-bar', 'model_info']) {
+    assert.equal(isAllowedRemoteTool(bad), false, `should reject ${bad}`);
+  }
 });
 
 test('ALLOWED_REMOTE_TOOLS includes plan_stair/plan_lathe/plan_loft and offline initialize provides auto-plugin/tag instructions', async () => {
