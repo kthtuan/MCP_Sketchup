@@ -136,6 +136,43 @@ module AISketchBridge
     @session = nil
   end
 
+  # Reloads loose .rb files if there are any (signed builds have none), then opens a fresh
+  # bridge session. Also the way out when an AI client no longer gets an answer.
+  def self.reload_bridge
+    return false unless reload_code!(interactive: false)
+
+    stop
+    start(silent: true)
+    Sketchup.status_text = "AI Sketch Bridge v#{extension_version}: bridge restarted."
+    true
+  end
+
+  def self.start_from_toolbar
+    return if running?
+
+    start(silent: true)
+    Sketchup.status_text = "AI Sketch Bridge v#{extension_version}: bridge is running."
+  rescue StandardError => e
+    UI.messagebox("AI Sketch Bridge could not start: #{e.message}")
+  end
+
+  def self.stop_from_toolbar
+    stop
+    Sketchup.status_text = 'AI Sketch Bridge: bridge stopped.'
+  end
+
+  # SVG stays sharp on high-DPI Windows screens; other systems get PNG.
+  def self.toolbar_command(name, icon, tip, &action)
+    icons = File.join(EXTENSION_ROOT, 'ui', 'icons')
+    svg = RUBY_PLATFORM =~ /mswin|mingw|cygwin/i
+    cmd = UI::Command.new(name, &action)
+    cmd.small_icon = File.join(icons, svg ? "#{icon}.svg" : "#{icon}_24.png")
+    cmd.large_icon = File.join(icons, svg ? "#{icon}.svg" : "#{icon}_32.png")
+    cmd.tooltip = "AI Sketch Bridge: #{name}"
+    cmd.status_bar_text = tip
+    cmd
+  end
+
   def self.poll
     return if @busy
 
@@ -544,7 +581,7 @@ module AISketchBridge
   # AI edit. It lasts AUTO_APPROVE_SECONDS and turns off on file switch, on
   # Stop bridge and when SketchUp closes. Delete and Solid Boolean always ask,
   # and every edit stays one Undo step. Only the user can turn it on.
-  AUTO_APPROVE_SECONDS = 30 * 60
+  AUTO_APPROVE_SECONDS = 30 * 60 unless defined?(AUTO_APPROVE_SECONDS)
 
   def self.auto_approve?
     !@auto_approve_until.nil? && Time.now < @auto_approve_until
@@ -575,28 +612,27 @@ module AISketchBridge
     menu.add_separator
     menu.add_item('Start bridge') { start }
     menu.add_item('Stop bridge') { stop }
-    menu.add_item('Reload bridge') { reload_code!(interactive: true) }
+    menu.add_item('Reload bridge') { reload_bridge }
     menu.add_item('Remote MCP settings...') { remote_mcp_settings }
     auto_item = menu.add_item('Auto-approve AI edits (30 min)') { toggle_auto_approve }
     menu.set_validation_proc(auto_item) { auto_approve? ? MF_CHECKED : MF_UNCHECKED }
     browser = menu.add_submenu('Open official sign-in guides')
     BROWSER_PAGES.each { |name, url| browser.add_item(name) { UI.openURL(url) } }
 
-    # One-click toolbar button for the chat dialog (View > Toolbars > AI Sketch Bridge).
-    icons = File.join(EXTENSION_ROOT, 'ui', 'icons')
-    chat_cmd = UI::Command.new('Open AI Chat') { ChatDialog.open }
-    chat_cmd.small_icon = File.join(icons, 'chat_16.png')
-    chat_cmd.large_icon = File.join(icons, 'chat_24.png')
-    chat_cmd.tooltip = 'AI Sketch Bridge: Open AI Chat'
-    chat_cmd.status_bar_text = 'Open the AI Sketch Bridge chat panel.'
+    # Toolbar (View > Toolbars > AI Sketch Bridge). Start and Stop grey out to show the bridge state.
+    chat_cmd = toolbar_command('Open AI Chat', 'chat', 'Open the AI Sketch Bridge chat panel.') { ChatDialog.open }
+    start_cmd = toolbar_command('Start bridge', 'start', 'Let AI clients on this computer reach this SketchUp window.') { start_from_toolbar }
+    start_cmd.set_validation_proc { running? ? MF_GRAYED : MF_ENABLED }
+    stop_cmd = toolbar_command('Stop bridge', 'stop', 'Disconnect AI clients and turn auto-approve off.') { stop_from_toolbar }
+    stop_cmd.set_validation_proc { running? ? MF_ENABLED : MF_GRAYED }
+    reload_cmd = toolbar_command('Reload bridge', 'reload', 'Restart the connection, for example when AI gets no answer. Turns auto-approve off.') { reload_bridge }
+    auto_cmd = toolbar_command('Auto-approve AI edits (30 min)', 'auto', 'Run AI edits without a Yes/No prompt for 30 minutes. Delete and Solid Boolean still ask.') { toggle_auto_approve }
+    auto_cmd.set_validation_proc { auto_approve? ? MF_CHECKED : MF_UNCHECKED }
     toolbar = UI::Toolbar.new('AI Sketch Bridge')
     toolbar.add_item(chat_cmd)
-    auto_cmd = UI::Command.new('Auto-approve AI edits') { toggle_auto_approve }
-    auto_cmd.small_icon = File.join(icons, 'auto_16.png')
-    auto_cmd.large_icon = File.join(icons, 'auto_24.png')
-    auto_cmd.tooltip = 'AI Sketch Bridge: Auto-approve AI edits (30 min)'
-    auto_cmd.status_bar_text = 'Run AI edits without a Yes/No prompt for 30 minutes. Delete and Solid Boolean still ask.'
-    auto_cmd.set_validation_proc { auto_approve? ? MF_CHECKED : MF_UNCHECKED }
+    toolbar.add_separator
+    [start_cmd, stop_cmd, reload_cmd].each { |cmd| toolbar.add_item(cmd) }
+    toolbar.add_separator
     toolbar.add_item(auto_cmd)
     toolbar.get_last_state == TB_NEVER_SHOWN ? toolbar.show : toolbar.restore
     file_loaded(__FILE__)
