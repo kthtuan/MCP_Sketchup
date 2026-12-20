@@ -2,7 +2,7 @@
 
 Enable your AI agent to think like a senior artist—handling both illustration and the configuration of rendering parameters.
 
-## AI Sketch Bridge 1.3.1
+## AI Sketch Bridge 1.3.2
 
 Dành cho SketchUp Desktop và MCP client chạy trên cùng máy, cùng tài khoản hệ điều hành. Có **20 công cụ cục bộ**. Mọi lệnh ghi đều hỏi xác nhận trong SketchUp và hoàn tác được bằng một lần Undo.
 - **Đọc & soi (7)**: `model_info`, `list_materials`, `list_entities`, `inspect_entities`, `capture_view`, `list_extensions`, `select_entities`.
