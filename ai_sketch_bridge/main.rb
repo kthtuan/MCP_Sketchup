@@ -10,6 +10,7 @@ Sketchup.require('ai_sketch_bridge/geometry')
 Sketchup.require('ai_sketch_bridge/extrusions')
 Sketchup.require('ai_sketch_bridge/tags')
 Sketchup.require('ai_sketch_bridge/drawing')
+Sketchup.require('ai_sketch_bridge/clashes')
 Sketchup.require('ai_sketch_bridge/chat_dialog')
 
 module AISketchBridge
@@ -31,6 +32,7 @@ module AISketchBridge
       File.expand_path('extrusions.rb', EXTENSION_ROOT),
       File.expand_path('tags.rb', EXTENSION_ROOT),
       File.expand_path('drawing.rb', EXTENSION_ROOT),
+      File.expand_path('clashes.rb', EXTENSION_ROOT),
       File.expand_path('chat_dialog.rb', EXTENSION_ROOT),
       File.expand_path('main.rb', EXTENSION_ROOT)
     ].freeze
@@ -47,7 +49,7 @@ module AISketchBridge
   def self.supported_tools
     %w[
       model_info list_materials list_entities inspect_entities capture_view
-      list_extensions select_entities read_drawing
+      list_extensions select_entities read_drawing check_clashes
       create_boxes create_extrusions create_mesh create_curves follow_me boolean_solid
       apply_materials group_entities transform_entities clone_entities
       delete_entities place_component setup_tags
@@ -357,6 +359,8 @@ module AISketchBridge
       select_entities(model, request)
     when 'read_drawing'
       Drawing.read(request)
+    when 'check_clashes'
+      check_clashes(model, request)
     when 'create_boxes'
       create_boxes(model, request)
     when 'create_extrusions'

@@ -27,7 +27,7 @@ static partial class Bridge
     const string Version = "2.1.0";
     const string DefaultRemoteUrl = "https://mcp.ktsdata.com/mcp";
     const string StaticRemoteFallbackInstructions =
-        "AI Sketch Bridge provides 21 local SketchUp tools and optional read-only remote planning tools. " +
+        "AI Sketch Bridge provides 22 local SketchUp tools and optional read-only remote planning tools. " +
         "Always start with model_info; tag every created Group/Component, reusing existing tags or calling setup_tags with preset \"ifc_bim\" first if none exist. " +
         "Nest geometry for section hatching: innermost group per material tagged with a tags_summary.material_tags name (m_* convention, e.g. m_brick#1, m_concrete#1), inside an element group (A-WALL, S-SLAB), inside a storey group (LVL-01); intermediate groups stay Untagged. " +
         "Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation.";
@@ -424,7 +424,7 @@ static partial class Bridge
     }
     static readonly string[] KnownTools = {
         "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
-        "list_extensions", "select_entities", "read_drawing",
+        "list_extensions", "select_entities", "read_drawing", "check_clashes",
         "create_boxes", "create_extrusions", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component"
@@ -433,7 +433,7 @@ static partial class Bridge
     static Map Call(string tool, Map args) {
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view"
-            || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing";
+            || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing" || tool == "check_clashes";
         bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_mesh"
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
@@ -447,13 +447,15 @@ static partial class Bridge
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
+        int seconds = edit ? 45 : (tool == "read_drawing" ? 60 : tool == "check_clashes" ? 40 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
             if (tool == "list_entities") {
                 if (args.ContainsKey("limit")) payload["limit"] = args["limit"];
                 if (args.ContainsKey("name_contains")) payload["name_contains"] = args["name_contains"];
                 if (args.ContainsKey("only_selected")) payload["only_selected"] = args["only_selected"];
+            } else if (tool == "check_clashes") {
+                foreach (var k in new[]{"target_ids","tolerance_mm","limit"}) if (args.ContainsKey(k)) payload[k] = args[k];
             } else if (tool == "inspect_entities") {
                 if (args.ContainsKey("target_ids")) payload["target_ids"] = args["target_ids"];
             } else if (tool == "capture_view") {
@@ -723,6 +725,11 @@ static partial class Bridge
                           expand_blocks = new { type = "array", minItems = 1, maxItems = 16, items = new { type = "string", minLength = 1, maxLength = 255 } },
                           limit = new { type = "integer", minimum = 1, maximum = 2000 }
                       } },
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
+            new { name = "check_clashes", description = "Find solids that run into each other (a stair tread through a wall, a window on a solid wall, overlapping walls). Read-only. Measures each overlap with SketchUp Pro solid intersection on temporary copies and returns volume_mm3, overlap box and both parts with id, path and tag. Touching faces thinner than tolerance_mm are ignored. target_ids limits the check to those parts against the whole model.",
+                  inputSchema = new {type="object", additionalProperties=false,
+                      properties = new { target_ids = new {type="array", minItems=1, maxItems=64, items=tagSchema},
+                          tolerance_mm = new {type="number", minimum=0.1, maximum=100}, limit = new {type="integer", minimum=1, maximum=200} } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
             new { name = "create_boxes", description = "Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","boxes"},

@@ -28,7 +28,7 @@ LOCAL_TOOLS = frozenset({
     "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
     "create_boxes", "create_extrusions", "create_mesh", "follow_me", "boolean_solid",
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
-    "delete_entities", "place_component", "read_drawing",
+    "delete_entities", "place_component", "read_drawing", "check_clashes",
 })
 ALLOWED_REMOTE_TOOLS = frozenset({
     "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
@@ -177,6 +177,19 @@ def list_entities(
     if name_contains is not None:
         payload["name_contains"] = name_contains
     return exchange("list_entities", 8, **payload)
+
+
+@mcp.tool()
+def check_clashes(
+    target_ids: list[str] | None = None,
+    tolerance_mm: float = Field(default=1.0, ge=0.1, le=100),
+    limit: int = Field(default=50, ge=1, le=200),
+) -> dict:
+    """Find solids that run into each other (a stair tread through a wall, a window on a solid wall, overlapping walls). Read-only. Measures each overlap with SketchUp Pro solid intersection on temporary copies and returns volume_mm3, overlap box and both parts with id, path and tag. Touching faces thinner than tolerance_mm are ignored. target_ids limits the check to those parts against the whole model."""
+    payload: dict = {"tolerance_mm": tolerance_mm, "limit": limit}
+    if target_ids is not None:
+        payload["target_ids"] = target_ids[:64]
+    return exchange("check_clashes", 40, **payload)
 
 
 @mcp.tool()

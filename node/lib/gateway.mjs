@@ -16,7 +16,7 @@ export const NAME = 'ai-sketch-bridge';
 export const VERSION = '2.1.0';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
-  'AI Sketch Bridge provides 21 local SketchUp tools and optional read-only remote planning tools. ' +
+  'AI Sketch Bridge provides 22 local SketchUp tools and optional read-only remote planning tools. ' +
   'Always start with model_info to inspect installed_extensions and tags_summary automatically (without asking the user). ' +
   'Tag every created Group/Component from the start: reuse the model\'s existing tags, or call setup_tags with preset "ifc_bim" first if tags_summary.standard_detected is "none". ' +
   'Nest geometry for section hatching: innermost group per material tagged with a tags_summary.material_tags name (m_* convention, e.g. m_brick#1, m_concrete#1), inside an element group (A-WALL, S-SLAB), inside a storey group (LVL-01); intermediate groups stay Untagged. ' +
@@ -62,6 +62,7 @@ export const KNOWN_TOOLS = [
   'list_extensions',
   'select_entities',
   'read_drawing',
+  'check_clashes',
   'create_boxes',
   'create_extrusions',
   'create_mesh',
@@ -117,6 +118,7 @@ const READ_ONLY_TOOLS = new Set([
   'list_extensions',
   'select_entities',
   'read_drawing',
+  'check_clashes',
 ]);
 const EDIT_TOOLS = new Set(KNOWN_TOOLS.filter((t) => !READ_ONLY_TOOLS.has(t)));
 const FORBIDDEN_REMOTE_KEYS = new Set([
@@ -585,6 +587,20 @@ export function buildCatalog() {
       annotations: ro,
     },
     {
+      name: 'check_clashes',
+      description: 'Find solids that run into each other (a stair tread through a wall, a window on a solid wall, overlapping walls). Read-only. Measures each overlap with SketchUp Pro solid intersection on temporary copies and returns volume_mm3, overlap box and both parts with id, path and tag. Touching faces thinner than tolerance_mm are ignored. target_ids limits the check to those parts against the whole model.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          target_ids: { type: 'array', minItems: 1, maxItems: 64, items: tagSchema },
+          tolerance_mm: { type: 'number', minimum: 0.1, maximum: 100 },
+          limit: { type: 'integer', minimum: 1, maximum: 200 },
+        },
+      },
+      annotations: ro,
+    },
+    {
       name: 'capture_view',
       description: 'Export the current SketchUp viewport (optionally framing zoom_to_ids temporarily and restoring camera) to ~/.ai_sketch_bridge/captures/.',
       inputSchema: {
@@ -975,7 +991,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' ? 40 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -990,6 +1006,8 @@ export async function callLocalTool(tool, args) {
       if ('width' in args) payload.width = args.width;
       if ('height' in args) payload.height = args.height;
       if ('zoom_to_ids' in args) payload.zoom_to_ids = args.zoom_to_ids;
+    } else if (tool === 'check_clashes') {
+      for (const k of ['target_ids', 'tolerance_mm', 'limit']) if (k in args) payload[k] = args[k];
     } else if (tool === 'read_drawing') {
       for (const k of READ_DRAWING_KEYS) if (k in args) payload[k] = args[k];
     } else if (tool === 'select_entities') {
