@@ -498,7 +498,7 @@ module AISketchBridge
     raw_curves = request.fetch('curves')
     raise ArgumentError, 'Provide 1–16 curves.' unless raw_curves.is_a?(Array) && (1..16).cover?(raw_curves.size)
 
-    path_segments = parse_parent_path(request)
+    path_segments = validate_parent_path(request['parent_group'], request['parent_path'])
     specs = raw_curves.map do |c|
       raise ArgumentError, 'Each curve must be an object.' unless c.is_a?(Hash)
 

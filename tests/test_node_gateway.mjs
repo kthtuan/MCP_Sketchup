@@ -286,3 +286,12 @@ test('model_token from the Ruby extension passes the bridge check', () => {
   assert.throws(() => validateModelToken({ model_token: `${session}:1060:0:C:\\a.skp` }, dir));
   assert.throws(() => validateModelToken({ model_token: `ffffffffffffffffffffffffffffffff:1` }, dir));
 });
+
+test('Ruby helper calls (validate_/parse_/resolve_/apply_/check_/tag_) are all defined', () => {
+  const dir = new URL('../ai_sketch_bridge/', import.meta.url);
+  const src = fs.readdirSync(dir).filter(f => f.endsWith('.rb')).map(f => fs.readFileSync(new URL(f, dir), 'utf8')).join('\n');
+  const defined = new Set([...src.matchAll(/def (?:self\.)?([a-z_][a-z0-9_]*[?!]?)/g)].map(m => m[1]));
+  const called = new Set([...src.matchAll(/(?<![.\w:])((?:validate|parse|resolve|apply|check|tag)_[a-z0-9_]+[?!]?)\(/g)].map(m => m[1]));
+  const missing = [...called].filter(n => !defined.has(n));
+  assert.deepEqual(missing, []);
+});
