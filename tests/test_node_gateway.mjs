@@ -314,3 +314,25 @@ test('Every SketchUp edit prompt goes through confirm_edit; delete and boolean a
   assert.match(src['main.rb'], /def self\.bump_model_epoch\n[^\n]*\n\s+@auto_approve_until = nil/);
   assert.match(src['main.rb'], /def self\.stop\n\s+@auto_approve_until = nil/);
 });
+
+test('read_drawing is a local read-only tool with a strict schema', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  assert.ok(mod.KNOWN_TOOLS.includes('read_drawing'));
+  assert.deepEqual(mod.READ_DRAWING_SCHEMA.required, ['path']);
+  assert.equal(mod.READ_DRAWING_SCHEMA.additionalProperties, false);
+  assert.deepEqual(mod.READ_DRAWING_SCHEMA.properties.mode.enum, ['summary', 'extract']);
+  await assert.rejects(() => mod.callLocalTool('read_drawing', { path: 'C:/plans/house.dwg' }), /Only \.dxf files/);
+  await assert.rejects(() => mod.callLocalTool('read_drawing', { path: 'C:/plans/house.dxf', write: true }), /Unknown read_drawing argument/);
+});
+
+test('Ruby, Python and C# bridges all list read_drawing', () => {
+  const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const rb = read('ai_sketch_bridge/main.rb');
+  const py = read('sketchup_mcp_bridge.py');
+  const cs = read('windows/Bridge.cs');
+  assert.match(rb, /select_entities read_drawing/);
+  assert.match(rb, /when 'read_drawing'\s+Drawing\.read\(request\)/);
+  assert.match(py, /def read_drawing\(/);
+  assert.match(cs, /name = "read_drawing"/);
+  assert.match(cs, /tool == "read_drawing" \? 60/);
+});

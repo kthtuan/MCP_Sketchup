@@ -16,7 +16,7 @@ export const NAME = 'ai-sketch-bridge';
 export const VERSION = '2.1.0';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
-  'AI Sketch Bridge provides 20 local SketchUp tools and optional read-only remote planning tools. ' +
+  'AI Sketch Bridge provides 21 local SketchUp tools and optional read-only remote planning tools. ' +
   'Always start with model_info to inspect installed_extensions and tags_summary automatically (without asking the user). ' +
   'Tag every created Group/Component from the start: reuse the model\'s existing tags, or call setup_tags with preset "ifc_bim" first if tags_summary.standard_detected is "none". ' +
   'Nest geometry for section hatching: innermost group per material tagged with a tags_summary.material_tags name (m_* convention, e.g. m_brick#1, m_concrete#1), inside an element group (A-WALL, S-SLAB), inside a storey group (LVL-01); intermediate groups stay Untagged. ' +
@@ -61,6 +61,7 @@ export const KNOWN_TOOLS = [
   'capture_view',
   'list_extensions',
   'select_entities',
+  'read_drawing',
   'create_boxes',
   'create_extrusions',
   'create_mesh',
@@ -76,6 +77,37 @@ export const KNOWN_TOOLS = [
   'setup_tags',
 ];
 
+
+export const READ_DRAWING_DESCRIPTION =
+  'Read an ASCII DXF drawing on this computer (read-only; save DWG as DXF first). mode "summary" lists units, extents, layers with entity counts, blocks with sizes and title/attribute texts with positions. mode "extract" returns lines, polylines, circles, arcs, texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside a region, filtered by layers and types, in mm relative to origin_mm; expand_blocks returns the geometry inside named blocks such as grid blocks. Build a dimension table from it and have the user approve it before modeling. It does not decide what a layer means: ask the user when layer names are unclear.';
+const xy = { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } };
+export const READ_DRAWING_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['path'],
+  properties: {
+    path: { type: 'string', minLength: 1, maxLength: 1024 },
+    mode: { type: 'string', enum: ['summary', 'extract'] },
+    region: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['min_mm', 'max_mm'],
+      properties: { min_mm: xy, max_mm: xy },
+    },
+    origin_mm: xy,
+    layers: { type: 'array', minItems: 1, maxItems: 64, items: { type: 'string', minLength: 1, maxLength: 255 } },
+    types: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 8,
+      items: { type: 'string', enum: ['line', 'polyline', 'circle', 'arc', 'text', 'dimension', 'insert', 'hatch'] },
+    },
+    expand_blocks: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'string', minLength: 1, maxLength: 255 } },
+    limit: { type: 'integer', minimum: 1, maximum: 2000 },
+  },
+};
+const READ_DRAWING_KEYS = ['path', 'mode', 'region', 'origin_mm', 'layers', 'types', 'expand_blocks', 'limit'];
+
 const READ_ONLY_TOOLS = new Set([
   'model_info',
   'list_materials',
@@ -84,6 +116,7 @@ const READ_ONLY_TOOLS = new Set([
   'capture_view',
   'list_extensions',
   'select_entities',
+  'read_drawing',
 ]);
 const EDIT_TOOLS = new Set(KNOWN_TOOLS.filter((t) => !READ_ONLY_TOOLS.has(t)));
 const FORBIDDEN_REMOTE_KEYS = new Set([
@@ -580,6 +613,12 @@ export function buildCatalog() {
       annotations: ro,
     },
     {
+      name: 'read_drawing',
+      description: READ_DRAWING_DESCRIPTION,
+      inputSchema: READ_DRAWING_SCHEMA,
+      annotations: ro,
+    },
+    {
       name: 'create_boxes',
       description: 'Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.',
       inputSchema: {
@@ -911,6 +950,12 @@ export async function callLocalTool(tool, args) {
     requireCond(Object.keys(args).length === 0, 'Invalid tool arguments.');
   }
 
+  if (tool === 'read_drawing') {
+    requireCond(typeof args.path === 'string' && args.path.trim().length > 0 && args.path.length <= 1024, 'Provide path: the full path of a .dxf file.');
+    requireCond(/\.dxf$/i.test(args.path.trim()), 'Only .dxf files can be read. Save DWG files as DXF first.');
+    for (const k of Object.keys(args)) requireCond(READ_DRAWING_KEYS.includes(k), `Unknown read_drawing argument: ${k}`);
+  }
+
   const session = liveSession();
   const meta = sessionMeta(session);
   if (Array.isArray(meta?.tools) && !meta.tools.includes(tool)) {
@@ -921,7 +966,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = edit ? 45 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -936,6 +981,8 @@ export async function callLocalTool(tool, args) {
       if ('width' in args) payload.width = args.width;
       if ('height' in args) payload.height = args.height;
       if ('zoom_to_ids' in args) payload.zoom_to_ids = args.zoom_to_ids;
+    } else if (tool === 'read_drawing') {
+      for (const k of READ_DRAWING_KEYS) if (k in args) payload[k] = args[k];
     } else if (tool === 'select_entities') {
       if ('clear' in args) payload.clear = args.clear;
       if ('target_ids' in args) payload.target_ids = args.target_ids;

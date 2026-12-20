@@ -27,7 +27,7 @@ static partial class Bridge
     const string Version = "2.1.0";
     const string DefaultRemoteUrl = "https://mcp.ktsdata.com/mcp";
     const string StaticRemoteFallbackInstructions =
-        "AI Sketch Bridge provides 20 local SketchUp tools and optional read-only remote planning tools. " +
+        "AI Sketch Bridge provides 21 local SketchUp tools and optional read-only remote planning tools. " +
         "Always start with model_info; tag every created Group/Component, reusing existing tags or calling setup_tags with preset \"ifc_bim\" first if none exist. " +
         "Nest geometry for section hatching: innermost group per material tagged with a tags_summary.material_tags name (m_* convention, e.g. m_brick#1, m_concrete#1), inside an element group (A-WALL, S-SLAB), inside a storey group (LVL-01); intermediate groups stay Untagged. " +
         "Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation.";
@@ -424,15 +424,16 @@ static partial class Bridge
     }
     static readonly string[] KnownTools = {
         "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
-        "list_extensions", "select_entities",
+        "list_extensions", "select_entities", "read_drawing",
         "create_boxes", "create_extrusions", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component"
     };
+    static readonly string[] ReadDrawingKeys = { "path", "mode", "region", "origin_mm", "layers", "types", "expand_blocks", "limit" };
     static Map Call(string tool, Map args) {
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view"
-            || tool == "list_extensions" || tool == "select_entities";
+            || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing";
         bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_mesh"
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
@@ -446,7 +447,7 @@ static partial class Bridge
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = edit ? 45 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8);
+        int seconds = edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
             if (tool == "list_entities") {
@@ -460,6 +461,12 @@ static partial class Bridge
                 if (args.ContainsKey("width")) payload["width"] = args["width"];
                 if (args.ContainsKey("height")) payload["height"] = args["height"];
                 if (args.ContainsKey("zoom_to_ids")) payload["zoom_to_ids"] = args["zoom_to_ids"];
+            } else if (tool == "read_drawing") {
+                string path = Read(args, "path") as string;
+                Require(!String.IsNullOrWhiteSpace(path) && path.Length <= 1024, "Provide path: the full path of a .dxf file.");
+                Require(path.Trim().EndsWith(".dxf", StringComparison.OrdinalIgnoreCase), "Only .dxf files can be read. Save DWG files as DXF first.");
+                foreach (string key in args.Keys) Require(Array.IndexOf(ReadDrawingKeys, key) >= 0, "Unknown read_drawing argument: " + key);
+                foreach (string key in ReadDrawingKeys) if (args.ContainsKey(key)) payload[key] = args[key];
             } else if (tool == "select_entities") {
                 if (args.ContainsKey("clear")) payload["clear"] = args["clear"];
                 if (args.ContainsKey("target_ids")) payload["target_ids"] = args["target_ids"];
@@ -694,6 +701,23 @@ static partial class Bridge
                           clear = new { type = "boolean" },
                           target_ids = idList128,
                           target_names = idList128
+                      } },
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
+            new { name = "read_drawing", description = "Read an ASCII DXF drawing on this computer (read-only; save DWG as DXF first). mode \"summary\" lists units, extents, layers with entity counts, blocks with sizes and title/attribute texts with positions. mode \"extract\" returns lines, polylines, circles, arcs, texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside a region, filtered by layers and types, in mm relative to origin_mm; expand_blocks returns the geometry inside named blocks such as grid blocks. Build a dimension table from it and have the user approve it before modeling. It does not decide what a layer means: ask the user when layer names are unclear.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"path"},
+                      properties = new {
+                          path = new { type = "string", minLength = 1, maxLength = 1024 },
+                          mode = new { type = "string", @enum = new[]{"summary","extract"} },
+                          region = new { type = "object", additionalProperties = false, required = new[]{"min_mm","max_mm"},
+                              properties = new {
+                                  min_mm = new { type = "array", minItems = 2, maxItems = 2, items = new { type = "number" } },
+                                  max_mm = new { type = "array", minItems = 2, maxItems = 2, items = new { type = "number" } }
+                              } },
+                          origin_mm = new { type = "array", minItems = 2, maxItems = 2, items = new { type = "number" } },
+                          layers = new { type = "array", minItems = 1, maxItems = 64, items = new { type = "string", minLength = 1, maxLength = 255 } },
+                          types = new { type = "array", minItems = 1, maxItems = 8, items = new { type = "string", @enum = new[]{"line","polyline","circle","arc","text","dimension","insert","hatch"} } },
+                          expand_blocks = new { type = "array", minItems = 1, maxItems = 16, items = new { type = "string", minLength = 1, maxLength = 255 } },
+                          limit = new { type = "integer", minimum = 1, maximum = 2000 }
                       } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
             new { name = "create_boxes", description = "Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.",
