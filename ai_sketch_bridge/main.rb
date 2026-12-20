@@ -2,6 +2,7 @@ require 'sketchup.rb'
 require 'json'
 require 'securerandom'
 require 'fileutils'
+require 'zlib'
 Sketchup.require('ai_sketch_bridge/materials')
 Sketchup.require('ai_sketch_bridge/scene')
 Sketchup.require('ai_sketch_bridge/geometry')
@@ -32,7 +33,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.3.0'
+    '1.3.1'
   end
 
   def self.protocol_version
@@ -207,7 +208,11 @@ module AISketchBridge
 
   def self.model_token(model)
     install_model_observer
-    [File.basename(@session), model.object_id, model_epoch, model.path.to_s].join(':')
+    # Bridges accept only "<session>:<digits>", so fold the model identity,
+    # the switch epoch and the file path into one integer. The path itself
+    # never leaves SketchUp.
+    stamp = Zlib.crc32([model.object_id, model_epoch, model.path.to_s].join(':'))
+    "#{File.basename(@session)}:#{stamp}"
   end
 
   def self.ensure_root_editing_context(model)
