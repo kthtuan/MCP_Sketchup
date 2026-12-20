@@ -2,19 +2,31 @@
 
 Enable your AI agent to think like a senior artist—handling both illustration and the configuration of rendering parameters.
 
-## AI Sketch Bridge 1.3.3
+## AI Sketch Bridge 1.4.0
 
-Dành cho SketchUp Desktop và MCP client chạy trên cùng máy, cùng tài khoản hệ điều hành. Có **20 công cụ cục bộ**. Mọi lệnh ghi đều hỏi xác nhận trong SketchUp và hoàn tác được bằng một lần Undo. Muốn khỏi bấm Yes liên tục, bật **Extensions → AI Sketch Bridge → Auto-approve AI edits (30 min)** hoặc nút dấu tích trên thanh công cụ: các lệnh ghi chạy luôn trong 30 phút (tự tắt khi mở/tạo file khác hoặc dừng bridge), riêng `delete_entities` và `boolean_solid` vẫn hỏi. Thanh công cụ còn có nút **Start**, **Stop** và **Reload**: nút mờ đi cho biết bridge đang chạy hay đang dừng; bấm Reload để nối lại khi AI không nhận được trả lời.
+Dành cho SketchUp Desktop và MCP client chạy trên cùng máy, cùng tài khoản hệ điều hành. Có **21 công cụ cục bộ**. Mọi lệnh ghi đều hỏi xác nhận trong SketchUp và hoàn tác được bằng một lần Undo. Muốn khỏi bấm Yes liên tục, bật **Extensions → AI Sketch Bridge → Auto-approve AI edits (30 min)** hoặc nút dấu tích trên thanh công cụ: các lệnh ghi chạy luôn trong 30 phút (tự tắt khi mở/tạo file khác hoặc dừng bridge), riêng `delete_entities` và `boolean_solid` vẫn hỏi. Thanh công cụ còn có nút **Start**, **Stop** và **Reload**: nút mờ đi cho biết bridge đang chạy hay đang dừng; bấm Reload để nối lại khi AI không nhận được trả lời.
 - **Đọc & soi (7)**: `model_info`, `list_materials`, `list_entities`, `inspect_entities`, `capture_view`, `list_extensions`, `select_entities`.
+- **Đọc bản vẽ (1)**: `read_drawing` đọc file DXF trên máy (chỉ đọc, không gửi file lên máy chủ). Xem mục [Đọc bản vẽ DXF](#đọc-bản-vẽ-dxf).
 - **Dựng hình (5)**: `create_boxes`, `create_extrusions`, `create_mesh`, `create_curves`, `follow_me`.
 - **Solid, tổ chức & thư viện (8)**: `boolean_solid`, `apply_materials`, `group_entities`, `transform_entities`, `clone_entities`, `delete_entities`, `place_component`, `setup_tags`.
 - **Bộ tag mẫu**: preset `ifc_bim` / `ifc_compact` theo IFC4, hoặc nạp template riêng của công ty. Xem mục [Bộ tag mẫu](#bộ-tag-mẫu).
-- **Chế độ Offline (mặc định)**: khi chưa có API Token, bridge chỉ chạy 20 công cụ cục bộ và không mở kết nối mạng.
+- **Chế độ Offline (mặc định)**: khi chưa có API Token, bridge chỉ chạy 21 công cụ cục bộ và không mở kết nối mạng.
 - **Remote MCP (tùy chọn)**: nhập API Token qua `Cai-MCP.cmd`, menu **Extensions → AI Sketch Bridge → Remote MCP settings...** hoặc `Bridge.exe --set-token`. Token được mã hóa bằng Windows DPAPI và lưu tại `%LOCALAPPDATA%\AI-Sketch-Bridge\remote.json`.
   - Chỉ chuyển tiếp các công cụ chỉ đọc mà máy chủ công bố với `readOnlyHint: true`: `remote_status`, `plan_box`, `plan_hip_roof`, `plan_opening`, `plan_molding`, `plan_stair`, `plan_lathe`, `plan_loft`, `check_assembly`. Với host mặc định, nhận thêm công cụ `plan_*` mới; tối đa 32 công cụ remote.
-  - Không bao giờ gửi `model_token` hay thông tin phiên cục bộ. Mất mạng thì tự quay về 20 công cụ cục bộ.
+  - Không bao giờ gửi `model_token` hay thông tin phiên cục bộ. Mất mạng thì tự quay về 21 công cụ cục bộ.
   - Sau khi đặt hoặc xóa token, khởi động lại AI client để nạp lại danh sách công cụ.
   - CLI trên Windows (`Bridge.exe`): `--set-token`, `--clear-token`, `--remote-url <https://...> [--allow-custom-host]`, `--check`, `--test-stdio`. Với `sketchup_mcp_bridge.py`, dùng biến môi trường `AI_SKETCH_REMOTE_TOKEN` và `AI_SKETCH_REMOTE_URL` (bắt buộc `https://`).
+
+## Đọc bản vẽ DXF
+
+`read_drawing` giúp AI lấy kích thước từ bản vẽ CAD thay vì đoán qua ảnh. Công cụ chỉ đọc, chạy trong SketchUp trên máy bạn và không sửa file gốc. Lưu ý: số liệu AI đọc được vẫn đi tới nhà cung cấp AI mà bạn đang dùng.
+
+- **Định dạng**: DXF dạng ASCII (mọi phiên bản AutoCAD, có tiếng Việt UTF-8 và Windows-1258). DWG phải lưu sang DXF trước. PDF chưa hỗ trợ.
+- **`mode: "summary"`**: đơn vị, phạm vi bản vẽ, danh sách layer kèm số đối tượng, block kèm kích thước, chữ và thuộc tính block (tên bản vẽ, cao độ, số trục) kèm vị trí.
+- **`mode: "extract"`**: lấy đường, polyline, đường tròn, cung, chữ, đường kích thước (`value_mm` là số đo thật), block (khung bao `bbox_mm`, thuộc tính) và hatch trong một vùng `region`, lọc theo `layers` và `types`, đổi về mm và tính từ gốc `origin_mm` (nên chọn giao hai trục). `expand_blocks` lấy hình bên trong block, ví dụ block lưới trục.
+- **Không tự hiểu layer**: mỗi văn phòng đặt tên layer khác nhau, nên AI phải hỏi bạn layer nào là tường, cửa, trục khi tên chưa rõ.
+- **Quy trình nên dùng**: `summary` → `extract` từng mặt bằng/mặt cắt → AI lập bảng kích thước → bạn duyệt → mới dựng hình → đo lại bằng `inspect_entities`.
+- Giới hạn: file tối đa 64 MB, mỗi lần trả tối đa 2000 đối tượng (`truncated` cho biết còn thiếu).
 
 ## Cài trên Windows
 

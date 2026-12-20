@@ -28,7 +28,7 @@ LOCAL_TOOLS = frozenset({
     "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
     "create_boxes", "create_extrusions", "create_mesh", "follow_me", "boolean_solid",
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
-    "delete_entities", "place_component",
+    "delete_entities", "place_component", "read_drawing",
 })
 ALLOWED_REMOTE_TOOLS = frozenset({
     "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
@@ -52,7 +52,7 @@ LOCAL_TOKEN_PATTERN = re.compile(r"\b[0-9a-f]{32}:[0-9]+\b")
 _REMOTE_PROTOCOL_VERSION: str | None = None
 _REMOTE_REQ_ID = 1
 _STATIC_REMOTE_INSTRUCTIONS = (
-    "AI Sketch Bridge provides 20 local SketchUp tools and optional read-only remote planning tools. "
+    "AI Sketch Bridge provides 21 local SketchUp tools and optional read-only remote planning tools. "
     "Always start with model_info to inspect installed_extensions and tags_summary automatically; "
     "tag every created Group/Component, reusing existing tags or calling setup_tags with preset \"ifc_bim\" first if none exist. "
     "Nest geometry for section hatching: innermost group per material tagged with a tags_summary.material_tags name (m_* convention, e.g. m_brick#1, m_concrete#1), inside an element group (A-WALL, S-SLAB), inside a storey group (LVL-01); intermediate groups stay Untagged. "
@@ -225,6 +225,39 @@ def select_entities(
     if target_names is not None:
         payload["target_names"] = target_names
     return exchange("select_entities", 8, **payload)
+
+
+@mcp.tool()
+def read_drawing(
+    path: str,
+    mode: Literal["summary", "extract"] = "summary",
+    region: dict | None = None,
+    origin_mm: list[float] | None = None,
+    layers: list[str] | None = None,
+    types: list[Literal["line", "polyline", "circle", "arc", "text", "dimension", "insert", "hatch"]] | None = None,
+    expand_blocks: list[str] | None = None,
+    limit: int | None = None,
+) -> dict:
+    """Read an ASCII DXF drawing on this computer (read-only; save DWG as DXF first).
+
+    mode "summary" lists units, extents, layers with entity counts, blocks with sizes and
+    title/attribute texts with positions. mode "extract" returns lines, polylines, circles, arcs,
+    texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside
+    region {"min_mm": [x, y], "max_mm": [x, y]}, filtered by layers and types, in mm relative to
+    origin_mm; expand_blocks returns the geometry inside named blocks such as grid blocks.
+    Build a dimension table from it and have the user approve it before modeling. Ask the user
+    when layer names are unclear.
+    """
+    if not isinstance(path, str) or not path.strip() or len(path) > 1024:
+        raise ValueError("Provide path: the full path of a .dxf file.")
+    if not path.strip().lower().endswith(".dxf"):
+        raise ValueError("Only .dxf files can be read. Save DWG files as DXF first.")
+    payload: dict = {"path": path, "mode": mode}
+    for key, value in (("region", region), ("origin_mm", origin_mm), ("layers", layers),
+                       ("types", types), ("expand_blocks", expand_blocks), ("limit", limit)):
+        if value is not None:
+            payload[key] = value
+    return exchange("read_drawing", 60, **payload)
 
 
 @mcp.tool()
