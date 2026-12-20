@@ -14,7 +14,8 @@ module AISketchBridge
     value.to_f
   end
 
-  # Returns [points, largest turn between two facets in radians].
+  # Returns [points, largest turn between two facets in radians, arc flags].
+  # arc[i] is true when point i lies on an arc, its two ends included.
   def self.expand_bulges(raw, closed:, tolerance:, label: 'Profile')
     unless raw.is_a?(Array) && raw.all? { |p|
       p.is_a?(Array) && [2, 3].include?(p.size) && p.all? { |n| n.is_a?(Numeric) && n.finite? && n.abs <= 1_000_000 }
@@ -25,10 +26,18 @@ module AISketchBridge
     raise ArgumentError, "#{label}: the last point of an open path has no segment to bend." if !closed && raw[-1] && raw[-1][2].to_f != 0
 
     points = []
+    arc = []
+    first_index = []
+    arc_ends = []
     turn_max = 0.0
     raw.each_with_index do |(x, y, bulge), i|
+      first_index << points.size
       points << [x.to_f, y.to_f]
+      arc << false
       next if bulge.nil? || bulge.abs < 1e-9
+
+      arc[-1] = true
+      arc_ends << (i + 1) % raw.size
 
       nx, ny = raw[(i + 1) % raw.size]
       chord = Math.hypot(nx - x, ny - y)
@@ -48,10 +57,12 @@ module AISketchBridge
       (1...count).each do |j|
         a = start + sweep * j / count
         points << [cx + radius * Math.cos(a), cy + radius * Math.sin(a)]
+        arc << true
       end
       raise ArgumentError, "#{label} has too many curve points. Raise curve_tolerance_mm." if points.size > MAX_CURVE_POINTS
     end
-    [points, turn_max]
+    arc_ends.each { |r| arc[first_index[r]] = true }
+    [points, turn_max, arc]
   end
 
   def self.point_in_outline?(point, outline)
@@ -90,13 +101,15 @@ module AISketchBridge
   end
 
   # Removes edges that only divide a flat surface, then hides the facets of curves.
-  # Real corners stay hard.
-  def self.finish_surface(entities, smooth_rad)
+  # Real corners stay hard: with a block, only edges it accepts (edges made by an arc) are smoothed,
+  # so a shallow drawn corner is never softened just because its angle is small.
+  def self.finish_surface(entities, smooth_rad, &curve_edge)
     entities.grep(Sketchup::Edge).select { |e| coplanar_edge?(e) }.each { |e| e.erase! if e.valid? && coplanar_edge?(e) }
     return unless smooth_rad && smooth_rad > 0
 
     entities.grep(Sketchup::Edge).each do |edge|
       next unless edge.faces.size == 2 && edge.faces[0].normal.angle_between(edge.faces[1].normal) <= smooth_rad + 0.002
+      next if curve_edge && !curve_edge.call(edge)
 
       edge.soft = true
       edge.smooth = true
@@ -180,6 +193,8 @@ module AISketchBridge
         Geom::Point3d.new(*(0..2).map { |k| (spec[:origin][k] + e1[k] * x + e2[k] * y + nrm[k] * v).mm })
       end
     end
+    station = {}
+    rails.each_with_index { |rail, k| rail.each_with_index { |pt, i| station[pt.to_a.map { |c| c.round(4) }] = [k, i] } }
     mesh = Geom::PolygonMesh.new
     m = rails.size
     (closed ? count : count - 1).times do |i|
@@ -187,8 +202,18 @@ module AISketchBridge
       m.times { |k| mesh.add_polygon(rails[k][i], rails[(k + 1) % m][i], rails[(k + 1) % m][j], rails[k][j]) }
     end
     entities.fill_from_mesh(mesh, true, 0)
-    return if closed
+    unless closed
+      [0, count - 1].each { |i| raise 'Could not close the sweep end.' unless entities.add_face(rails.map { |r| r[i] }) }
+    end
 
-    [0, count - 1].each { |i| raise 'Could not close the sweep end.' unless entities.add_face(rails.map { |r| r[i] }) }
+    # An edge along rail k follows profile point k; an edge across station i sits at path point i.
+    profile_arc = spec[:profile_arc] || []
+    path_arc = spec[:path_arc] || []
+    lambda do |edge|
+      a, b = edge.vertices.map { |v| station[v.position.to_a.map { |c| c.round(4) }] }
+      next false unless a && b
+
+      (a[0] == b[0] && profile_arc[a[0]]) || (a[1] == b[1] && path_arc[a[1]])
+    end
   end
 end

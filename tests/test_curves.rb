@@ -28,7 +28,14 @@ check('facet turn reported', turn > 0 && turn <= B::MAX_FACET_TURN + 1e-9)
 # Two bulged points make a circle; straight input is unchanged.
 circle, = B.curved_outline([[0, 0, 1], [100, 0, 1]], 0.5)
 check('circle', circle.all? { |x, y| (Math.hypot(x - 50, y) - 50).abs < 1e-6 })
-check('straight outline unchanged', B.curved_outline([[0, 0], [10, 0], [10, 10]], 0.5) == [[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], 0.0])
+check('straight outline unchanged', B.curved_outline([[0, 0], [10, 0], [10, 10]], 0.5) == [[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], 0.0, [false, false, false]])
+
+# Only points made by an arc are marked for smoothing. A shallow drawn corner (5 degrees) stays hard.
+pts, _, arc = B.expand_bulges([[0, 0], [1000, 0], [2000, 87.5], [2000, 1000, 0.2], [0, 1000]], closed: true, tolerance: 0.5)
+check('arc flags match points', arc.size == pts.size)
+check('shallow drawn corner not marked', arc[0..2] == [false, false, false])
+check('arc ends and facets marked', arc[3..].all? && arc.size > 6)
+check('closing arc marks first point', B.expand_bulges([[0, 0], [100, 0], [100, 100, 0.3]], closed: true, tolerance: 0.5)[2][0])
 
 square = [[0, 0], [100, 0], [100, 100], [0, 100]]
 check('good hole', !refused? { B.validate_holes(square, [[[10, 10], [20, 10], [20, 20]]]) })

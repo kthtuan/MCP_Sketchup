@@ -184,7 +184,7 @@ module AISketchBridge
       name = validate_visible_name(sw.fetch('name'), label: 'Sweep name')
       closed = sw['closed'] == true
       tolerance = validate_curve_tolerance(sw['curve_tolerance_mm'])
-      profile, turn = curved_outline(sw.fetch('profile_2d_mm'), tolerance)
+      profile, turn, profile_arc = curved_outline(sw.fetch('profile_2d_mm'), tolerance)
       raise ArgumentError, 'Give either path_2d_mm or path_3d_mm.' if sw.key?('path_2d_mm') == sw.key?('path_3d_mm')
 
       flat = nil
@@ -196,13 +196,14 @@ module AISketchBridge
         plane = sw['plane'] || 'XY'
         raise ArgumentError, 'plane must be XY, XZ or YZ.' unless SWEEP_PLANES.key?(plane)
 
-        path_pts, path_turn = expand_bulges(raw_path, closed: closed, tolerance: tolerance, label: 'Path')
+        path_pts, path_turn, path_arc = expand_bulges(raw_path, closed: closed, tolerance: tolerance, label: 'Path')
         turn = [turn, path_turn].max
         ring = closed ? path_pts + [path_pts[0]] : path_pts
         if ring.each_cons(2).any? { |a, b| Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.1 }
           raise ArgumentError, 'Path points must be at least 0.1 mm apart, without repeating the first point.'
         end
-        flat = { plane: plane, origin: triple(sw['origin_mm'] || [0, 0, 0], positive: false), path: path_pts, closed: closed, profile: profile }
+        flat = { plane: plane, origin: triple(sw['origin_mm'] || [0, 0, 0], positive: false), path: path_pts, closed: closed, profile: profile,
+                 profile_arc: profile_arc, path_arc: path_arc }
       else
         raw_path = sw['path_3d_mm']
         unless raw_path.is_a?(Array) && (2..128).cover?(raw_path.size)
@@ -238,13 +239,14 @@ module AISketchBridge
         group = target_entities.add_group
         group.name = s[:name]
 
+        curve_edge = nil
         if s[:flat]
-          build_flat_sweep(group.entities, s[:flat])
+          curve_edge = build_flat_sweep(group.entities, s[:flat])
           turn_about = Geom::Point3d.new(*s[:flat][:origin].map(&:mm))
         else
           turn_about = sweep_along_3d(group, s)
         end
-        finish_surface(group.entities, s[:smooth])
+        finish_surface(group.entities, s[:smooth], &curve_edge)
         orient_outwards(group)
         apply_3d_rotations(group, turn_about, [0.0, 0.0, s[:rot_z]]) unless s[:rot_z].zero?
 

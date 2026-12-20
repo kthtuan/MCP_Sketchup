@@ -46,11 +46,11 @@ module AISketchBridge
   end
 
   def self.curved_outline(raw, tolerance)
-    raise 'Use 3–96 distinct profile vertices.' unless raw.is_a?(Array) && (2..96).cover?(raw.size)
-    points, turn = expand_bulges(raw, closed: true, tolerance: tolerance)
+    raise 'Use 2–96 profile vertices (2 when both carry a bulge).' unless raw.is_a?(Array) && (2..96).cover?(raw.size)
+    points, turn, arc = expand_bulges(raw, closed: true, tolerance: tolerance)
     @curve_points = true
     validate_outline(points)
-    [points, turn]
+    [points, turn, arc]
   ensure
     @curve_points = false
   end
@@ -64,11 +64,15 @@ module AISketchBridge
     axes, direction = PLANES.fetch(plane) { raise 'Plane must be XY, XZ or YZ.' }
     origin = triple(profile.fetch('origin_mm'), positive: false)
     tolerance = validate_curve_tolerance(profile['curve_tolerance_mm'])
-    points, turn = curved_outline(profile.fetch('points_mm'), tolerance)
+    points, turn, arc = curved_outline(profile.fetch('points_mm'), tolerance)
+    arc_keys = {}
+    mark = ->(ring, flags) { ring.each_with_index { |pt, i| arc_keys[pt.map { |c| c.round(2) + 0.0 }] = true if flags[i] } }
+    mark.call(points, arc)
     raw_holes = profile['holes_mm'] || []
     raise 'holes_mm accepts up to 24 outlines.' unless raw_holes.is_a?(Array) && raw_holes.size <= 24
     holes = raw_holes.map do |hole|
-      ring, hole_turn = curved_outline(hole, tolerance)
+      ring, hole_turn, hole_arc = curved_outline(hole, tolerance)
+      mark.call(ring, hole_arc)
       turn = [turn, hole_turn].max
       ring
     end
@@ -88,7 +92,7 @@ module AISketchBridge
       end
     end
     vertices = to_model.call(points)
-    { name: name, plane: plane, origin: origin, vertices: vertices, holes: holes.map(&to_model), smooth: turn, depth: depth, direction: direction, material: mat_spec, tag: tag_name, rot3: rot3 }
+    { name: name, plane: plane, origin: origin, vertices: vertices, holes: holes.map(&to_model), smooth: turn, arc_keys: arc_keys, axes: axes, depth: depth, direction: direction, material: mat_spec, tag: tag_name, rot3: rot3 }
   end
 
   def self.create_extrusions(model, request)
@@ -124,7 +128,14 @@ module AISketchBridge
         axis[spec[:direction]] = 1
         face.reverse! if face.normal.dot(Geom::Vector3d.new(*axis)) < 0
         face.pushpull(spec[:depth].mm)
-        finish_surface(group.entities, spec[:smooth])
+        # Side edges of the extrusion run through one outline point; smooth only those on an arc.
+        plane_key = lambda do |pt|
+          spec[:axes].map { |k| (pt.to_a[k].to_mm - spec[:origin][k]).round(2) + 0.0 }
+        end
+        finish_surface(group.entities, spec[:smooth]) do |edge|
+          a, b = edge.vertices.map { |v| plane_key.call(v.position) }
+          a == b && spec[:arc_keys][a]
+        end
         raise "Extrusion is not a solid: #{spec[:name]}." unless group.manifold?
         quality << { 'name' => spec[:name] }.merge(quality_report(group))
         if spec[:rot3]
