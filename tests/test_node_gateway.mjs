@@ -308,5 +308,9 @@ test('Every SketchUp edit prompt goes through confirm_edit; delete and boolean a
     assert.match(line, /confirm_edit\(.*always_ask: true\)/, prompt);
   }
   assert.match(src['main.rb'], /def self\.confirm_edit\(message, always_ask: false\)\n\s+return true if auto_approve\? && !always_ask/);
-  assert.doesNotMatch(src['main.rb'], /@auto_approve\s*=\s*true/, 'auto-approve must only be set from the user prompt');
+  assert.equal((src['main.rb'].match(/@auto_approve_until = UI\.messagebox/g) || []).length, 1, 'only the user prompt may turn it on');
+  assert.equal((all.match(/@auto_approve_until = (?!nil|UI\.messagebox)/g) || []).length, 0);
+  // Switching files and stopping the bridge turn it off.
+  assert.match(src['main.rb'], /def self\.bump_model_epoch\n[^\n]*\n\s+@auto_approve_until = nil/);
+  assert.match(src['main.rb'], /def self\.stop\n\s+@auto_approve_until = nil/);
 });
