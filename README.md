@@ -2,7 +2,7 @@
 
 Enable your AI agent to think like a senior artist—handling both illustration and the configuration of rendering parameters.
 
-## AI Sketch Bridge 1.4.0
+## AI Sketch Bridge 1.5.0
 
 Dành cho SketchUp Desktop và MCP client chạy trên cùng máy, cùng tài khoản hệ điều hành. Có **21 công cụ cục bộ**. Mọi lệnh ghi đều hỏi xác nhận trong SketchUp và hoàn tác được bằng một lần Undo. Muốn khỏi bấm Yes liên tục, bật **Extensions → AI Sketch Bridge → Auto-approve AI edits (30 min)** hoặc nút dấu tích trên thanh công cụ: các lệnh ghi chạy luôn trong 30 phút (tự tắt khi mở/tạo file khác hoặc dừng bridge), riêng `delete_entities` và `boolean_solid` vẫn hỏi. Thanh công cụ còn có nút **Start**, **Stop** và **Reload**: nút mờ đi cho biết bridge đang chạy hay đang dừng; bấm Reload để nối lại khi AI không nhận được trả lời.
 - **Đọc & soi (7)**: `model_info`, `list_materials`, `list_entities`, `inspect_entities`, `capture_view`, `list_extensions`, `select_entities`.

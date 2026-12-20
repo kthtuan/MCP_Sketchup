@@ -5,6 +5,7 @@ require 'fileutils'
 require 'zlib'
 Sketchup.require('ai_sketch_bridge/materials')
 Sketchup.require('ai_sketch_bridge/scene')
+Sketchup.require('ai_sketch_bridge/curves')
 Sketchup.require('ai_sketch_bridge/geometry')
 Sketchup.require('ai_sketch_bridge/extrusions')
 Sketchup.require('ai_sketch_bridge/tags')
@@ -25,6 +26,7 @@ module AISketchBridge
     PLUGIN_FILES = [
       File.expand_path('materials.rb', EXTENSION_ROOT),
       File.expand_path('scene.rb', EXTENSION_ROOT),
+      File.expand_path('curves.rb', EXTENSION_ROOT),
       File.expand_path('geometry.rb', EXTENSION_ROOT),
       File.expand_path('extrusions.rb', EXTENSION_ROOT),
       File.expand_path('tags.rb', EXTENSION_ROOT),
@@ -35,7 +37,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.4.0'
+    '1.5.0'
   end
 
   def self.protocol_version

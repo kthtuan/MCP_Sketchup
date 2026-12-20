@@ -382,12 +382,13 @@ export function buildCatalog() {
   const idList128 = { type: 'array', minItems: 1, maxItems: 128, items: tagSchema };
   const pts2dSchema = {
     type: 'array',
-    minItems: 3,
+    minItems: 2,
     maxItems: 96,
+    description: 'Points [x, y] or [x, y, bulge] in mm.',
     items: {
       type: 'array',
       minItems: 2,
-      maxItems: 2,
+      maxItems: 3,
       items: { type: 'number', minimum: -1000000, maximum: 1000000 },
     },
   };
@@ -443,13 +444,19 @@ export function buildCatalog() {
       tag: tagSchema,
     },
   };
+  const curveTolSchema = { type: 'number', minimum: 0.05, maximum: 20, description: 'Largest gap between facet and true arc. Default 0.5.' };
   const sweepSchema = {
     type: 'object',
     additionalProperties: false,
-    required: ['name', 'path_3d_mm', 'profile_2d_mm'],
+    required: ['name', 'profile_2d_mm'],
     properties: {
       name: tagSchema,
       path_3d_mm: { type: 'array', minItems: 2, maxItems: 128, items: xyz },
+      path_2d_mm: { ...pts2dSchema, maxItems: 128 },
+      plane: { type: 'string', enum: ['XY', 'XZ', 'YZ'] },
+      origin_mm: xyz,
+      rotation_z_deg: rotSchema,
+      curve_tolerance_mm: curveTolSchema,
       closed: { type: 'boolean' },
       profile_2d_mm: pts2dSchema,
       rgb: rgbSchema,
@@ -636,7 +643,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_extrusions',
-      description: 'Extrude 1–12 closed 2D profiles as solid groups with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.',
+      description: 'Extrude 1–12 closed 2D profiles as solid groups with real holes (holes_mm) and true arcs: a point [x, y, bulge] bends the segment that starts there, bulge = 2*rise/chord, positive = left turn. Curved facets are smoothed automatically. Optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -659,6 +666,8 @@ export function buildCatalog() {
                 plane: { type: 'string', enum: ['XY', 'XZ', 'YZ'] },
                 depth_mm: { type: 'number', minimum: 1, maximum: 1000000 },
                 points_mm: pts2dSchema,
+                holes_mm: { type: 'array', maxItems: 24, items: pts2dSchema },
+                curve_tolerance_mm: curveTolSchema,
                 rotation_z_deg: rotSchema,
                 rotate_deg: rot3Schema,
                 rgb: rgbSchema,
@@ -747,7 +756,7 @@ export function buildCatalog() {
     },
     {
       name: 'follow_me',
-      description: 'Sweep 1–8 2D cross-section profiles [right_mm, up_mm] along 3D paths using SketchUp Follow Me (ideal for belt moldings, roof cornices, arch trims, handrails and eaves).',
+      description: 'Sweep 1–8 2D cross-section profiles [right_mm, up_mm]. Use path_2d_mm (plane, origin_mm) for moldings, cornices and arch trims: exact mitres, arcs by bulge. Use path_3d_mm for free 3D paths such as handrails.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,

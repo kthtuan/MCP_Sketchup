@@ -580,7 +580,8 @@ static partial class Bridge
         var parentPathSchema = new { type = "array", minItems = 1, maxItems = 6, items = tagSchema };
         var idList12 = new { type = "array", minItems = 1, maxItems = 12, items = new { type = "string", minLength = 1, maxLength = 64 } };
         var idList128 = new { type = "array", minItems = 1, maxItems = 128, items = new { type = "string", minLength = 1, maxLength = 64 } };
-        var pts2dSchema = new { type = "array", minItems = 3, maxItems = 96, items = new { type = "array", minItems = 2, maxItems = 2, items = new { type = "number", minimum = -1000000, maximum = 1000000 } } };
+        var curveTolSchema = new { type = "number", minimum = 0.05, maximum = 20, description = "Largest gap between facet and true arc. Default 0.5." };
+        var pts2dSchema = new { type = "array", minItems = 2, maxItems = 96, description = "Points [x, y] or [x, y, bulge] in mm.", items = new { type = "array", minItems = 2, maxItems = 3, items = new { type = "number", minimum = -1000000, maximum = 1000000 } } };
         var box = new { type = "object", additionalProperties = false, required = new[]{"name","origin_mm","size_mm"},
             properties = new { name = new {type="string", minLength=1, maxLength=64}, origin_mm = xyz, size_mm = dims,
                 rotation_z_deg = rotSchema, rotate_deg = rot3Schema, rgb = rgbSchema, material = matSchema, tag = tagSchema } };
@@ -606,10 +607,13 @@ static partial class Bridge
             }
         };
         var sweepSchema = new {
-            type = "object", additionalProperties = false, required = new[]{"name","path_3d_mm","profile_2d_mm"},
+            type = "object", additionalProperties = false, required = new[]{"name","profile_2d_mm"},
             properties = new {
                 name = tagSchema,
                 path_3d_mm = new { type = "array", minItems = 2, maxItems = 128, items = xyz },
+                path_2d_mm = new { type = "array", minItems = 2, maxItems = 128, items = pts2dSchema.items },
+                plane = new { type = "string", @enum = new[]{"XY","XZ","YZ"} }, origin_mm = xyz,
+                rotation_z_deg = rotSchema, curve_tolerance_mm = curveTolSchema,
                 closed = new { type = "boolean" },
                 profile_2d_mm = pts2dSchema,
                 rgb = rgbSchema, material = matSchema, tag = tagSchema
@@ -725,14 +729,15 @@ static partial class Bridge
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           boxes = new {type="array", minItems=1, maxItems=12, items=box} } },
                   annotations = new {readOnlyHint=false, destructiveHint=false, openWorldHint=false, idempotentHint=false} },
-            new { name = "create_extrusions", description = "Extrude 1–12 closed 2D profiles as solid groups with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.",
+            new { name = "create_extrusions", description = "Extrude 1–12 closed 2D profiles as solid groups with real holes (holes_mm) and true arcs: a point [x, y, bulge] bends the segment that starts there, bulge = 2*rise/chord, positive = left turn. Curved facets are smoothed automatically. Optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","profiles"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           profiles = new {type="array", minItems=1, maxItems=12, items=new {
                               type="object", additionalProperties=false, required=new[]{"name","origin_mm","plane","points_mm","depth_mm"},
                               properties=new { name=tagSchema, origin_mm=xyz,
                                   plane=new {type="string",@enum=new[]{"XY","XZ","YZ"}}, depth_mm=new {type="number",minimum=1,maximum=1000000},
-                                  points_mm=pts2dSchema, rotation_z_deg=rotSchema, rotate_deg=rot3Schema, rgb=rgbSchema, material=matSchema, tag=tagSchema }
+                                  points_mm=pts2dSchema, holes_mm=new {type="array",maxItems=24,items=pts2dSchema}, curve_tolerance_mm=curveTolSchema,
+                                  rotation_z_deg=rotSchema, rotate_deg=rot3Schema, rgb=rgbSchema, material=matSchema, tag=tagSchema }
                           }} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
             new { name = "create_mesh", description = "Create 1–8 true 3D polygon meshes/solids from 3D vertices_mm and face index lists (ideal for sloped hip/L-shaped roofs, gables, chamfers, stairs and angled planes).",
@@ -745,7 +750,7 @@ static partial class Bridge
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           curves = new {type="array", minItems=1, maxItems=16, items=curveSchema} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "follow_me", description = "Sweep 1–8 2D cross-section profiles [right_mm, up_mm] along 3D paths using SketchUp Follow Me (ideal for belt moldings, roof cornices, arch trims, handrails and eaves).",
+            new { name = "follow_me", description = "Sweep 1–8 2D cross-section profiles [right_mm, up_mm]. Use path_2d_mm (plane, origin_mm) for moldings, cornices and arch trims: exact mitres, arcs by bulge. Use path_3d_mm for free 3D paths such as handrails.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","sweeps"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           sweeps = new {type="array", minItems=1, maxItems=8, items=sweepSchema} } },
