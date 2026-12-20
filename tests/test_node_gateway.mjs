@@ -18,6 +18,7 @@ import {
   rejectLocalSecrets,
   resolveRemoteConfig,
   validateRemoteUrl,
+  validateModelToken,
 } from '../node/lib/gateway.mjs';
 
 test('maskTokenHint masks tokens safely without leaking secrets', () => {
@@ -270,4 +271,18 @@ test('ALLOWED_REMOTE_TOOLS includes plan_stair/plan_lathe/plan_loft and offline 
   assert.match(init.result.instructions, /installed_extensions/);
   assert.match(init.result.instructions, /tags_summary/);
   assert.match(init.result.instructions, /setup_tags/);
+});
+
+test('model_token from the Ruby extension passes the bridge check', () => {
+  const session = '7efad5eca036610add823d682baaa00f';
+  const dir = path.join(os.tmpdir(), session);
+  const rb = fs.readFileSync(new URL('../ai_sketch_bridge/main.rb', import.meta.url), 'utf8');
+  const body = rb.match(/def self\.model_token\(model\)([\s\S]*?)\n  end/)[1];
+  // The token must be "<session>:<integer>" and must not carry the file path.
+  assert.match(body, /"#\{File\.basename\(@session\)\}:#\{stamp\}"/);
+  assert.match(body, /Zlib\.crc32/);
+  assert.doesNotThrow(() => validateModelToken({ model_token: `${session}:3735928559` }, dir));
+  // The 1.3.0 shape (object id, epoch, path) is what broke every write tool.
+  assert.throws(() => validateModelToken({ model_token: `${session}:1060:0:C:\\a.skp` }, dir));
+  assert.throws(() => validateModelToken({ model_token: `ffffffffffffffffffffffffffffffff:1` }, dir));
 });

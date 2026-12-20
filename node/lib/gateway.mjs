@@ -872,7 +872,7 @@ function sessionMeta(sessionDir) {
   }
 }
 
-function validateModelToken(args, sessionDir) {
+export function validateModelToken(args, sessionDir) {
   const t = args?.model_token;
   const sessionId = path.basename(sessionDir);
   requireCond(
