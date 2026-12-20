@@ -299,7 +299,7 @@ test('Ruby helper calls (validate_/parse_/resolve_/apply_/check_/tag_) are all d
 test('Every SketchUp edit prompt goes through confirm_edit; delete and boolean always ask', () => {
   const dir = new URL('../ai_sketch_bridge/', import.meta.url);
   const files = fs.readdirSync(dir).filter(f => f.endsWith('.rb'));
-  const src = Object.fromEntries(files.map(f => [f, fs.readFileSync(new URL(f, dir), 'utf8')]));
+  const src = Object.fromEntries(files.map(f => [f, fs.readFileSync(new URL(f, dir), 'utf8').replace(/\r\n/g, '\n')]));
   const all = Object.values(src).join('\n');
   // Only the toggle itself and confirm_edit may show a raw Yes/No box.
   assert.equal((all.match(/UI\.messagebox\([^\n]*MB_YESNO/g) || []).length, 2);
