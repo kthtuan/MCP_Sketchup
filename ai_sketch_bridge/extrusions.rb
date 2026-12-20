@@ -82,7 +82,7 @@ module AISketchBridge
     end.join("\n")
     model_name = model.title.empty? ? 'Untitled' : model.title
     parent_note = path_segments ? " inside '#{path_segments.join('/')}'" : ''
-    raise 'User declined in SketchUp.' unless UI.messagebox("Draw these profiles#{parent_note} in #{model_name}?\n\n#{plan}", MB_YESNO) == IDYES
+    raise 'User declined in SketchUp.' unless confirm_edit("Draw these profiles#{parent_note} in #{model_name}?\n\n#{plan}")
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
     model.start_operation('Extrude Profiles', true)

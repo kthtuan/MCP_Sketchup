@@ -132,7 +132,7 @@ module AISketchBridge
     preview = specs.map { |s| "#{s[:name]} • #{s[:pts].size} verts, #{s[:faces].size} faces" }.join("\n")
     model_name = model.title.empty? ? 'Untitled' : model.title
     parent_note = path_segments ? " inside '#{path_segments.join('/')}'" : ''
-    raise 'User declined in SketchUp.' unless UI.messagebox("Create 3D meshes#{parent_note} in #{model_name}?\n\n#{preview}", MB_YESNO) == IDYES
+    raise 'User declined in SketchUp.' unless confirm_edit("Create 3D meshes#{parent_note} in #{model_name}?\n\n#{preview}")
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
@@ -212,7 +212,7 @@ module AISketchBridge
     preview = specs.map { |s| "#{s[:name]} • #{s[:profile].size}-pt profile along #{s[:path_pts].size}-pt#{s[:closed] ? ' closed' : ''} path" }.join("\n")
     model_name = model.title.empty? ? 'Untitled' : model.title
     parent_note = path_segments ? " inside '#{path_segments.join('/')}'" : ''
-    raise 'User declined in SketchUp.' unless UI.messagebox("Run Follow Me sweeps#{parent_note} in #{model_name}?\n\n#{preview}", MB_YESNO) == IDYES
+    raise 'User declined in SketchUp.' unless confirm_edit("Run Follow Me sweeps#{parent_note} in #{model_name}?\n\n#{preview}")
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
@@ -329,7 +329,7 @@ module AISketchBridge
       "#{v[:kind].upcase}: #{t} with #{c}"
     end.join("\n")
     model_name = model.title.empty? ? 'Untitled' : model.title
-    raise 'User declined in SketchUp.' unless UI.messagebox("Run Solid Boolean operations in #{model_name}?\n\n#{preview}", MB_YESNO) == IDYES
+    raise 'User declined in SketchUp.' unless confirm_edit("Run Solid Boolean operations in #{model_name}?\n\n#{preview}", always_ask: true)
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
@@ -396,7 +396,7 @@ module AISketchBridge
     preview = matched.first(15).map { |e| "#{e.name.empty? ? e.definition.name : e.name} (id=#{e.persistent_id})" }
     preview << "... (+#{matched.size - 15} more)" if matched.size > 15
     model_name = model.title.empty? ? 'Untitled' : model.title
-    raise 'User declined in SketchUp.' unless UI.messagebox("Delete #{matched.size} entities in #{model_name}?\n\n#{preview.join("\n")}", MB_YESNO) == IDYES
+    raise 'User declined in SketchUp.' unless confirm_edit("Delete #{matched.size} entities in #{model_name}?\n\n#{preview.join("\n")}", always_ask: true)
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
@@ -457,7 +457,7 @@ module AISketchBridge
     preview = specs.map { |s| "#{s[:name] || s[:file]} @ (#{s[:origin].join(', ')})" }.join("\n")
     model_name = model.title.empty? ? 'Untitled' : model.title
     parent_note = path_segments ? " inside '#{path_segments.join('/')}'" : ''
-    raise 'User declined in SketchUp.' unless UI.messagebox("Place #{specs.size} library components#{parent_note} in #{model_name}?\n\n#{preview}", MB_YESNO) == IDYES
+    raise 'User declined in SketchUp.' unless confirm_edit("Place #{specs.size} library components#{parent_note} in #{model_name}?\n\n#{preview}")
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
@@ -516,7 +516,7 @@ module AISketchBridge
 
     preview = specs.map { |s| "#{s[:name]} (#{s[:pts].size} pts#{s[:closed] ? ', closed' : ''})" }.join("\n")
     model_name = model.title.empty? ? 'Untitled' : model.title
-    raise 'User declined in SketchUp.' unless UI.messagebox("Create 3D guide curves in #{model_name}?\n\n#{preview}", MB_YESNO) == IDYES
+    raise 'User declined in SketchUp.' unless confirm_edit("Create 3D guide curves in #{model_name}?\n\n#{preview}")
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?

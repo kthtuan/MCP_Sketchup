@@ -33,7 +33,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.3.2'
+    '1.3.3'
   end
 
   def self.protocol_version
@@ -370,7 +370,7 @@ module AISketchBridge
 
     list = specs.map { |name, origin, size, _, _, _| "#{name}: #{size.join(' × ')} mm @ (#{origin.join(', ')})" }.join("\n")
     parent_note = path_segments ? " inside '#{path_segments.join('/')}'" : ''
-    choice = UI.messagebox("Create these boxes#{parent_note} in #{model.title.empty? ? 'Untitled' : model.title}?\n\n#{list}", MB_YESNO)
+    choice = confirm_edit("Create these boxes#{parent_note} in #{model.title.empty? ? 'Untitled' : model.title}?\n\n#{list}") ? IDYES : IDNO
     raise 'User declined in SketchUp.' unless choice == IDYES
 
     check_deadline(request)
@@ -538,6 +538,30 @@ module AISketchBridge
     UI.messagebox("Remote MCP settings failed: #{e.message}")
   end
 
+  # Auto-approve: one opt-in per SketchUp session so the user does not have to
+  # press Yes for every AI edit. Delete and Solid Boolean always ask, and every
+  # edit stays one Undo step. Never persisted: it resets when SketchUp closes.
+  def self.auto_approve?
+    @auto_approve == true
+  end
+
+  def self.toggle_auto_approve
+    if auto_approve?
+      @auto_approve = false
+      return
+    end
+    msg = "Auto-approve AI edits until SketchUp closes?\n\n" \
+          "Create, modify, material, group, transform, clone and tag commands will run without asking.\n" \
+          "Delete and Solid Boolean will still ask. Every edit can still be undone with Ctrl+Z."
+    @auto_approve = UI.messagebox(msg, MB_YESNO) == IDYES
+  end
+
+  def self.confirm_edit(message, always_ask: false)
+    return true if auto_approve? && !always_ask
+
+    UI.messagebox(message, MB_YESNO) == IDYES
+  end
+
   unless file_loaded?(__FILE__)
     menu = UI.menu('Extensions').add_submenu('AI Sketch Bridge')
     menu.add_item('Open AI Chat...') { ChatDialog.open }
@@ -547,6 +571,8 @@ module AISketchBridge
     menu.add_item('Stop bridge') { stop }
     menu.add_item('Reload bridge') { reload_code!(interactive: true) }
     menu.add_item('Remote MCP settings...') { remote_mcp_settings }
+    auto_item = menu.add_item('Auto-approve AI edits (this session)') { toggle_auto_approve }
+    menu.set_validation_proc(auto_item) { auto_approve? ? MF_CHECKED : MF_UNCHECKED }
     browser = menu.add_submenu('Open official sign-in guides')
     BROWSER_PAGES.each { |name, url| browser.add_item(name) { UI.openURL(url) } }
 
@@ -559,6 +585,13 @@ module AISketchBridge
     chat_cmd.status_bar_text = 'Open the AI Sketch Bridge chat panel.'
     toolbar = UI::Toolbar.new('AI Sketch Bridge')
     toolbar.add_item(chat_cmd)
+    auto_cmd = UI::Command.new('Auto-approve AI edits') { toggle_auto_approve }
+    auto_cmd.small_icon = File.join(icons, 'auto_16.png')
+    auto_cmd.large_icon = File.join(icons, 'auto_24.png')
+    auto_cmd.tooltip = 'AI Sketch Bridge: Auto-approve AI edits (this session)'
+    auto_cmd.status_bar_text = 'Run AI edits without a Yes/No prompt until SketchUp closes. Delete and Solid Boolean still ask.'
+    auto_cmd.set_validation_proc { auto_approve? ? MF_CHECKED : MF_UNCHECKED }
+    toolbar.add_item(auto_cmd)
     toolbar.get_last_state == TB_NEVER_SHOWN ? toolbar.show : toolbar.restore
     file_loaded(__FILE__)
   end

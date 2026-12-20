@@ -402,7 +402,7 @@ module AISketchBridge
     end
     preview << "... (+#{resolved.size - 15} more)" if resolved.size > 15
     model_name = model.title.empty? ? 'Untitled' : model.title
-    raise 'User declined in SketchUp.' unless UI.messagebox("Transform entities in #{model_name}?\n\n#{preview.join("\n")}", MB_YESNO) == IDYES
+    raise 'User declined in SketchUp.' unless confirm_edit("Transform entities in #{model_name}?\n\n#{preview.join("\n")}")
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
@@ -509,7 +509,7 @@ module AISketchBridge
     preview << "... (+#{resolved.size - 15} more)" if resolved.size > 15
     model_name = model.title.empty? ? 'Untitled' : model.title
     parent_note = path_segments ? " inside '#{path_segments.join('/')}'" : ''
-    raise 'User declined in SketchUp.' unless UI.messagebox("Clone #{total_instances} instances#{parent_note} in #{model_name}?\n\n#{preview.join("\n")}", MB_YESNO) == IDYES
+    raise 'User declined in SketchUp.' unless confirm_edit("Clone #{total_instances} instances#{parent_note} in #{model_name}?\n\n#{preview.join("\n")}")
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
