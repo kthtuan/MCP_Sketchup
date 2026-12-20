@@ -21,16 +21,27 @@ module AISketchBridge
 
     current_entities = model.entities
     path_segments.each do |seg|
-      existing = current_entities.grep(Sketchup::Group).find { |g| g.name == seg }
-      if existing
-        current_entities = existing.entities
-      else
-        created = current_entities.add_group
-        created.name = seg
-        current_entities = created.entities
+      group = current_entities.grep(Sketchup::Group).find { |g| g.name == seg }
+      unless group
+        group = current_entities.add_group
+        group.name = seg
       end
+      tag_path_group(model, group, seg)
+      current_entities = group.entities
     end
     current_entities
+  end
+
+  # A path segment named like an existing tag (LVL-01, A-RAILING, m_metal...)
+  # gets that tag, so storey, element and material groups are filterable.
+  # Other segments (project, object name) stay Untagged. Existing tags are
+  # never created or overwritten here.
+  def self.tag_path_group(model, group, seg)
+    layer = model.layers[seg]
+    return unless layer
+    return unless group.layer.nil? || group.layer == model.layers[0]
+
+    group.layer = layer
   end
 
   def self.validate_rotate_3d(rotate_deg, fallback_z: nil)
