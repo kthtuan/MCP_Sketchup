@@ -295,3 +295,22 @@ test('Ruby helper calls (validate_/parse_/resolve_/apply_/check_/tag_) are all d
   const missing = [...called].filter(n => !defined.has(n));
   assert.deepEqual(missing, []);
 });
+
+test('Every SketchUp edit prompt goes through confirm_edit; delete and boolean always ask', () => {
+  const dir = new URL('../ai_sketch_bridge/', import.meta.url);
+  const files = fs.readdirSync(dir).filter(f => f.endsWith('.rb'));
+  const src = Object.fromEntries(files.map(f => [f, fs.readFileSync(new URL(f, dir), 'utf8').replace(/\r\n/g, '\n')]));
+  const all = Object.values(src).join('\n');
+  // Only the toggle itself and confirm_edit may show a raw Yes/No box.
+  assert.equal((all.match(/UI\.messagebox\([^\n]*MB_YESNO/g) || []).length, 2);
+  for (const prompt of ['Delete #{matched.size}', 'Run Solid Boolean']) {
+    const line = all.split('\n').find(l => l.includes(prompt));
+    assert.match(line, /confirm_edit\(.*always_ask: true\)/, prompt);
+  }
+  assert.match(src['main.rb'], /def self\.confirm_edit\(message, always_ask: false\)\n\s+return true if auto_approve\? && !always_ask/);
+  assert.equal((src['main.rb'].match(/@auto_approve_until = UI\.messagebox/g) || []).length, 1, 'only the user prompt may turn it on');
+  assert.equal((all.match(/@auto_approve_until = (?!nil|UI\.messagebox)/g) || []).length, 0);
+  // Switching files and stopping the bridge turn it off.
+  assert.match(src['main.rb'], /def self\.bump_model_epoch\n[^\n]*\n\s+@auto_approve_until = nil/);
+  assert.match(src['main.rb'], /def self\.stop\n\s+@auto_approve_until = nil/);
+});

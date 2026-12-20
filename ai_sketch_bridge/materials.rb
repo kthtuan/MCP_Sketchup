@@ -207,7 +207,7 @@ module AISketchBridge
     end
     preview_lines << "... (+#{resolved.size - 15} more)" if resolved.size > 15
     model_name = model.title.empty? ? 'Untitled' : model.title
-    choice = UI.messagebox("Apply materials in #{model_name}?\n\n#{preview_lines.join("\n")}", MB_YESNO)
+    choice = confirm_edit("Apply materials in #{model_name}?\n\n#{preview_lines.join("\n")}") ? IDYES : IDNO
     raise 'User declined in SketchUp.' unless choice == IDYES
 
     check_deadline(request)
@@ -258,7 +258,7 @@ module AISketchBridge
 
     kind_label = as_component ? 'Component' : 'Group'
     model_name = model.title.empty? ? 'Untitled' : model.title
-    choice = UI.messagebox("Wrap #{matched.size} entities into #{kind_label} '#{group_name}' in #{model_name}?", MB_YESNO)
+    choice = confirm_edit("Wrap #{matched.size} entities into #{kind_label} '#{group_name}' in #{model_name}?") ? IDYES : IDNO
     raise 'User declined in SketchUp.' unless choice == IDYES
 
     check_deadline(request)

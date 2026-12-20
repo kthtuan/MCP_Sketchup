@@ -35,6 +35,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby -c ai_sketch_bridge/chat_dialog.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tests/test_toolbar.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Set up Python
         uses: actions/setup-python@v7

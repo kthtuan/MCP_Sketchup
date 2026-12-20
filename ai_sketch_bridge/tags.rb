@@ -505,7 +505,7 @@ module AISketchBridge
     names = folders.map { |f| f.is_a?(Hash) ? f['name'].to_s : '' }.reject(&:empty?).first(12)
     model_name = model.title.empty? ? 'Untitled' : model.title
     preview = "#{preset.empty? ? 'Custom folders' : "Preset: #{preset}"}\n#{folders.size} folders, #{tag_count} tags\n#{names.join("\n")}"
-    raise 'User declined in SketchUp.' unless UI.messagebox("Create or update tags in #{model_name}?\n\n#{preview}", MB_YESNO) == IDYES
+    raise 'User declined in SketchUp.' unless confirm_edit("Create or update tags in #{model_name}?\n\n#{preview}")
 
     setup_tags(request)
   end
