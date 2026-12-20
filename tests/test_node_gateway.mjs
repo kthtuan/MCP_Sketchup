@@ -314,3 +314,12 @@ test('Every SketchUp edit prompt goes through confirm_edit; delete and boolean a
   assert.match(src['main.rb'], /def self\.bump_model_epoch\n[^\n]*\n\s+@auto_approve_until = nil/);
   assert.match(src['main.rb'], /def self\.stop\n\s+@auto_approve_until = nil/);
 });
+
+test('Toolbar icons referenced in main.rb exist in 16 and 24 px', () => {
+  const dir = new URL('../ai_sketch_bridge/', import.meta.url);
+  const main = fs.readFileSync(new URL('main.rb', dir), 'utf8');
+  const names = new Set([...main.matchAll(/'([a-z]+)_(?:16|24)\.png'/g)].map(m => m[1]));
+  for (const m of main.matchAll(/bridge_button\.call\([^,]+, '([a-z]+)'/g)) names.add(m[1]);
+  for (const n of ['chat', 'auto', 'start', 'stop', 'reload']) assert.ok(names.has(n), `${n} not referenced`);
+  for (const n of names) for (const px of [16, 24]) assert.ok(fs.existsSync(new URL(`ui/icons/${n}_${px}.png`, dir)), `${n}_${px}.png missing`);
+});

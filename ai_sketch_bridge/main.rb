@@ -598,6 +598,22 @@ module AISketchBridge
     auto_cmd.status_bar_text = 'Run AI edits without a Yes/No prompt for 30 minutes. Delete and Solid Boolean still ask.'
     auto_cmd.set_validation_proc { auto_approve? ? MF_CHECKED : MF_UNCHECKED }
     toolbar.add_item(auto_cmd)
+    toolbar.add_separator
+
+    bridge_button = lambda do |label, icon, tip, &block|
+      cmd = UI::Command.new(label, &block)
+      cmd.small_icon = File.join(icons, "#{icon}_16.png")
+      cmd.large_icon = File.join(icons, "#{icon}_24.png")
+      cmd.tooltip = "AI Sketch Bridge: #{label}"
+      cmd.status_bar_text = tip
+      cmd
+    end
+    start_cmd = bridge_button.call('Start bridge', 'start', 'Start the local bridge so AI tools can reach this SketchUp window.') { start }
+    start_cmd.set_validation_proc { running? ? MF_GRAYED : MF_ENABLED }
+    stop_cmd = bridge_button.call('Stop bridge', 'stop', 'Stop the local bridge. AI tools can no longer edit this model.') { stop }
+    stop_cmd.set_validation_proc { running? ? MF_ENABLED : MF_GRAYED }
+    reload_cmd = bridge_button.call('Reload bridge', 'reload', 'Reload the bridge code (unsigned builds) or show how to restart (signed builds).') { reload_code!(interactive: true) }
+    [start_cmd, stop_cmd, reload_cmd].each { |c| toolbar.add_item(c) }
     toolbar.get_last_state == TB_NEVER_SHOWN ? toolbar.show : toolbar.restore
     file_loaded(__FILE__)
   end
