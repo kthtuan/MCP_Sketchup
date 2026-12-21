@@ -1,24 +1,77 @@
-# MCP_Sketchup
+# AI Sketch Bridge · SketchUp Desktop
 
-Enable your AI agent to think like a senior artist—handling both illustration and the configuration of rendering parameters.
+[![Latest release](https://img.shields.io/github/v/release/kthtuan/MCP_Sketchup?label=release)](https://github.com/kthtuan/MCP_Sketchup/releases/latest)
+[![Release asset downloads](https://img.shields.io/github/downloads/kthtuan/MCP_Sketchup/total?label=downloads)](https://github.com/kthtuan/MCP_Sketchup/releases)
+[![GitHub stars](https://img.shields.io/github/stars/kthtuan/MCP_Sketchup?style=flat)](https://github.com/kthtuan/MCP_Sketchup/stargazers)
+[![CI](https://github.com/kthtuan/MCP_Sketchup/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kthtuan/MCP_Sketchup/actions/workflows/ci.yml)
 
-## AI Sketch Bridge 1.6.0
+**[Tải bộ cài](https://github.com/kthtuan/MCP_Sketchup/releases/latest)** · [Wiki tiếng Việt](https://github.com/kthtuan/MCP_Sketchup/wiki) · [Báo lỗi](https://github.com/kthtuan/MCP_Sketchup/issues/new) · [English quick start](#english-quick-start)
 
-Dành cho SketchUp Desktop và MCP client chạy trên cùng máy, cùng tài khoản hệ điều hành. Có **26 công cụ cục bộ**. Mọi lệnh ghi đều hỏi xác nhận trong SketchUp và hoàn tác được bằng một lần Undo. Muốn khỏi bấm Yes liên tục, bật **Extensions → AI Sketch Bridge → Auto-approve AI edits (30 min)** hoặc nút dấu tích trên thanh công cụ: các lệnh ghi chạy luôn trong 30 phút (tự tắt khi mở/tạo file khác hoặc dừng bridge), riêng `delete_entities` và `boolean_solid` vẫn hỏi. Thanh công cụ còn có nút **Start**, **Stop** và **Reload**: nút mờ đi cho biết bridge đang chạy hay đang dừng; bấm Reload để nối lại khi AI không nhận được trả lời.
-- **Cập nhật**: menu **Extensions → AI Sketch Bridge → Check for updates...** hỏi GitHub bản phát hành mới nhất; mỗi ngày tự kiểm một lần khi mở SketchUp (tắt bằng mục **Check for updates daily**). Có bản mới thì báo và mở trang tải bản ký, không tự cài. Cài bản mới qua Extension Manager rồi **tắt hẳn SketchUp và mở lại**: bản cũ vẫn chạy trong bộ nhớ cho tới lúc đó, và plugin sẽ nhắc điều này ngay sau khi cài đè.
-- **Đọc & soi (7)**: `model_info`, `list_materials`, `list_entities`, `inspect_entities`, `capture_view`, `list_extensions`, `select_entities`.
-- **Đọc bản vẽ (1)**: `read_drawing` đọc file DXF trên máy (chỉ đọc, không gửi file lên máy chủ). Xem mục [Đọc bản vẽ DXF](#đọc-bản-vẽ-dxf).
-- **Kiểm tra (2)**: `check_clashes` (va chạm giữa các khối), `check_model` (khối hở, mặt ngược, chưa gắn tag, cạnh thừa). Cả hai chỉ đọc.
-- **Mặt cắt & hồ sơ (3)**: `create_section`, `update_section`, `create_key_board`. Xem mục [Mặt cắt và bảng KEY](#mặt-cắt-và-bảng-key).
-- **Dựng hình (5)**: `create_boxes`, `create_extrusions`, `create_mesh`, `create_curves`, `follow_me`.
-- **Solid, tổ chức & thư viện (8)**: `boolean_solid`, `apply_materials`, `group_entities`, `transform_entities`, `clone_entities`, `delete_entities`, `place_component`, `setup_tags`.
-- **Bộ tag mẫu**: preset `ifc_bim` / `ifc_compact` theo IFC4, hoặc nạp template riêng của công ty. Xem mục [Bộ tag mẫu](#bộ-tag-mẫu).
-- **Chế độ Offline (mặc định)**: khi chưa có API Token, bridge chỉ chạy 26 công cụ cục bộ và không mở kết nối mạng.
-- **Remote MCP (tùy chọn)**: nhập API Token qua `Cai-MCP.cmd`, menu **Extensions → AI Sketch Bridge → Remote MCP settings...** hoặc `Bridge.exe --set-token`. Token được mã hóa bằng Windows DPAPI và lưu tại `%LOCALAPPDATA%\AI-Sketch-Bridge\remote.json`.
-  - Chỉ chuyển tiếp các công cụ chỉ đọc mà máy chủ công bố với `readOnlyHint: true`: `remote_status`, `plan_box`, `plan_hip_roof`, `plan_opening`, `plan_molding`, `plan_stair`, `plan_lathe`, `plan_loft`, `check_assembly`. Với host mặc định, nhận thêm công cụ `plan_*` mới; tối đa 32 công cụ remote.
-  - Không bao giờ gửi `model_token` hay thông tin phiên cục bộ. Mất mạng thì tự quay về 26 công cụ cục bộ.
-  - Sau khi đặt hoặc xóa token, khởi động lại AI client để nạp lại danh sách công cụ.
-  - CLI trên Windows (`Bridge.exe`): `--set-token`, `--clear-token`, `--remote-url <https://...> [--allow-custom-host]`, `--check`, `--test-stdio`. Với `sketchup_mcp_bridge.py`, dùng biến môi trường `AI_SKETCH_REMOTE_TOKEN` và `AI_SKETCH_REMOTE_URL` (bắt buộc `https://`).
+Dùng AI để đọc bản vẽ DXF, dựng hình và đo lại kích thước trong mô hình SketchUp đang mở. AI Sketch Bridge kết nối SketchUp Desktop với ứng dụng AI qua Model Context Protocol (MCP). Theo mặc định, bạn duyệt các thay đổi ngay trong SketchUp.
+
+> **Cài lần đầu trên Windows?** Mở [Releases → Assets](https://github.com/kthtuan/MCP_Sketchup/releases/latest), tải **`AI_Sketch_Bridge_*.zip`** và giải nén toàn bộ. Gói **Source code (zip)** dành cho người phát triển.
+
+## Cài đặt trên Windows
+
+Chạy SketchUp Desktop và ứng dụng AI trên **cùng máy, cùng tài khoản Windows**. Bộ cài dùng Node.js và có thể tải Node.js nếu máy chưa có. Bạn không cần cài Python để dùng gói ZIP.
+
+| Tệp trong Assets | Khi nào cần |
+| --- | --- |
+| `AI_Sketch_Bridge_*.zip` | Cài lần đầu hoặc cập nhật cả extension và máy chủ MCP. Gói này đã chứa tệp `.rbz`. |
+| `AI_Sketch_Bridge_*.rbz` | Chỉ cài hoặc cập nhật extension trong SketchUp. |
+| `ai-sketch-bridge-*.tgz` | Dành cho người tự cấu hình máy chủ MCP bằng Node.js. |
+
+1. **Chuẩn bị ứng dụng AI.** Mở ứng dụng bạn dùng ít nhất một lần để tạo thư mục cấu hình. Bộ cài tìm cấu hình của Codex, Claude Desktop và Antigravity.
+2. **Cài extension.** Trong SketchUp, mở **Extension Manager → Install Extension** và chọn tệp `.rbz` vừa giải nén.
+3. **Bật bridge.** Mở một mô hình trống, chọn **Extensions → AI Sketch Bridge → Start bridge**. Chỉ bật bridge ở một cửa sổ SketchUp.
+4. **Đăng ký MCP.** Chạy `Cai-MCP.cmd` bên cạnh thư mục `node` trong gói đã giải nén. Nếu được hỏi token Remote MCP, nhấn **Enter** để bỏ qua khi cài lần đầu.
+5. **Mở lại ứng dụng AI.** Kiểm tra danh sách máy chủ MCP có `ai-sketch-bridge` rồi tạo cuộc trò chuyện mới.
+
+## Thử kết nối và dựng một mặt bàn
+
+Gửi yêu cầu chỉ đọc trước để kiểm tra AI đang kết nối đúng cửa sổ.
+
+> Dùng AI Sketch Bridge gọi `model_info`. Báo tên mô hình, phiên bản SketchUp, phiên bản extension và số đối tượng đang chọn. Chưa thay đổi mô hình.
+
+Nếu thông tin khớp, thử dựng một khối trong tệp trống.
+
+> Dùng `create_boxes` tạo một nhóm tên “Mặt bàn thử”, kích thước theo X × Y × Z là 1200 × 600 × 30 mm, góc dưới tại (0, 0, 720) mm. Sau đó dùng `inspect_entities` đo lại kích thước và cao độ mặt trên.
+
+Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở cao độ **750 mm** (720 + 30). Chọn **Edit → Undo** để bỏ khối thử.
+
+## Điều khiển trong SketchUp
+
+| Nút | Chức năng |
+| --- | --- |
+| ![Chat](ai_sketch_bridge/ui/icons/chat_24.png) **Open AI Chat** | Mở khung chat trong SketchUp. Vào Cài đặt để chọn nhà cung cấp AI. |
+| ![Start](ai_sketch_bridge/ui/icons/start_24.png) **Start** | Kết nối ứng dụng AI với mô hình đang mở. |
+| ![Stop](ai_sketch_bridge/ui/icons/stop_24.png) **Stop** | Ngắt kết nối và tắt tự động duyệt. |
+| ![Reload](ai_sketch_bridge/ui/icons/reload_24.png) **Reload** | Khởi động lại kết nối khi AI không nhận được phản hồi. |
+| ![Auto-approve](ai_sketch_bridge/ui/icons/auto_24.png) **Auto-approve** | Tự duyệt chỉnh sửa trong 30 phút. Xóa đối tượng và phép Boolean vẫn cần xác nhận. |
+
+**Chat trong SketchUp.** Chọn **Đăng nhập tài khoản (CLI)** để dùng một công cụ dòng lệnh có kết nối MCP. Chế độ **API Key trực tiếp** gửi câu hỏi đến nhà cung cấp AI. Để thao tác trên mô hình, dùng CLI hoặc ứng dụng đã đăng ký MCP và thử `model_info` trước.
+
+**Quyền chỉnh sửa.** Khi làm trên hồ sơ thật, hãy lưu một bản sao và giữ chế độ xác nhận từng lệnh. Tự động duyệt sẽ tắt khi chuyển mô hình, dừng hoặc tải lại bridge.
+
+## Từ mặt bằng DXF đến mô hình 3D
+
+`read_drawing` đọc **DXF dạng ASCII** trên máy, tối đa 64 MB. Với DWG, hãy lưu một bản sao sang DXF ASCII. Công cụ chưa đọc trực tiếp PDF hoặc DXF nhị phân.
+
+1. **Xác định đơn vị và layer.** Thay đường dẫn dưới đây bằng đường dẫn thực trên máy.
+   > Đọc `C:\DuAn\MatBang.dxf` bằng `read_drawing` ở chế độ `summary`. Liệt kê đơn vị, phạm vi, layer và block. Hỏi tôi nếu chưa rõ layer nào là tường, cửa hoặc trục.
+2. **Duyệt kích thước.** Chọn vùng cần dựng và giao hai trục làm gốc.
+   > Dùng `extract` cho vùng đã chọn, đặt `origin_mm` tại giao trục A–1. Lập bảng kích thước theo mm. Ghi riêng số đo còn thiếu, nhất là cao độ và chiều cao cửa. Chờ tôi duyệt trước khi dựng.
+3. **Dựng thử một phòng.** Dùng `inspect_entities` đối chiếu kích thước với bảng đã duyệt. Nếu `truncated` là `true`, hãy chia nhỏ vùng đọc hoặc lọc layer trước khi kết luận dữ liệu đã đủ.
+
+<details>
+<summary><strong>Ví dụ nâng cao · Mặt đá bo góc R35, tag và kiểm tra va chạm</strong></summary>
+
+- **Mặt đá R35.** Dùng `model_info` lấy `model_token` cho mô hình hiện tại. Gọi `create_extrusions` với `profiles` từ [Mat_da_R35.json](examples/Mat_da_R35.json) (trong gói ZIP, tệp nằm cạnh `Cai-MCP.cmd`). Kết quả dự kiến là mặt đá 2500 × 800 × 45 mm, đáy ở cao độ 705 mm, mặt trên ở 750 mm. Biên dạng mẫu dùng 52 đỉnh để xấp xỉ bốn góc bo.
+- **Tag.** Ưu tiên tag có sẵn. Với tệp trống, dùng `setup_tags` với `ifc_compact` hoặc `ifc_bim`. Ví dụ phân cấp từ ngoài vào trong là tầng `LVL-01` → tường `A-WALL` → lớp vật liệu `m_brick#1`.
+- **Template văn phòng.** Chọn **Load Tag Template → Import Company Template** để nạp `.xlsx`, `.csv` hoặc `.json`. Với bảng tính, đặt tiêu đề `Tag` hoặc `Name` trong 20 dòng đầu. Có thể thêm `Folder`, `Color`, `Dash` và `IFC`.
+- **Va chạm.** Dùng `check_clashes` cho nhóm khối đặc. Nếu kết quả ghi `bounds_only`, hai hộp bao có thể chồng nhau dù hình học không giao nhau. Kiểm tra các cặp nghi vấn bằng `inspect_entities` hoặc `capture_view`. Phép đo giao khối chính xác cần SketchUp Pro có hỗ trợ phép giao solid.
+
+</details>
 
 ## Mặt cắt và bảng KEY
 
@@ -31,112 +84,103 @@ Section Fill gốc của SketchUp chỉ tô một màu. Bộ công cụ này d�
 - **`create_key_board`**: dựng bảng KEY gồm ô mẫu và tên cho mỗi tag `m_*`, `face_*`, `edge_*` đang dùng, đặt cạnh mô hình. Chạy lại thì bảng được thay tại chỗ, không trùng lặp.
 - Plugin không tự vẽ mẫu hatch: hatch lấy từ vật liệu trong template của bạn.
 
-## Đọc bản vẽ DXF
+## Công cụ MCP
 
-`read_drawing` giúp AI lấy kích thước từ bản vẽ CAD thay vì đoán qua ảnh. Công cụ chỉ đọc, chạy trong SketchUp trên máy bạn và không sửa file gốc. Lưu ý: số liệu AI đọc được vẫn đi tới nhà cung cấp AI mà bạn đang dùng.
+Bản 1.6.0 có **26 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
 
-- **Định dạng**: DXF dạng ASCII (mọi phiên bản AutoCAD, có tiếng Việt UTF-8 và Windows-1258). DWG phải lưu sang DXF trước. PDF chưa hỗ trợ.
-- **`mode: "summary"`**: đơn vị, phạm vi bản vẽ, danh sách layer kèm số đối tượng, block kèm kích thước, chữ và thuộc tính block (tên bản vẽ, cao độ, số trục) kèm vị trí.
-- **`mode: "extract"`**: lấy đường, polyline, đường tròn, cung, chữ, đường kích thước (`value_mm` là số đo thật), block (khung bao `bbox_mm`, thuộc tính) và hatch trong một vùng `region`, lọc theo `layers` và `types`, đổi về mm và tính từ gốc `origin_mm` (nên chọn giao hai trục). `expand_blocks` lấy hình bên trong block, ví dụ block lưới trục.
-- **Không tự hiểu layer**: mỗi văn phòng đặt tên layer khác nhau, nên AI phải hỏi bạn layer nào là tường, cửa, trục khi tên chưa rõ.
-- **Quy trình nên dùng**: `summary` → `extract` từng mặt bằng/mặt cắt → AI lập bảng kích thước → bạn duyệt → mới dựng hình → đo lại bằng `inspect_entities`.
-- Giới hạn: file tối đa 64 MB, mỗi lần trả tối đa 2000 đối tượng (`truncated` cho biết còn thiếu).
+| Công việc | Công cụ |
+| --- | --- |
+| Xem thông tin mô hình | `model_info`, `list_materials`, `list_extensions` |
+| Tìm, chọn, đo và chụp góc nhìn | `list_entities`, `select_entities`, `inspect_entities`, `capture_view` |
+| Đọc bản vẽ và kiểm tra mô hình | `read_drawing`, `check_clashes`, `check_model` |
+| Mặt cắt và hồ sơ LayOut | `create_section`, `update_section`, `create_key_board` |
+| Dựng hình | `create_boxes`, `create_extrusions`, `create_curves`, `create_mesh`, `follow_me` |
+| Chỉnh sửa | `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
+| Tổ chức mô hình và thư viện | `group_entities`, `apply_materials`, `place_component`, `setup_tags` |
 
-## Cài trên Windows
+### Remote MCP và dữ liệu dự án
 
-1. Chạy `python package.py` từ thư mục repo. Giải nén ZIP được tạo trong `dist/` vào thư mục cố định, ví dụ `C:\AI-SketchBridge`.
-2. SketchUp → Window → Extension Manager → Install Extension → chọn `AI_Sketch_Bridge_0.5.0.rbz`. Đây là bản phát triển chưa ký. SketchUp có thể yêu cầu xác nhận tin cậy hoặc từ chối theo chính sách máy.
-3. Mở một file SKP thử. Vào Extensions → AI Sketch Bridge → Start bridge. Chỉ bật bridge ở một cửa sổ SketchUp. Khi repo có bản phát hành mới, bấm **Extensions → AI Sketch Bridge → Check for updates...** để tự tải/cài `.rbz` mới nhất và tự nạp nóng (không cần tắt SketchUp).
-4. Với ChatGPT Desktop và Google Antigravity trên Windows, có thể chạy `Cai-MCP.cmd` từ ZIP đã giải nén. Bộ cài dùng .NET Framework sẵn có, hỗ trợ cập nhật an toàn kể cả khi `Bridge.exe` đang chạy, và tự đăng ký cho cả Codex (`~/.codex/config.toml`) lẫn Antigravity (`~/.gemini/config/mcp_config.json` nếu đã cài). Mở lại ứng dụng (hoặc tải lại MCP) để nhận bản mới.
-5. Nếu dùng máy chủ Python, cài [uv](https://docs.astral.sh/uv/getting-started/installation/) và đăng nhập trong MCP client đã chọn. Các mục dưới **Open official sign-in guides** mở hướng dẫn trong trình duyệt mặc định. Luồng đăng nhập thực tế do client chính thức khởi chạy. Plugin không đọc cookie hay token tài khoản.
-6. Đăng ký MCP trong PowerShell cùng tài khoản với SketchUp. Đổi đường dẫn nếu giải nén ở nơi khác.
+Các công cụ cục bộ không cần token Remote MCP. Nếu cần công cụ lập phương án từ máy chủ, vào **Extensions → AI Sketch Bridge → Remote MCP settings…** rồi mở lại ứng dụng AI. Token Remote MCP và API key của nhà cung cấp AI có mục đích khác nhau.
 
-### Codex CLI — tài khoản ChatGPT
+- Gateway chuyển tham số của các công cụ từ xa được phép qua HTTPS. Các công cụ này phải khai báo `readOnlyHint: true`. Thay đổi hình học diễn ra trong SketchUp.
+- Tệp DXF được đọc trên máy. Kết quả đọc, thông tin mô hình hoặc ảnh chụp có thể được ứng dụng AI gửi đến nhà cung cấp. Kiểm tra quyền chia sẻ hồ sơ trước khi dùng dữ liệu khách hàng.
+- Không đăng token, API key, tệp cấu hình cá nhân hoặc bản vẽ mật lên Issues.
 
-Chạy `codex login` rồi hoàn tất đăng nhập theo hướng dẫn của Codex.
+## Cập nhật và xử lý sự cố
 
-```powershell
-codex mcp add ai-sketch-bridge -- uv run --with mcp==1.29.0 "C:/AI-SketchBridge/sketchup_mcp_bridge.py"
+Chọn **Extensions → AI Sketch Bridge → Check for updates…** để mở trang tải khi có phiên bản mới. Cài `.rbz` qua **Extension Manager**, lưu công việc rồi **thoát hẳn và mở lại SketchUp**. Nếu cập nhật cả máy chủ MCP, giải nén gói ZIP cùng phiên bản, chạy lại `Cai-MCP.cmd` và mở lại ứng dụng AI.
+
+| Hiện tượng | Cách kiểm tra |
+| --- | --- |
+| Không thấy `ai-sketch-bridge` | Kiểm tra đã giải nén đủ thư mục `node`, mở ứng dụng AI ít nhất một lần, chạy lại bộ cài và xem dòng đăng ký riêng của ứng dụng. |
+| Có `[OK] MCP STDIO` nhưng chưa có `[OK] SKETCHUP` | Máy chủ MCP đã trả về danh sách công cụ. Kiểm tra **Start** hoặc **Reload**, sau đó gọi lại `model_info` để xác nhận kết nối với SketchUp. |
+| AI báo hết thời gian sau lệnh dựng | Xem hộp thoại xác nhận và kiểm tra mô hình trước khi gửi lại để tránh tạo đối tượng trùng. |
+| `The active model changed` | Gọi lại `model_info`, xác nhận đúng tệp rồi mới tiếp tục. |
+| Còn thấy phiên bản cũ | Thoát mọi cửa sổ SketchUp và mở lại. **Reload** chỉ khởi động lại kết nối. |
+
+Khi [báo lỗi](https://github.com/kthtuan/MCP_Sketchup/issues/new), hãy ghi hệ điều hành, phiên bản SketchUp và extension, ứng dụng AI, các bước tái hiện, kết quả mong đợi và thông báo lỗi đã ẩn dữ liệu riêng tư.
+
+<details>
+<summary><strong>Cấu hình MCP thủ công và kiểm tra kết nối</strong></summary>
+
+Với Node.js từ 18.17 trở lên, mở terminal tại thư mục đã giải nén. Dùng `--test-stdio` để kiểm tra giao thức và danh sách công cụ. Dùng `--check` khi đã mở mô hình và bật bridge, sau đó tìm dòng `[OK] SKETCHUP`.
+
+```shell
+node node/bin/ai-sketch-bridge.mjs --test-stdio
+node node/bin/ai-sketch-bridge.mjs --check
 ```
 
-### Claude Code — tài khoản Claude
-
-Đăng nhập bên trong Claude Code theo luồng chính thức, sau đó chạy:
-
-```powershell
-claude mcp add --transport stdio --scope user ai-sketch-bridge -- uv run --with mcp==1.29.0 "C:/AI-SketchBridge/sketchup_mcp_bridge.py"
-```
-
-Claude Code dùng tài khoản của anh và gọi MCP server như một công cụ. Plugin không cung cấp đăng nhập Claude.ai trong SketchUp.
-
-### Antigravity — tài khoản Google
-
-Cách nhanh nhất trên Windows là chạy `Cai-MCP.cmd` (dùng `Bridge.exe` offline, không cần cài Python/`uv`) — bộ cài sẽ tự thêm mục sau vào `~/.gemini/config/mcp_config.json`:
+Nếu ứng dụng hỗ trợ cấu hình JSON dạng `mcpServers`, thêm mục `ai-sketch-bridge` vào cấu hình hiện có. Thay đường dẫn mẫu bằng đường dẫn tuyệt đối trên máy. Dùng đường dẫn đầy đủ đến Node.js nếu ứng dụng không tìm thấy `node`.
 
 ```json
 {
   "mcpServers": {
     "ai-sketch-bridge": {
-      "command": "C:/Users/<TenTaiKhoan>/AppData/Local/AI-Sketch-Bridge/1.0/Bridge.exe",
-      "args": []
+      "command": "node",
+      "args": ["C:/AI-SketchBridge/node/bin/ai-sketch-bridge.mjs"]
     }
   }
 }
 ```
 
-Hoặc nếu dùng máy chủ Python (`uv`), mở MCP Servers → Manage MCP Servers → View raw config (hoặc chỉnh `~/.gemini/config/mcp_config.json`) và thêm mục sau vào `mcpServers` hiện có. Có thể dùng cùng dạng JSON cho Claude Desktop trong file cấu hình MCP của ứng dụng.
+Trên macOS, cài `.rbz`, dùng Node.js và thay đường dẫn Windows bằng đường dẫn tuyệt đối đến tệp `.mjs` đã giải nén. Tệp `Cai-MCP.cmd` chỉ dành cho Windows.
 
-```json
-{
-  "mcpServers": {
-    "ai-sketch-bridge": {
-      "command": "uv",
-      "args": [
-        "run", "--with", "mcp==1.29.0",
-        "C:/AI-SketchBridge/sketchup_mcp_bridge.py"
-      ]
-    }
-  }
-}
+Nếu đang dùng [máy chủ Python](sketchup_mcp_bridge.py), có thể chạy bằng `uv` từ thư mục chứa tệp. Chỉ đăng ký một máy chủ cho cùng tên `ai-sketch-bridge`.
+
+```shell
+uv run --with "mcp>=1.20,<2" sketchup_mcp_bridge.py
 ```
 
-Nếu client không tìm được uv, dùng đường dẫn tuyệt đối của `uv.exe` trong config hoặc lệnh đăng ký. Lần chạy đầu cần mạng để tải dependency Python.
+</details>
 
-## Chạy thử
+<details>
+<summary><strong>Phát triển, kiểm thử và đóng gói</strong></summary>
 
-Mở phiên AI mới sau khi thêm MCP. Gửi:
+[Extension Ruby](ai_sketch_bridge/main.rb) thực thi lệnh trong SketchUp. [Gateway Node.js](node/lib/gateway.mjs) cung cấp công cụ MCP. [Bộ cài Windows](windows/Cai-MCP.cmd) chạy gateway với `--install`.
 
-> Dùng công cụ AI Sketch Bridge đọc model SketchUp. Sau đó tạo 2 thanh hộp 400 × 15 × 15 mm theo X. Góc dưới lần lượt ở (0, 0, 0) và (0, 185, 0). Đặt tên Thanh A và Thanh B.
+Từ thư mục gốc của kho, chạy các lệnh sau với Node.js, Ruby và Python đã cài đặt.
 
-Trong vòng 45 giây sau khi yêu cầu dựng được gửi, chọn Yes trong hộp thoại SketchUp. Nếu client báo hết thời gian, kiểm tra mô hình trước khi gửi lại. Thử Undo để bỏ cả hai khối.
+```shell
+npm test
+node node/bin/ai-sketch-bridge.mjs --test-stdio
+ruby tests/test_drawing.rb
+ruby tests/test_curves.rb
+ruby tests/test_toolbar.rb
+ruby tests/test_updates.rb
+python package.py
+```
 
-Các client chạy trên máy khác, trong cloud hoặc trong WSL không phải mục tiêu của bản này. Không có cửa sổ chat tích hợp hay lệnh chỉnh sửa hình học hiện có. Bridge trao đổi JSON qua thư mục riêng của tài khoản giữa Python và Ruby. Chọn Stop bridge khi muốn ngắt phiên.
+[package.py](package.py) kiểm tra phiên bản trong `ai_sketch_bridge.rb`, `ai_sketch_bridge/main.rb` và `package.json` trước khi tạo RBZ và ZIP trong `dist/`. README được đưa vào ZIP dưới tên `HUONG_DAN.md`. Huy hiệu **downloads** cộng lượt tải các tệp đính kèm ở bản phát hành công khai. Một người có thể tải nhiều lần. Xem [quy trình CI](.github/workflows/ci.yml) để chạy thêm kiểm thử Python và Windows. Hãy kiểm tra hình học và Undo trong SketchUp Desktop.
 
-### Thử dựng mặt đá bo góc qua MCP
+</details>
 
-Dùng `model_info` lấy token, sau đó dùng `create_extrusions` với `profiles` trong [Mat_da_R35.json](examples/Mat_da_R35.json) và token vừa đọc. Trong ZIP, tệp JSON nằm cùng bộ cài. Ca thử dựng mặt đá 2.500 × 800 × 45 mm ở cao độ 705 mm, góc bao X = 1.400 mm và Y = 0. Biên dạng có 52 đỉnh để xấp xỉ bốn góc R35.
+## English quick start
 
-Chọn **Yes** trong SketchUp rồi kiểm tra Group mới. Một lần Undo hoàn tác cả lượt. Mỗi lượt nhận 1–12 biên dạng, mỗi biên dạng có 3–96 đỉnh. Gửi mỗi đỉnh một lần. Mặt phẳng XY đùn theo +Z, XZ theo +Y và YZ theo +X. Bản này hỗ trợ đa giác kín đơn và tùy chọn màu RGB.
+AI Sketch Bridge connects an MCP client to SketchUp Desktop on the same computer and OS account. It can read ASCII DXF drawings, create geometry and inspect the result.
 
-## Bộ tag mẫu
+1. On Windows, download the **AI_Sketch_Bridge** ZIP from [Release assets](https://github.com/kthtuan/MCP_Sketchup/releases/latest) and extract the entire archive.
+2. Install the included `.rbz` in **Extension Manager**. Open a blank model and choose **Extensions → AI Sketch Bridge → Start bridge**.
+3. Run `Cai-MCP.cmd`. Skip the optional Remote MCP token for local tools. Restart your AI client.
+4. Ask your AI client to call `model_info` and report the active model title before making any edits. Review edit requests in SketchUp. Your AI provider may receive tool results.
 
-`setup_tags` và menu **Load Tag Template** có hai preset do AI Sketch Bridge tự soạn, dựa trên cấu trúc không gian mở của IFC4 (ISO 16739-1): Site > Building > Storey > cấu kiện.
-
-- `ifc_bim`: đầy đủ 10 thư mục, 138 tag (ghi chú, hiện trạng/phá dỡ, bối cảnh, khu đất, 14 tầng, kiến trúc, nội thất, kết cấu, MEP, 31 tag vật liệu `m_*`, nét `edge_*` và mặt hoàn thiện `face_*` (gạch ốp lát, sàn gỗ, cỏ, đá, nước, kính)).
-- `ifc_compact`: 6 thư mục, 91 tag cho mô hình kiến trúc và nội thất (có đủ tag vật liệu).
-
-Tên tag theo dạng `BỘMÔN-CẤUKIỆN[-CHITIẾT]`, ví dụ `A-WALL`, `S-SLAB`, `I-CABINET`, `LVL-01`. Tag vật liệu, nét và mặt dùng tiền tố thông dụng `m_*` / `edge_*` / `face_*` (ví dụ `m_brick#1`, `m_concrete#1`, `edge_dash`, `face_tile_300x300a`), trùng với các template hatch mặt cắt đang dùng phổ biến. Mỗi tag lưu lớp IFC4 tương ứng trong attribute `ai_sketch_bridge/ifc_class`.
-
-Để plugin cắt mặt cắt tự hatch, gán vật liệu mặt cắt cho từng tag `m_*` một lần trong plugin đó rồi lưu file làm template.
-
-Template riêng của công ty không đóng gói trong plugin. Chọn **Import Company Template** để nạp tệp `.xlsx`, `.csv` hoặc `.json` trên máy. Plugin tự tìm dòng tiêu đề trong 20 dòng đầu và tìm sheet đầu tiên có tiêu đề hợp lệ (bỏ qua sheet hướng dẫn). Cột tên tag: `Name`, `Tag`, `Tag Name`, `Layer` hoặc `Tag trong SketchUp`; cột thư mục: `Tag Folder` hoặc `Folder`; tùy chọn `Color`, `Dash`, `IFC` / `Ifc Entity`. Nếu không có cột thư mục, dòng bắt đầu bằng `<>` là tên thư mục. Dòng `Untagged` được bỏ qua.
-
-## Cập nhật plugin
-
-- `ai_sketch_bridge.rb` khai báo extension và phiên bản. Khi phát hành bản mới, đổi phiên bản ở đây và cập nhật hướng dẫn tương ứng.
-- `ai_sketch_bridge/main.rb` thực thi các công cụ trên mô hình đang mở.
-- `sketchup_mcp_bridge.py` khai báo công cụ MCP và trao đổi yêu cầu với SketchUp.
-- `windows/` chứa máy chủ STDIO và bộ cài cho ChatGPT Desktop trên Windows.
-- Chạy lại `python package.py` để tạo RBZ và ZIP. Bản đóng gói được tạo từ mã nguồn trong repo.
-
-Đã kiểm tra giao thức MCP với trình mô phỏng SketchUp và cú pháp Ruby. Cần chạy ca thử mặt đá trong SketchUp Desktop để xác nhận hình học trên máy thật.
+[Report an issue](https://github.com/kthtuan/MCP_Sketchup/issues/new) · [Release history](https://github.com/kthtuan/MCP_Sketchup/releases)
