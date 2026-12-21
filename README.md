@@ -2,21 +2,34 @@
 
 Enable your AI agent to think like a senior artist—handling both illustration and the configuration of rendering parameters.
 
-## AI Sketch Bridge 1.5.1
+## AI Sketch Bridge 1.6.0
 
-Dành cho SketchUp Desktop và MCP client chạy trên cùng máy, cùng tài khoản hệ điều hành. Có **21 công cụ cục bộ**. Mọi lệnh ghi đều hỏi xác nhận trong SketchUp và hoàn tác được bằng một lần Undo. Muốn khỏi bấm Yes liên tục, bật **Extensions → AI Sketch Bridge → Auto-approve AI edits (30 min)** hoặc nút dấu tích trên thanh công cụ: các lệnh ghi chạy luôn trong 30 phút (tự tắt khi mở/tạo file khác hoặc dừng bridge), riêng `delete_entities` và `boolean_solid` vẫn hỏi. Thanh công cụ còn có nút **Start**, **Stop** và **Reload**: nút mờ đi cho biết bridge đang chạy hay đang dừng; bấm Reload để nối lại khi AI không nhận được trả lời.
+Dành cho SketchUp Desktop và MCP client chạy trên cùng máy, cùng tài khoản hệ điều hành. Có **26 công cụ cục bộ**. Mọi lệnh ghi đều hỏi xác nhận trong SketchUp và hoàn tác được bằng một lần Undo. Muốn khỏi bấm Yes liên tục, bật **Extensions → AI Sketch Bridge → Auto-approve AI edits (30 min)** hoặc nút dấu tích trên thanh công cụ: các lệnh ghi chạy luôn trong 30 phút (tự tắt khi mở/tạo file khác hoặc dừng bridge), riêng `delete_entities` và `boolean_solid` vẫn hỏi. Thanh công cụ còn có nút **Start**, **Stop** và **Reload**: nút mờ đi cho biết bridge đang chạy hay đang dừng; bấm Reload để nối lại khi AI không nhận được trả lời.
 - **Cập nhật**: menu **Extensions → AI Sketch Bridge → Check for updates...** hỏi GitHub bản phát hành mới nhất; mỗi ngày tự kiểm một lần khi mở SketchUp (tắt bằng mục **Check for updates daily**). Có bản mới thì báo và mở trang tải bản ký, không tự cài. Cài bản mới qua Extension Manager rồi **tắt hẳn SketchUp và mở lại**: bản cũ vẫn chạy trong bộ nhớ cho tới lúc đó, và plugin sẽ nhắc điều này ngay sau khi cài đè.
 - **Đọc & soi (7)**: `model_info`, `list_materials`, `list_entities`, `inspect_entities`, `capture_view`, `list_extensions`, `select_entities`.
 - **Đọc bản vẽ (1)**: `read_drawing` đọc file DXF trên máy (chỉ đọc, không gửi file lên máy chủ). Xem mục [Đọc bản vẽ DXF](#đọc-bản-vẽ-dxf).
+- **Kiểm tra (2)**: `check_clashes` (va chạm giữa các khối), `check_model` (khối hở, mặt ngược, chưa gắn tag, cạnh thừa). Cả hai chỉ đọc.
+- **Mặt cắt & hồ sơ (3)**: `create_section`, `update_section`, `create_key_board`. Xem mục [Mặt cắt và bảng KEY](#mặt-cắt-và-bảng-key).
 - **Dựng hình (5)**: `create_boxes`, `create_extrusions`, `create_mesh`, `create_curves`, `follow_me`.
 - **Solid, tổ chức & thư viện (8)**: `boolean_solid`, `apply_materials`, `group_entities`, `transform_entities`, `clone_entities`, `delete_entities`, `place_component`, `setup_tags`.
 - **Bộ tag mẫu**: preset `ifc_bim` / `ifc_compact` theo IFC4, hoặc nạp template riêng của công ty. Xem mục [Bộ tag mẫu](#bộ-tag-mẫu).
-- **Chế độ Offline (mặc định)**: khi chưa có API Token, bridge chỉ chạy 21 công cụ cục bộ và không mở kết nối mạng.
+- **Chế độ Offline (mặc định)**: khi chưa có API Token, bridge chỉ chạy 26 công cụ cục bộ và không mở kết nối mạng.
 - **Remote MCP (tùy chọn)**: nhập API Token qua `Cai-MCP.cmd`, menu **Extensions → AI Sketch Bridge → Remote MCP settings...** hoặc `Bridge.exe --set-token`. Token được mã hóa bằng Windows DPAPI và lưu tại `%LOCALAPPDATA%\AI-Sketch-Bridge\remote.json`.
   - Chỉ chuyển tiếp các công cụ chỉ đọc mà máy chủ công bố với `readOnlyHint: true`: `remote_status`, `plan_box`, `plan_hip_roof`, `plan_opening`, `plan_molding`, `plan_stair`, `plan_lathe`, `plan_loft`, `check_assembly`. Với host mặc định, nhận thêm công cụ `plan_*` mới; tối đa 32 công cụ remote.
-  - Không bao giờ gửi `model_token` hay thông tin phiên cục bộ. Mất mạng thì tự quay về 21 công cụ cục bộ.
+  - Không bao giờ gửi `model_token` hay thông tin phiên cục bộ. Mất mạng thì tự quay về 26 công cụ cục bộ.
   - Sau khi đặt hoặc xóa token, khởi động lại AI client để nạp lại danh sách công cụ.
   - CLI trên Windows (`Bridge.exe`): `--set-token`, `--clear-token`, `--remote-url <https://...> [--allow-custom-host]`, `--check`, `--test-stdio`. Với `sketchup_mcp_bridge.py`, dùng biến môi trường `AI_SKETCH_REMOTE_TOKEN` và `AI_SKETCH_REMOTE_URL` (bắt buộc `https://`).
+
+## Mặt cắt và bảng KEY
+
+Section Fill gốc của SketchUp chỉ tô một màu. Bộ công cụ này dựng mặt cắt thật để hồ sơ LayOut có hatch theo vật liệu.
+
+- **Chuẩn bị**: mỗi vật liệu nằm trong một group gắn tag `m_*` (ví dụ `m_brick#1`), group này nằm trong group cấu kiện (`A-WALL`) và group tầng (`LVL-01`). Vật liệu hatch đặt tên trùng tag, lấy từ template văn phòng. `setup_tags` với `materials: true` tạo vật liệu cho các tag `m_*` còn thiếu: ưu tiên file `<tag>.skm`, rồi ảnh `<tag>.jpg/.png` trong thư mục vật liệu, cuối cùng là màu của tag. Vật liệu đã có trong template không bị đổi.
+- **`check_model`**: chạy trước để tìm khối hở (không dựng được mặt cắt), mặt quay ngược, khối chưa gắn tag và cạnh thừa trên mặt phẳng.
+- **`create_section`**: `kind: "plan"` cắt ngang ở `elevation_mm + cut_height_mm` (mặc định 1200) và nhìn xuống; `kind: "section"` cắt đứng theo `line_mm` (hai điểm trên mặt bằng), nhìn sang trái hoặc phải. Mỗi lần tạo một section plane, một scene cùng tên và mặt cắt tô theo vật liệu của từng tag `m_*`, đặt trên tag `SF-<tên>` chỉ hiện trong scene đó. Một lần Undo.
+- **`update_section`**: sau khi sửa mô hình, dựng lại mặt cắt của một section (theo tên hoặc id), xóa sạch mặt cắt cũ. Dùng được cả với section plane vẽ tay.
+- **`create_key_board`**: dựng bảng KEY gồm ô mẫu và tên cho mỗi tag `m_*`, `face_*`, `edge_*` đang dùng, đặt cạnh mô hình. Chạy lại thì bảng được thay tại chỗ, không trùng lặp.
+- Plugin không tự vẽ mẫu hatch: hatch lấy từ vật liệu trong template của bạn.
 
 ## Đọc bản vẽ DXF
 

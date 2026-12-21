@@ -39,6 +39,7 @@ jobs:
           ruby -c ai_sketch_bridge/updates.rb
           ruby -c ai_sketch_bridge/curves.rb
           ruby -c ai_sketch_bridge/clashes.rb
+          ruby -c ai_sketch_bridge/sections.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_drawing.rb
           ruby tests/test_updates.rb
