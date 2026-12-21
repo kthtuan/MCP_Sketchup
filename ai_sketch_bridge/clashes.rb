@@ -7,7 +7,9 @@ module AISketchBridge
   def self.clash_parts(model, budget)
     parts = []
     skipped = []
-    walk = lambda do |entities, tr, path, depth|
+    # chain: the placed instances from the model root down to the part, so a part is known by where it sits,
+    # not by its definition (other copies of the same component are other parts).
+    walk = lambda do |entities, tr, path, depth, chain|
       entities.each do |e|
         next unless e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)
         raise ArgumentError, 'Model is too large to check at once. Pass target_ids.' if parts.size + skipped.size >= budget
@@ -15,20 +17,21 @@ module AISketchBridge
         name = e.name.empty? ? e.definition.name : e.name
         world = tr * e.transformation
         here = path + [name]
+        line = chain + [e]
         ents = e.definition.entities
         nested = ents.any? { |c| c.is_a?(Sketchup::Group) || c.is_a?(Sketchup::ComponentInstance) }
         has_faces = ents.any? { |c| c.is_a?(Sketchup::Face) }
-        walk.call(ents, world, here, depth + 1) if nested && depth < 12
+        walk.call(ents, world, here, depth + 1, line) if nested && depth < 12
         next unless has_faces
 
         box = Geom::BoundingBox.new
         b = e.definition.bounds
         8.times { |i| box.add(b.corner(i).transform(world)) }
-        part = { entity: e, tr: world, path: here.join(' / '), box: box, solid: !nested && e.manifold? }
+        part = { entity: e, tr: world, path: here.join(' / '), box: box, solid: !nested && e.manifold?, chain: line }
         part[:solid] ? parts << part : skipped << part
       end
     end
-    walk.call(model.entities, IDENTITY, [], 0)
+    walk.call(model.entities, IDENTITY, [], 0, [])
     [parts, skipped]
   end
 
@@ -67,10 +70,8 @@ module AISketchBridge
       missing = wanted - found.map { |e| e.persistent_id.to_s }
       raise ArgumentError, "Entity ID not found: #{missing.first}" unless missing.empty?
 
-      inside = lambda do |e|
-        found.include?(e) || found.any? { |f| f.definition.instances.size.positive? && contains_definition?(f.definition, e.definition) }
-      end
-      focus = parts.select { |p| inside.call(p[:entity]) }
+      # Only the copies that sit inside a chosen instance: another copy of the same component elsewhere is not a target.
+      focus = parts.select { |p| p[:chain].any? { |c| found.include?(c) } }
     end
 
     # Bounding-box sweep along X keeps the number of exact tests small.
@@ -183,15 +184,5 @@ module AISketchBridge
     points = inner[:entity].definition.entities.grep(Sketchup::Edge).flat_map(&:vertices).uniq.first(64).map { |v| v.position.transform(inner[:tr]) }
     points << inner[:box].center
     points.all? { |pt| point_inside?(outer, pt) }
-  end
-
-  def self.contains_definition?(outer, inner, depth = 0)
-    return false if depth > 12
-
-    outer.entities.any? do |c|
-      next false unless c.is_a?(Sketchup::Group) || c.is_a?(Sketchup::ComponentInstance)
-
-      c.definition == inner || contains_definition?(c.definition, inner, depth + 1)
-    end
   end
 end

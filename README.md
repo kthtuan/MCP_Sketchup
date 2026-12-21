@@ -86,7 +86,7 @@ Section Fill gốc của SketchUp chỉ tô một màu. Bộ công cụ này d�
 
 ## Công cụ MCP
 
-Bản 1.8.0 có **26 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
+Bản 1.8.1 có **26 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
 
 | Công việc | Công cụ |
 | --- | --- |
@@ -172,7 +172,7 @@ ruby tests/test_updates.rb
 python package.py
 ```
 
-[package.py](package.py) kiểm tra phiên bản trong `ai_sketch_bridge.rb`, `ai_sketch_bridge/main.rb` và `package.json` trước khi tạo RBZ và ZIP trong `dist/`. README được đưa vào ZIP dưới tên `HUONG_DAN.md`. Huy hiệu **downloads** cộng lượt tải các tệp đính kèm ở bản phát hành công khai. Một người có thể tải nhiều lần. Xem [quy trình CI](.github/workflows/ci.yml) để chạy thêm kiểm thử Python và Windows. Hãy kiểm tra hình học và Undo trong SketchUp Desktop.
+[package.py](package.py) kiểm tra phiên bản trong `ai_sketch_bridge.rb`, `ai_sketch_bridge/main.rb` và `package.json` trước khi tạo RBZ và ZIP trong `dist/`. README được đưa vào ZIP dưới tên `HUONG_DAN.md`. Huy hiệu **downloads** cộng lượt tải các tệp đính kèm ở bản phát hành công khai. Một người có thể tải nhiều lần. Xem [quy trình CI](.github/workflows/ci.yml) để chạy thêm kiểm thử Python và Windows. Trước khi ký, làm theo [checklist phát hành](docs/release-checklist.md): cổng chất lượng hình học [tests/sketchup_gate.rb](tests/sketchup_gate.rb) chạy trong SketchUp Desktop, sau đó thử tay từng lệnh ghi và Undo.
 
 </details>
 

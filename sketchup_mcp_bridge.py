@@ -186,7 +186,7 @@ def check_clashes(
     tolerance_mm: float = Field(default=1.0, ge=0.1, le=100),
     limit: int = Field(default=50, ge=1, le=200),
 ) -> dict:
-    """Find solids that run into each other (a stair tread through a wall, a window on a solid wall, overlapping walls). Read-only. Measures each overlap with SketchUp Pro solid intersection on temporary copies and returns volume_mm3, overlap box and both parts with id, path and tag. Touching faces thinner than tolerance_mm are ignored. target_ids limits the check to those parts against the whole model."""
+    """Find solids that run into each other (a stair tread through a wall, a window on a solid wall, overlapping walls). Read-only. Measures each overlap with SketchUp Pro solid intersection on temporary copies and returns volume_mm3, overlap box and both parts with id, path and tag. Touching faces thinner than tolerance_mm are ignored. target_ids limits the check to the parts inside those placed instances (other copies of the same component elsewhere are not targets) against the whole model. The temporary copies live in an operation that is always undone: the file is not marked modified and nothing enters Undo, but other extensions watching the model may see a scratch group added and removed."""
     payload: dict = {"tolerance_mm": tolerance_mm, "limit": limit}
     if target_ids is not None:
         payload["target_ids"] = target_ids[:64]
