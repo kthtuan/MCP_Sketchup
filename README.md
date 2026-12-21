@@ -68,7 +68,7 @@ Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở ca
 
 - **Mặt đá R35.** Dùng `model_info` lấy `model_token` cho mô hình hiện tại. Gọi `create_extrusions` với `profiles` từ [Mat_da_R35.json](examples/Mat_da_R35.json) (trong gói ZIP, tệp nằm cạnh `Cai-MCP.cmd`). Kết quả dự kiến là mặt đá 2500 × 800 × 45 mm, đáy ở cao độ 705 mm, mặt trên ở 750 mm. Biên dạng mẫu dùng 52 đỉnh để xấp xỉ bốn góc bo.
 - **Tag.** Ưu tiên tag có sẵn. Với tệp trống, dùng `setup_tags` với `ifc_compact` hoặc `ifc_bim`. Ví dụ phân cấp từ ngoài vào trong là tầng `LVL-01` → tường `A-WALL` → lớp vật liệu `m_brick#1`.
-- **Template văn phòng.** Chọn **Load Tag Template → Import Company Template** để nạp `.xlsx`, `.csv` hoặc `.json`. Với bảng tính, đặt tiêu đề `Tag` hoặc `Name` trong 20 dòng đầu. Có thể thêm `Folder`, `Color`, `Dash` và `IFC`.
+- **Template văn phòng.** Bấm nút **Load Tag Template** (biểu tượng thẻ tag) trên thanh công cụ AI Sketch Bridge, hoặc vào menu, rồi chọn **Import Company Template** để nạp `.xlsx`, `.csv` hoặc `.json`. Hộp thoại hỏi thêm có tạo vật liệu `m_*` còn thiếu hay không. Với bảng tính, đặt tiêu đề `Tag` hoặc `Name` trong 20 dòng đầu. Có thể thêm `Folder`, `Color`, `Dash` và `IFC`.
 - **Va chạm.** Dùng `check_clashes` cho nhóm khối đặc. Nếu kết quả ghi `bounds_only`, hai hộp bao có thể chồng nhau dù hình học không giao nhau. Kiểm tra các cặp nghi vấn bằng `inspect_entities` hoặc `capture_view`. Phép đo giao khối chính xác cần SketchUp Pro có hỗ trợ phép giao solid.
 
 </details>
@@ -86,7 +86,7 @@ Section Fill gốc của SketchUp chỉ tô một màu. Bộ công cụ này d�
 
 ## Công cụ MCP
 
-Bản 1.6.0 có **26 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
+Bản 1.8.0 có **26 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
 
 | Công việc | Công cụ |
 | --- | --- |
@@ -97,6 +97,8 @@ Bản 1.6.0 có **26 công cụ cục bộ** trong [máy chủ Node.js](node/lib
 | Dựng hình | `create_boxes`, `create_extrusions`, `create_curves`, `create_mesh`, `follow_me` |
 | Chỉnh sửa | `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Tổ chức mô hình và thư viện | `group_entities`, `apply_materials`, `place_component`, `setup_tags` |
+
+`create_mesh` nhận thêm `smooth_edges`: danh sách cặp chỉ số đỉnh của các cạnh cần làm mịn (tối đa 1024). Chỉ các cạnh này được làm mịn, nên mặt đáy thang cong liền mà mép bậc vẫn sắc. Không có `smooth_edges` thì vẫn dùng `smooth_angle_deg` như trước.
 
 ### Remote MCP và dữ liệu dự án
 

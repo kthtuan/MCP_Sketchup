@@ -43,7 +43,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.6.0'
+    '1.8.0'
   end
 
   def self.protocol_version
@@ -648,6 +648,7 @@ module AISketchBridge
 
     # Toolbar (View > Toolbars > AI Sketch Bridge). Start and Stop grey out to show the bridge state.
     chat_cmd = toolbar_command('Open AI Chat', 'chat', 'Open the AI Sketch Bridge chat panel.') { ChatDialog.open }
+    tags_cmd = toolbar_command('Load Tag Template', 'tags', 'Load the IFC4 tag set or your office template, and create missing m_* materials.') { load_tag_template_dialog }
     start_cmd = toolbar_command('Start bridge', 'start', 'Let AI clients on this computer reach this SketchUp window.') { start_from_toolbar }
     start_cmd.set_validation_proc { running? ? MF_GRAYED : MF_ENABLED }
     stop_cmd = toolbar_command('Stop bridge', 'stop', 'Disconnect AI clients and turn auto-approve off.') { stop_from_toolbar }
@@ -657,6 +658,7 @@ module AISketchBridge
     auto_cmd.set_validation_proc { auto_approve? ? MF_CHECKED : MF_UNCHECKED }
     toolbar = UI::Toolbar.new('AI Sketch Bridge')
     toolbar.add_item(chat_cmd)
+    toolbar.add_item(tags_cmd)
     toolbar.add_separator
     [start_cmd, stop_cmd, reload_cmd].each { |cmd| toolbar.add_item(cmd) }
     toolbar.add_separator

@@ -346,6 +346,7 @@ class MeshSpec(BaseModel):
     vertices_mm: list[tuple[float, float, float]] = Field(min_length=3, max_length=512)
     faces: list[list[int]] = Field(min_length=1, max_length=512)
     smooth_angle_deg: float | None = Field(default=None, ge=0, le=180)
+    smooth_edges: list[tuple[int, int]] | None = Field(default=None, max_length=1024)
     require_solid: bool = False
     rgb: tuple[int, int, int] | None = None
     material: MaterialSpec | None = None

@@ -119,13 +119,18 @@ module AISketchBridge
       if smooth_deg && !(smooth_deg.is_a?(Numeric) && smooth_deg.finite? && smooth_deg.between?(0.0, 180.0))
         raise ArgumentError, 'smooth_angle_deg must be between 0 and 180.'
       end
+      smooth_edges = m['smooth_edges']
+      unless smooth_edges.nil? || (smooth_edges.is_a?(Array) && smooth_edges.size <= 1024 &&
+             smooth_edges.all? { |e| e.is_a?(Array) && e.size == 2 && e.all? { |i| i.is_a?(Integer) && i >= 0 && i < n_verts } && e[0] != e[1] })
+        raise ArgumentError, 'smooth_edges must be up to 1024 pairs of distinct valid vertex indices.'
+      end
       require_solid = m['require_solid'] == true
       mat_spec = validate_material_spec(m['material'], fallback_rgb: m['rgb'])
       tag_name = m['tag'] ? validate_visible_name(m['tag'], label: 'tag') : nil
 
       {
         name: name, pts: pts, faces: clean_faces, smooth_deg: smooth_deg ? smooth_deg.to_f : nil,
-        require_solid: require_solid, material: mat_spec, tag: tag_name
+        require_solid: require_solid, material: mat_spec, tag: tag_name, smooth_edges: smooth_edges
       }
     end
 
@@ -155,6 +160,7 @@ module AISketchBridge
         raise "Mesh #{s[:name]} is not a watertight solid." if s[:require_solid] && !group.manifold?
 
         finish_surface(group.entities, s[:smooth_deg] ? s[:smooth_deg].degrees : nil)
+        smooth_listed_edges(group.entities, s[:smooth_edges].map { |a, b| [pt3ds[a], pt3ds[b]] }) if s[:smooth_edges]
         orient_outwards(group)
         raise "Mesh #{s[:name]} is not a watertight solid." if s[:require_solid] && !group.manifold?
 
