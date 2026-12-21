@@ -981,11 +981,29 @@ function liveSession() {
     live.length > 0,
     'Open one SketchUp window, select Extensions > AI Sketch Bridge > Start bridge and close the OK dialog.'
   );
-  requireCond(
-    live.length === 1,
-    'More than one active bridge. Keep Start bridge enabled in exactly one SketchUp window.'
-  );
+  if (live.length > 1) {
+    const versions = live.map((dir) => {
+      const v = sessionMeta(dir)?.extension_version;
+      return typeof v === 'string' && /^[0-9.]{1,16}$/.test(v) ? `v${v}` : 'unknown version';
+    });
+    throw new Error(
+      `More than one active bridge (${live.length} SketchUp windows: ${versions.join(', ')}). ` +
+        'Press Stop bridge in the extra windows, or close them, so exactly one window runs the bridge.'
+    );
+  }
   return live[0];
+}
+
+// The AI app runs its own copy of this gateway. When the SketchUp plugin is newer, that copy hides tools.
+export function gatewayNotice(meta) {
+  if (!Array.isArray(meta?.tools)) return null;
+  const missing = meta.tools.filter((t) => typeof t === 'string' && !KNOWN_TOOLS.includes(t)).slice(0, 32);
+  if (missing.length === 0) return null;
+  const ver = typeof meta.extension_version === 'string' ? ` v${meta.extension_version}` : '';
+  return (
+    `The MCP gateway this AI app runs is older than the SketchUp plugin${ver} and cannot offer: ${missing.join(', ')}. ` +
+    'Press Start bridge once in SketchUp 1.8.2 or later (it updates the installed gateway) or run Cai-MCP.cmd from the same release, then restart the AI app.'
+  );
 }
 
 function sessionMeta(sessionDir) {
@@ -1184,6 +1202,8 @@ export async function callLocalTool(tool, args) {
             typeof envelope.result.title === 'string' && typeof envelope.result.selected_count === 'number',
             'Missing model title or selected_count.'
           );
+          const notice = gatewayNotice(meta);
+          if (notice) envelope.result.gateway_warning = notice;
         }
         return envelope.result;
       }

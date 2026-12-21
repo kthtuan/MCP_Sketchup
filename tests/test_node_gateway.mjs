@@ -19,6 +19,7 @@ import {
   resolveRemoteConfig,
   validateRemoteUrl,
   validateModelToken,
+  gatewayNotice,
 } from '../node/lib/gateway.mjs';
 
 test('maskTokenHint masks tokens safely without leaking secrets', () => {
@@ -374,4 +375,20 @@ test('section tools are wired in every bridge', async () => {
   assert.match(rb, /Sketchup\.require\('ai_sketch_bridge\/sections'\)/);
   assert.match(rb, /File\.expand_path\('sections\.rb', EXTENSION_ROOT\)/);
   assert.ok(fs.existsSync(new URL('../ai_sketch_bridge/sections.rb', import.meta.url)));
+});
+
+test('model_info warns when the AI app runs an older gateway than the plugin', () => {
+  assert.equal(gatewayNotice(null), null);
+  assert.equal(gatewayNotice({ extension_version: '1.8.1', tools: ['model_info', 'create_section'] }), null);
+  const note = gatewayNotice({ extension_version: '9.9.9', tools: ['model_info', 'future_tool'] });
+  assert.match(note, /v9\.9\.9/);
+  assert.match(note, /future_tool/);
+  assert.match(note, /restart the AI app/);
+});
+
+test('plugin keeps the installed gateway in step and reports other bridges', () => {
+  const rb = fs.readFileSync(new URL('../ai_sketch_bridge/main.rb', import.meta.url), 'utf8');
+  assert.match(rb, /def self\.sync_installed_gateway/);
+  assert.match(rb, /def self\.other_live_sessions/);
+  assert.match(rb, /updated = sync_installed_gateway/);
 });
