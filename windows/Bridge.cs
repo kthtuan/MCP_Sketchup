@@ -318,6 +318,74 @@ static partial class Bridge
             return StaticRemoteFallbackInstructions;
         }
     }
+    // Remote planners use draft-07 tuple "items" arrays and "$ref" pointers; ChatGPT and Gemini-based
+    // apps silently drop tools whose schema has them. Rewrite into the plain subset every client accepts.
+    internal static Map PortableSchema(object schema) {
+        var root = schema as Map;
+        if (root == null) return new Map { { "type", "object" }, { "properties", new Map() } };
+        var result = PortableWalk(root, root, 0, new List<string>(), false) as Map ?? new Map();
+        if (!result.ContainsKey("type")) result["type"] = "object";
+        return result;
+    }
+    static object PortableLookup(Map root, string reference) {
+        if (reference == null || !reference.StartsWith("#")) return null;
+        object node = root;
+        foreach (var raw in reference.Substring(1).Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries)) {
+            string key = raw.Replace("~1", "/").Replace("~0", "~");
+            var m = node as Map;
+            var a = node as object[];
+            int idx;
+            if (m != null && m.ContainsKey(key)) node = m[key];
+            else if (a != null && Int32.TryParse(key, out idx) && idx >= 0 && idx < a.Length) node = a[idx];
+            else return null;
+        }
+        return node as Map;
+    }
+    static object PortableWalk(Map root, object node, int depth, List<string> refs, bool props) {
+        var arr = node as object[];
+        if (arr != null) return arr.Select(v => PortableWalk(root, v, depth + 1, refs, false)).ToArray();
+        var map = node as Map;
+        if (map == null) return node;
+        if (depth > 64) return new Map();
+        if (props) {
+            var named = new Map();
+            foreach (var kv in map) named[kv.Key] = PortableWalk(root, kv.Value, depth + 1, refs, false);
+            return named;
+        }
+        var reference = map.ContainsKey("$ref") ? map["$ref"] as string : null;
+        if (reference != null) {
+            var target = refs.Contains(reference) ? null : PortableLookup(root, reference) as Map;
+            var merged = target != null ? new Map(target) : new Map();
+            foreach (var kv in map) if (kv.Key != "$ref") merged[kv.Key] = kv.Value;
+            return PortableWalk(root, merged, depth + 1, new List<string>(refs) { reference }, false);
+        }
+        var output = new Map();
+        foreach (var kv in map) {
+            if (kv.Key == "$schema" || kv.Key == "definitions" || kv.Key == "$defs") continue;
+            output[kv.Key] = PortableWalk(root, kv.Value, depth + 1, refs, kv.Key == "properties" || kv.Key == "patternProperties");
+        }
+        var parts = output.ContainsKey("items") ? output["items"] as object[] : null;
+        if (parts != null) {
+            int n = parts.Length;
+            bool same = parts.All(p => Json.Serialize(p) == Json.Serialize(parts[0]));
+            output["items"] = n == 0 ? new Map() : same ? parts[0] : new Map { { "anyOf", parts } };
+            if (!output.ContainsKey("minItems")) output["minItems"] = n;
+            if (!output.ContainsKey("maxItems") && Object.Equals(Read(output, "additionalItems"), false)) output["maxItems"] = n;
+            output.Remove("additionalItems");
+        }
+        foreach (var pair in new[] { new[] { "exclusiveMinimum", "minimum" }, new[] { "exclusiveMaximum", "maximum" } }) {
+            object v;
+            if (output.TryGetValue(pair[0], out v) && v != null && !(v is bool) && (v is int || v is long || v is decimal || v is double)) {
+                if (!output.ContainsKey(pair[1])) output[pair[1]] = v;
+                output.Remove(pair[0]);
+            }
+        }
+        if (output.ContainsKey("const")) {
+            output["enum"] = new object[] { output["const"] };
+            output.Remove("const");
+        }
+        return output;
+    }
     static object[] FetchAllowedRemoteTools(RemoteConfig cfg) {
         if (RemoteToolsCached) return RemoteToolsCache ?? new object[0];
         try {
@@ -337,7 +405,9 @@ static partial class Bridge
                     var annotations = Read(toolMap, "annotations") as Map;
                     if (!Object.Equals(Read(annotations, "readOnlyHint"), true)) continue;
                     if (!seen.Add(toolName)) continue;
-                    filtered.Add(toolMap);
+                    var portable = new Map(toolMap);
+                    portable["inputSchema"] = PortableSchema(Read(toolMap, "inputSchema"));
+                    filtered.Add(portable);
                 }
             }
             RemoteToolsCache = filtered.ToArray();

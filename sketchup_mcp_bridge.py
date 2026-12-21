@@ -39,6 +39,73 @@ REMOTE_PLAN_TOOL_PATTERN = re.compile(r"^plan_[a-z][a-z0-9_]{1,58}$")
 MAX_REMOTE_TOOLS = 32
 
 
+def portable_schema(schema: object) -> dict:
+    """Rewrite a remote tool schema into the plain subset every MCP client accepts.
+
+    Remote planners use draft-07 tuple ``items`` arrays and ``$ref`` pointers; ChatGPT and
+    Gemini-based apps silently drop tools whose schema contains them.
+    """
+    if not isinstance(schema, dict):
+        return {"type": "object", "properties": {}}
+    root = schema
+
+    def lookup(ref: object):
+        if not isinstance(ref, str) or not ref.startswith("#"):
+            return None
+        node: object = root
+        for raw in [p for p in ref[1:].split("/") if p]:
+            key = raw.replace("~1", "/").replace("~0", "~")
+            if isinstance(node, list) and key.isdigit() and int(key) < len(node):
+                node = node[int(key)]
+            elif isinstance(node, dict) and key in node:
+                node = node[key]
+            else:
+                return None
+        return node if isinstance(node, dict) else None
+
+    def walk(node: object, depth: int, refs: tuple, props: bool = False) -> object:
+        if isinstance(node, list):
+            return [walk(v, depth + 1, refs) for v in node]
+        if not isinstance(node, dict):
+            return node
+        if depth > 64:
+            return {}
+        if props:  # a map of property names: every value is a schema, no keyword here
+            return {k: walk(v, depth + 1, refs) for k, v in node.items()}
+        if isinstance(node.get("$ref"), str):
+            ref = node["$ref"]
+            target = None if ref in refs else lookup(ref)
+            rest = {k: v for k, v in node.items() if k != "$ref"}
+            return walk({**(target or {}), **rest}, depth + 1, refs + (ref,))
+        out = {
+            k: walk(v, depth + 1, refs, k in ("properties", "patternProperties"))
+            for k, v in node.items()
+            if k not in ("$schema", "definitions", "$defs")
+        }
+        if isinstance(out.get("items"), list):
+            parts = out["items"]
+            n = len(parts)
+            same = all(json.dumps(p, sort_keys=True) == json.dumps(parts[0], sort_keys=True) for p in parts)
+            out["items"] = {} if n == 0 else (parts[0] if same else {"anyOf": parts})
+            out.setdefault("minItems", n)
+            if "maxItems" not in out and out.get("additionalItems") is False:
+                out["maxItems"] = n
+            out.pop("additionalItems", None)
+        for ex, plain in (("exclusiveMinimum", "minimum"), ("exclusiveMaximum", "maximum")):
+            if isinstance(out.get(ex), (int, float)) and not isinstance(out.get(ex), bool):
+                out.setdefault(plain, out[ex])
+                out.pop(ex)
+        if "const" in out:
+            out["enum"] = [out.pop("const")]
+        return out
+
+    result = walk(root, 0, ())
+    if isinstance(result, dict):
+        result.setdefault("type", "object")
+        return result
+    return {"type": "object", "properties": {}}
+
+
 def _is_allowed_remote_tool(name: object, allow_pattern: bool = True) -> bool:
     """plan_* names beyond the static allowlist are accepted only from the default host."""
     return (
@@ -902,6 +969,7 @@ def _register_remote_tools() -> None:
         input_schema = tool_def.get("inputSchema")
         if not isinstance(input_schema, dict):
             input_schema = {"type": "object", "properties": {}}
+        input_schema = portable_schema(input_schema)
         remote_names.add(name)
         remote_tools.append(
             mcp_types.Tool(
