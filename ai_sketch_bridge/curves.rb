@@ -116,6 +116,21 @@ module AISketchBridge
     end
   end
 
+  # Smooths exactly the edges a planner names, whatever their angle, so a curved strip reads as one surface
+  # while sharp edges next to it stay sharp. Pairs whose edge was merged away are skipped.
+  def self.smooth_listed_edges(entities, pairs)
+    key = ->(p) { p.to_a.map { |v| (v.to_mm * 100).round } }
+    edges = {}
+    entities.grep(Sketchup::Edge).each { |e| edges[[key.call(e.start.position), key.call(e.end.position)].sort] = e }
+    pairs.count do |a, b|
+      edge = edges[[key.call(a), key.call(b)].sort]
+      next false unless edge&.valid? && edge.faces.size == 2
+
+      edge.soft = true
+      edge.smooth = true
+    end
+  end
+
   def self.signed_volume(entities)
     entities.grep(Sketchup::Face).sum do |face|
       mesh = face.mesh(0)

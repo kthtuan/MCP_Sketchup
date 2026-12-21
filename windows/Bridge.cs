@@ -606,6 +606,7 @@ static partial class Bridge
                 vertices_mm = new { type = "array", minItems = 3, maxItems = 512, items = xyz },
                 faces = new { type = "array", minItems = 1, maxItems = 512, items = new { type = "array", minItems = 3, maxItems = 64, items = new { type = "integer", minimum = 0, maximum = 511 } } },
                 smooth_angle_deg = new { type = "number", minimum = 0, maximum = 180 },
+                smooth_edges = new { type = "array", maxItems = 1024, items = new { type = "array", minItems = 2, maxItems = 2, items = new { type = "integer", minimum = 0 } } },
                 require_solid = new { type = "boolean" },
                 rgb = rgbSchema, material = matSchema, tag = tagSchema
             }

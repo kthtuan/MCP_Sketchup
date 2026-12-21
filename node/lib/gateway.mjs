@@ -433,6 +433,7 @@ export function buildCatalog() {
         },
       },
       smooth_angle_deg: { type: 'number', minimum: 0, maximum: 180 },
+      smooth_edges: { type: 'array', maxItems: 1024, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'integer', minimum: 0 } } },
       require_solid: { type: 'boolean' },
       rgb: rgbSchema,
       material: matSchema,

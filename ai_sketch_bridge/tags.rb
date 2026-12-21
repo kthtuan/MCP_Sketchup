@@ -654,27 +654,36 @@ module AISketchBridge
     report
   end
 
+  def self.material_summary(report)
+    return '' unless report
+
+    "\nm_* materials kept: #{report['kept'].size}, from .skm: #{report['loaded_skm'].size}, " \
+      "from pictures: #{report['textured'].size}, colour only: #{report['colour_only'].size}"
+  end
+
   def self.load_tag_template_dialog
     choices = [
       'IFC4 BIM (Full)',
       'IFC4 BIM (Compact)',
       'Import Company Template (.xlsx / .csv / .json)...'
     ]
-    res = UI.inputbox(['Tag Template:'], [choices[0]], [choices.join('|')], 'AI Sketch Bridge — Load Tag Template')
+    res = UI.inputbox(['Tag Template:', 'Create missing m_* materials:'], [choices[0], 'Yes'], [choices.join('|'), 'Yes|No'],
+                      'AI Sketch Bridge — Load Tag Template')
     return unless res
 
     selected = res[0].to_s
+    with_materials = res[1] == 'Yes'
     summary = case selected
               when choices[0]
-                setup_tags({ 'preset' => 'ifc_bim' })
+                setup_tags({ 'preset' => 'ifc_bim', 'materials' => with_materials })
               when choices[1]
-                setup_tags({ 'preset' => 'ifc_compact' })
+                setup_tags({ 'preset' => 'ifc_compact', 'materials' => with_materials })
               else
                 path = UI.openpanel('Select Tag Template (.xlsx / .csv / .json)', '', 'Tag Templates|*.xlsx;*.csv;*.json||')
                 return if path.nil? || path.empty? || !File.file?(path)
 
                 folders = parse_tag_template_file(path)
-                setup_tags({ 'folders' => folders })
+                setup_tags({ 'folders' => folders, 'materials' => with_materials })
               end
 
     UI.messagebox(
@@ -682,7 +691,8 @@ module AISketchBridge
       "Folders created: #{summary['created_folders']}\n" \
       "Tags created: #{summary['created_tags']}\n" \
       "Tags updated: #{summary['updated_tags']}\n" \
-      "Total tags in model: #{summary['total_model_tags']}"
+      "Total tags in model: #{summary['total_model_tags']}" \
+      "#{material_summary(summary['materials'])}"
     )
   rescue StandardError => e
     UI.messagebox("Load Tag Template failed: #{e.message}")

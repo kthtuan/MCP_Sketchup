@@ -114,13 +114,13 @@ end
 B = AISketchBridge
 items = UI::Toolbar.last.items
 buttons = items.compact
-check(buttons.map(&:name) == ['Open AI Chat', 'Start bridge', 'Stop bridge', 'Reload bridge', 'Auto-approve AI edits (30 min)'], 'Button order')
+check(buttons.map(&:name) == ['Open AI Chat', 'Load Tag Template', 'Start bridge', 'Stop bridge', 'Reload bridge', 'Auto-approve AI edits (30 min)'], 'Button order')
 check(items.count(nil) == 2, 'Two separators')
 buttons.each { |b| [b.small_icon, b.large_icon].each { |f| check(File.file?(f), "Missing icon #{f}") } }
-%w[chat start stop reload auto].each do |k|
+%w[chat tags start stop reload auto].each do |k|
   ["#{k}.svg", "#{k}_24.png", "#{k}_32.png"].each { |f| check(File.file?(File.expand_path("../ai_sketch_bridge/ui/icons/#{f}", __dir__)), "Missing #{f}") }
 end
-_chat, start, stop, reload, auto = buttons
+_chat, _tags, start, stop, reload, auto = buttons
 
 check(start.state == MF_ENABLED && stop.state == MF_GRAYED, 'Stopped: only Start is live')
 start.press
