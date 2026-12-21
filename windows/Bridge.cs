@@ -424,20 +424,21 @@ static partial class Bridge
     }
     static readonly string[] KnownTools = {
         "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
-        "list_extensions", "select_entities", "read_drawing", "check_clashes",
+        "list_extensions", "select_entities", "read_drawing", "check_clashes", "check_model",
         "create_boxes", "create_extrusions", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
-        "delete_entities", "place_component"
+        "delete_entities", "place_component", "create_section", "update_section", "create_key_board"
     };
     static readonly string[] ReadDrawingKeys = { "path", "mode", "region", "origin_mm", "layers", "types", "expand_blocks", "limit" };
     static Map Call(string tool, Map args) {
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view"
-            || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing" || tool == "check_clashes";
+            || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model";
         bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_mesh"
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
-            || tool == "delete_entities" || tool == "place_component";
+            || tool == "delete_entities" || tool == "place_component"
+            || tool == "create_section" || tool == "update_section" || tool == "create_key_board";
         Require(readOnly || edit, "Unknown tool.");
         Require(args != null, "Invalid tool arguments.");
         if (tool == "model_info" || tool == "list_materials" || tool == "list_extensions") Require(args.Count == 0, "Invalid tool arguments.");
@@ -447,7 +448,7 @@ static partial class Bridge
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = edit ? 45 : (tool == "read_drawing" ? 60 : tool == "check_clashes" ? 40 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
+        int seconds = (tool == "create_section" || tool == "update_section") ? 120 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
             if (tool == "list_entities") {
@@ -456,6 +457,8 @@ static partial class Bridge
                 if (args.ContainsKey("only_selected")) payload["only_selected"] = args["only_selected"];
             } else if (tool == "check_clashes") {
                 foreach (var k in new[]{"target_ids","tolerance_mm","limit"}) if (args.ContainsKey(k)) payload[k] = args[k];
+            } else if (tool == "check_model") {
+                if (args.ContainsKey("limit")) payload["limit"] = args["limit"];
             } else if (tool == "inspect_entities") {
                 if (args.ContainsKey("target_ids")) payload["target_ids"] = args["target_ids"];
             } else if (tool == "capture_view") {
@@ -523,6 +526,15 @@ static partial class Bridge
             } else if(tool == "place_component") {
                 Require(Read(args, "placements") is object[], "Provide model_token and placements.");
                 payload["placements"] = args["placements"];
+            } else if(tool == "create_section") {
+                string kind = Read(args, "kind") as string;
+                Require(Read(args, "name") is string && (kind == "plan" || kind == "section"), "Provide model_token, name and kind (plan or section).");
+                foreach (var k in new[]{"name","kind","elevation_mm","cut_height_mm","line_mm","look","hide_tags","faces"}) if(args.ContainsKey(k)) payload[k] = args[k];
+            } else if(tool == "update_section") {
+                Require(Read(args, "name") is string || Read(args, "section_id") is string, "Provide model_token and name or section_id.");
+                foreach (var k in new[]{"name","section_id"}) if(args.ContainsKey(k)) payload[k] = args[k];
+            } else if(tool == "create_key_board") {
+                foreach (var k in new[]{"prefixes","swatch_mm","text_height_mm","origin_mm"}) if(args.ContainsKey(k)) payload[k] = args[k];
             }
         }
         string prefix = Path.Combine(session, Guid.NewGuid().ToString("N"));
@@ -731,6 +743,9 @@ static partial class Bridge
                       properties = new { target_ids = new {type="array", minItems=1, maxItems=64, items=tagSchema},
                           tolerance_mm = new {type="number", minimum=0.1, maximum=100}, limit = new {type="integer", minimum=1, maximum=200} } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
+            new { name = "check_model", description = "Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag.",
+                  inputSchema = new {type="object", additionalProperties=false, properties = new { limit = new {type="integer", minimum=1, maximum=200} } },
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
             new { name = "create_boxes", description = "Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","boxes"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
@@ -796,6 +811,23 @@ static partial class Bridge
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","placements"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           placements = new {type="array", minItems=1, maxItems=16, items=placementSchema} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "create_section", description = "Create a named section plane and a scene for it in one undoable step: kind \"plan\" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind \"section\" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","name","kind"},
+                      properties = new { model_token = new {type="string"}, name = tagSchema, kind = new {type="string", @enum=new[]{"plan","section"}},
+                          elevation_mm = new {type="number"}, cut_height_mm = new {type="number", minimum=1, maximum=10000},
+                          line_mm = new {type="array", minItems=2, maxItems=2, items=new {type="array", minItems=2, maxItems=2, items=new {type="number"}}},
+                          look = new {type="string", @enum=new[]{"left","right"}}, hide_tags = new {type="array", maxItems=64, items=tagSchema}, faces = new {type="boolean"} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "update_section", description = "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token"},
+                      properties = new { model_token = new {type="string"}, name = tagSchema, section_id = tagSchema } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "create_key_board", description = "Build or rebuild the KEY board: one swatch and label per m_* / face_* / edge_* tag used in the model, with the tag's material, placed beside the model (or at origin_mm) for LayOut. Rebuilding replaces the old board in place.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token"},
+                      properties = new { model_token = new {type="string"}, prefixes = new {type="array", minItems=1, maxItems=8, items=new {type="string", minLength=1, maxLength=16}},
+                          swatch_mm = new {type="array", minItems=2, maxItems=2, items=new {type="number", minimum=50, maximum=5000}},
+                          text_height_mm = new {type="number", minimum=20, maximum=1000}, origin_mm = new {type="array", minItems=3, maxItems=3, items=new {type="number"}} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} }
         };
     }

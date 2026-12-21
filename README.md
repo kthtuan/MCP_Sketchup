@@ -73,15 +73,27 @@ Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở ca
 
 </details>
 
+## Mặt cắt và bảng KEY
+
+Section Fill gốc của SketchUp chỉ tô một màu. Bộ công cụ này dựng mặt cắt thật để hồ sơ LayOut có hatch theo vật liệu.
+
+- **Chuẩn bị**: mỗi vật liệu nằm trong một group gắn tag `m_*` (ví dụ `m_brick#1`), group này nằm trong group cấu kiện (`A-WALL`) và group tầng (`LVL-01`). Vật liệu hatch đặt tên trùng tag, lấy từ template văn phòng. `setup_tags` với `materials: true` tạo vật liệu cho các tag `m_*` còn thiếu: ưu tiên file `<tag>.skm`, rồi ảnh `<tag>.jpg/.png` trong thư mục vật liệu, cuối cùng là màu của tag. Vật liệu đã có trong template không bị đổi.
+- **`check_model`**: chạy trước để tìm khối hở (không dựng được mặt cắt), mặt quay ngược, khối chưa gắn tag và cạnh thừa trên mặt phẳng.
+- **`create_section`**: `kind: "plan"` cắt ngang ở `elevation_mm + cut_height_mm` (mặc định 1200) và nhìn xuống; `kind: "section"` cắt đứng theo `line_mm` (hai điểm trên mặt bằng), nhìn sang trái hoặc phải. Mỗi lần tạo một section plane, một scene cùng tên và mặt cắt tô theo vật liệu của từng tag `m_*`, đặt trên tag `SF-<tên>` chỉ hiện trong scene đó. Một lần Undo.
+- **`update_section`**: sau khi sửa mô hình, dựng lại mặt cắt của một section (theo tên hoặc id), xóa sạch mặt cắt cũ. Dùng được cả với section plane vẽ tay.
+- **`create_key_board`**: dựng bảng KEY gồm ô mẫu và tên cho mỗi tag `m_*`, `face_*`, `edge_*` đang dùng, đặt cạnh mô hình. Chạy lại thì bảng được thay tại chỗ, không trùng lặp.
+- Plugin không tự vẽ mẫu hatch: hatch lấy từ vật liệu trong template của bạn.
+
 ## Công cụ MCP
 
-Bản [v1.5.1](https://github.com/kthtuan/MCP_Sketchup/releases/tag/v1.5.1) có **22 công cụ cục bộ** trong [máy chủ Node.js](https://github.com/kthtuan/MCP_Sketchup/blob/v1.5.1/node/lib/gateway.mjs).
+Bản 1.6.0 có **26 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
 
 | Công việc | Công cụ |
 | --- | --- |
 | Xem thông tin mô hình | `model_info`, `list_materials`, `list_extensions` |
 | Tìm, chọn, đo và chụp góc nhìn | `list_entities`, `select_entities`, `inspect_entities`, `capture_view` |
-| Đọc bản vẽ và kiểm tra va chạm | `read_drawing`, `check_clashes` |
+| Đọc bản vẽ và kiểm tra mô hình | `read_drawing`, `check_clashes`, `check_model` |
+| Mặt cắt và hồ sơ LayOut | `create_section`, `update_section`, `create_key_board` |
 | Dựng hình | `create_boxes`, `create_extrusions`, `create_curves`, `create_mesh`, `follow_me` |
 | Chỉnh sửa | `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Tổ chức mô hình và thư viện | `group_entities`, `apply_materials`, `place_component`, `setup_tags` |

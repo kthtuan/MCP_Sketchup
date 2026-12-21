@@ -352,8 +352,26 @@ test('check_clashes is read-only and listed in every bridge', async () => {
   const cs = read('windows/Bridge.cs');
   assert.match(rb, /read_drawing check_clashes/);
   assert.match(rb, /when 'check_clashes'\s+check_clashes\(model, request\)/);
-  assert.match(gw, /'read_drawing',\n  'check_clashes',\n\]\);/);
+  assert.match(gw, /'read_drawing',\n  'check_clashes',\n  'check_model',\n\]\);/);
   assert.match(py, /def check_clashes\(/);
   assert.match(cs, /name = "check_clashes"/);
-  assert.match(cs, /tool == "read_drawing" \|\| tool == "check_clashes";/);
+  assert.match(cs, /tool == "read_drawing" \|\| tool == "check_clashes" \|\| tool == "check_model";/);
+});
+
+test('section tools are wired in every bridge', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const rb = read('ai_sketch_bridge/main.rb');
+  const py = read('sketchup_mcp_bridge.py');
+  const cs = read('windows/Bridge.cs');
+  for (const name of ['check_model', 'create_section', 'update_section', 'create_key_board']) {
+    assert.ok(mod.KNOWN_TOOLS.includes(name), name);
+    assert.match(rb, new RegExp(`when '${name}'\\s+${name}\\(model, request\\)`));
+    assert.match(py, new RegExp(`def ${name}\\(`));
+    assert.match(cs, new RegExp(`name = "${name}"`));
+    assert.match(cs, new RegExp(`"${name}"`));
+  }
+  assert.match(rb, /Sketchup\.require\('ai_sketch_bridge\/sections'\)/);
+  assert.match(rb, /File\.expand_path\('sections\.rb', EXTENSION_ROOT\)/);
+  assert.ok(fs.existsSync(new URL('../ai_sketch_bridge/sections.rb', import.meta.url)));
 });

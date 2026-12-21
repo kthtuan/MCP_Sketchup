@@ -29,6 +29,7 @@ LOCAL_TOOLS = frozenset({
     "create_boxes", "create_extrusions", "create_mesh", "follow_me", "boolean_solid",
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
     "delete_entities", "place_component", "read_drawing", "check_clashes",
+    "check_model", "create_section", "update_section", "create_key_board",
 })
 ALLOWED_REMOTE_TOOLS = frozenset({
     "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
@@ -190,6 +191,12 @@ def check_clashes(
     if target_ids is not None:
         payload["target_ids"] = target_ids[:64]
     return exchange("check_clashes", 40, **payload)
+
+
+@mcp.tool()
+def check_model(limit: int = Field(default=50, ge=1, le=200)) -> dict:
+    """Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag."""
+    return exchange("check_model", 40, limit=limit)
 
 
 @mcp.tool()
@@ -400,8 +407,9 @@ def setup_tags(
     model_token: str,
     preset: str | None = None,
     folders: list[dict] | None = None,
+    materials: bool = False,
 ) -> dict:
-    """Create SketchUp Tag Folders, Tags, RGB colors, and dash styles from a preset or custom folders."""
+    """Create SketchUp Tag Folders, Tags, RGB colors, and dash styles from a preset or custom folders. materials=True also creates one material per m_* tag (named like the tag) without changing materials already in the model."""
     if not preset and not folders:
         raise ValueError('Provide preset ("ifc_bim", "ifc_compact") or folders.')
     payload: dict = {"model_token": model_token}
@@ -409,6 +417,8 @@ def setup_tags(
         payload["preset"] = preset
     if folders is not None:
         payload["folders"] = folders
+    if materials:
+        payload["materials"] = True
     return exchange("setup_tags", 20, **payload)
 
 
@@ -634,6 +644,66 @@ def place_component(
     if parent_path is not None:
         payload["parent_path"] = parent_path
     return exchange("place_component", 45, **payload)
+
+
+@mcp.tool()
+def create_section(
+    model_token: str,
+    name: str = Field(min_length=1, max_length=64),
+    kind: Literal["plan", "section"] = "plan",
+    elevation_mm: float | None = None,
+    cut_height_mm: float | None = Field(default=None, ge=1, le=10000),
+    line_mm: list[tuple[float, float]] | None = None,
+    look: Literal["left", "right"] | None = None,
+    hide_tags: list[str] | None = None,
+    faces: bool = True,
+) -> dict:
+    """Create a named section plane and a scene for it in one undoable step: kind "plan" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind "section" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene."""
+    payload: dict = {"model_token": model_token, "name": name, "kind": kind, "faces": faces}
+    for key, value in (("elevation_mm", elevation_mm), ("cut_height_mm", cut_height_mm), ("look", look)):
+        if value is not None:
+            payload[key] = value
+    if line_mm is not None:
+        if len(line_mm) != 2:
+            raise ValueError("line_mm needs exactly two plan points.")
+        payload["line_mm"] = [list(p) for p in line_mm]
+    if hide_tags is not None:
+        payload["hide_tags"] = hide_tags[:64]
+    return exchange("create_section", 120, **payload)
+
+
+@mcp.tool()
+def update_section(model_token: str, name: str | None = None, section_id: str | None = None) -> dict:
+    """Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too."""
+    if name is None and section_id is None:
+        raise ValueError("Provide name or section_id.")
+    payload: dict = {"model_token": model_token}
+    if name is not None:
+        payload["name"] = name
+    if section_id is not None:
+        payload["section_id"] = section_id
+    return exchange("update_section", 120, **payload)
+
+
+@mcp.tool()
+def create_key_board(
+    model_token: str,
+    prefixes: list[str] | None = None,
+    swatch_mm: tuple[float, float] | None = None,
+    text_height_mm: float | None = Field(default=None, ge=20, le=1000),
+    origin_mm: tuple[float, float, float] | None = None,
+) -> dict:
+    """Build or rebuild the KEY board: one swatch and label per m_* / face_* / edge_* tag used in the model, with the tag's material, placed beside the model (or at origin_mm) for LayOut. Rebuilding replaces the old board in place."""
+    payload: dict = {"model_token": model_token}
+    if prefixes is not None:
+        payload["prefixes"] = prefixes[:8]
+    if swatch_mm is not None:
+        payload["swatch_mm"] = list(swatch_mm)
+    if text_height_mm is not None:
+        payload["text_height_mm"] = text_height_mm
+    if origin_mm is not None:
+        payload["origin_mm"] = list(origin_mm)
+    return exchange("create_key_board", 45, **payload)
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
