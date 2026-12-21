@@ -184,9 +184,16 @@ module AISketchBridge
   end
 
   # Cut faces of every solid that crosses the plane, one group per material key.
-  def self.build_section_faces(model, sp, layer)
+  # A part is left out of the cut when it, or a group above it, is hidden or sits on a tag the
+  # scene hides (hide_tags); otherwise its cut faces would show without it. Tags toggled in the
+  # current view are not used, so update_section gives the same result whatever is on screen.
+  def self.cut_visible?(part, hidden_layers)
+    part[:chain].none? { |e| e.hidden? || (e.layer && hidden_layers.include?(e.layer)) }
+  end
+
+  def self.build_section_faces(model, sp, layer, hidden_layers = [])
     origin, normal = plane_of(sp)
-    parts = document_parts(model).reject { |p| p[:nested] }
+    parts = document_parts(model).reject { |p| p[:nested] }.select { |p| cut_visible?(p, hidden_layers) }
     crossing = parts.select { |p| straddles?(p, origin, normal) }
     solids, open = crossing.partition { |p| p[:entity].manifold? }
     holder = model.entities.add_group
@@ -331,8 +338,9 @@ module AISketchBridge
       sp.name = name
       sp.symbol = name[0, 3] if sp.respond_to?(:symbol=)
       sp.set_attribute(SECTION_DICT, 'section_kind', kind)
+      sp.set_attribute(SECTION_DICT, 'hide_tags', hide.map(&:name))
       layer = section_tag(model, name)
-      result = faces ? build_section_faces(model, sp, layer) : {}
+      result = faces ? build_section_faces(model, sp, layer, hide) : {}
       sp.activate
       view = model.active_view
       view.camera = section_camera(model, kind, origin, normal)
@@ -376,7 +384,8 @@ module AISketchBridge
     begin
       erase_section_faces(model, sp)
       layer = section_tag(model, label)
-      result = build_section_faces(model, sp, layer)
+      hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| model.layers[n] }.compact
+      result = build_section_faces(model, sp, layer, hidden)
       model.pages.each { |p| p.set_visibility(layer, false) unless p.name == sp.name }
       model.commit_operation
     rescue StandardError
@@ -387,20 +396,28 @@ module AISketchBridge
   end
 
   # ---------------------------------------------------------------- KEY board
+  # Tags in use in the model, not counting the KEY board's own cells or the cut faces,
+  # so a tag that is no longer used drops off the board when it is rebuilt.
   def self.key_tags_in_use(model, prefixes)
     used = Hash.new(0)
     note = lambda { |e| used[e.layer.name] += 1 if e.layer && prefixes.any? { |p| e.layer.name.start_with?(p) } }
     seen = {}
-    collect_instances_with_tr(model.entities).each do |inst, _|
-      next if inst.get_attribute(SECTION_DICT, 'key_board') || inst.get_attribute(SECTION_DICT, 'section_faces')
+    walk = lambda do |entities, depth|
+      entities.each do |c|
+        if c.is_a?(Sketchup::Face) || c.is_a?(Sketchup::Edge)
+          note.call(c)
+        elsif c.is_a?(Sketchup::Group) || c.is_a?(Sketchup::ComponentInstance)
+          next if c.get_attribute(SECTION_DICT, 'key_board') || c.get_attribute(SECTION_DICT, 'section_faces')
 
-      note.call(inst)
-      next if seen[inst.definition]
+          note.call(c)
+          next if seen[c.definition] || depth >= 12
 
-      seen[inst.definition] = true
-      inst.definition.entities.each { |c| note.call(c) if c.is_a?(Sketchup::Face) || c.is_a?(Sketchup::Edge) }
+          seen[c.definition] = true
+          walk.call(c.definition.entities, depth + 1)
+        end
+      end
     end
-    model.entities.each { |c| note.call(c) if c.is_a?(Sketchup::Face) || c.is_a?(Sketchup::Edge) }
+    walk.call(model.entities, 0)
     used
   end
 
@@ -447,7 +464,12 @@ module AISketchBridge
           face = cell.entities.add_face([0, y.mm, 0], [w.mm, y.mm, 0], [w.mm, (y + h).mm, 0], [0, (y + h).mm, 0])
           face.reverse! if face.normal.z.negative?
           mat = model.materials[tag_name]
-          face.material = mat || layer.color
+          unless mat
+            # Same stand-in as the cut faces (SF_<tag>), instead of a new colour material on every rebuild.
+            mat = model.materials["SF_#{tag_name}"[0, 64]] || model.materials.add("SF_#{tag_name}"[0, 64])
+            mat.color = layer.color
+          end
+          face.material = mat
         end
         label = board.entities.add_group
         label.name = "#{tag_name} label"
