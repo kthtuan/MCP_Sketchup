@@ -16,7 +16,7 @@ export const NAME = 'ai-sketch-bridge';
 export const VERSION = '2.1.0';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
-  'AI Sketch Bridge provides 22 local SketchUp tools and optional read-only remote planning tools. ' +
+  'AI Sketch Bridge provides 26 local SketchUp tools and optional read-only remote planning tools. ' +
   'Always start with model_info to inspect installed_extensions and tags_summary automatically (without asking the user). ' +
   'Tag every created Group/Component from the start: reuse the model\'s existing tags, or call setup_tags with preset "ifc_bim" first if tags_summary.standard_detected is "none". ' +
   'Nest geometry for section hatching: innermost group per material tagged with a tags_summary.material_tags name (m_* convention, e.g. m_brick#1, m_concrete#1), inside an element group (A-WALL, S-SLAB), inside a storey group (LVL-01); intermediate groups stay Untagged. ' +
@@ -63,6 +63,7 @@ export const KNOWN_TOOLS = [
   'select_entities',
   'read_drawing',
   'check_clashes',
+  'check_model',
   'create_boxes',
   'create_extrusions',
   'create_mesh',
@@ -76,6 +77,9 @@ export const KNOWN_TOOLS = [
   'delete_entities',
   'place_component',
   'setup_tags',
+  'create_section',
+  'update_section',
+  'create_key_board',
 ];
 
 
@@ -119,6 +123,7 @@ const READ_ONLY_TOOLS = new Set([
   'select_entities',
   'read_drawing',
   'check_clashes',
+  'check_model',
 ]);
 const EDIT_TOOLS = new Set(KNOWN_TOOLS.filter((t) => !READ_ONLY_TOOLS.has(t)));
 const FORBIDDEN_REMOTE_KEYS = new Set([
@@ -601,6 +606,12 @@ export function buildCatalog() {
       annotations: ro,
     },
     {
+      name: 'check_model',
+      description: "Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag.",
+      inputSchema: { type: 'object', additionalProperties: false, properties: { limit: { type: 'integer', minimum: 1, maximum: 200 } } },
+      annotations: ro,
+    },
+    {
       name: 'capture_view',
       description: 'Export the current SketchUp viewport (optionally framing zoom_to_ids temporarily and restoring camera) to ~/.ai_sketch_bridge/captures/.',
       inputSchema: {
@@ -729,8 +740,57 @@ export function buildCatalog() {
       annotations: wr,
     },
     {
+      name: 'create_section',
+      description: "Create a named section plane and a scene for it in one undoable step: kind \"plan\" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind \"section\" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene.",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'name', 'kind'],
+        properties: {
+          model_token: { type: 'string' },
+          name: tagSchema,
+          kind: { type: 'string', enum: ['plan', 'section'] },
+          elevation_mm: { type: 'number' },
+          cut_height_mm: { type: 'number', minimum: 1, maximum: 10000 },
+          line_mm: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } },
+          look: { type: 'string', enum: ['left', 'right'] },
+          hide_tags: { type: 'array', maxItems: 64, items: tagSchema },
+          faces: { type: 'boolean' },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'update_section',
+      description: "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too.",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token'],
+        properties: { model_token: { type: 'string' }, name: tagSchema, section_id: tagSchema },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'create_key_board',
+      description: "Build or rebuild the KEY board: one swatch and label per m_* / face_* / edge_* tag used in the model, with the tag's material, placed beside the model (or at origin_mm) for LayOut. Rebuilding replaces the old board in place.",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token'],
+        properties: {
+          model_token: { type: 'string' },
+          prefixes: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', minLength: 1, maxLength: 16 } },
+          swatch_mm: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number', minimum: 50, maximum: 5000 } },
+          text_height_mm: { type: 'number', minimum: 20, maximum: 1000 },
+          origin_mm: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'number' } },
+        },
+      },
+      annotations: wr,
+    },
+    {
       name: 'setup_tags',
-      description: 'Create SketchUp Tag Folders, Tags, RGB colors, and dash line styles from a built-in IFC4-based preset ("ifc_bim" full, "ifc_compact") and/or a custom folders array (e.g. a company template) in one undoable step. Each tag may carry an IFC4 class (ifc) stored as a tag attribute.',
+      description: 'Create SketchUp Tag Folders, Tags, RGB colors, and dash line styles from a built-in IFC4-based preset ("ifc_bim" full, "ifc_compact") and/or a custom folders array (e.g. a company template) in one undoable step. Each tag may carry an IFC4 class (ifc) stored as a tag attribute. materials: true also creates one material per m_* tag, named like the tag, from <tag>.skm or <tag>.jpg/.png in the materials folder or else the tag colour; existing materials of the template are never changed.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -738,6 +798,7 @@ export function buildCatalog() {
         properties: {
           model_token: { type: 'string' },
           preset: { type: 'string', enum: ['ifc_bim', 'ifc_compact'] },
+          materials: { type: 'boolean' },
           folders: {
             type: 'array',
             maxItems: 50,
@@ -991,7 +1052,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' ? 40 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'update_section' ? 120 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -1008,6 +1069,8 @@ export async function callLocalTool(tool, args) {
       if ('zoom_to_ids' in args) payload.zoom_to_ids = args.zoom_to_ids;
     } else if (tool === 'check_clashes') {
       for (const k of ['target_ids', 'tolerance_mm', 'limit']) if (k in args) payload[k] = args[k];
+    } else if (tool === 'check_model') {
+      if ('limit' in args) payload.limit = args.limit;
     } else if (tool === 'read_drawing') {
       for (const k of READ_DRAWING_KEYS) if (k in args) payload[k] = args[k];
     } else if (tool === 'select_entities') {
@@ -1050,6 +1113,7 @@ export async function callLocalTool(tool, args) {
       );
       if (typeof args.preset === 'string') payload.preset = args.preset;
       if (Array.isArray(args.folders)) payload.folders = args.folders;
+      if ('materials' in args) payload.materials = args.materials;
     } else if (tool === 'follow_me') {
       requireCond(Array.isArray(args.sweeps), 'Provide model_token and sweeps.');
       payload.sweeps = args.sweeps;
@@ -1082,6 +1146,14 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'place_component') {
       requireCond(Array.isArray(args.placements), 'Provide model_token and placements.');
       payload.placements = args.placements;
+    } else if (tool === 'create_section') {
+      requireCond(typeof args.name === 'string' && ['plan', 'section'].includes(args.kind), 'Provide model_token, name and kind (plan or section).');
+      for (const k of ['name', 'kind', 'elevation_mm', 'cut_height_mm', 'line_mm', 'look', 'hide_tags', 'faces']) if (k in args) payload[k] = args[k];
+    } else if (tool === 'update_section') {
+      requireCond(typeof args.name === 'string' || typeof args.section_id === 'string', 'Provide model_token and name or section_id.');
+      for (const k of ['name', 'section_id']) if (k in args) payload[k] = args[k];
+    } else if (tool === 'create_key_board') {
+      for (const k of ['prefixes', 'swatch_mm', 'text_height_mm', 'origin_mm']) if (k in args) payload[k] = args[k];
     }
   }
 

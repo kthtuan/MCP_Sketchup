@@ -11,6 +11,7 @@ Sketchup.require('ai_sketch_bridge/extrusions')
 Sketchup.require('ai_sketch_bridge/tags')
 Sketchup.require('ai_sketch_bridge/drawing')
 Sketchup.require('ai_sketch_bridge/clashes')
+Sketchup.require('ai_sketch_bridge/sections')
 Sketchup.require('ai_sketch_bridge/updates')
 Sketchup.require('ai_sketch_bridge/chat_dialog')
 
@@ -34,6 +35,7 @@ module AISketchBridge
       File.expand_path('tags.rb', EXTENSION_ROOT),
       File.expand_path('drawing.rb', EXTENSION_ROOT),
       File.expand_path('clashes.rb', EXTENSION_ROOT),
+      File.expand_path('sections.rb', EXTENSION_ROOT),
       File.expand_path('updates.rb', EXTENSION_ROOT),
       File.expand_path('chat_dialog.rb', EXTENSION_ROOT),
       File.expand_path('main.rb', EXTENSION_ROOT)
@@ -41,7 +43,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.5.1'
+    '1.6.0'
   end
 
   def self.protocol_version
@@ -51,10 +53,11 @@ module AISketchBridge
   def self.supported_tools
     %w[
       model_info list_materials list_entities inspect_entities capture_view
-      list_extensions select_entities read_drawing check_clashes
+      list_extensions select_entities read_drawing check_clashes check_model
       create_boxes create_extrusions create_mesh create_curves follow_me boolean_solid
       apply_materials group_entities transform_entities clone_entities
       delete_entities place_component setup_tags
+      create_section update_section create_key_board
     ]
   end
 
@@ -363,6 +366,8 @@ module AISketchBridge
       Drawing.read(request)
     when 'check_clashes'
       check_clashes(model, request)
+    when 'check_model'
+      check_model(model, request)
     when 'create_boxes'
       create_boxes(model, request)
     when 'create_extrusions'
@@ -389,6 +394,12 @@ module AISketchBridge
       delete_entities(model, request)
     when 'place_component'
       place_component(model, request)
+    when 'create_section'
+      create_section(model, request)
+    when 'update_section'
+      update_section(model, request)
+    when 'create_key_board'
+      create_key_board(model, request)
     else
       raise ArgumentError, 'Unknown tool.'
     end

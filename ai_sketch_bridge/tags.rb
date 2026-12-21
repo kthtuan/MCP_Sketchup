@@ -585,6 +585,7 @@ module AISketchBridge
         end
       end
 
+      materials = params['materials'] == true ? load_tag_materials(model, folder_specs) : nil
       model.commit_operation
     rescue StandardError
       model.abort_operation
@@ -596,8 +597,61 @@ module AISketchBridge
       'created_folders' => created_folders,
       'created_tags' => created_tags,
       'updated_tags' => updated_tags,
-      'total_model_tags' => layers.size
-    }
+      'total_model_tags' => layers.size,
+      'materials' => materials
+    }.compact
+  end
+
+  # Real size of one texture tile, by material family, when a picture is loaded for an m_* tag.
+  MATERIAL_TILE_MM = {
+    'brick' => 800, 'block' => 1200, 'concrete' => 2000, 'stone' => 1200, 'ceramic' => 600, 'flooring' => 1200,
+    'wood' => 1000, 'board' => 1200, 'roofing' => 1000, 'cladding' => 1200, 'earth' => 2000, 'sand' => 2000
+  }.freeze unless defined?(MATERIAL_TILE_MM)
+
+  def self.material_file(tag_name, extensions)
+    stems = [tag_name, tag_name.tr('#', '_')].uniq
+    stems.product(extensions).map { |stem, ext| File.join(MATERIALS_DIR, "#{stem}#{ext}") }.find { |f| File.file?(f) }
+  end
+
+  # One material per m_* tag, named like the tag, so cut faces and the KEY board find it.
+  # A material that already exists (from the office template) is never changed. A <tag>.skm file in the
+  # materials folder is loaded first; else a <tag>.jpg/.png picture; else a plain colour from the tag.
+  def self.load_tag_materials(model, folder_specs)
+    names = folder_specs.flat_map { |f| f.is_a?(Hash) && f['tags'].is_a?(Array) ? f['tags'] : [] }
+                        .map { |t| t.is_a?(Hash) ? t['name'].to_s.strip : t.to_s.strip }
+    names.concat(model.layers.map(&:name))
+    names = names.select { |n| n.start_with?('m_') }.uniq
+    report = { 'kept' => [], 'loaded_skm' => [], 'textured' => [], 'colour_only' => [] }
+    names.each do |name|
+      if model.materials[name]
+        report['kept'] << name
+        next
+      end
+      skm = material_file(name, ['.skm'])
+      if skm && model.materials.respond_to?(:load)
+        mat = model.materials.load(skm)
+        mat.name = name if mat && mat.name != name && model.materials[name].nil?
+        if mat
+          report['loaded_skm'] << name
+          next
+        end
+      end
+      mat = model.materials.add(name)
+      layer = model.layers[name]
+      mat.color = layer ? layer.color : Sketchup::Color.new(180, 180, 180)
+      picture = material_file(name, %w[.jpg .jpeg .png])
+      if picture
+        mat.texture = picture
+        family = MATERIAL_TILE_MM.keys.find { |k| name.include?(k) }
+        tile = (MATERIAL_TILE_MM[family] || 1000).mm
+        mat.texture.size = [tile, tile] if mat.texture
+        report['textured'] << name
+      else
+        report['colour_only'] << name
+      end
+    end
+    report['materials_dir'] = MATERIALS_DIR
+    report
   end
 
   def self.load_tag_template_dialog
