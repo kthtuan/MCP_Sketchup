@@ -21,7 +21,7 @@ module AISketchBridge
   end
 
   def self.validate_outline(points)
-    raise 'Use 3–96 distinct profile vertices.' unless points.is_a?(Array) && (3..96).cover?(points.size)
+    raise 'Use 3–96 distinct profile vertices.' unless points.is_a?(Array) && (3..(@curve_points ? MAX_CURVE_POINTS : 96)).cover?(points.size)
     unless points.all? { |point| point.is_a?(Array) && point.size == 2 &&
       point.all? { |coordinate| coordinate.is_a?(Numeric) && coordinate.finite? && coordinate.abs <= 1_000_000 } }
       raise 'Each vertex must have two finite coordinates in mm.'
@@ -45,6 +45,16 @@ module AISketchBridge
     raise 'Profile area must be at least 1 mm².' if twice_area.abs < 2
   end
 
+  def self.curved_outline(raw, tolerance)
+    raise 'Use 2–96 profile vertices (2 when both carry a bulge).' unless raw.is_a?(Array) && (2..96).cover?(raw.size)
+    points, turn, arc = expand_bulges(raw, closed: true, tolerance: tolerance)
+    @curve_points = true
+    validate_outline(points)
+    [points, turn, arc]
+  ensure
+    @curve_points = false
+  end
+
   def self.extrusion_spec(profile)
     name = profile.fetch('name')
     unless name.is_a?(String) && (1..64).cover?(name.size) && !name.strip.empty? && !name.match?(/[[:cntrl:]]/)
@@ -53,8 +63,20 @@ module AISketchBridge
     plane = profile.fetch('plane')
     axes, direction = PLANES.fetch(plane) { raise 'Plane must be XY, XZ or YZ.' }
     origin = triple(profile.fetch('origin_mm'), positive: false)
-    points = profile.fetch('points_mm')
-    validate_outline(points)
+    tolerance = validate_curve_tolerance(profile['curve_tolerance_mm'])
+    points, turn, arc = curved_outline(profile.fetch('points_mm'), tolerance)
+    arc_keys = {}
+    mark = ->(ring, flags) { ring.each_with_index { |pt, i| arc_keys[pt.map { |c| c.round(2) + 0.0 }] = true if flags[i] } }
+    mark.call(points, arc)
+    raw_holes = profile['holes_mm'] || []
+    raise 'holes_mm accepts up to 24 outlines.' unless raw_holes.is_a?(Array) && raw_holes.size <= 24
+    holes = raw_holes.map do |hole|
+      ring, hole_turn, hole_arc = curved_outline(hole, tolerance)
+      mark.call(ring, hole_arc)
+      turn = [turn, hole_turn].max
+      ring
+    end
+    validate_holes(points, holes)
     depth = profile.fetch('depth_mm')
     unless depth.is_a?(Numeric) && depth.finite? && depth.between?(1, 1_000_000)
       raise 'Extrusion depth must be in the range 1–1000000 mm.'
@@ -62,12 +84,15 @@ module AISketchBridge
     mat_spec = validate_material_spec(profile['material'], fallback_rgb: profile['rgb'])
     tag_name = profile['tag'] ? validate_visible_name(profile['tag'], label: 'tag') : nil
     rot3 = validate_rotate_3d(profile['rotate_deg'], fallback_z: profile['rotation_z_deg'])
-    vertices = points.map do |point|
-      coords = origin.dup
-      axes.each_with_index { |axis, i| coords[axis] += point[i] }
-      coords.map(&:mm)
+    to_model = lambda do |ring|
+      ring.map do |point|
+        coords = origin.dup
+        axes.each_with_index { |axis, i| coords[axis] += point[i] }
+        coords.map(&:mm)
+      end
     end
-    { name: name, plane: plane, origin: origin, vertices: vertices, depth: depth, direction: direction, material: mat_spec, tag: tag_name, rot3: rot3 }
+    vertices = to_model.call(points)
+    { name: name, plane: plane, origin: origin, vertices: vertices, holes: holes.map(&to_model), smooth: turn, arc_keys: arc_keys, axes: axes, depth: depth, direction: direction, material: mat_spec, tag: tag_name, rot3: rot3 }
   end
 
   def self.create_extrusions(model, request)
@@ -85,6 +110,7 @@ module AISketchBridge
     raise 'User declined in SketchUp.' unless confirm_edit("Draw these profiles#{parent_note} in #{model_name}?\n\n#{plan}")
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
+    quality = []
     model.start_operation('Extrude Profiles', true)
     begin
       target_entities = resolve_parent_path_entities(model, path_segments)
@@ -93,11 +119,25 @@ module AISketchBridge
         group.name = spec[:name]
         face = group.entities.add_face(spec[:vertices])
         raise "Could not build profile #{spec[:name]}." unless face
+        spec[:holes].each do |ring|
+          inner = group.entities.add_face(ring)
+          raise "Could not cut a hole in #{spec[:name]}." unless inner && inner != face
+          inner.erase!
+        end
         axis = [0, 0, 0]
         axis[spec[:direction]] = 1
         face.reverse! if face.normal.dot(Geom::Vector3d.new(*axis)) < 0
         face.pushpull(spec[:depth].mm)
+        # Side edges of the extrusion run through one outline point; smooth only those on an arc.
+        plane_key = lambda do |pt|
+          spec[:axes].map { |k| (pt.to_a[k].to_mm - spec[:origin][k]).round(2) + 0.0 }
+        end
+        finish_surface(group.entities, spec[:smooth]) do |edge|
+          a, b = edge.vertices.map { |v| plane_key.call(v.position) }
+          a == b && spec[:arc_keys][a]
+        end
         raise "Extrusion is not a solid: #{spec[:name]}." unless group.manifold?
+        quality << { 'name' => spec[:name] }.merge(quality_report(group))
         if spec[:rot3]
           origin_pt = Geom::Point3d.new(*spec[:origin].map(&:mm))
           apply_3d_rotations(group, origin_pt, spec[:rot3])
@@ -111,6 +151,6 @@ module AISketchBridge
       model.abort_operation
       raise
     end
-    { 'created' => created, 'parent_path' => path_segments }
+    { 'created' => created, 'parent_path' => path_segments, 'quality' => quality }
   end
 end

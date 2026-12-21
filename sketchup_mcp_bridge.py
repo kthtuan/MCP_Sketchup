@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp import types as mcp_types
 from mcp.server.fastmcp import FastMCP
@@ -28,7 +28,7 @@ LOCAL_TOOLS = frozenset({
     "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
     "create_boxes", "create_extrusions", "create_mesh", "follow_me", "boolean_solid",
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
-    "delete_entities", "place_component", "read_drawing",
+    "delete_entities", "place_component", "read_drawing", "check_clashes",
 })
 ALLOWED_REMOTE_TOOLS = frozenset({
     "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
@@ -180,6 +180,19 @@ def list_entities(
 
 
 @mcp.tool()
+def check_clashes(
+    target_ids: list[str] | None = None,
+    tolerance_mm: float = Field(default=1.0, ge=0.1, le=100),
+    limit: int = Field(default=50, ge=1, le=200),
+) -> dict:
+    """Find solids that run into each other (a stair tread through a wall, a window on a solid wall, overlapping walls). Read-only. Measures each overlap with SketchUp Pro solid intersection on temporary copies and returns volume_mm3, overlap box and both parts with id, path and tag. Touching faces thinner than tolerance_mm are ignored. target_ids limits the check to those parts against the whole model."""
+    payload: dict = {"tolerance_mm": tolerance_mm, "limit": limit}
+    if target_ids is not None:
+        payload["target_ids"] = target_ids[:64]
+    return exchange("check_clashes", 40, **payload)
+
+
+@mcp.tool()
 def inspect_entities(target_ids: list[str] | None = None) -> dict:
     """Deep-inspect selected Groups/ComponentInstances (or up to 12 target_ids): bounds, rotation,
     nested materials, direct children, horizontal Z levels, and major vertical/chamfered faces.
@@ -281,11 +294,17 @@ def create_boxes(
     return exchange("create_boxes", 45, **payload)
 
 
+# [x, y] or [x, y, bulge]: the bulge bends the segment that starts at the point.
+CurvePoint = tuple[float, float] | tuple[float, float, float]
+
+
 class ExtrusionProfile(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     origin_mm: tuple[float, float, float]
     plane: Literal["XY", "XZ", "YZ"]
-    points_mm: list[tuple[float, float]] = Field(min_length=3, max_length=96)
+    points_mm: list[CurvePoint] = Field(min_length=2, max_length=96)
+    holes_mm: list[Annotated[list[CurvePoint], Field(min_length=2, max_length=96)]] | None = Field(default=None, max_length=24)
+    curve_tolerance_mm: float | None = Field(default=None, ge=0.05, le=20)
     depth_mm: float = Field(ge=1, le=1_000_000)
     rotation_z_deg: float | None = Field(default=None, ge=-360, le=360)
     rotate_deg: tuple[float, float, float] | None = None
@@ -395,9 +414,14 @@ def setup_tags(
 
 class FollowMeSweep(BaseModel):
     name: str = Field(min_length=1, max_length=64)
-    path_3d_mm: list[tuple[float, float, float]] = Field(min_length=2, max_length=128)
+    path_3d_mm: list[tuple[float, float, float]] | None = Field(default=None, min_length=2, max_length=128)
+    path_2d_mm: list[CurvePoint] | None = Field(default=None, min_length=2, max_length=128)
+    plane: Literal["XY", "XZ", "YZ"] | None = None
+    origin_mm: tuple[float, float, float] | None = None
+    rotation_z_deg: float | None = Field(default=None, ge=-360, le=360)
+    curve_tolerance_mm: float | None = Field(default=None, ge=0.05, le=20)
     closed: bool = False
-    profile_2d_mm: list[tuple[float, float]] = Field(min_length=3, max_length=96)
+    profile_2d_mm: list[CurvePoint] = Field(min_length=2, max_length=96)
     rgb: tuple[int, int, int] | None = None
     material: MaterialSpec | None = None
     tag: str | None = Field(default=None, min_length=1, max_length=64)
@@ -410,7 +434,7 @@ def follow_me(
     parent_group: str | None = None,
     parent_path: list[str] | None = None,
 ) -> dict:
-    """Sweep 1–8 2D cross-section profiles along 3D paths using SketchUp Follow Me."""
+    """Sweep 1–8 2D cross-section profiles along a flat path_2d_mm (exact mitres, arcs) or a free path_3d_mm."""
     if not 1 <= len(sweeps) <= 8:
         raise ValueError("Send between 1 and 8 sweeps.")
     payload: dict = {

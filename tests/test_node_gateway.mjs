@@ -336,3 +336,19 @@ test('Ruby, Python and C# bridges all list read_drawing', () => {
   assert.match(cs, /name = "read_drawing"/);
   assert.match(cs, /tool == "read_drawing" \? 60/);
 });
+
+test('check_clashes is read-only and listed in every bridge', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  assert.ok(mod.KNOWN_TOOLS.includes('check_clashes'));
+  const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const rb = read('ai_sketch_bridge/main.rb');
+  const gw = read('node/lib/gateway.mjs');
+  const py = read('sketchup_mcp_bridge.py');
+  const cs = read('windows/Bridge.cs');
+  assert.match(rb, /read_drawing check_clashes/);
+  assert.match(rb, /when 'check_clashes'\s+check_clashes\(model, request\)/);
+  assert.match(gw, /'read_drawing',\n  'check_clashes',\n\]\);/);
+  assert.match(py, /def check_clashes\(/);
+  assert.match(cs, /name = "check_clashes"/);
+  assert.match(cs, /tool == "read_drawing" \|\| tool == "check_clashes";/);
+});

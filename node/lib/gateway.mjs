@@ -16,7 +16,7 @@ export const NAME = 'ai-sketch-bridge';
 export const VERSION = '2.1.0';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
-  'AI Sketch Bridge provides 21 local SketchUp tools and optional read-only remote planning tools. ' +
+  'AI Sketch Bridge provides 22 local SketchUp tools and optional read-only remote planning tools. ' +
   'Always start with model_info to inspect installed_extensions and tags_summary automatically (without asking the user). ' +
   'Tag every created Group/Component from the start: reuse the model\'s existing tags, or call setup_tags with preset "ifc_bim" first if tags_summary.standard_detected is "none". ' +
   'Nest geometry for section hatching: innermost group per material tagged with a tags_summary.material_tags name (m_* convention, e.g. m_brick#1, m_concrete#1), inside an element group (A-WALL, S-SLAB), inside a storey group (LVL-01); intermediate groups stay Untagged. ' +
@@ -62,6 +62,7 @@ export const KNOWN_TOOLS = [
   'list_extensions',
   'select_entities',
   'read_drawing',
+  'check_clashes',
   'create_boxes',
   'create_extrusions',
   'create_mesh',
@@ -117,6 +118,7 @@ const READ_ONLY_TOOLS = new Set([
   'list_extensions',
   'select_entities',
   'read_drawing',
+  'check_clashes',
 ]);
 const EDIT_TOOLS = new Set(KNOWN_TOOLS.filter((t) => !READ_ONLY_TOOLS.has(t)));
 const FORBIDDEN_REMOTE_KEYS = new Set([
@@ -382,12 +384,13 @@ export function buildCatalog() {
   const idList128 = { type: 'array', minItems: 1, maxItems: 128, items: tagSchema };
   const pts2dSchema = {
     type: 'array',
-    minItems: 3,
+    minItems: 2,
     maxItems: 96,
+    description: 'Points [x, y] or [x, y, bulge] in mm.',
     items: {
       type: 'array',
       minItems: 2,
-      maxItems: 2,
+      maxItems: 3,
       items: { type: 'number', minimum: -1000000, maximum: 1000000 },
     },
   };
@@ -443,13 +446,19 @@ export function buildCatalog() {
       tag: tagSchema,
     },
   };
+  const curveTolSchema = { type: 'number', minimum: 0.05, maximum: 20, description: 'Largest gap between facet and true arc. Default 0.5.' };
   const sweepSchema = {
     type: 'object',
     additionalProperties: false,
-    required: ['name', 'path_3d_mm', 'profile_2d_mm'],
+    required: ['name', 'profile_2d_mm'],
     properties: {
       name: tagSchema,
       path_3d_mm: { type: 'array', minItems: 2, maxItems: 128, items: xyz },
+      path_2d_mm: { ...pts2dSchema, maxItems: 128 },
+      plane: { type: 'string', enum: ['XY', 'XZ', 'YZ'] },
+      origin_mm: xyz,
+      rotation_z_deg: rotSchema,
+      curve_tolerance_mm: curveTolSchema,
       closed: { type: 'boolean' },
       profile_2d_mm: pts2dSchema,
       rgb: rgbSchema,
@@ -578,6 +587,20 @@ export function buildCatalog() {
       annotations: ro,
     },
     {
+      name: 'check_clashes',
+      description: 'Find solids that run into each other (a stair tread through a wall, a window on a solid wall, overlapping walls). Read-only. Measures each overlap with SketchUp Pro solid intersection on temporary copies and returns volume_mm3, overlap box and both parts with id, path and tag. Touching faces thinner than tolerance_mm are ignored. target_ids limits the check to those parts against the whole model.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          target_ids: { type: 'array', minItems: 1, maxItems: 64, items: tagSchema },
+          tolerance_mm: { type: 'number', minimum: 0.1, maximum: 100 },
+          limit: { type: 'integer', minimum: 1, maximum: 200 },
+        },
+      },
+      annotations: ro,
+    },
+    {
       name: 'capture_view',
       description: 'Export the current SketchUp viewport (optionally framing zoom_to_ids temporarily and restoring camera) to ~/.ai_sketch_bridge/captures/.',
       inputSchema: {
@@ -636,7 +659,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_extrusions',
-      description: 'Extrude 1–12 closed 2D profiles as solid groups with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.',
+      description: 'Extrude 1–12 closed 2D profiles as solid groups with real holes (holes_mm) and true arcs: a point [x, y, bulge] bends the segment that starts there, bulge = 2*rise/chord, positive = left turn. Curved facets are smoothed automatically. Optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -659,6 +682,8 @@ export function buildCatalog() {
                 plane: { type: 'string', enum: ['XY', 'XZ', 'YZ'] },
                 depth_mm: { type: 'number', minimum: 1, maximum: 1000000 },
                 points_mm: pts2dSchema,
+                holes_mm: { type: 'array', maxItems: 24, items: pts2dSchema },
+                curve_tolerance_mm: curveTolSchema,
                 rotation_z_deg: rotSchema,
                 rotate_deg: rot3Schema,
                 rgb: rgbSchema,
@@ -747,7 +772,7 @@ export function buildCatalog() {
     },
     {
       name: 'follow_me',
-      description: 'Sweep 1–8 2D cross-section profiles [right_mm, up_mm] along 3D paths using SketchUp Follow Me (ideal for belt moldings, roof cornices, arch trims, handrails and eaves).',
+      description: 'Sweep 1–8 2D cross-section profiles [right_mm, up_mm]. Use path_2d_mm (plane, origin_mm) for moldings, cornices and arch trims: exact mitres, arcs by bulge. Use path_3d_mm for free 3D paths such as handrails.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -966,7 +991,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' ? 40 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -981,6 +1006,8 @@ export async function callLocalTool(tool, args) {
       if ('width' in args) payload.width = args.width;
       if ('height' in args) payload.height = args.height;
       if ('zoom_to_ids' in args) payload.zoom_to_ids = args.zoom_to_ids;
+    } else if (tool === 'check_clashes') {
+      for (const k of ['target_ids', 'tolerance_mm', 'limit']) if (k in args) payload[k] = args[k];
     } else if (tool === 'read_drawing') {
       for (const k of READ_DRAWING_KEYS) if (k in args) payload[k] = args[k];
     } else if (tool === 'select_entities') {

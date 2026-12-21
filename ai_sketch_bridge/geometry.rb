@@ -154,21 +154,13 @@ module AISketchBridge
         raise "Could not build any faces for mesh #{s[:name]}." if built_faces == 0
         raise "Mesh #{s[:name]} is not a watertight solid." if s[:require_solid] && !group.manifold?
 
-        if s[:smooth_deg] && s[:smooth_deg] > 0.0
-          rad_limit = s[:smooth_deg].degrees
-          group.entities.grep(Sketchup::Edge).each do |edge|
-            next unless edge.faces.size == 2
-            angle = edge.faces[0].normal.angle_between(edge.faces[1].normal)
-            if angle <= rad_limit
-              edge.soft = true
-              edge.smooth = true
-            end
-          end
-        end
+        finish_surface(group.entities, s[:smooth_deg] ? s[:smooth_deg].degrees : nil)
+        orient_outwards(group)
+        raise "Mesh #{s[:name]} is not a watertight solid." if s[:require_solid] && !group.manifold?
 
         apply_material_spec(model, group, s[:material]) if s[:material]
         apply_tag(model, group, s[:tag]) if s[:tag]
-        created << { 'id' => group.persistent_id.to_s, 'name' => s[:name], 'is_solid' => group.manifold? }
+        created << { 'id' => group.persistent_id.to_s, 'name' => s[:name] }.merge(quality_report(group))
       end
       model.commit_operation
     rescue StandardError
@@ -190,21 +182,43 @@ module AISketchBridge
       raise ArgumentError, 'Each sweep must be an object.' unless sw.is_a?(Hash)
 
       name = validate_visible_name(sw.fetch('name'), label: 'Sweep name')
-      raw_path = sw.fetch('path_3d_mm')
-      unless raw_path.is_a?(Array) && (2..128).cover?(raw_path.size)
-        raise ArgumentError, 'path_3d_mm requires 2–128 3D points.'
-      end
-      path_pts = raw_path.map { |p| triple(p, positive: false) }
       closed = sw['closed'] == true
-      raise ArgumentError, 'Closed path requires at least 3 points.' if closed && path_pts.size < 3
+      tolerance = validate_curve_tolerance(sw['curve_tolerance_mm'])
+      profile, turn, profile_arc = curved_outline(sw.fetch('profile_2d_mm'), tolerance)
+      raise ArgumentError, 'Give either path_2d_mm or path_3d_mm.' if sw.key?('path_2d_mm') == sw.key?('path_3d_mm')
 
-      profile = sw.fetch('profile_2d_mm')
-      validate_outline(profile)
+      flat = nil
+      if sw.key?('path_2d_mm')
+        raw_path = sw['path_2d_mm']
+        unless raw_path.is_a?(Array) && (2..128).cover?(raw_path.size)
+          raise ArgumentError, 'path_2d_mm requires 2–128 points.'
+        end
+        plane = sw['plane'] || 'XY'
+        raise ArgumentError, 'plane must be XY, XZ or YZ.' unless SWEEP_PLANES.key?(plane)
+
+        path_pts, path_turn, path_arc = expand_bulges(raw_path, closed: closed, tolerance: tolerance, label: 'Path')
+        turn = [turn, path_turn].max
+        ring = closed ? path_pts + [path_pts[0]] : path_pts
+        if ring.each_cons(2).any? { |a, b| Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.1 }
+          raise ArgumentError, 'Path points must be at least 0.1 mm apart, without repeating the first point.'
+        end
+        flat = { plane: plane, origin: triple(sw['origin_mm'] || [0, 0, 0], positive: false), path: path_pts, closed: closed, profile: profile,
+                 profile_arc: profile_arc, path_arc: path_arc }
+      else
+        raw_path = sw['path_3d_mm']
+        unless raw_path.is_a?(Array) && (2..128).cover?(raw_path.size)
+          raise ArgumentError, 'path_3d_mm requires 2–128 3D points.'
+        end
+        path_pts = raw_path.map { |p| triple(p, positive: false) }
+      end
+      raise ArgumentError, 'Closed path requires at least 3 points.' if closed && path_pts.size < 3
+      raise ArgumentError, 'Too many faces for one sweep. Raise curve_tolerance_mm.' if path_pts.size * profile.size > 20_000
       mat_spec = validate_material_spec(sw['material'], fallback_rgb: sw['rgb'])
       tag_name = sw['tag'] ? validate_visible_name(sw['tag'], label: 'tag') : nil
 
       {
-        name: name, path_pts: path_pts, closed: closed, profile: profile,
+        name: name, path_pts: path_pts, closed: closed, profile: profile, flat: flat, smooth: turn,
+        rot_z: validate_rotation_z(sw['rotation_z_deg'] || 0),
         material: mat_spec, tag: tag_name
       }
     end
@@ -225,53 +239,20 @@ module AISketchBridge
         group = target_entities.add_group
         group.name = s[:name]
 
-        pt3ds = s[:path_pts].map { |p| Geom::Point3d.new(*p.map(&:mm)) }
-        pt3ds << pt3ds[0] if s[:closed] && pt3ds[0].distance(pt3ds[-1]) > 0.01.mm
-
-        tangent = pt3ds[1] - pt3ds[0]
-        raise "First path segment is too short for #{s[:name]}." if tangent.length < 0.1.mm
-        tangent.normalize!
-
-        if tangent.z.abs < 0.99
-          up_vec = Geom::Vector3d.new(0, 0, 1)
-          # Project Z_AXIS orthogonal to tangent
-          dot_tz = tangent.dot(up_vec)
-          up_vec = Geom::Vector3d.new(-tangent.x * dot_tz, -tangent.y * dot_tz, 1.0 - tangent.z * dot_tz).normalize
-          right_vec = tangent.cross(up_vec).normalize
+        curve_edge = nil
+        if s[:flat]
+          curve_edge = build_flat_sweep(group.entities, s[:flat])
+          turn_about = Geom::Point3d.new(*s[:flat][:origin].map(&:mm))
         else
-          right_vec = Geom::Vector3d.new(1, 0, 0)
-          up_vec = Geom::Vector3d.new(0, 1, 0)
+          turn_about = sweep_along_3d(group, s)
         end
-
-        origin_pt = pt3ds[0]
-        prof_pts = s[:profile].map do |u, v|
-          Geom::Point3d.new(
-            origin_pt.x + right_vec.x * u.mm + up_vec.x * v.mm,
-            origin_pt.y + right_vec.y * u.mm + up_vec.y * v.mm,
-            origin_pt.z + right_vec.z * u.mm + up_vec.z * v.mm
-          )
-        end
-
-        face = group.entities.add_face(prof_pts)
-        raise "Could not build Follow Me profile face for #{s[:name]}." unless face
-
-        path_edges = []
-        (0...(pt3ds.size - 1)).each do |i|
-          next if pt3ds[i].distance(pt3ds[i + 1]) < 0.1.mm
-          e = group.entities.add_line(pt3ds[i], pt3ds[i + 1])
-          path_edges << e if e
-        end
-        raise "Could not build Follow Me path for #{s[:name]}." if path_edges.empty?
-
-        ok = face.followme(path_edges)
-        raise "Follow Me failed for #{s[:name]}." unless ok
-
-        # Remove stray path edges that are not bound to any face
-        path_edges.each { |e| e.erase! if e.valid? && e.faces.empty? }
+        finish_surface(group.entities, s[:smooth], &curve_edge)
+        orient_outwards(group)
+        apply_3d_rotations(group, turn_about, [0.0, 0.0, s[:rot_z]]) unless s[:rot_z].zero?
 
         apply_material_spec(model, group, s[:material]) if s[:material]
         apply_tag(model, group, s[:tag]) if s[:tag]
-        created << { 'id' => group.persistent_id.to_s, 'name' => s[:name], 'is_solid' => group.manifold? }
+        created << { 'id' => group.persistent_id.to_s, 'name' => s[:name] }.merge(quality_report(group))
       end
       model.commit_operation
     rescue StandardError
@@ -279,6 +260,54 @@ module AISketchBridge
       raise
     end
     { 'created' => created, 'parent_path' => path_segments }
+  end
+
+  # Free 3D paths (handrails) use SketchUp Follow Me.
+  def self.sweep_along_3d(group, s)
+    pt3ds = s[:path_pts].map { |p| Geom::Point3d.new(*p.map(&:mm)) }
+    pt3ds << pt3ds[0] if s[:closed] && pt3ds[0].distance(pt3ds[-1]) > 0.01.mm
+
+    tangent = pt3ds[1] - pt3ds[0]
+    raise "First path segment is too short for #{s[:name]}." if tangent.length < 0.1.mm
+    tangent.normalize!
+
+    if tangent.z.abs < 0.99
+      up_vec = Geom::Vector3d.new(0, 0, 1)
+      # Project Z_AXIS orthogonal to tangent
+      dot_tz = tangent.dot(up_vec)
+      up_vec = Geom::Vector3d.new(-tangent.x * dot_tz, -tangent.y * dot_tz, 1.0 - tangent.z * dot_tz).normalize
+      right_vec = tangent.cross(up_vec).normalize
+    else
+      right_vec = Geom::Vector3d.new(1, 0, 0)
+      up_vec = Geom::Vector3d.new(0, 1, 0)
+    end
+
+    origin_pt = pt3ds[0]
+    prof_pts = s[:profile].map do |u, v|
+      Geom::Point3d.new(
+        origin_pt.x + right_vec.x * u.mm + up_vec.x * v.mm,
+        origin_pt.y + right_vec.y * u.mm + up_vec.y * v.mm,
+        origin_pt.z + right_vec.z * u.mm + up_vec.z * v.mm
+      )
+    end
+
+    face = group.entities.add_face(prof_pts)
+    raise "Could not build Follow Me profile face for #{s[:name]}." unless face
+
+    path_edges = []
+    (0...(pt3ds.size - 1)).each do |i|
+      next if pt3ds[i].distance(pt3ds[i + 1]) < 0.1.mm
+      e = group.entities.add_line(pt3ds[i], pt3ds[i + 1])
+      path_edges << e if e
+    end
+    raise "Could not build Follow Me path for #{s[:name]}." if path_edges.empty?
+
+    ok = face.followme(path_edges)
+    raise "Follow Me failed for #{s[:name]}." unless ok
+
+    # Remove stray path edges that are not bound to any face
+    path_edges.each { |e| e.erase! if e.valid? && e.faces.empty? }
+    origin_pt
   end
 
   def self.find_solid_instance(model, id_val, name_val)

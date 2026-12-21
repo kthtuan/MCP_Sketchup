@@ -27,7 +27,7 @@ static partial class Bridge
     const string Version = "2.1.0";
     const string DefaultRemoteUrl = "https://mcp.ktsdata.com/mcp";
     const string StaticRemoteFallbackInstructions =
-        "AI Sketch Bridge provides 21 local SketchUp tools and optional read-only remote planning tools. " +
+        "AI Sketch Bridge provides 22 local SketchUp tools and optional read-only remote planning tools. " +
         "Always start with model_info; tag every created Group/Component, reusing existing tags or calling setup_tags with preset \"ifc_bim\" first if none exist. " +
         "Nest geometry for section hatching: innermost group per material tagged with a tags_summary.material_tags name (m_* convention, e.g. m_brick#1, m_concrete#1), inside an element group (A-WALL, S-SLAB), inside a storey group (LVL-01); intermediate groups stay Untagged. " +
         "Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation.";
@@ -424,7 +424,7 @@ static partial class Bridge
     }
     static readonly string[] KnownTools = {
         "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
-        "list_extensions", "select_entities", "read_drawing",
+        "list_extensions", "select_entities", "read_drawing", "check_clashes",
         "create_boxes", "create_extrusions", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component"
@@ -433,7 +433,7 @@ static partial class Bridge
     static Map Call(string tool, Map args) {
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view"
-            || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing";
+            || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing" || tool == "check_clashes";
         bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_mesh"
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
@@ -447,13 +447,15 @@ static partial class Bridge
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
+        int seconds = edit ? 45 : (tool == "read_drawing" ? 60 : tool == "check_clashes" ? 40 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
             if (tool == "list_entities") {
                 if (args.ContainsKey("limit")) payload["limit"] = args["limit"];
                 if (args.ContainsKey("name_contains")) payload["name_contains"] = args["name_contains"];
                 if (args.ContainsKey("only_selected")) payload["only_selected"] = args["only_selected"];
+            } else if (tool == "check_clashes") {
+                foreach (var k in new[]{"target_ids","tolerance_mm","limit"}) if (args.ContainsKey(k)) payload[k] = args[k];
             } else if (tool == "inspect_entities") {
                 if (args.ContainsKey("target_ids")) payload["target_ids"] = args["target_ids"];
             } else if (tool == "capture_view") {
@@ -580,7 +582,8 @@ static partial class Bridge
         var parentPathSchema = new { type = "array", minItems = 1, maxItems = 6, items = tagSchema };
         var idList12 = new { type = "array", minItems = 1, maxItems = 12, items = new { type = "string", minLength = 1, maxLength = 64 } };
         var idList128 = new { type = "array", minItems = 1, maxItems = 128, items = new { type = "string", minLength = 1, maxLength = 64 } };
-        var pts2dSchema = new { type = "array", minItems = 3, maxItems = 96, items = new { type = "array", minItems = 2, maxItems = 2, items = new { type = "number", minimum = -1000000, maximum = 1000000 } } };
+        var curveTolSchema = new { type = "number", minimum = 0.05, maximum = 20, description = "Largest gap between facet and true arc. Default 0.5." };
+        var pts2dSchema = new { type = "array", minItems = 2, maxItems = 96, description = "Points [x, y] or [x, y, bulge] in mm.", items = new { type = "array", minItems = 2, maxItems = 3, items = new { type = "number", minimum = -1000000, maximum = 1000000 } } };
         var box = new { type = "object", additionalProperties = false, required = new[]{"name","origin_mm","size_mm"},
             properties = new { name = new {type="string", minLength=1, maxLength=64}, origin_mm = xyz, size_mm = dims,
                 rotation_z_deg = rotSchema, rotate_deg = rot3Schema, rgb = rgbSchema, material = matSchema, tag = tagSchema } };
@@ -606,10 +609,13 @@ static partial class Bridge
             }
         };
         var sweepSchema = new {
-            type = "object", additionalProperties = false, required = new[]{"name","path_3d_mm","profile_2d_mm"},
+            type = "object", additionalProperties = false, required = new[]{"name","profile_2d_mm"},
             properties = new {
                 name = tagSchema,
                 path_3d_mm = new { type = "array", minItems = 2, maxItems = 128, items = xyz },
+                path_2d_mm = new { type = "array", minItems = 2, maxItems = 128, items = pts2dSchema.items },
+                plane = new { type = "string", @enum = new[]{"XY","XZ","YZ"} }, origin_mm = xyz,
+                rotation_z_deg = rotSchema, curve_tolerance_mm = curveTolSchema,
                 closed = new { type = "boolean" },
                 profile_2d_mm = pts2dSchema,
                 rgb = rgbSchema, material = matSchema, tag = tagSchema
@@ -720,19 +726,25 @@ static partial class Bridge
                           limit = new { type = "integer", minimum = 1, maximum = 2000 }
                       } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
+            new { name = "check_clashes", description = "Find solids that run into each other (a stair tread through a wall, a window on a solid wall, overlapping walls). Read-only. Measures each overlap with SketchUp Pro solid intersection on temporary copies and returns volume_mm3, overlap box and both parts with id, path and tag. Touching faces thinner than tolerance_mm are ignored. target_ids limits the check to those parts against the whole model.",
+                  inputSchema = new {type="object", additionalProperties=false,
+                      properties = new { target_ids = new {type="array", minItems=1, maxItems=64, items=tagSchema},
+                          tolerance_mm = new {type="number", minimum=0.1, maximum=100}, limit = new {type="integer", minimum=1, maximum=200} } },
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
             new { name = "create_boxes", description = "Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","boxes"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           boxes = new {type="array", minItems=1, maxItems=12, items=box} } },
                   annotations = new {readOnlyHint=false, destructiveHint=false, openWorldHint=false, idempotentHint=false} },
-            new { name = "create_extrusions", description = "Extrude 1–12 closed 2D profiles as solid groups with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.",
+            new { name = "create_extrusions", description = "Extrude 1–12 closed 2D profiles as solid groups with real holes (holes_mm) and true arcs: a point [x, y, bulge] bends the segment that starts there, bulge = 2*rise/chord, positive = left turn. Curved facets are smoothed automatically. Optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","profiles"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           profiles = new {type="array", minItems=1, maxItems=12, items=new {
                               type="object", additionalProperties=false, required=new[]{"name","origin_mm","plane","points_mm","depth_mm"},
                               properties=new { name=tagSchema, origin_mm=xyz,
                                   plane=new {type="string",@enum=new[]{"XY","XZ","YZ"}}, depth_mm=new {type="number",minimum=1,maximum=1000000},
-                                  points_mm=pts2dSchema, rotation_z_deg=rotSchema, rotate_deg=rot3Schema, rgb=rgbSchema, material=matSchema, tag=tagSchema }
+                                  points_mm=pts2dSchema, holes_mm=new {type="array",maxItems=24,items=pts2dSchema}, curve_tolerance_mm=curveTolSchema,
+                                  rotation_z_deg=rotSchema, rotate_deg=rot3Schema, rgb=rgbSchema, material=matSchema, tag=tagSchema }
                           }} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
             new { name = "create_mesh", description = "Create 1–8 true 3D polygon meshes/solids from 3D vertices_mm and face index lists (ideal for sloped hip/L-shaped roofs, gables, chamfers, stairs and angled planes).",
@@ -745,7 +757,7 @@ static partial class Bridge
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           curves = new {type="array", minItems=1, maxItems=16, items=curveSchema} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "follow_me", description = "Sweep 1–8 2D cross-section profiles [right_mm, up_mm] along 3D paths using SketchUp Follow Me (ideal for belt moldings, roof cornices, arch trims, handrails and eaves).",
+            new { name = "follow_me", description = "Sweep 1–8 2D cross-section profiles [right_mm, up_mm]. Use path_2d_mm (plane, origin_mm) for moldings, cornices and arch trims: exact mitres, arcs by bulge. Use path_3d_mm for free 3D paths such as handrails.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","sweeps"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           sweeps = new {type="array", minItems=1, maxItems=8, items=sweepSchema} } },
