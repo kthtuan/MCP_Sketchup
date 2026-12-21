@@ -1,0 +1,126 @@
+# Geometry quality gate: run inside SketchUp before signing a release (see docs/release-checklist.md).
+#
+#   "C:\Program Files\SketchUp\SketchUp 2025\SketchUp\SketchUp.exe" -RubyStartup "<repo>\tests\sketchup_gate.rb" "<an empty .skp>"
+#
+# Builds synthetic samples with the plugin's own write tools from this checkout (no customer drawings):
+# an arched opening, a curved stair body with a smoothed underside, a moulding with arcs and square
+# corners, boxes cut by a boolean, a welded curve and a section. Each sample is checked for a closed solid,
+# no open edges, no edges that only split a flat face, chord error within tolerance, and no clashes
+# between samples. Results go to %TEMP%\ai_sketch_bridge_gate.json. The model is never saved.
+# Set GATE_CLEAR=1 to clear a model that is not empty; set GATE_QUIT=1 to close SketchUp afterwards.
+require 'json'
+
+module AISketchBridgeGate
+  ROOT = File.expand_path('..', __dir__)
+  OUT = File.join(ENV['TEMP'] || Dir.tmpdir, 'ai_sketch_bridge_gate.json')
+  TOL = 0.5
+
+  def self.run
+    model = Sketchup.active_model
+    results = []
+    check = ->(name, ok, detail = nil) { results << { 'check' => name, 'pass' => ok ? true : false, 'detail' => detail } }
+    begin
+      if model.entities.length.positive?
+        raise 'Open an empty .skp (or set GATE_CLEAR=1): the gate does not build into a real model.' unless ENV['GATE_CLEAR'] == '1'
+
+        model.entities.clear!
+      end
+      %w[materials scene curves geometry extrusions tags clashes sections].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      b = AISketchBridge
+      # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
+      b.define_singleton_method(:model_token) { |_m| 'gate' }
+      b.define_singleton_method(:check_deadline) { |_r| nil }
+      b.define_singleton_method(:confirm_edit) { |_m, always_ask: false| true }
+      b.define_singleton_method(:ensure_root_editing_context) { |_m| nil }
+      t = { 'model_token' => 'gate' }
+      group = ->(name) { model.entities.grep(Sketchup::Group).find { |g| g.name == name } }
+      quality = lambda do |label, name|
+        row = b.quality_report(group.call(name))
+        check.call("#{label}: closed solid", row['is_solid'])
+        check.call("#{label}: no open edges", row['open_edges'].zero?, row['open_edges'])
+        check.call("#{label}: no flat split edges", row['flat_split_edges'].zero?, row['flat_split_edges'])
+      end
+
+      # 1. Wall with an arched window (jambs run tangent into a semicircle of radius 500).
+      b.create_extrusions(model, t.merge('profiles' => [{
+        'name' => 'Gate_ArchWall', 'plane' => 'XZ', 'origin_mm' => [0, 0, 0], 'depth_mm' => 200, 'curve_tolerance_mm' => TOL,
+        'points_mm' => [[0, 0], [3000, 0], [3000, 3000], [0, 3000]],
+        'holes_mm' => [[[1000, 500], [2000, 500], [2000, 1800, 1], [1000, 1800]]]
+      }]))
+      quality.call('arched wall', 'Gate_ArchWall')
+      g = group.call('Gate_ArchWall')
+      on_arc = ->(pt) { (Math.hypot(pt.x.to_mm - 1500, pt.z.to_mm - 1800) - 500).abs < 0.05 && pt.z.to_mm > 1799.9 }
+      arc_edges = g.entities.grep(Sketchup::Edge).select { |e| on_arc.call(e.start.position) && on_arc.call(e.end.position) && (e.start.position.y - e.end.position.y).abs < 0.001 }
+      worst = arc_edges.map { |e| m = Geom.linear_combination(0.5, e.start.position, 0.5, e.end.position); 500 - Math.hypot(m.x.to_mm - 1500, m.z.to_mm - 1800) }.max
+      check.call('arched wall: chord error <= tolerance', worst && worst <= TOL + 1e-6, worst&.round(3))
+      springing = g.entities.grep(Sketchup::Edge).select { |e| [e.start.position, e.end.position].all? { |p| (p.x.to_mm - 2000).abs < 0.01 && (p.z.to_mm - 1800).abs < 0.01 } }
+      check.call('arched wall: tangent springing is smooth', springing.any? && springing.all?(&:smooth?), springing.size)
+      corner = g.entities.grep(Sketchup::Edge).select { |e| [e.start.position, e.end.position].all? { |p| p.x.to_mm.abs < 0.01 && p.z.to_mm.abs < 0.01 } }
+      check.call('arched wall: square corner stays hard', corner.any? && corner.none?(&:smooth?), corner.size)
+
+      # 2. Quarter-turn stair body with a twisted underside: only the listed underside edges are smoothed.
+      n = 12
+      verts = []
+      (0..n).each do |k|
+        a = Math::PI / 2 * k / n
+        top = 150 + 1200.0 * k / n
+        [[300, top], [1200, top], [300, top - 150], [1200, top - 150]].each { |r, z| verts << [4000 + r * Math.cos(a), r * Math.sin(a), z] }
+      end
+      faces = []
+      smooth = []
+      (0...n).each do |k|
+        it, ot, ib, ob = (0..3).map { |j| 4 * k + j }
+        it2, ot2, ib2, ob2 = (0..3).map { |j| 4 * (k + 1) + j }
+        faces.push([it, ot, ot2], [it, ot2, it2], [ib, ob2, ob], [ib, ib2, ob2], [it, it2, ib2], [it, ib2, ib], [ot, ob, ob2], [ot, ob2, ot2])
+        smooth.push([ib, ob2])
+        smooth.push([ib2, ob2]) if k < n - 1
+      end
+      faces.push([0, 2, 3, 1], [4 * n, 4 * n + 1, 4 * n + 3, 4 * n + 2])
+      b.create_mesh(model, t.merge('meshes' => [{ 'name' => 'Gate_StairBody', 'vertices_mm' => verts, 'faces' => faces,
+                                                  'smooth_edges' => smooth, 'require_solid' => true }]))
+      quality.call('stair body', 'Gate_StairBody')
+      sg = group.call('Gate_StairBody')
+      below = sg.entities.grep(Sketchup::Edge).select { |e| e.faces.size == 2 && e.faces.all? { |f| f.normal.z < -0.2 } }
+      check.call('stair body: underside smoothed', below.any? && below.all?(&:smooth?), below.size)
+      check.call('stair body: arrises stay hard', sg.entities.grep(Sketchup::Edge).count { |e| !e.smooth? } >= 4 * n)
+
+      # 3. Moulding: quarter-round profile swept along a path with a square corner and a tangent arc.
+      b.follow_me(model, t.merge('sweeps' => [{
+        'name' => 'Gate_Moulding', 'plane' => 'XY', 'origin_mm' => [0, 3000, 0], 'curve_tolerance_mm' => TOL,
+        'profile_2d_mm' => [[0, 0], [60, 0, Math.tan(Math::PI / 8)], [0, 60]],
+        'path_2d_mm' => [[0, 0], [1500, 0], [1500, 900, -Math.tan(Math::PI / 8)], [1800, 1200], [2400, 1200]]
+      }]))
+      quality.call('moulding', 'Gate_Moulding')
+
+      # 4. Boxes and a boolean cut.
+      b.create_boxes(model, t.merge('boxes' => [{ 'name' => 'Gate_Block', 'origin_mm' => [0, 6000, 0], 'size_mm' => [1000, 600, 900] },
+                                               { 'name' => 'Gate_Cutter', 'origin_mm' => [200, 5900, 300], 'size_mm' => [300, 800, 300] }]))
+      cut = b.boolean_solid(model, t.merge('operations' => [{ 'operation' => 'subtract', 'target_name' => 'Gate_Block', 'tool_name' => 'Gate_Cutter', 'result_name' => 'Gate_Block' }]))
+      block = group.call('Gate_Block') || model.entities.grep(Sketchup::ComponentInstance).find { |c| c.name == 'Gate_Block' }
+      check.call('boolean: result is a solid', block&.manifold?, cut['results']&.size || cut.keys)
+      check.call('boolean: cutter consumed', group.call('Gate_Cutter').nil?)
+
+      # 5. A welded curve.
+      curve = b.create_curves(model, t.merge('curves' => [{ 'name' => 'Gate_Curve', 'weld' => true,
+                                                           'points_3d_mm' => (0..24).map { |i| [6000 + 500 * Math.cos(i * Math::PI / 12), 6000 + 500 * Math.sin(i * Math::PI / 12), 0] } }]))
+      check.call('curve: created', Array(curve['created']).any?)
+
+      # 6. A section through the arched wall.
+      sec = b.create_section(model, t.merge('name' => 'Gate Section', 'kind' => 'section', 'line_mm' => [[1500, -500], [1500, 3500]], 'look' => 'left'))
+      check.call('section: created', !sec.nil? && !sec.key?('error'), sec && sec.keys.first(6))
+
+      # 7. No sample runs into another.
+      cl = b.check_clashes(model, t)
+      check.call('no clashes between samples', cl['clash_count'].zero?, cl['clashes']&.map { |c| [c['a']['path'], c['b']['path']] })
+      check.call('clash check measured solids', cl['method'] == 'solid_intersection', cl['method'])
+    rescue StandardError => e
+      check.call('gate ran to the end', false, "#{e.class}: #{e.message} @ #{e.backtrace.first(3).join(' | ')}")
+    end
+    failed = results.reject { |r| r['pass'] }
+    File.write(OUT, JSON.pretty_generate('sketchup' => Sketchup.version, 'passed' => failed.empty?, 'failed' => failed.size, 'checks' => results))
+    puts "Geometry gate: #{failed.empty? ? 'PASS' : "#{failed.size} FAILED"} -> #{OUT}"
+    Sketchup.quit if ENV['GATE_QUIT'] == '1'
+  end
+end
+
+UI.start_timer(3, false) { AISketchBridgeGate.run }

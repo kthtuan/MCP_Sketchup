@@ -594,7 +594,7 @@ export function buildCatalog() {
     },
     {
       name: 'check_clashes',
-      description: 'Find solids that run into each other (a stair tread through a wall, a window on a solid wall, overlapping walls). Read-only. Measures each overlap with SketchUp Pro solid intersection on temporary copies and returns volume_mm3, overlap box and both parts with id, path and tag. Touching faces thinner than tolerance_mm are ignored. target_ids limits the check to those parts against the whole model.',
+      description: 'Find solids that run into each other (a stair tread through a wall, a window on a solid wall, overlapping walls). Read-only. Measures each overlap with SketchUp Pro solid intersection on temporary copies and returns volume_mm3, overlap box and both parts with id, path and tag. Touching faces thinner than tolerance_mm are ignored. target_ids limits the check to the parts inside those placed instances (other copies of the same component elsewhere are not targets) against the whole model. The temporary copies live in an operation that is always undone: the file is not marked modified and nothing enters Undo, but other extensions watching the model may see a scratch group added and removed.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,

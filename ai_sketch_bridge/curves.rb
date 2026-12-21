@@ -4,6 +4,8 @@ module AISketchBridge
   # bulge = tan(included angle / 4) = 2 * rise / chord, positive when the arc turns left.
   MAX_CURVE_POINTS = 512 unless defined?(MAX_CURVE_POINTS)
   MAX_FACET_TURN = 15.0 * Math::PI / 180 unless defined?(MAX_FACET_TURN)
+  # An arc end is smoothed into its neighbour only when the two meet within this angle (tangent).
+  TANGENT_TOLERANCE = 0.5 * Math::PI / 180 unless defined?(TANGENT_TOLERANCE)
 
   def self.validate_curve_tolerance(value)
     return 0.5 if value.nil?
@@ -15,7 +17,8 @@ module AISketchBridge
   end
 
   # Returns [points, largest turn between two facets in radians, arc flags].
-  # arc[i] is true when point i lies on an arc, its two ends included.
+  # arc[i] is true when point i lies inside an arc, or at an arc end where the arc meets the next
+  # segment tangentially. An arc end that makes a corner, even a shallow one, stays false so it keeps a hard edge.
   def self.expand_bulges(raw, closed:, tolerance:, label: 'Profile')
     unless raw.is_a?(Array) && raw.all? { |p|
       p.is_a?(Array) && [2, 3].include?(p.size) && p.all? { |n| n.is_a?(Numeric) && n.finite? && n.abs <= 1_000_000 }
@@ -29,15 +32,24 @@ module AISketchBridge
     arc = []
     first_index = []
     arc_ends = []
+    # Tangent direction (radians) leaving each input point and arriving at it, per segment.
+    leave = {}
+    arrive = {}
     turn_max = 0.0
     raw.each_with_index do |(x, y, bulge), i|
       first_index << points.size
       points << [x.to_f, y.to_f]
       arc << false
+      nxt = raw[(i + 1) % raw.size]
+      if closed || i < raw.size - 1
+        chord_dir = Math.atan2(nxt[1] - y, nxt[0] - x)
+        half = bulge.nil? ? 0.0 : 2 * Math.atan(bulge)
+        leave[i] = chord_dir - half
+        arrive[(i + 1) % raw.size] = chord_dir + half
+      end
       next if bulge.nil? || bulge.abs < 1e-9
 
-      arc[-1] = true
-      arc_ends << (i + 1) % raw.size
+      arc_ends << i << (i + 1) % raw.size
 
       nx, ny = raw[(i + 1) % raw.size]
       chord = Math.hypot(nx - x, ny - y)
@@ -61,7 +73,13 @@ module AISketchBridge
       end
       raise ArgumentError, "#{label} has too many curve points. Raise curve_tolerance_mm." if points.size > MAX_CURVE_POINTS
     end
-    arc_ends.each { |r| arc[first_index[r]] = true }
+    arc_ends.uniq.each do |r|
+      a = arrive[r]
+      b = leave[r]
+      # The open ends of a path have only one segment: nothing to break there.
+      tangent = a.nil? || b.nil? || (Math.atan2(Math.sin(b - a), Math.cos(b - a))).abs < TANGENT_TOLERANCE
+      arc[first_index[r]] = true if tangent
+    end
     [points, turn_max, arc]
   end
 

@@ -34,8 +34,28 @@ check('straight outline unchanged', B.curved_outline([[0, 0], [10, 0], [10, 10]]
 pts, _, arc = B.expand_bulges([[0, 0], [1000, 0], [2000, 87.5], [2000, 1000, 0.2], [0, 1000]], closed: true, tolerance: 0.5)
 check('arc flags match points', arc.size == pts.size)
 check('shallow drawn corner not marked', arc[0..2] == [false, false, false])
-check('arc ends and facets marked', arc[3..].all? && arc.size > 6)
-check('closing arc marks first point', B.expand_bulges([[0, 0], [100, 0], [100, 100, 0.3]], closed: true, tolerance: 0.5)[2][0])
+check('arc facets marked', arc[4..-2].all? && arc.size > 6)
+check('arc ends that make corners stay hard', !arc[3] && !arc[-1])
+check('closing arc: corner at the first point stays hard', !B.expand_bulges([[0, 0], [100, 0], [100, 100, 0.3]], closed: true, tolerance: 0.5)[2][0])
+
+# Tangent arc (a rounded corner) smooths into both straights; a 5 degree kink at the arc end stays hard.
+r = 200.0
+b90 = Math.tan(Math::PI / 8)
+pts, _, arc = B.expand_bulges([[0, 0], [1000 - r, 0, b90], [1000, r], [1000, 1000], [0, 1000]], closed: true, tolerance: 0.5)
+i_start = pts.index([1000 - r, 0.0])
+i_end = pts.index { |x, y| (x - 1000).abs < 1e-9 && (y - r).abs < 1e-9 }
+check('tangent arc start smooth', arc[i_start])
+check('tangent arc end smooth', arc[i_end])
+kink = 5 * Math::PI / 180
+pts, _, arc = B.expand_bulges([[0, 0], [1000 - r, 0, Math.tan((Math::PI / 2 - kink) / 4)], [1000, r], [1000, 1000], [0, 1000]], closed: true, tolerance: 0.5)
+check('2.5 degree kink at arc start stays hard', !arc[pts.index([1000 - r, 0.0])])
+# Open path: arc at the start of the path keeps its free end marked.
+check('open path free end', B.expand_bulges([[0, 0, 0.3], [100, 0], [200, 0]], closed: false, tolerance: 0.5)[2][0])
+# Two arcs meeting tangentially (S curve) smooth through; meeting at a corner do not.
+s_pts, _, s_arc = B.expand_bulges([[0, 0, 0.4], [100, 0, -0.4], [200, 0]], closed: false, tolerance: 0.5)
+check('S curve joint smooth', s_arc[s_pts.index([100.0, 0.0])])
+c_pts, _, c_arc = B.expand_bulges([[0, 0, 0.4], [100, 0, 0.4], [200, 0]], closed: false, tolerance: 0.5)
+check('scalloped joint hard', !c_arc[c_pts.index([100.0, 0.0])])
 
 square = [[0, 0], [100, 0], [100, 100], [0, 100]]
 check('good hole', !refused? { B.validate_holes(square, [[[10, 10], [20, 10], [20, 20]]]) })
