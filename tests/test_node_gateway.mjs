@@ -301,8 +301,13 @@ test('Every SketchUp edit prompt goes through confirm_edit; delete and boolean a
   const files = fs.readdirSync(dir).filter(f => f.endsWith('.rb'));
   const src = Object.fromEntries(files.map(f => [f, fs.readFileSync(new URL(f, dir), 'utf8').replace(/\r\n/g, '\n')]));
   const all = Object.values(src).join('\n');
-  // Only the toggle itself and confirm_edit may show a raw Yes/No box.
-  assert.equal((all.match(/UI\.messagebox\([^\n]*MB_YESNO/g) || []).length, 2);
+  // Only the toggle itself and confirm_edit may show a raw Yes/No box for the model.
+  const modelSrc = Object.entries(src).filter(([f]) => f !== 'updates.rb').map(([, s]) => s).join('\n');
+  assert.equal((modelSrc.match(/UI\.messagebox\([^\n]*MB_YESNO/g) || []).length, 2);
+  // The update prompt only opens the release page; it never touches the model.
+  const updateAsks = src['updates.rb'].split('\n').filter(l => /UI\.messagebox\([^\n]*MB_YESNO/.test(l));
+  assert.equal(updateAsks.length, 1);
+  assert.match(updateAsks[0], /UI\.openURL\(page\) if UI\.messagebox/);
   for (const prompt of ['Delete #{matched.size}', 'Run Solid Boolean']) {
     const line = all.split('\n').find(l => l.includes(prompt));
     assert.match(line, /confirm_edit\(.*always_ask: true\)/, prompt);

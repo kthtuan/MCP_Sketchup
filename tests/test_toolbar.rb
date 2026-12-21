@@ -81,6 +81,7 @@ module Sketchup
   end
 end
 
+load File.expand_path('../ai_sketch_bridge/updates.rb', __dir__)
 path = File.expand_path('../ai_sketch_bridge/main.rb', __dir__)
 eval(File.read(path, encoding: 'UTF-8').sub(/^require 'sketchup.rb'\r?\n/, ''), TOPLEVEL_BINDING, path)
 

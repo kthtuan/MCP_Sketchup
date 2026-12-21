@@ -11,6 +11,7 @@ Sketchup.require('ai_sketch_bridge/extrusions')
 Sketchup.require('ai_sketch_bridge/tags')
 Sketchup.require('ai_sketch_bridge/drawing')
 Sketchup.require('ai_sketch_bridge/clashes')
+Sketchup.require('ai_sketch_bridge/updates')
 Sketchup.require('ai_sketch_bridge/chat_dialog')
 
 module AISketchBridge
@@ -33,13 +34,14 @@ module AISketchBridge
       File.expand_path('tags.rb', EXTENSION_ROOT),
       File.expand_path('drawing.rb', EXTENSION_ROOT),
       File.expand_path('clashes.rb', EXTENSION_ROOT),
+      File.expand_path('updates.rb', EXTENSION_ROOT),
       File.expand_path('chat_dialog.rb', EXTENSION_ROOT),
       File.expand_path('main.rb', EXTENSION_ROOT)
     ].freeze
   end
 
   def self.extension_version
-    '1.5.0'
+    '1.5.1'
   end
 
   def self.protocol_version
@@ -628,6 +630,10 @@ module AISketchBridge
     menu.set_validation_proc(auto_item) { auto_approve? ? MF_CHECKED : MF_UNCHECKED }
     browser = menu.add_submenu('Open official sign-in guides')
     BROWSER_PAGES.each { |name, url| browser.add_item(name) { UI.openURL(url) } }
+    menu.add_separator
+    menu.add_item('Check for updates...') { check_for_updates }
+    daily_item = menu.add_item('Check for updates daily') { toggle_daily_update_check }
+    menu.set_validation_proc(daily_item) { daily_update_check? ? MF_CHECKED : MF_UNCHECKED }
 
     # Toolbar (View > Toolbars > AI Sketch Bridge). Start and Stop grey out to show the bridge state.
     chat_cmd = toolbar_command('Open AI Chat', 'chat', 'Open the AI Sketch Bridge chat panel.') { ChatDialog.open }
@@ -645,6 +651,7 @@ module AISketchBridge
     toolbar.add_separator
     toolbar.add_item(auto_cmd)
     toolbar.get_last_state == TB_NEVER_SHOWN ? toolbar.show : toolbar.restore
+    schedule_daily_update_check
     file_loaded(__FILE__)
   end
 end

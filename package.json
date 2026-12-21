@@ -1,6 +1,6 @@
 {
   "name": "ai-sketch-bridge",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Zero-dependency local STDIO MCP adapter & optional stateless Remote MCP gateway for SketchUp (Windows & macOS, no .exe compilation required).",
   "type": "module",
   "bin": {
