@@ -37,6 +37,67 @@ export const ALLOWED_REMOTE_TOOLS = [
 export const REMOTE_PLAN_TOOL_PATTERN = /^plan_[a-z][a-z0-9_]{1,58}$/;
 export const MAX_REMOTE_TOOLS = 32;
 // plan_* names beyond the static allowlist are accepted only from the default (owner-operated) host.
+// Remote planners describe inputs with draft-07 JSON Schema: tuple `items` arrays and `$ref` pointers.
+// ChatGPT and Gemini-based apps (Antigravity) silently drop any tool whose schema uses them, so the AI
+// saw only remote_status. Rewrite each schema into the plain subset every client accepts.
+export function portableSchema(schema) {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return { type: 'object', properties: {} };
+  const root = schema;
+  const lookup = (ref) => {
+    if (typeof ref !== 'string' || !ref.startsWith('#')) return null;
+    let node = root;
+    for (const raw of ref.slice(1).split('/').filter(Boolean)) {
+      const key = raw.replace(/~1/g, '/').replace(/~0/g, '~');
+      if (!node || typeof node !== 'object' || !(key in node)) return null;
+      node = node[key];
+    }
+    return node && typeof node === 'object' ? node : null;
+  };
+  const walk = (node, depth, refs, props = false) => {
+    if (Array.isArray(node)) return node.map((v) => walk(v, depth + 1, refs));
+    if (!node || typeof node !== 'object') return node;
+    if (depth > 64) return {};
+    // A map of property names: every value is a schema, no keyword lives here.
+    if (props) return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, walk(v, depth + 1, refs)]));
+    if (typeof node.$ref === 'string') {
+      const target = refs.includes(node.$ref) ? null : lookup(node.$ref);
+      const { $ref, ...rest } = node;
+      return walk({ ...(target || {}), ...rest }, depth + 1, [...refs, $ref]);
+    }
+    const out = {};
+    for (const [k, v] of Object.entries(node)) {
+      if (k === '$schema' || k === 'definitions' || k === '$defs') continue;
+      out[k] = walk(v, depth + 1, refs, k === 'properties' || k === 'patternProperties');
+    }
+    if (Array.isArray(out.items)) {
+      const parts = out.items;
+      const n = parts.length;
+      const same = parts.every((p) => JSON.stringify(p) === JSON.stringify(parts[0]));
+      out.items = n === 0 ? {} : same ? parts[0] : { anyOf: parts };
+      if (out.minItems === undefined) out.minItems = n;
+      if (out.maxItems === undefined && out.additionalItems === false) out.maxItems = n;
+      delete out.additionalItems;
+    }
+    // Keywords outside the OpenAPI subset some clients read: keep the meaning, loosen only the edge.
+    if (typeof out.exclusiveMinimum === 'number') {
+      if (out.minimum === undefined) out.minimum = out.exclusiveMinimum;
+      delete out.exclusiveMinimum;
+    }
+    if (typeof out.exclusiveMaximum === 'number') {
+      if (out.maximum === undefined) out.maximum = out.exclusiveMaximum;
+      delete out.exclusiveMaximum;
+    }
+    if ('const' in out) {
+      out.enum = [out.const];
+      delete out.const;
+    }
+    return out;
+  };
+  const result = walk(root, 0, []);
+  if (result.type === undefined) result.type = 'object';
+  return result;
+}
+
 export function isAllowedRemoteTool(name, { allowPattern = true } = {}) {
   return (
     typeof name === 'string' &&
@@ -981,11 +1042,29 @@ function liveSession() {
     live.length > 0,
     'Open one SketchUp window, select Extensions > AI Sketch Bridge > Start bridge and close the OK dialog.'
   );
-  requireCond(
-    live.length === 1,
-    'More than one active bridge. Keep Start bridge enabled in exactly one SketchUp window.'
-  );
+  if (live.length > 1) {
+    const versions = live.map((dir) => {
+      const v = sessionMeta(dir)?.extension_version;
+      return typeof v === 'string' && /^[0-9.]{1,16}$/.test(v) ? `v${v}` : 'unknown version';
+    });
+    throw new Error(
+      `More than one active bridge (${live.length} SketchUp windows: ${versions.join(', ')}). ` +
+        'Press Stop bridge in the extra windows, or close them, so exactly one window runs the bridge.'
+    );
+  }
   return live[0];
+}
+
+// The AI app runs its own copy of this gateway. When the SketchUp plugin is newer, that copy hides tools.
+export function gatewayNotice(meta) {
+  if (!Array.isArray(meta?.tools)) return null;
+  const missing = meta.tools.filter((t) => typeof t === 'string' && !KNOWN_TOOLS.includes(t)).slice(0, 32);
+  if (missing.length === 0) return null;
+  const ver = typeof meta.extension_version === 'string' ? ` v${meta.extension_version}` : '';
+  return (
+    `The MCP gateway this AI app runs is older than the SketchUp plugin${ver} and cannot offer: ${missing.join(', ')}. ` +
+    'Press Start bridge once in SketchUp 1.8.2 or later (it updates the installed gateway) or run Cai-MCP.cmd from the same release, then restart the AI app.'
+  );
 }
 
 function sessionMeta(sessionDir) {
@@ -1184,6 +1263,8 @@ export async function callLocalTool(tool, args) {
             typeof envelope.result.title === 'string' && typeof envelope.result.selected_count === 'number',
             'Missing model title or selected_count.'
           );
+          const notice = gatewayNotice(meta);
+          if (notice) envelope.result.gateway_warning = notice;
         }
         return envelope.result;
       }
@@ -1356,7 +1437,7 @@ export class RemoteClient {
         if (item.annotations?.readOnlyHint !== true) continue;
         if (seen.has(name)) continue;
         seen.add(name);
-        filtered.push(item);
+        filtered.push({ ...item, inputSchema: portableSchema(item.inputSchema) });
       }
       this.toolsCache = filtered;
       this.toolsCached = true;

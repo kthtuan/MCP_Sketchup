@@ -86,7 +86,7 @@ Section Fill gốc của SketchUp chỉ tô một màu. Bộ công cụ này d�
 
 ## Công cụ MCP
 
-Bản 1.8.1 có **26 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
+Bản 1.8.2 có **26 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
 
 | Công việc | Công cụ |
 | --- | --- |
@@ -110,7 +110,7 @@ Các công cụ cục bộ không cần token Remote MCP. Nếu cần công cụ
 
 ## Cập nhật và xử lý sự cố
 
-Chọn **Extensions → AI Sketch Bridge → Check for updates…** để mở trang tải khi có phiên bản mới. Cài `.rbz` qua **Extension Manager**, lưu công việc rồi **thoát hẳn và mở lại SketchUp**. Nếu cập nhật cả máy chủ MCP, giải nén gói ZIP cùng phiên bản, chạy lại `Cai-MCP.cmd` và mở lại ứng dụng AI.
+Chọn **Extensions → AI Sketch Bridge → Check for updates…** để mở trang tải khi có phiên bản mới. Cài `.rbz` qua **Extension Manager**, lưu công việc rồi **thoát hẳn và mở lại SketchUp**. Từ bản 1.8.2, lần đầu bấm **Start bridge** sau khi cài, plugin tự cập nhật máy chủ MCP Node.js mà ứng dụng AI đang dùng (bản do `Cai-MCP.cmd` cài vào `%LOCALAPPDATA%\AI-Sketch-Bridge\node`) cho khớp phiên bản. Plugin sẽ báo khi đã cập nhật; lúc đó **mở lại ứng dụng AI** để thấy đủ công cụ. Với bản cũ hơn, giải nén gói ZIP cùng phiên bản, chạy lại `Cai-MCP.cmd` rồi mở lại ứng dụng AI.
 
 | Hiện tượng | Cách kiểm tra |
 | --- | --- |
@@ -119,6 +119,8 @@ Chọn **Extensions → AI Sketch Bridge → Check for updates…** để mở t
 | AI báo hết thời gian sau lệnh dựng | Xem hộp thoại xác nhận và kiểm tra mô hình trước khi gửi lại để tránh tạo đối tượng trùng. |
 | `The active model changed` | Gọi lại `model_info`, xác nhận đúng tệp rồi mới tiếp tục. |
 | Còn thấy phiên bản cũ | Thoát mọi cửa sổ SketchUp và mở lại. **Reload** chỉ khởi động lại kết nối. |
+| AI thiếu công cụ (ví dụ `create_section`) hoặc `model_info` có `gateway_warning` | Máy chủ MCP của ứng dụng AI cũ hơn plugin. Bấm **Start bridge** một lần trong SketchUp (1.8.2 trở lên) hoặc chạy lại `Cai-MCP.cmd`, rồi mở lại ứng dụng AI. |
+| `More than one active bridge (…)` | Nhiều cửa sổ SketchUp cùng bật bridge; thông báo liệt kê phiên bản của từng cửa sổ. Bấm **Stop** ở các cửa sổ thừa hoặc đóng chúng, chỉ giữ một. |
 
 Khi [báo lỗi](https://github.com/kthtuan/MCP_Sketchup/issues/new), hãy ghi hệ điều hành, phiên bản SketchUp và extension, ứng dụng AI, các bước tái hiện, kết quả mong đợi và thông báo lỗi đã ẩn dữ liệu riêng tư.
 

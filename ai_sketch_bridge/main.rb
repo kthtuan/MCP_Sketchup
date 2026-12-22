@@ -43,7 +43,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.8.1'
+    '1.8.2'
   end
 
   def self.protocol_version
@@ -133,8 +133,81 @@ module AISketchBridge
     write_session_meta
     install_model_observer
     @timer = UI.start_timer(0.25, true) { poll }
-    UI.messagebox("AI Sketch Bridge v#{extension_version} is running. Keep this model open and connect your MCP client.") unless silent
+    notes = []
+    others = other_live_sessions
+    unless others.empty?
+      notes << "#{others.size} other SketchUp window(s) already run the bridge (#{others.map { |v| "v#{v}" }.join(', ')}). " \
+               'AI tools refuse to work until only one window runs it: press Stop bridge there, or close those windows.'
+    end
+    updated = sync_installed_gateway
+    if updated && !updated.empty?
+      notes << "Updated the MCP gateway your AI app uses to match v#{extension_version} (#{updated.size} file(s)). " \
+               'Restart the AI app (ChatGPT, Claude, Codex...) so it sees every tool.'
+    end
+    if !silent || !notes.empty?
+      UI.messagebox((["AI Sketch Bridge v#{extension_version} is running. Keep this model open and connect your MCP client."] + notes).join("\n\n"))
+    end
     true
+  end
+
+  # Versions of the bridges running in other SketchUp windows. Session folders whose heartbeat stopped
+  # more than a day ago (SketchUp closed without Stop bridge) are removed on the way.
+  def self.other_live_sessions
+    return [] unless Dir.exist?(ROOT)
+
+    Dir.children(ROOT).grep(/\A[0-9a-f]{32}\z/).filter_map do |id|
+      dir = File.join(ROOT, id)
+      next if dir == @session
+
+      beat = File.join(dir, 'alive')
+      next unless File.file?(beat) && !File.symlink?(dir)
+
+      age = Time.now - File.mtime(beat)
+      if age > 86_400
+        FileUtils.rm_rf(dir)
+        next
+      end
+      next unless age.between?(-2, 15)
+
+      meta = begin
+        JSON.parse(File.read(File.join(dir, 'meta.json')))
+      rescue StandardError
+        {}
+      end
+      v = meta['extension_version'].to_s
+      v.match?(/\A[0-9.]{1,16}\z/) ? v : '?'
+    end
+  rescue StandardError => e
+    warn "[AI Sketch Bridge] Could not read other sessions: #{e.class}: #{e.message}"
+    []
+  end
+
+  # AI apps run the gateway copy that Cai-MCP.cmd installed, not the one inside this plugin.
+  # Installing a new RBZ does not touch that copy, so it would keep offering the old tool list.
+  # When the copy exists, bring its files in step with the gateway shipped here. Returns the files changed.
+  def self.sync_installed_gateway
+    installed = installed_node_script_path
+    return nil unless installed && File.file?(installed)
+
+    src_root = File.join(EXTENSION_ROOT, 'node')
+    dest_root = File.expand_path('../..', installed)
+    return nil unless File.directory?(src_root) && File.expand_path(src_root) != File.expand_path(dest_root)
+
+    Dir.glob(File.join(src_root, '{bin,lib}', '*.mjs')).sort.filter_map do |src|
+      rel = src.delete_prefix("#{src_root}/")
+      dest = File.join(dest_root, rel)
+      data = File.binread(src)
+      next if File.file?(dest) && File.binread(dest) == data
+
+      FileUtils.mkdir_p(File.dirname(dest))
+      tmp = "#{dest}.tmp"
+      File.binwrite(tmp, data)
+      File.rename(tmp, dest)
+      rel
+    end
+  rescue StandardError => e
+    warn "[AI Sketch Bridge] Could not update the installed MCP gateway: #{e.class}: #{e.message}"
+    nil
   end
 
   def self.stop

@@ -199,6 +199,19 @@ class PythonGatewayTest(unittest.TestCase):
         self.assertIn(f"extension.version = '{pkg_ver}'", (repo_root / "ai_sketch_bridge.rb").read_text(encoding="utf-8"))
         self.assertIn(f"'{pkg_ver}'", (rb_dir / "main.rb").read_text(encoding="utf-8"))
 
+    def test_remote_schemas_rewritten_for_chatgpt_and_gemini(self) -> None:
+        raw = json.loads(r'''{"type":"object","$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"required":["origin_mm"],"properties":{"origin_mm":{"type":"array","minItems":3,"maxItems":3,"items":[{"type":"number","minimum":-10},{"$ref":"#/properties/origin_mm/items/0"},{"$ref":"#/properties/origin_mm/items/0"}]},"points":{"type":"array","items":{"type":"array","items":[{"type":"number"},{"type":"string"}]}},"width_mm":{"type":"number","exclusiveMinimum":0},"kind":{"const":"arch"},"const":{"$ref":"#/properties/width_mm"},"loop":{"$ref":"#/properties/loop"}}}''')
+        out = bridge.portable_schema(raw)
+        text = json.dumps(out)
+        for word in ("$ref", "$schema", "exclusiveMinimum"):
+            self.assertNotIn(word, text)
+        self.assertEqual(out["properties"]["origin_mm"]["items"], {"type": "number", "minimum": -10})
+        self.assertEqual(out["properties"]["points"]["items"]["items"], {"anyOf": [{"type": "number"}, {"type": "string"}]})
+        self.assertEqual(out["properties"]["width_mm"]["minimum"], 0)
+        self.assertEqual(out["properties"]["kind"], {"enum": ["arch"]})
+        self.assertEqual(out["properties"]["const"]["type"], "number")
+        self.assertEqual(bridge.portable_schema(None), {"type": "object", "properties": {}})
+
 
 if __name__ == "__main__":
     unittest.main()
