@@ -608,7 +608,7 @@ export function buildCatalog() {
     },
     {
       name: 'check_model',
-      description: "Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag.",
+      description: "Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag. It also checks doors and windows (A-DOOR/A-WINDOW tags, Frame/Mullion/Transom/Glass names): bars or glass outside the depth of their frame, bars running past their frame and bars with no frame; then rebuild that opening with plan_arch_opening or plan_opening. It lists mouldings grouped inside a wall, door or window (keep each one a group of its own) and top-level groups with no name.",
       inputSchema: { type: 'object', additionalProperties: false, properties: { limit: { type: 'integer', minimum: 1, maximum: 200 } } },
       annotations: ro,
     },
@@ -1229,6 +1229,7 @@ export class RemoteClient {
     this.protocolVersion = null;
     this.toolsCache = null;
     this.toolsCached = false;
+    this.listFailed = false;
     this.reqId = 1;
   }
 
@@ -1236,6 +1237,7 @@ export class RemoteClient {
     this.protocolVersion = null;
     this.toolsCache = null;
     this.toolsCached = false;
+    this.listFailed = false;
   }
 
   // A remote call is forwarded only for a name the server advertised (read-only) in its latest tools/list.
@@ -1359,10 +1361,20 @@ export class RemoteClient {
     }
   }
 
-  async fetchAllowedTools(cfg) {
+  // A cold worker can take several seconds to answer; an empty list here hides every planner from the AI.
+  async fetchAllowedTools(cfg, { attempts = 2, timeoutMs = REMOTE_LIST_TIMEOUT_MS } = {}) {
     if (this.toolsCached) return this.toolsCache || [];
+    for (let i = 0; i < attempts; i++) {
+      const tools = await this.tryFetchTools(cfg, timeoutMs);
+      if (tools) return tools;
+    }
+    this.listFailed = true;
+    return [];
+  }
+
+  async tryFetchTools(cfg, timeoutMs) {
     try {
-      const res = await this.rpc(cfg, 'tools/list', {}, 5000);
+      const res = await this.rpc(cfg, 'tools/list', {}, timeoutMs);
       const rawTools = Array.isArray(res.tools) ? res.tools : [];
       const filtered = [];
       const seen = new Set();
@@ -1380,12 +1392,16 @@ export class RemoteClient {
       }
       this.toolsCache = filtered;
       this.toolsCached = true;
+      this.listFailed = false;
       return filtered;
     } catch {
-      return [];
+      return null;
     }
   }
 }
+
+export const REMOTE_LIST_TIMEOUT_MS = 12000;
+export const REMOTE_LIST_RETRY_MS = [15000, 30000, 60000, 120000];
 
 // --- MCP STDIO Server ---
 
@@ -1393,9 +1409,30 @@ export function createStdioHandler({
   remoteClient = new RemoteClient(),
   localCaller = callLocalTool,
   configResolver = resolveRemoteConfig,
+  notify = null,
+  retryDelaysMs = REMOTE_LIST_RETRY_MS,
 } = {}) {
   let protocol = null;
   let ready = false;
+  let retrying = false;
+
+  // When the planner list could not be fetched, keep trying in the background and tell the client to list again.
+  async function retryRemoteList(cfg) {
+    if (retrying || typeof notify !== 'function') return;
+    retrying = true;
+    try {
+      for (const delay of retryDelaysMs) {
+        await new Promise((r) => setTimeout(r, delay));
+        const tools = await remoteClient.fetchAllowedTools(cfg, { attempts: 1 });
+        if (remoteClient.toolsCached) {
+          if (tools.length) notify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
+          return;
+        }
+      }
+    } finally {
+      retrying = false;
+    }
+  }
 
   return async function handleMessage(msg) {
     if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
@@ -1419,7 +1456,7 @@ export function createStdioHandler({
         remoteClient.reset();
         const initRes = {
           protocolVersion: protocol,
-          capabilities: { tools: { listChanged: false } },
+          capabilities: { tools: { listChanged: typeof notify === 'function' } },
           serverInfo: { name: NAME, version: VERSION },
           instructions: STATIC_REMOTE_FALLBACK_INSTRUCTIONS,
         };
@@ -1439,6 +1476,7 @@ export function createStdioHandler({
         const cfg = configResolver();
         if (!cfg) return { jsonrpc: '2.0', id, result: { tools: localTools } };
         const remoteTools = await remoteClient.fetchAllowedTools(cfg);
+        if (remoteClient.listFailed) retryRemoteList(cfg);
         return { jsonrpc: '2.0', id, result: { tools: [...localTools, ...remoteTools] } };
       }
 
@@ -1471,8 +1509,13 @@ export function createStdioHandler({
             rejectLocalSecrets(args);
             if (!remoteClient.protocolVersion) remoteClient.protocolVersion = protocol;
             const remoteRes = await remoteClient.rpc(cfg, 'tools/call', { name: tool, arguments: args }, 15000);
+            const content = remoteRes.content ?? [{ type: 'text', text: JSON.stringify(remoteRes) }];
+            if (tool === 'remote_status' && Array.isArray(content)) {
+              const n = (remoteClient.toolsCache || []).length;
+              content.push({ type: 'text', text: `gateway_remote_tools: ${n} remote tools listed to this AI app${n ? '' : ' (none: ask the AI app to reload its MCP tools)'}` });
+            }
             const outRes = {
-              content: remoteRes.content ?? [{ type: 'text', text: JSON.stringify(remoteRes) }],
+              content,
               isError: remoteRes.isError === true,
             };
             if (remoteRes.structuredContent != null && (protocol === '2025-06-18' || protocol === '2025-11-25')) {
@@ -1498,7 +1541,7 @@ export function createStdioHandler({
 }
 
 export async function serveStdio() {
-  const handle = createStdioHandler();
+  const handle = createStdioHandler({ notify: (msg) => process.stdout.write(JSON.stringify(msg) + '\n') });
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of rl) {
     if (!line.trim()) continue;

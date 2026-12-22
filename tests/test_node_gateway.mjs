@@ -13,6 +13,7 @@ import {
   KNOWN_TOOLS,
   RemoteClient,
   createStdioHandler,
+  REMOTE_LIST_TIMEOUT_MS,
   isDefaultRemoteHost,
   maskTokenHint,
   rejectLocalSecrets,
@@ -391,4 +392,39 @@ test('plugin keeps the installed gateway in step and reports other bridges', () 
   assert.match(rb, /def self\.sync_installed_gateway/);
   assert.match(rb, /def self\.other_live_sessions/);
   assert.match(rb, /updated = sync_installed_gateway/);
+});
+
+test('an unanswered planner list is retried in the background and the client is told to list again', async () => {
+  let listCalls = 0;
+  const fakeFetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    const ok = (result) => ({ ok: true, status: 200, headers: new Map([['content-type', 'application/json']]), json: async () => ({ jsonrpc: '2.0', id: body.id, result }), text: async () => JSON.stringify({ jsonrpc: '2.0', id: body.id, result }) });
+    if (body.method === 'initialize') return ok({ protocolVersion: '2025-11-25', capabilities: {}, instructions: 'x' });
+    if (body.method === 'notifications/initialized') return ok({});
+    if (body.method === 'tools/list') {
+      listCalls += 1;
+      if (listCalls <= 2) throw new Error('cold worker');
+      return ok({ tools: [{ name: 'plan_box', annotations: { readOnlyHint: true }, inputSchema: { type: 'object' } }] });
+    }
+    throw new Error(body.method);
+  };
+  const notes = [];
+  const handle = createStdioHandler({
+    remoteClient: new RemoteClient(fakeFetch),
+    configResolver: () => ({ endpoint: DEFAULT_REMOTE_URL, token: 'kts_live_fake00001111', fromEnv: true, source: 'env' }),
+    localCaller: async (tool) => ({ ok: true, tool }),
+    notify: (m) => notes.push(m),
+    retryDelaysMs: [5, 5],
+  });
+  const init = await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+  assert.equal(init.result.capabilities.tools.listChanged, true);
+  await handle({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  const first = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+  assert.ok(!first.result.tools.some((t) => t.name === 'plan_box'));
+  assert.equal(listCalls, 2, 'the first list is tried twice before giving up');
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepEqual(notes, [{ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }]);
+  const second = await handle({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} });
+  assert.ok(second.result.tools.some((t) => t.name === 'plan_box'));
+  assert.ok(REMOTE_LIST_TIMEOUT_MS >= 10000);
 });

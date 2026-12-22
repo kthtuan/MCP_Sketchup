@@ -12,6 +12,7 @@ Sketchup.require('ai_sketch_bridge/tags')
 Sketchup.require('ai_sketch_bridge/drawing')
 Sketchup.require('ai_sketch_bridge/clashes')
 Sketchup.require('ai_sketch_bridge/sections')
+Sketchup.require('ai_sketch_bridge/assembly_checks')
 Sketchup.require('ai_sketch_bridge/updates')
 Sketchup.require('ai_sketch_bridge/chat_dialog')
 
@@ -43,7 +44,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.8.2'
+    '1.8.3'
   end
 
   def self.protocol_version
