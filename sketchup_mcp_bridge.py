@@ -30,7 +30,7 @@ LOCAL_TOOLS = frozenset({
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
     "delete_entities", "place_component", "read_drawing", "check_clashes",
     "check_model", "create_section", "update_section", "create_key_board",
-    "place_entourage", "run_ruby",
+    "place_entourage", "run_ruby", "extrude_svg",
 })
 ALLOWED_REMOTE_TOOLS = frozenset({
     "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
@@ -127,7 +127,10 @@ _STATIC_REMOTE_INSTRUCTIONS = (
     "Nest geometry for section hatching: innermost group per material tagged with a tags_summary.material_tags name (m_* convention, e.g. m_brick#1, m_concrete#1), inside an element group (A-WALL, S-SLAB), inside a storey group (LVL-01); intermediate groups stay Untagged. "
     "Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation."
 )
-mcp = FastMCP("AI Sketch Bridge")
+LOCAL_MODELING_GUIDE = (
+    "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: plan_opening. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group."
+)
+mcp = FastMCP("AI Sketch Bridge", instructions=LOCAL_MODELING_GUIDE)
 
 
 class MaterialSpec(BaseModel):
@@ -355,7 +358,7 @@ def create_boxes(
     parent_group: str | None = None,
     parent_path: list[str] | None = None,
 ) -> dict:
-    """Create 1–12 named solid box groups at world coordinates after local confirmation."""
+    """Create 1–12 named solid box groups at world coordinates after local confirmation. Only for plain rectangular blocks: for folded, angled, L/U-shaped, chamfered or curved parts use create_extrusions or extrude_svg."""
     if not 1 <= len(boxes) <= 12:
         raise ValueError("Send between 1 and 12 boxes.")
     payload: dict = {
@@ -821,6 +824,37 @@ def run_ruby(
     return exchange("run_ruby", 120, **payload)
 
 
+class SvgPath(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    d: str = Field(min_length=1, max_length=60000)
+    depth_mm: float | None = Field(default=None, ge=1, le=100000)
+    height_mm: float | None = Field(default=None, ge=1, le=100000)
+    offset_mm: float | None = Field(default=None, ge=-100000, le=100000)
+    tag: str | None = Field(default=None, min_length=1, max_length=64)
+    material: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+@mcp.tool()
+def extrude_svg(
+    model_token: str,
+    paths: list[SvgPath],
+    view: Literal["elevation", "plan"] | None = None,
+    mm_per_unit: float | None = Field(default=None, ge=0.01, le=1000),
+    origin_mm: tuple[float, float, float] | None = None,
+    rotate_z_deg: float | None = None,
+    baseline_y: float | None = None,
+    group: str | None = Field(default=None, min_length=1, max_length=64),
+) -> dict:
+    """Build parts from a 2D vector trace instead of boxes. Send SVG path data (d), one closed path per part (M L H V C S Q T A Z, absolute or relative; inner closed subpaths become holes), traced at mm_per_unit scale (default 1 = mm). view elevation: drawn as seen from the front (x right, y down); each path is pushed back into +Y by depth_mm, starting offset_mm from origin_mm y (negative offset = projects in front of the wall line). view plan: drawn from above (x right, y down = toward the street); each path is pushed up by height_mm from origin_mm z + offset_mm. The drawing's lowest point (or baseline_y) sits on origin_mm. Use it for every part that is not a plain box: folded or angled fins and frames (trace their plan), frames with openings, arches, stepped or sloped parapets, curved canopies. When building from a photo, first show the user the SVG trace and a table of parts (name, plan shape, depth or projection, material) and get approval."""
+    payload: dict = {"model_token": model_token, "paths": [p.model_dump(exclude_none=True) for p in paths[:40]]}
+    for key, value in (("view", view), ("mm_per_unit", mm_per_unit), ("rotate_z_deg", rotate_z_deg), ("baseline_y", baseline_y), ("group", group)):
+        if value is not None:
+            payload[key] = value
+    if origin_mm is not None:
+        payload["origin_mm"] = list(origin_mm)
+    return exchange("extrude_svg", 45, **payload)
+
+
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise urllib.error.HTTPError(req.full_url, code, "Redirects are disabled for Remote MCP.", headers, fp)
@@ -1031,7 +1065,7 @@ def _register_remote_tools() -> None:
         return
 
     low_level = mcp._mcp_server
-    low_level.instructions = remote_instructions
+    low_level.instructions = remote_instructions + "\n\n" + LOCAL_MODELING_GUIDE
 
     orig_list_handler = low_level.request_handlers.get(mcp_types.ListToolsRequest)
     orig_call_handler = low_level.request_handlers.get(mcp_types.CallToolRequest)

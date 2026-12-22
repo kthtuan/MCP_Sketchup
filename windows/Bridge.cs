@@ -26,6 +26,7 @@ static partial class Bridge
     const string Name = "ai-sketch-bridge";
     const string Version = "2.1.0";
     const string DefaultRemoteUrl = "https://mcp.ktsdata.com/mcp";
+    const string LocalModelingGuide = "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: plan_opening. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group.";
     const string StaticRemoteFallbackInstructions =
         "AI Sketch Bridge provides 22 local SketchUp tools and optional read-only remote planning tools. " +
         "Always start with model_info; tag every created Group/Component, reusing existing tags or calling setup_tags with preset \"ifc_bim\" first if none exist. " +
@@ -498,7 +499,7 @@ static partial class Bridge
         "create_boxes", "create_extrusions", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component", "create_section", "update_section", "create_key_board",
-        "place_entourage", "run_ruby"
+        "place_entourage", "extrude_svg", "run_ruby"
     };
     static readonly string[] ReadDrawingKeys = { "path", "mode", "region", "origin_mm", "layers", "types", "expand_blocks", "limit" };
     static Map Call(string tool, Map args) {
@@ -510,7 +511,7 @@ static partial class Bridge
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
             || tool == "delete_entities" || tool == "place_component"
             || tool == "create_section" || tool == "update_section" || tool == "create_key_board"
-            || tool == "place_entourage" || tool == "run_ruby";
+            || tool == "place_entourage" || tool == "run_ruby" || tool == "extrude_svg";
         Require(readOnly || edit, "Unknown tool.");
         Require(args != null, "Invalid tool arguments.");
         if (tool == "model_info" || tool == "list_materials" || tool == "list_extensions") Require(args.Count == 0, "Invalid tool arguments.");
@@ -610,6 +611,9 @@ static partial class Bridge
             } else if(tool == "place_entourage") {
                 Require(Read(args, "placements") is System.Collections.ArrayList, "Provide model_token and placements.");
                 payload["placements"] = args["placements"];
+            } else if(tool == "extrude_svg") {
+                Require(Read(args, "paths") is System.Collections.ArrayList, "Provide model_token and paths.");
+                foreach (var k in new[]{"view","mm_per_unit","origin_mm","rotate_z_deg","baseline_y","group","paths"}) if(args.ContainsKey(k)) payload[k] = args[k];
             } else if(tool == "run_ruby") {
                 string code = Read(args, "code") as string;
                 Require(!string.IsNullOrEmpty(code) && code.Length <= 30000, "Provide model_token and code (up to 30000 characters).");
@@ -827,7 +831,7 @@ static partial class Bridge
             new { name = "check_model", description = "Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag. It also checks doors and windows (A-DOOR/A-WINDOW tags, Frame/Mullion/Transom/Glass names): bars or glass outside the depth of their frame, bars running past their frame and bars with no frame; then rebuild that opening with plan_arch_opening or plan_opening. It lists mouldings grouped inside a wall, door or window (keep each one a group of its own) and top-level groups with no name.",
                   inputSchema = new {type="object", additionalProperties=false, properties = new { limit = new {type="integer", minimum=1, maximum=200} } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
-            new { name = "create_boxes", description = "Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.",
+            new { name = "create_boxes", description = "Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags. Only for plain rectangular blocks: for folded, angled, L/U-shaped, chamfered or curved parts use create_extrusions or extrude_svg.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","boxes"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           boxes = new {type="array", minItems=1, maxItems=12, items=box} } },
@@ -917,6 +921,16 @@ static partial class Bridge
                           properties = new { file = new {type="string", minLength=1, maxLength=128}, origin_mm = new {type="array", minItems=3, maxItems=3, items=new {type="number"}},
                               height_mm = new {type="number", minimum=100, maximum=40000}, rotate_z_deg = new {type="number"}, name = tagSchema, tag = tagSchema } } } } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "extrude_svg", description = "Build parts from a 2D vector trace instead of boxes. Send SVG path data (d), one closed path per part (M L H V C S Q T A Z, absolute or relative; inner closed subpaths become holes), traced at mm_per_unit scale (default 1 = mm). view elevation: drawn as seen from the front (x right, y down); each path is pushed back into +Y by depth_mm, starting offset_mm from origin_mm y (negative offset = projects in front of the wall line). view plan: drawn from above (x right, y down = toward the street); each path is pushed up by height_mm from origin_mm z + offset_mm. The drawing's lowest point (or baseline_y) sits on origin_mm. Use it for every part that is not a plain box: folded or angled fins and frames (trace their plan), frames with openings, arches, stepped or sloped parapets, curved canopies. When building from a photo, first show the user the SVG trace and a table of parts (name, plan shape, depth or projection, material) and get approval.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","paths"},
+                      properties = new { model_token = new {type="string"}, view = new {type="string", @enum=new[]{"elevation","plan"}},
+                          mm_per_unit = new {type="number", minimum=0.01, maximum=1000}, origin_mm = new {type="array", minItems=3, maxItems=3, items=new {type="number"}},
+                          rotate_z_deg = new {type="number"}, baseline_y = new {type="number"}, group = tagSchema,
+                          paths = new {type="array", minItems=1, maxItems=40, items=new {type="object", additionalProperties=false, required=new[]{"name","d"},
+                              properties = new { name = tagSchema, d = new {type="string", minLength=1, maxLength=60000},
+                                  depth_mm = new {type="number", minimum=1, maximum=100000}, height_mm = new {type="number", minimum=1, maximum=100000},
+                                  offset_mm = new {type="number", minimum=-100000, maximum=100000}, tag = tagSchema, material = tagSchema } } } } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
             new { name = "run_ruby", description = "Run a Ruby script in SketchUp for geometry the other tools cannot build well: arrays of fins or slats, panel cladding, patterned screens, textured materials, many similar parts in one go. Off until the user turns on Extensions > AI Sketch Bridge > Allow AI to run Ruby code; the user sees the whole script and approves each run unless their 30-minute auto-approve is on, and it is one Undo step (undone on error). The script sees model and entities (active entities); use .mm for lengths, put new geometry in named, tagged groups, and do not touch files, network or other models. Prefer plan_* planners for doors, windows, stairs, roofs and mouldings. Returns the script's value, printed output and how many entities it added.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","code"},
                       properties = new { model_token = new {type="string"}, code = new {type="string", minLength=1, maxLength=30000}, purpose = new {type="string", maxLength=200} } },
@@ -965,6 +979,8 @@ static partial class Bridge
                             initRes["instructions"] = instructions;
                         }
                     }
+                    string baseInstructions = initRes.ContainsKey("instructions") ? initRes["instructions"] as string : StaticRemoteFallbackInstructions;
+                    initRes["instructions"] = baseInstructions + "\n\n" + LocalModelingGuide;
                     Reply(id, initRes);
                 } else if(method == "ping") Reply(id, new Map());
                 else if(!ready) Error(id,-32600,"Complete initialization first.");

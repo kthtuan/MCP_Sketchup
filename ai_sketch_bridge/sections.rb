@@ -29,6 +29,24 @@ module AISketchBridge
     out
   end
 
+  # A plain rectangular block: six faces, each facing along one of its own axes.
+  def self.box_part?(ents)
+    faces = ents.grep(Sketchup::Face)
+    faces.size == 6 && faces.all? { |f| n = f.normal; [n.x.abs, n.y.abs, n.z.abs].max > 0.9999 }
+  end
+
+  # Not an error: tells the AI when nearly everything is a box, which in a model built from a photo
+  # usually means folded, angled or curved parts were simplified.
+  def self.shape_mix(total, boxes)
+    share = total.zero? ? 0 : (100.0 * boxes / total).round
+    out = { 'parts' => total, 'plain_boxes' => boxes, 'box_share_percent' => share }
+    if total >= 20 && share >= 90
+      out['note'] = "#{share}% of parts are plain boxes. If the model was built from a photo or render, compare it with the image " \
+                    'and rebuild folded, angled, curved or framed parts with create_extrusions or extrude_svg.'
+    end
+    out
+  end
+
   def self.part_path(part)
     part[:chain].map { |e| e.name.empty? ? e.definition.name : e.name }.join(' / ')
   end
@@ -55,9 +73,11 @@ module AISketchBridge
     parts = document_parts(model)
     found = Hash.new { |h, k| h[k] = [] }
     edges_checked = 0
+    boxes = 0
     parts.each do |part|
       e = part[:entity]
       ents = e.definition.entities
+      boxes += 1 if !part[:nested] && box_part?(ents)
       if part[:nested]
         found['faces_beside_groups'] << part
       elsif !e.manifold?
@@ -98,6 +118,7 @@ module AISketchBridge
       'loose_geometry_at_root' => loose,
       'issues' => report,
       'clean' => report.values.all? { |r| r['count'].zero? } && loose.zero?,
+      'shapes' => shape_mix(parts.count { |p| !p[:nested] }, boxes),
       'note' => 'not_solid: open or non-manifold parts (cut faces skip them). inside_out: a closed part whose faces point inwards. ' \
                 'untagged: neither the part nor any group above it has a tag. faces_beside_groups: faces loose next to nested groups. ' \
                 'flat_split_edges: edges that only split a flat face. ' \

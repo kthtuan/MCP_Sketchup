@@ -171,7 +171,10 @@ test('STDIO handler proxies allowlisted read-only remote tools and preserves arg
     method: 'initialize',
     params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } },
   });
-  assert.equal(init.result.instructions, 'Remote workflow instructions');
+  // The remote planner's instructions come first; the local modeling guide is always appended.
+  assert.ok(init.result.instructions.startsWith('Remote workflow instructions\n\n'));
+  assert.match(init.result.instructions, /extrude_svg/);
+  assert.match(init.result.instructions, /pick the tool by shape/);
 
   assert.equal(await handle({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
 

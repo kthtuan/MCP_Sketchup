@@ -16,6 +16,7 @@ Sketchup.require('ai_sketch_bridge/sections')
 Sketchup.require('ai_sketch_bridge/hatch_dialog')
 Sketchup.require('ai_sketch_bridge/assembly_checks')
 Sketchup.require('ai_sketch_bridge/power_tools')
+Sketchup.require('ai_sketch_bridge/svg_extrude')
 Sketchup.require('ai_sketch_bridge/updates')
 Sketchup.require('ai_sketch_bridge/chat_dialog')
 
@@ -44,6 +45,7 @@ module AISketchBridge
       File.expand_path('hatch_dialog.rb', EXTENSION_ROOT),
       File.expand_path('assembly_checks.rb', EXTENSION_ROOT),
       File.expand_path('power_tools.rb', EXTENSION_ROOT),
+      File.expand_path('svg_extrude.rb', EXTENSION_ROOT),
       File.expand_path('updates.rb', EXTENSION_ROOT),
       File.expand_path('chat_dialog.rb', EXTENSION_ROOT),
       File.expand_path('main.rb', EXTENSION_ROOT)
@@ -66,7 +68,7 @@ module AISketchBridge
       apply_materials group_entities transform_entities clone_entities
       delete_entities place_component setup_tags
       create_section update_section create_key_board
-      place_entourage run_ruby
+      place_entourage run_ruby extrude_svg
     ]
   end
 
@@ -486,6 +488,8 @@ module AISketchBridge
       place_entourage(model, request)
     when 'run_ruby'
       run_ruby(model, request)
+    when 'extrude_svg'
+      extrude_svg(model, request)
     else
       raise ArgumentError, 'Unknown tool.'
     end

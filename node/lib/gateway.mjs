@@ -15,6 +15,9 @@ import { spawnSync } from 'node:child_process';
 export const NAME = 'ai-sketch-bridge';
 export const VERSION = '2.1.0';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
+export const LOCAL_MODELING_GUIDE =
+  "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: plan_opening. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group.";
+
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
   'AI Sketch Bridge provides 26 local SketchUp tools and optional read-only remote planning tools. ' +
   'Always start with model_info to inspect installed_extensions and tags_summary automatically (without asking the user). ' +
@@ -143,6 +146,7 @@ export const KNOWN_TOOLS = [
   'create_key_board',
   'place_entourage',
   'run_ruby',
+  'extrude_svg',
 ];
 
 
@@ -718,7 +722,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_boxes',
-      description: 'Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.',
+      description: 'Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags. Only for plain rectangular blocks: for folded, angled, L/U-shaped, chamfered or curved parts use create_extrusions or extrude_svg.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -877,6 +881,44 @@ export function buildCatalog() {
                 rotate_z_deg: { type: 'number' },
                 name: tagSchema,
                 tag: tagSchema,
+              },
+            },
+          },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'extrude_svg',
+      description: "Build parts from a 2D vector trace instead of boxes. Send SVG path data (d), one closed path per part (M L H V C S Q T A Z, absolute or relative; inner closed subpaths become holes), traced at mm_per_unit scale (default 1 = mm). view elevation: drawn as seen from the front (x right, y down); each path is pushed back into +Y by depth_mm, starting offset_mm from origin_mm y (negative offset = projects in front of the wall line). view plan: drawn from above (x right, y down = toward the street); each path is pushed up by height_mm from origin_mm z + offset_mm. The drawing's lowest point (or baseline_y) sits on origin_mm. Use it for every part that is not a plain box: folded or angled fins and frames (trace their plan), frames with openings, arches, stepped or sloped parapets, curved canopies. When building from a photo, first show the user the SVG trace and a table of parts (name, plan shape, depth or projection, material) and get approval.",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'paths'],
+        properties: {
+          model_token: { type: 'string' },
+          view: { type: 'string', enum: ['elevation', 'plan'] },
+          mm_per_unit: { type: 'number', minimum: 0.01, maximum: 1000 },
+          origin_mm: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'number' } },
+          rotate_z_deg: { type: 'number' },
+          baseline_y: { type: 'number' },
+          group: tagSchema,
+          paths: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 40,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['name', 'd'],
+              properties: {
+                name: tagSchema,
+                d: { type: 'string', minLength: 1, maxLength: 60000 },
+                depth_mm: { type: 'number', minimum: 1, maximum: 100000 },
+                height_mm: { type: 'number', minimum: 1, maximum: 100000 },
+                offset_mm: { type: 'number', minimum: -100000, maximum: 100000 },
+                tag: tagSchema,
+                material: tagSchema,
               },
             },
           },
@@ -1286,6 +1328,9 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'place_entourage') {
       requireCond(Array.isArray(args.placements), 'Provide model_token and placements.');
       payload.placements = args.placements;
+    } else if (tool === 'extrude_svg') {
+      requireCond(Array.isArray(args.paths), 'Provide model_token and paths.');
+      for (const k of ['view', 'mm_per_unit', 'origin_mm', 'rotate_z_deg', 'baseline_y', 'group', 'paths']) if (k in args) payload[k] = args[k];
     } else if (tool === 'run_ruby') {
       requireCond(typeof args.code === 'string' && args.code.length > 0, 'Provide model_token and code.');
       payload.code = args.code;
@@ -1582,6 +1627,7 @@ export function createStdioHandler({
           const instructions = await remoteClient.initialize(cfg, protocol, 2500);
           if (instructions) initRes.instructions = instructions;
         }
+        initRes.instructions = `${initRes.instructions}\n\n${LOCAL_MODELING_GUIDE}`;
         return { jsonrpc: '2.0', id, result: initRes };
       }
 

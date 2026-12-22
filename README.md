@@ -105,6 +105,8 @@ Bản 1.8.5 có **28 công cụ cục bộ** trong [máy chủ Node.js](node/lib
 
 `run_ruby` cho AI chạy một đoạn Ruby khi các công cụ khác dựng không tốt (lam, ốp tấm, mảng lặp, vật liệu texture). Mặc định tắt; bật ở **Extensions → AI Sketch Bridge → Allow AI to run Ruby code**. Mỗi lần chạy, SketchUp hiện toàn bộ đoạn code để bạn duyệt; khi đang bật **Auto-approve AI edits (30 phút)** thì script chạy luôn không hỏi, cả đoạn là một lần Undo và tự hoàn tác nếu lỗi; code được lưu ở `~/.ai_sketch_bridge/run_ruby/`. Ruby trong SketchUp không thể cô lập: đoạn code chạy với quyền của bạn, nên chỉ duyệt code bạn hiểu.
 
+`extrude_svg` dựng cấu kiện từ nét vector: AI vẽ lại mặt đứng (hoặc mặt bằng của khối gấp, khối đua) dưới dạng path SVG theo tỉ lệ thật, mỗi path kín là một cấu kiện, rồi đùn vào trong theo `depth_mm` (mặt đứng) hoặc đùn lên theo `height_mm` (mặt bằng). Cạnh vát, cung, chữ L/U giữ đúng như nét vẽ, path con bên trong thành lỗ. Khi dựng từ ảnh, AI nên cho bạn xem bản SVG và bảng cấu kiện (hình dạng mặt bằng, độ đua, vật liệu) để duyệt trước khi dựng. `check_model` có thêm mục `shapes`: nếu gần như toàn bộ cấu kiện là hộp chữ nhật, nó nhắc AI so lại với ảnh và dựng lại các khối gấp, vát, cong.
+
 `create_mesh` nhận thêm `smooth_edges`: danh sách cặp chỉ số đỉnh của các cạnh cần làm mịn (tối đa 1024). Chỉ các cạnh này được làm mịn, nên mặt đáy thang cong liền mà mép bậc vẫn sắc. Không có `smooth_edges` thì vẫn dùng `smooth_angle_deg` như trước.
 
 ### Remote MCP và dữ liệu dự án
