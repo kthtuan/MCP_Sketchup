@@ -206,7 +206,14 @@ module AISketchBridge
     part[:chain].none? { |e| e.hidden? || (e.layer && hidden_layers.include?(e.layer)) }
   end
 
-  def self.build_section_faces(model, sp, layer, hidden_layers = [])
+  def self.section_fill_of(request, sp = nil)
+    fill = request['fill'] || (sp && sp.get_attribute(SECTION_DICT, 'fill')) || 'hatch'
+    raise ArgumentError, "fill must be one of #{SECTION_FILLS.join(', ')}." unless SECTION_FILLS.include?(fill)
+
+    fill
+  end
+
+  def self.build_section_faces(model, sp, layer, hidden_layers = [], fill = 'hatch')
     origin, normal = plane_of(sp)
     parts = document_parts(model).reject { |p| p[:nested] }.select { |p| cut_visible?(p, hidden_layers) }
     crossing = parts.select { |p| straddles?(p, origin, normal) }
@@ -231,8 +238,8 @@ module AISketchBridge
         f.erase! unless group_parts.any? { |p| point_inside?(p, mid) }
       end
       grp.entities.grep(Sketchup::Edge).each { |e| e.erase! if e.valid? && e.faces.empty? }
-      mat = cut_fill_material(model, key, group_parts.first)
-      missing << key if key && mat.name != key
+      missing << key if key && !model.materials[key]
+      mat = section_fill_material(model, key, group_parts.first, fill)
       grp.entities.grep(Sketchup::Face).each do |f|
         f.reverse! if f.normal.dot(normal).negative?
         f.material = mat
@@ -242,13 +249,14 @@ module AISketchBridge
       faces = grp.entities.grep(Sketchup::Face)
       area = faces.sum(&:area) * 645.16
       grp.erase! if faces.empty?
-      { 'material' => key || 'no material', 'fill' => mat.name, 'faces' => faces.size, 'area_m2' => (area / 1e6).round(3), 'parts' => group_parts.size }
+      { 'material' => key || 'no material', 'fill_material' => mat.name, 'hatch' => fill == 'hatch' ? hatch_pattern_for(key) : nil, 'faces' => faces.size, 'area_m2' => (area / 1e6).round(3), 'parts' => group_parts.size }
     end
     # Sit just behind the cut, on the side the section keeps (the side its normal points to), so the faces stay visible.
     holder.transform!(Geom::Transformation.translation(normal.clone.tap { |v| v.length = SECTION_FACE_OFFSET_MM.mm }))
     holder.erase! if holder.entities.length.zero?
     {
       'faces_group_id' => holder.valid? ? holder.persistent_id.to_s : nil,
+      'fill' => fill,
       'materials' => stats.reject { |s| s['faces'].zero? },
       'missing_hatch_materials' => missing.uniq,
       'open_parts_skipped' => open.size,
@@ -343,6 +351,7 @@ module AISketchBridge
     end
     hide = validate_tags(model, request['hide_tags'])
     faces = request.key?('faces') ? request['faces'] == true : true
+    fill = section_fill_of(request)
 
     raise 'User declined in SketchUp.' unless confirm_edit("Create section '#{name}' (#{summary}) and a scene in #{model.title.empty? ? 'Untitled' : model.title}?")
     check_deadline(request)
@@ -354,8 +363,9 @@ module AISketchBridge
       sp.symbol = name[0, 3] if sp.respond_to?(:symbol=)
       sp.set_attribute(SECTION_DICT, 'section_kind', kind)
       sp.set_attribute(SECTION_DICT, 'hide_tags', hide.map(&:name))
+      sp.set_attribute(SECTION_DICT, 'fill', fill)
       layer = section_tag(model, name)
-      result = faces ? build_section_faces(model, sp, layer, hide) : {}
+      result = faces ? build_section_faces(model, sp, layer, hide, fill) : {}
       sp.activate
       view = model.active_view
       view.camera = section_camera(model, kind, origin, normal)
@@ -365,6 +375,7 @@ module AISketchBridge
       native_fill_off = faces && model.rendering_options.keys.include?('SectionCutFilled')
       if native_fill_off
         model.rendering_options['SectionCutFilled'] = false
+        model.rendering_options['SectionCutWidth'] = 3 if model.rendering_options.keys.include?('SectionCutWidth') && model.rendering_options['SectionCutWidth'].to_i < 3
         # Scenes re-apply their style, so the style must keep the change too.
         model.styles.update_selected_style if model.styles.respond_to?(:update_selected_style)
       end
@@ -392,6 +403,7 @@ module AISketchBridge
     ensure_root_editing_context(model)
     sp = find_section(model, request)
     label = sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name
+    fill = section_fill_of(request, sp)
     raise 'User declined in SketchUp.' unless confirm_edit("Rebuild the cut faces of '#{label}' in #{model.title.empty? ? 'Untitled' : model.title}?")
     check_deadline(request)
 
@@ -400,7 +412,8 @@ module AISketchBridge
       erase_section_faces(model, sp)
       layer = section_tag(model, label)
       hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| model.layers[n] }.compact
-      result = build_section_faces(model, sp, layer, hidden)
+      sp.set_attribute(SECTION_DICT, 'fill', fill)
+      result = build_section_faces(model, sp, layer, hidden, fill)
       model.pages.each { |p| p.set_visibility(layer, false) unless p.name == sp.name }
       model.commit_operation
     rescue StandardError

@@ -805,7 +805,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_section',
-      description: "Create a named section plane and a scene for it in one undoable step: kind \"plan\" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind \"section\" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene.",
+      description: "Create a named section plane and a scene for it in one undoable step: kind \"plan\" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind \"section\" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane.",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -820,18 +820,19 @@ export function buildCatalog() {
           look: { type: 'string', enum: ['left', 'right'] },
           hide_tags: { type: 'array', maxItems: 64, items: tagSchema },
           faces: { type: 'boolean' },
+          fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] },
         },
       },
       annotations: wr,
     },
     {
       name: 'update_section',
-      description: "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too.",
+      description: "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane.",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
         required: ['model_token'],
-        properties: { model_token: { type: 'string' }, name: tagSchema, section_id: tagSchema },
+        properties: { model_token: { type: 'string' }, name: tagSchema, section_id: tagSchema, fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] } },
       },
       annotations: wr,
     },
@@ -1276,10 +1277,10 @@ export async function callLocalTool(tool, args) {
       payload.placements = args.placements;
     } else if (tool === 'create_section') {
       requireCond(typeof args.name === 'string' && ['plan', 'section'].includes(args.kind), 'Provide model_token, name and kind (plan or section).');
-      for (const k of ['name', 'kind', 'elevation_mm', 'cut_height_mm', 'line_mm', 'look', 'hide_tags', 'faces']) if (k in args) payload[k] = args[k];
+      for (const k of ['name', 'kind', 'elevation_mm', 'cut_height_mm', 'line_mm', 'look', 'hide_tags', 'faces', 'fill']) if (k in args) payload[k] = args[k];
     } else if (tool === 'update_section') {
       requireCond(typeof args.name === 'string' || typeof args.section_id === 'string', 'Provide model_token and name or section_id.');
-      for (const k of ['name', 'section_id']) if (k in args) payload[k] = args[k];
+      for (const k of ['name', 'section_id', 'fill']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_key_board') {
       for (const k of ['prefixes', 'swatch_mm', 'text_height_mm', 'origin_mm']) if (k in args) payload[k] = args[k];
     } else if (tool === 'place_entourage') {

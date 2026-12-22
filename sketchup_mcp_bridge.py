@@ -726,8 +726,9 @@ def create_section(
     look: Literal["left", "right"] | None = None,
     hide_tags: list[str] | None = None,
     faces: bool = True,
+    fill: Literal["hatch", "material", "white", "black"] | None = None,
 ) -> dict:
-    """Create a named section plane and a scene for it in one undoable step: kind "plan" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind "section" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene."""
+    """Create a named section plane and a scene for it in one undoable step: kind "plan" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind "section" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene. fill: "hatch" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; "material" uses the flat material colour; "white" or "black" fill every cut. The fill is remembered on the section plane."""
     payload: dict = {"model_token": model_token, "name": name, "kind": kind, "faces": faces}
     for key, value in (("elevation_mm", elevation_mm), ("cut_height_mm", cut_height_mm), ("look", look)):
         if value is not None:
@@ -738,12 +739,19 @@ def create_section(
         payload["line_mm"] = [list(p) for p in line_mm]
     if hide_tags is not None:
         payload["hide_tags"] = hide_tags[:64]
+    if fill is not None:
+        payload["fill"] = fill
     return exchange("create_section", 120, **payload)
 
 
 @mcp.tool()
-def update_section(model_token: str, name: str | None = None, section_id: str | None = None) -> dict:
-    """Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too."""
+def update_section(
+    model_token: str,
+    name: str | None = None,
+    section_id: str | None = None,
+    fill: Literal["hatch", "material", "white", "black"] | None = None,
+) -> dict:
+    """Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: "hatch" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; "material" uses the flat material colour; "white" or "black" fill every cut. The fill is remembered on the section plane."""
     if name is None and section_id is None:
         raise ValueError("Provide name or section_id.")
     payload: dict = {"model_token": model_token}
@@ -751,6 +759,8 @@ def update_section(model_token: str, name: str | None = None, section_id: str | 
         payload["name"] = name
     if section_id is not None:
         payload["section_id"] = section_id
+    if fill is not None:
+        payload["fill"] = fill
     return exchange("update_section", 120, **payload)
 
 

@@ -11,6 +11,7 @@ Sketchup.require('ai_sketch_bridge/extrusions')
 Sketchup.require('ai_sketch_bridge/tags')
 Sketchup.require('ai_sketch_bridge/drawing')
 Sketchup.require('ai_sketch_bridge/clashes')
+Sketchup.require('ai_sketch_bridge/hatch')
 Sketchup.require('ai_sketch_bridge/sections')
 Sketchup.require('ai_sketch_bridge/assembly_checks')
 Sketchup.require('ai_sketch_bridge/power_tools')
@@ -37,6 +38,7 @@ module AISketchBridge
       File.expand_path('tags.rb', EXTENSION_ROOT),
       File.expand_path('drawing.rb', EXTENSION_ROOT),
       File.expand_path('clashes.rb', EXTENSION_ROOT),
+      File.expand_path('hatch.rb', EXTENSION_ROOT),
       File.expand_path('sections.rb', EXTENSION_ROOT),
       File.expand_path('assembly_checks.rb', EXTENSION_ROOT),
       File.expand_path('power_tools.rb', EXTENSION_ROOT),
@@ -47,7 +49,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.8.4'
+    '1.8.5'
   end
 
   def self.protocol_version

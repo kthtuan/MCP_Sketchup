@@ -86,7 +86,7 @@ Section Fill gốc của SketchUp chỉ tô một màu. Bộ công cụ này d�
 
 ## Công cụ MCP
 
-Bản 1.8.4 có **28 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
+Bản 1.8.5 có **28 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
 
 | Công việc | Công cụ |
 | --- | --- |
@@ -98,6 +98,8 @@ Bản 1.8.4 có **28 công cụ cục bộ** trong [máy chủ Node.js](node/lib
 | Chỉnh sửa | `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Tổ chức mô hình và thư viện | `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
 | Script Ruby (tắt sẵn) | `run_ruby` |
+
+`create_section` và `update_section` tô mặt cắt bằng **hatch kiểu CAD** theo tag vật liệu `m_*` (mặc định `fill: "hatch"`): gạch ANSI31, bê tông có hạt cốt liệu, gạch block đan chéo, vữa trát chấm, cách nhiệt zigzag, gỗ vân, thép, đất, đá, kính; nền là màu vật liệu nhạt. `fill: "material"` dùng màu phẳng như trước, `"white"`/`"black"` tô trắng hoặc đen toàn bộ. Lựa chọn được nhớ trên mặt cắt; ảnh hatch lưu ở `~/.ai_sketch_bridge/hatches/`. Tường dựng nhiều lớp (trát, gạch, cách nhiệt) sẽ hiện đúng từng lớp.
 
 `place_entourage` đặt cây, người, xe từ `~/.ai_sketch_bridge/components/`: ảnh `.png` nền trong suốt thành hình face-me (luôn quay về camera) theo chiều cao `height_mm`, file `.skp` được co giãn đều theo chiều cao. Chép các cây hay dùng từ thư viện vào thư mục này.
 

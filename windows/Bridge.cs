@@ -601,10 +601,10 @@ static partial class Bridge
             } else if(tool == "create_section") {
                 string kind = Read(args, "kind") as string;
                 Require(Read(args, "name") is string && (kind == "plan" || kind == "section"), "Provide model_token, name and kind (plan or section).");
-                foreach (var k in new[]{"name","kind","elevation_mm","cut_height_mm","line_mm","look","hide_tags","faces"}) if(args.ContainsKey(k)) payload[k] = args[k];
+                foreach (var k in new[]{"name","kind","elevation_mm","cut_height_mm","line_mm","look","hide_tags","faces","fill"}) if(args.ContainsKey(k)) payload[k] = args[k];
             } else if(tool == "update_section") {
                 Require(Read(args, "name") is string || Read(args, "section_id") is string, "Provide model_token and name or section_id.");
-                foreach (var k in new[]{"name","section_id"}) if(args.ContainsKey(k)) payload[k] = args[k];
+                foreach (var k in new[]{"name","section_id","fill"}) if(args.ContainsKey(k)) payload[k] = args[k];
             } else if(tool == "create_key_board") {
                 foreach (var k in new[]{"prefixes","swatch_mm","text_height_mm","origin_mm"}) if(args.ContainsKey(k)) payload[k] = args[k];
             } else if(tool == "place_entourage") {
@@ -893,16 +893,16 @@ static partial class Bridge
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           placements = new {type="array", minItems=1, maxItems=16, items=placementSchema} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "create_section", description = "Create a named section plane and a scene for it in one undoable step: kind \"plan\" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind \"section\" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene.",
+            new { name = "create_section", description = "Create a named section plane and a scene for it in one undoable step: kind \"plan\" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind \"section\" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","name","kind"},
                       properties = new { model_token = new {type="string"}, name = tagSchema, kind = new {type="string", @enum=new[]{"plan","section"}},
                           elevation_mm = new {type="number"}, cut_height_mm = new {type="number", minimum=1, maximum=10000},
                           line_mm = new {type="array", minItems=2, maxItems=2, items=new {type="array", minItems=2, maxItems=2, items=new {type="number"}}},
-                          look = new {type="string", @enum=new[]{"left","right"}}, hide_tags = new {type="array", maxItems=64, items=tagSchema}, faces = new {type="boolean"} } },
+                          look = new {type="string", @enum=new[]{"left","right"}}, hide_tags = new {type="array", maxItems=64, items=tagSchema}, faces = new {type="boolean"}, fill = new {type="string", @enum=new[]{"hatch","material","white","black"}} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "update_section", description = "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too.",
+            new { name = "update_section", description = "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token"},
-                      properties = new { model_token = new {type="string"}, name = tagSchema, section_id = tagSchema } },
+                      properties = new { model_token = new {type="string"}, name = tagSchema, section_id = tagSchema, fill = new {type="string", @enum=new[]{"hatch","material","white","black"}} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
             new { name = "create_key_board", description = "Build or rebuild the KEY board: one swatch and label per m_* / face_* / edge_* tag used in the model, with the tag's material, placed beside the model (or at origin_mm) for LayOut. Rebuilding replaces the old board in place.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token"},
