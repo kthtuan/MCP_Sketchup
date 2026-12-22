@@ -55,7 +55,17 @@ module AISketchBridge
     FileUtils.mkdir_p(RUN_RUBY_DIR)
     saved = File.join(RUN_RUBY_DIR, "#{Time.now.strftime('%Y%m%d-%H%M%S')}-#{SecureRandom.hex(3)}.rb")
     File.write(saved, code)
-    shown = code.size > 1800 ? "#{code[0, 1800]}\n… (#{code.size - 1800} more characters; full script: #{saved})" : code
+    # Approval is the only guard, so the user must be able to read every line: a long script opens
+    # in full as a .txt (never .rb, which Windows may hand to a Ruby interpreter) before the question.
+    if code.size > 1800
+      readable = saved.sub(/\.rb\z/, '.txt')
+      File.write(readable, code)
+      UI.openURL("file:///#{readable.tr('\\', '/')}")
+      shown = "#{code[0, 1800]}\n… #{code.size - 1800} more characters. The whole script is open in a text window: #{readable}\n" \
+              'Read all of it before you answer.'
+    else
+      shown = code
+    end
     model_name = model.title.empty? ? 'Untitled' : model.title
     ask = "AI wants to run Ruby in #{model_name}#{purpose.empty? ? '' : ": #{purpose}"}\n\n#{shown}\n\nRun it? (One Undo step.)"
     raise 'User declined in SketchUp.' unless confirm_edit(ask, always_ask: true)
