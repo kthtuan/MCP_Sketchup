@@ -21,6 +21,7 @@ import {
   validateRemoteUrl,
   validateModelToken,
   gatewayNotice,
+  portableSchema,
 } from '../node/lib/gateway.mjs';
 
 test('maskTokenHint masks tokens safely without leaking secrets', () => {
@@ -427,4 +428,23 @@ test('an unanswered planner list is retried in the background and the client is 
   const second = await handle({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} });
   assert.ok(second.result.tools.some((t) => t.name === 'plan_box'));
   assert.ok(REMOTE_LIST_TIMEOUT_MS >= 10000);
+});
+
+test('remote planner schemas are rewritten into the subset ChatGPT and Gemini accept', () => {
+  const raw = {"type":"object","$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"required":["origin_mm"],"properties":{"origin_mm":{"type":"array","minItems":3,"maxItems":3,"items":[{"type":"number","minimum":-10},{"$ref":"#/properties/origin_mm/items/0"},{"$ref":"#/properties/origin_mm/items/0"}]},"points":{"type":"array","items":{"type":"array","items":[{"type":"number"},{"type":"string"}]}},"width_mm":{"type":"number","exclusiveMinimum":0},"kind":{"const":"arch"},"const":{"$ref":"#/properties/width_mm"},"loop":{"$ref":"#/properties/loop"}}};
+  const out = portableSchema(raw);
+  const text = JSON.stringify(out);
+  assert.ok(!text.includes('$ref') && !text.includes('$schema') && !text.includes('exclusiveMinimum'));
+  assert.deepEqual(out.properties.origin_mm.items, { type: 'number', minimum: -10 });
+  assert.equal(out.properties.origin_mm.minItems, 3);
+  assert.deepEqual(out.properties.points.items.items, { anyOf: [{ type: 'number' }, { type: 'string' }] });
+  assert.equal(out.properties.width_mm.minimum, 0);
+  assert.deepEqual(out.properties.kind, { enum: ['arch'] });
+  assert.equal(out.properties.const.type, 'number');
+  assert.deepEqual(out.required, ['origin_mm']);
+  assert.equal(raw.properties.origin_mm.items.length, 3);
+  const walk = (n) => { if (Array.isArray(n)) return n.forEach(walk); if (!n || typeof n !== 'object') return;
+    assert.ok(!Array.isArray(n.items)); Object.values(n).forEach(walk); };
+  walk(out);
+  assert.deepEqual(portableSchema(null), { type: 'object', properties: {} });
 });

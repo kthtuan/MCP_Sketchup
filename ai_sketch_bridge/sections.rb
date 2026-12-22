@@ -103,7 +103,7 @@ module AISketchBridge
                 'Doors and windows (found by A-DOOR/A-WINDOW tags and Frame/Mullion/Transom/Glass names): ' \
                 'bar_outside_frame_depth and glass_outside_frame_depth: a bar or pane not inside the depth of its frame; ' \
                 'bar_past_frame: a bar running beyond its frame; opening_part_without_frame: a bar with no frame around it. ' \
-                'Rebuild such openings with plan_arch_opening or plan_opening instead of placing bars by hand. ' \
+                'Rebuild square-headed doors and windows with plan_door_window and arched ones with plan_arch_opening instead of placing bars by hand; parts inside a leaf are not measured. ' \
                 'molding_inside_wall_or_opening: a moulding or casing grouped inside a wall, door or window; keep it a group of its own. ' \
                 'unnamed_top_level: a top-level group with no name.',
       'seconds' => (Time.now.to_f - started).round(2)

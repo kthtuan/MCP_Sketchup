@@ -7,6 +7,7 @@ module AISketchBridge
   GLASS_NAME_RE = /glass|glazing|kính|kinh/i unless defined?(GLASS_NAME_RE)
   MOLDING_NAME_RE = /molding|moulding|casing|trim|cornice|phào|phao|nẹp|nep|chỉ tường/i unless defined?(MOLDING_NAME_RE)
   HOST_TAG_RE = /\A(A-WALL|A-DOOR|A-WINDOW)/i unless defined?(HOST_TAG_RE)
+  LEAF_NAME_RE = /leaf|cánh|canh/i unless defined?(LEAF_NAME_RE)
   DEFAULT_DEF_RE = /\A(Group|Component|Nhóm)\d*(#\d+)*\z/i unless defined?(DEFAULT_DEF_RE)
   ASSEMBLY_TOL_MM = 1.0 unless defined?(ASSEMBLY_TOL_MM)
   ASSEMBLY_ISSUES = %w[bar_outside_frame_depth glass_outside_frame_depth bar_past_frame opening_part_without_frame
@@ -63,6 +64,8 @@ module AISketchBridge
     frames = roles.select { |_, r| r == :frame }.map { |p, _| [p, world_box_mm(p)] }
     roles.each do |part, role|
       next if role == :frame
+      # an opened leaf swings out of the frame depth by design, so parts inside a leaf are not measured against it
+      next if part[:chain][0..-2].any? { |e| "#{e.name} #{e.definition.name}" =~ LEAF_NAME_RE }
 
       lo, hi = world_box_mm(part)
       centre = (0..2).map { |i| (lo[i] + hi[i]) / 2.0 }
