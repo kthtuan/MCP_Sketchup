@@ -1,4 +1,5 @@
 require 'zlib'
+require 'json'
 require 'fileutils'
 
 module AISketchBridge
@@ -11,19 +12,21 @@ module AISketchBridge
   HATCH_PX = 96 unless defined?(HATCH_PX)
   HATCH_TILE_MM = 300.0 unless defined?(HATCH_TILE_MM)
   SECTION_FILLS = %w[hatch material white black].freeze unless defined?(SECTION_FILLS)
+  HATCH_PATTERNS = %w[ansi31 ansi32 ansi33 ansi37 concrete plaster insulation wood earth stone glass membrane solid].freeze unless defined?(HATCH_PATTERNS)
+  HATCH_SETTINGS_DICT = 'ai_sketch_bridge_hatch' unless defined?(HATCH_SETTINGS_DICT)
 
   HATCH_RULES = [
     [/glass|kinh/i, 'glass'],
     [/insul|cach_nhiet|wool|foam|eps|xps/i, 'insulation'],
     [/waterproof|chong_tham|membrane|bitum/i, 'membrane'],
-    [/rhs|steel|metal|thep|alu|frame|iron/i, 'steel'],
+    [/rhs|steel|metal|thep|alu|frame|iron/i, 'ansi32'],
     [/wood|timber|board|go\b|ply|mdf/i, 'wood'],
     [/earth|soil|dat\b|fill|sand|cat\b|gravel/i, 'earth'],
-    [/block|aac|gach_nhe/i, 'block'],
-    [/brick|gach|masonry/i, 'brick'],
+    [/block|aac|gach_nhe/i, 'ansi37'],
+    [/brick|gach|masonry/i, 'ansi31'],
     [/concrete|be_?tong|slab|beam|column|rc\b/i, 'concrete'],
     [/plaster|vua|screed|gypsum|render|trat|ceiling/i, 'plaster'],
-    [/stone|da\b|granite|marble|ceramic|tile/i, 'stone']
+    [/stone|da\b|granite|marble|ceramic|tile/i, 'ansi33']
   ].freeze unless defined?(HATCH_RULES)
 
   def self.hatch_pattern_for(key)
@@ -60,19 +63,20 @@ module AISketchBridge
     end
     case pattern
     when 'ansi31', 'brick' then diag.(16)
+    when 'solid' then nil
     when 'concrete'
       diag.(32)
       [[8, 20, 1], [30, 6, 1], [52, 40, 2], [70, 16, 1], [84, 66, 1], [20, 72, 2], [44, 86, 1], [62, 58, 1], [12, 48, 1], [88, 34, 1]].each { |x, y, r| dot.(x, y, r) }
       [[40, 28], [76, 82], [24, 56]].each do |x, y|
         6.times { |i| put.(x + i, y); put.(x + i / 2, y - i); put.(x + 6 - i / 2, y - i) }
       end
-    when 'block'
+    when 'ansi37', 'block'
       diag.(16)
       n.times { |y| n.times { |x| put.(x, y) if (x - y) % 16 == 0 } }
     when 'plaster'
       (0...n).step(8) { |y| (0...n).step(8) { |x| put.(x + ((y / 8).odd? ? 4 : 0), y) } }
-    when 'stone' then diag.(24); diag.(24, 4)
-    when 'steel' then diag.(12); diag.(12, 3)
+    when 'ansi33', 'stone' then diag.(24); diag.(24, 4)
+    when 'ansi32', 'steel' then diag.(12); diag.(12, 3)
     when 'insulation'
       (0...n).step(24) do |y0|
         n.times { |x| put.(x, y0 + (x % 24 < 12 ? x % 12 : 12 - x % 12)) }
@@ -97,11 +101,100 @@ module AISketchBridge
     path
   end
 
-  # Fill for one material key. fill: hatch (pattern on a light tint of the material colour),
-  # material (flat material colour, the old behaviour), white, black.
+  # ---- per-model settings (Section Hatch panel and update_section hatch_overrides)
+  def self.hatch_settings(model)
+    raw = model.get_attribute(HATCH_SETTINGS_DICT, 'settings')
+    data = raw.is_a?(String) ? (JSON.parse(raw) rescue {}) : {}
+    data['materials'] = {} unless data['materials'].is_a?(Hash)
+    data
+  end
+
+  def self.hex_rgb(value)
+    return nil unless value.is_a?(String) && value.match?(/\A#?[0-9a-fA-F]{6}\z/)
+
+    value.delete('#').scan(/../).map { |h| h.to_i(16) }
+  end
+
+  def self.rgb_hex(rgb)
+    format('#%02x%02x%02x', *rgb)
+  end
+
+  # Checks one material's overrides; unknown or out-of-range values raise.
+  def self.clean_hatch_override(key, ov)
+    raise ArgumentError, "hatch override for #{key} must be an object." unless ov.is_a?(Hash)
+
+    out = {}
+    if ov.key?('pattern')
+      raise ArgumentError, "pattern must be one of #{HATCH_PATTERNS.join(', ')}." unless HATCH_PATTERNS.include?(ov['pattern'])
+      out['pattern'] = ov['pattern']
+    end
+    if ov.key?('scale_mm')
+      raise ArgumentError, 'scale_mm must be 20–5000.' unless ov['scale_mm'].is_a?(Numeric) && ov['scale_mm'].between?(20, 5000)
+      out['scale_mm'] = ov['scale_mm'].to_f
+    end
+    %w[background line].each do |k|
+      next unless ov.key?(k)
+      raise ArgumentError, "#{k} must be a colour like #d9d2c5." unless hex_rgb(ov[k])
+      out[k] = "##{ov[k].delete('#').downcase}"
+    end
+    if ov.key?('fill')
+      raise ArgumentError, "fill must be one of #{SECTION_FILLS.join(', ')}." unless SECTION_FILLS.include?(ov['fill'])
+      out['fill'] = ov['fill']
+    end
+    if ov.key?('image') && ov['image']
+      path = ov['image'].to_s
+      raise ArgumentError, 'image must be a .png or .jpg inside the hatches folder.' unless
+        path.start_with?(HATCH_DIR) && path =~ /\.(png|jpe?g)\z/i && !path.include?('..') && File.file?(path)
+      out['image'] = path
+    end
+    out
+  end
+
+  def self.save_hatch_overrides(model, overrides)
+    raise ArgumentError, 'hatch_overrides must be an object of material names.' unless overrides.is_a?(Hash) && overrides.size <= 64
+
+    data = hatch_settings(model)
+    overrides.each do |key, ov|
+      raise ArgumentError, 'Material names in hatch_overrides must be 1–64 characters.' unless key.is_a?(String) && (1..64).cover?(key.size)
+
+      if ov.nil? || ov == {}
+        data['materials'].delete(key)
+      else
+        data['materials'][key] = (data['materials'][key] || {}).merge(clean_hatch_override(key, ov))
+      end
+    end
+    model.set_attribute(HATCH_SETTINGS_DICT, 'settings', JSON.generate(data))
+    data
+  end
+
+  # What a key will be drawn with: saved overrides on top of the automatic choice.
+  def self.hatch_spec(model, key, part = nil)
+    ov = hatch_settings(model)['materials'][key.to_s] || {}
+    base = model.materials[key.to_s]
+    c = base ? base.color : nil
+    if c.nil? && part
+      layer = part[:chain].reverse.map(&:layer).find { |l| l && l.name.start_with?('m_') }
+      c = layer.color if layer
+    end
+    c ||= Sketchup::Color.new(200, 200, 200)
+    rgb = [c.red, c.green, c.blue]
+    ink = rgb.map { |v| (v * 0.35).round }
+    ink = [40, 40, 40] if ink.sum > 400
+    {
+      'pattern' => ov['pattern'] || hatch_pattern_for(key),
+      'scale_mm' => ov['scale_mm'] || HATCH_TILE_MM,
+      'background' => ov['background'] || rgb_hex(rgb.map { |v| (v + (255 - v) * 0.7).round }),
+      'line' => ov['line'] || rgb_hex(ink),
+      'fill' => ov['fill'],
+      'image' => ov['image']
+    }
+  end
+
+  # Fill for one material key. The section's fill applies unless the material has its own.
   def self.section_fill_material(model, key, part, fill)
-    base = cut_fill_material(model, key, part)
-    return base if fill == 'material'
+    spec = hatch_spec(model, key, part)
+    fill = spec['fill'] if spec['fill'] && fill == 'hatch'
+    return cut_fill_material(model, key, part) if fill == 'material'
 
     if fill == 'white' || fill == 'black'
       name = fill == 'white' ? 'SF_white' : 'SF_black'
@@ -110,19 +203,16 @@ module AISketchBridge
       return mat
     end
 
-    pattern = hatch_pattern_for(key)
-    c = base.color
-    tint = [c.red, c.green, c.blue].map { |v| (v + (255 - v) * 0.7).round }
-    ink = [c.red, c.green, c.blue].map { |v| (v * 0.35).round }
-    ink = [40, 40, 40] if ink.sum > 400
+    file = spec['image'] || hatch_file(spec['pattern'], hex_rgb(spec['background']), hex_rgb(spec['line']))
+    signature = "#{file}|#{spec['scale_mm']}"
     name = "HATCH_#{key || 'none'}"[0, 64]
     mat = model.materials[name] || model.materials.add(name)
-    file = hatch_file(pattern, tint, ink)
-    if mat.get_attribute(SECTION_DICT, 'hatch_file') != file || !mat.texture
+    # A texture the user swapped in by hand survives until the settings change.
+    if mat.get_attribute(SECTION_DICT, 'hatch_signature') != signature || !mat.texture
       mat.texture = file
-      mat.texture.size = [HATCH_TILE_MM.mm, HATCH_TILE_MM.mm]
-      mat.set_attribute(SECTION_DICT, 'hatch_file', file)
-      mat.set_attribute(SECTION_DICT, 'hatch_pattern', pattern)
+      mat.texture.size = [spec['scale_mm'].mm, spec['scale_mm'].mm]
+      mat.set_attribute(SECTION_DICT, 'hatch_signature', signature)
+      mat.set_attribute(SECTION_DICT, 'hatch_pattern', spec['image'] ? 'image' : spec['pattern'])
     end
     mat
   end

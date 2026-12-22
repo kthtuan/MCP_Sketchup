@@ -827,12 +827,12 @@ export function buildCatalog() {
     },
     {
       name: 'update_section',
-      description: "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane.",
+      description: "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane. hatch_overrides: per-material settings saved in the model and used by every section, keyed by material (m_brick…): pattern (ansi31, ansi32, ansi33, ansi37, concrete, plaster, insulation, wood, earth, stone, glass, membrane, solid), scale_mm, background and line (#rrggbb), fill; an empty object {} resets a material to the automatic hatch. The user can set the same in Extensions > AI Sketch Bridge > Section Hatch.",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
         required: ['model_token'],
-        properties: { model_token: { type: 'string' }, name: tagSchema, section_id: tagSchema, fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] } },
+        properties: { model_token: { type: 'string' }, name: tagSchema, section_id: tagSchema, fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] }, hatch_overrides: { type: 'object', maxProperties: 64, additionalProperties: { type: 'object', additionalProperties: false, properties: { pattern: { type: 'string', enum: ['ansi31', 'ansi32', 'ansi33', 'ansi37', 'concrete', 'plaster', 'insulation', 'wood', 'earth', 'stone', 'glass', 'membrane', 'solid'] }, scale_mm: { type: 'number', minimum: 20, maximum: 5000 }, background: { type: 'string', pattern: '^#?[0-9a-fA-F]{6}$' }, line: { type: 'string', pattern: '^#?[0-9a-fA-F]{6}$' }, fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] } } } } },
       },
       annotations: wr,
     },
@@ -1280,7 +1280,7 @@ export async function callLocalTool(tool, args) {
       for (const k of ['name', 'kind', 'elevation_mm', 'cut_height_mm', 'line_mm', 'look', 'hide_tags', 'faces', 'fill']) if (k in args) payload[k] = args[k];
     } else if (tool === 'update_section') {
       requireCond(typeof args.name === 'string' || typeof args.section_id === 'string', 'Provide model_token and name or section_id.');
-      for (const k of ['name', 'section_id', 'fill']) if (k in args) payload[k] = args[k];
+      for (const k of ['name', 'section_id', 'fill', 'hatch_overrides']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_key_board') {
       for (const k of ['prefixes', 'swatch_mm', 'text_height_mm', 'origin_mm']) if (k in args) payload[k] = args[k];
     } else if (tool === 'place_entourage') {

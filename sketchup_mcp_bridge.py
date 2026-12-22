@@ -750,8 +750,9 @@ def update_section(
     name: str | None = None,
     section_id: str | None = None,
     fill: Literal["hatch", "material", "white", "black"] | None = None,
+    hatch_overrides: dict[str, dict] | None = None,
 ) -> dict:
-    """Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: "hatch" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; "material" uses the flat material colour; "white" or "black" fill every cut. The fill is remembered on the section plane."""
+    """Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: "hatch" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; "material" uses the flat material colour; "white" or "black" fill every cut. The fill is remembered on the section plane. hatch_overrides: per-material settings saved in the model and used by every section, keyed by material (m_brick…): pattern (ansi31, ansi32, ansi33, ansi37, concrete, plaster, insulation, wood, earth, stone, glass, membrane, solid), scale_mm, background and line (#rrggbb), fill; an empty object {} resets a material to the automatic hatch. The user can set the same in Extensions > AI Sketch Bridge > Section Hatch."""
     if name is None and section_id is None:
         raise ValueError("Provide name or section_id.")
     payload: dict = {"model_token": model_token}
@@ -761,6 +762,10 @@ def update_section(
         payload["section_id"] = section_id
     if fill is not None:
         payload["fill"] = fill
+    if hatch_overrides is not None:
+        if len(hatch_overrides) > 64:
+            raise ValueError("hatch_overrides takes at most 64 materials.")
+        payload["hatch_overrides"] = hatch_overrides
     return exchange("update_section", 120, **payload)
 
 

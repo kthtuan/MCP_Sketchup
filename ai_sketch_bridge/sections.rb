@@ -207,7 +207,7 @@ module AISketchBridge
   end
 
   def self.section_fill_of(request, sp = nil)
-    fill = request['fill'] || (sp && sp.get_attribute(SECTION_DICT, 'fill')) || 'hatch'
+    fill = request['fill'] || (sp && sp.get_attribute(SECTION_DICT, 'fill')) || hatch_settings(Sketchup.active_model)['default_fill'] || 'hatch'
     raise ArgumentError, "fill must be one of #{SECTION_FILLS.join(', ')}." unless SECTION_FILLS.include?(fill)
 
     fill
@@ -249,7 +249,7 @@ module AISketchBridge
       faces = grp.entities.grep(Sketchup::Face)
       area = faces.sum(&:area) * 645.16
       grp.erase! if faces.empty?
-      { 'material' => key || 'no material', 'fill_material' => mat.name, 'hatch' => fill == 'hatch' ? hatch_pattern_for(key) : nil, 'faces' => faces.size, 'area_m2' => (area / 1e6).round(3), 'parts' => group_parts.size }
+      { 'material' => key || 'no material', 'fill_material' => mat.name, 'hatch' => fill == 'hatch' ? (mat.get_attribute(SECTION_DICT, 'hatch_pattern') || hatch_pattern_for(key)) : nil, 'faces' => faces.size, 'area_m2' => (area / 1e6).round(3), 'parts' => group_parts.size }
     end
     # Sit just behind the cut, on the side the section keeps (the side its normal points to), so the faces stay visible.
     holder.transform!(Geom::Transformation.translation(normal.clone.tap { |v| v.length = SECTION_FACE_OFFSET_MM.mm }))
@@ -404,23 +404,44 @@ module AISketchBridge
     sp = find_section(model, request)
     label = sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name
     fill = section_fill_of(request, sp)
+    overrides = request['hatch_overrides']
+    if overrides
+      raise ArgumentError, 'hatch_overrides must be an object of material names.' unless overrides.is_a?(Hash) && overrides.size <= 64
+
+      overrides.each { |k, ov| clean_hatch_override(k, ov) unless ov.nil? || ov == {} }
+    end
     raise 'User declined in SketchUp.' unless confirm_edit("Rebuild the cut faces of '#{label}' in #{model.title.empty? ? 'Untitled' : model.title}?")
     check_deadline(request)
 
     model.start_operation('Update Section Faces', true)
     begin
-      erase_section_faces(model, sp)
+      save_hatch_overrides(model, overrides) if overrides
+      result = rebuild_section(model, sp, fill)
       layer = section_tag(model, label)
-      hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| model.layers[n] }.compact
-      sp.set_attribute(SECTION_DICT, 'fill', fill)
-      result = build_section_faces(model, sp, layer, hidden, fill)
-      model.pages.each { |p| p.set_visibility(layer, false) unless p.name == sp.name }
       model.commit_operation
     rescue StandardError
       model.abort_operation
       raise
     end
     { 'section_id' => sp.persistent_id.to_s, 'faces_tag' => layer.name }.merge(result)
+  end
+
+  # Rebuild one section's cut faces; call inside an operation.
+  def self.rebuild_section(model, sp, fill)
+    label = sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name
+    erase_section_faces(model, sp)
+    layer = section_tag(model, label)
+    hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| model.layers[n] }.compact
+    sp.set_attribute(SECTION_DICT, 'fill', fill)
+    result = build_section_faces(model, sp, layer, hidden, fill)
+    model.pages.each { |p| p.set_visibility(layer, false) unless p.name == sp.name }
+    result
+  end
+
+  # Sections that carry cut faces made by this extension.
+  def self.sections_with_faces(model)
+    ids = model.entities.grep(Sketchup::Group).map { |g| g.get_attribute(SECTION_DICT, 'section_faces') }.compact
+    model.entities.grep(Sketchup::SectionPlane).select { |sp| ids.include?(sp.persistent_id.to_s) || sp.get_attribute(SECTION_DICT, 'section_kind') }
   end
 
   # ---------------------------------------------------------------- KEY board

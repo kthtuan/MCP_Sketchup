@@ -13,6 +13,7 @@ Sketchup.require('ai_sketch_bridge/drawing')
 Sketchup.require('ai_sketch_bridge/clashes')
 Sketchup.require('ai_sketch_bridge/hatch')
 Sketchup.require('ai_sketch_bridge/sections')
+Sketchup.require('ai_sketch_bridge/hatch_dialog')
 Sketchup.require('ai_sketch_bridge/assembly_checks')
 Sketchup.require('ai_sketch_bridge/power_tools')
 Sketchup.require('ai_sketch_bridge/updates')
@@ -40,6 +41,7 @@ module AISketchBridge
       File.expand_path('clashes.rb', EXTENSION_ROOT),
       File.expand_path('hatch.rb', EXTENSION_ROOT),
       File.expand_path('sections.rb', EXTENSION_ROOT),
+      File.expand_path('hatch_dialog.rb', EXTENSION_ROOT),
       File.expand_path('assembly_checks.rb', EXTENSION_ROOT),
       File.expand_path('power_tools.rb', EXTENSION_ROOT),
       File.expand_path('updates.rb', EXTENSION_ROOT),
@@ -716,6 +718,7 @@ module AISketchBridge
     menu = UI.menu('Extensions').add_submenu('AI Sketch Bridge')
     menu.add_item('Open AI Chat...') { ChatDialog.open }
     menu.add_item('Load Tag Template...') { load_tag_template_dialog }
+    menu.add_item('Section Hatch...') { open_section_hatch }
     menu.add_separator
     menu.add_item('Start bridge') { start }
     menu.add_item('Stop bridge') { stop }
@@ -735,6 +738,7 @@ module AISketchBridge
     # Toolbar (View > Toolbars > AI Sketch Bridge). Start and Stop grey out to show the bridge state.
     chat_cmd = toolbar_command('Open AI Chat', 'chat', 'Open the AI Sketch Bridge chat panel.') { ChatDialog.open }
     tags_cmd = toolbar_command('Load Tag Template', 'tags', 'Load the IFC4 tag set or your office template, and create missing m_* materials.') { load_tag_template_dialog }
+    hatch_cmd = toolbar_command('Section Hatch', 'hatch', 'Choose the hatch pattern, scale and colours of each m_* material in section cuts, then rebuild all sections.') { open_section_hatch }
     start_cmd = toolbar_command('Start bridge', 'start', 'Let AI clients on this computer reach this SketchUp window.') { start_from_toolbar }
     start_cmd.set_validation_proc { running? ? MF_GRAYED : MF_ENABLED }
     stop_cmd = toolbar_command('Stop bridge', 'stop', 'Disconnect AI clients and turn auto-approve off.') { stop_from_toolbar }
@@ -745,6 +749,7 @@ module AISketchBridge
     toolbar = UI::Toolbar.new('AI Sketch Bridge')
     toolbar.add_item(chat_cmd)
     toolbar.add_item(tags_cmd)
+    toolbar.add_item(hatch_cmd)
     toolbar.add_separator
     [start_cmd, stop_cmd, reload_cmd].each { |cmd| toolbar.add_item(cmd) }
     toolbar.add_separator
