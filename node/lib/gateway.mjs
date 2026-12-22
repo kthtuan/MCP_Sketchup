@@ -943,7 +943,7 @@ export function buildCatalog() {
     },
     {
       name: 'setup_tags',
-      description: 'Create SketchUp Tag Folders, Tags, RGB colors, and dash line styles from a built-in IFC4-based preset ("ifc_bim" full, "ifc_compact") and/or a custom folders array (e.g. a company template) in one undoable step. Each tag may carry an IFC4 class (ifc) stored as a tag attribute. materials: true also creates one material per m_* tag, named like the tag, from <tag>.skm or <tag>.jpg/.png in the materials folder or else the tag colour; existing materials of the template are never changed.',
+      description: 'Create SketchUp Tag Folders, Tags, RGB colors, and dash line styles from a built-in IFC4-based preset ("ifc_bim" full, "ifc_compact") and/or a custom folders array (e.g. a company template) in one undoable step. Each tag may carry an IFC4 class (ifc) stored as a tag attribute. materials: true also creates one material per m_* tag, named like the tag, from <tag>.skm or <tag>.jpg/.png in the materials folder or else the tag colour; existing materials of the template are never changed. textures: true gives every m_* material that has only a colour a texture: <tag>.skm or a picture in the materials folder first, else SketchUp\'s own material for that family (brick, marble/stone, concrete, wood, metal, tile, plaster, roofing, ground); materials that already have a texture are never changed. It can be sent alone.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -952,6 +952,7 @@ export function buildCatalog() {
           model_token: { type: 'string' },
           preset: { type: 'string', enum: ['ifc_bim', 'ifc_compact'] },
           materials: { type: 'boolean' },
+          textures: { type: 'boolean' },
           folders: {
             type: 'array',
             maxItems: 50,
@@ -1279,12 +1280,13 @@ export async function callLocalTool(tool, args) {
       payload.curves = args.curves;
     } else if (tool === 'setup_tags') {
       requireCond(
-        typeof args.preset === 'string' || Array.isArray(args.folders),
-        'Provide model_token and preset ("ifc_bim", "ifc_compact") or folders.'
+        typeof args.preset === 'string' || Array.isArray(args.folders) || args.textures === true,
+        'Provide model_token and preset ("ifc_bim", "ifc_compact"), folders or textures: true.'
       );
       if (typeof args.preset === 'string') payload.preset = args.preset;
       if (Array.isArray(args.folders)) payload.folders = args.folders;
       if ('materials' in args) payload.materials = args.materials;
+      if ('textures' in args) payload.textures = args.textures;
     } else if (tool === 'follow_me') {
       requireCond(Array.isArray(args.sweeps), 'Provide model_token and sweeps.');
       payload.sweeps = args.sweeps;

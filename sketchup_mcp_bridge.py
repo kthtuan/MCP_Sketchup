@@ -480,10 +480,11 @@ def setup_tags(
     preset: str | None = None,
     folders: list[dict] | None = None,
     materials: bool = False,
+    textures: bool = False,
 ) -> dict:
-    """Create SketchUp Tag Folders, Tags, RGB colors, and dash styles from a preset or custom folders. materials=True also creates one material per m_* tag (named like the tag) without changing materials already in the model."""
-    if not preset and not folders:
-        raise ValueError('Provide preset ("ifc_bim", "ifc_compact") or folders.')
+    """Create SketchUp Tag Folders, Tags, RGB colors, and dash styles from a preset or custom folders. materials=True also creates one material per m_* tag (named like the tag) without changing materials already in the model. textures: true gives every m_* material that has only a colour a texture: <tag>.skm or a picture in the materials folder first, else SketchUp's own material for that family (brick, marble/stone, concrete, wood, metal, tile, plaster, roofing, ground); materials that already have a texture are never changed. It can be sent alone."""
+    if not preset and not folders and not textures:
+        raise ValueError('Provide preset ("ifc_bim", "ifc_compact"), folders or textures=True.')
     payload: dict = {"model_token": model_token}
     if preset is not None:
         payload["preset"] = preset
@@ -491,6 +492,8 @@ def setup_tags(
         payload["folders"] = folders
     if materials:
         payload["materials"] = True
+    if textures:
+        payload["textures"] = True
     return exchange("setup_tags", 20, **payload)
 
 

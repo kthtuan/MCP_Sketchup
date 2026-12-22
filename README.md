@@ -107,6 +107,8 @@ Bản 1.8.5 có **28 công cụ cục bộ** trong [máy chủ Node.js](node/lib
 
 `extrude_svg` dựng cấu kiện từ nét vector: AI vẽ lại mặt đứng (hoặc mặt bằng của khối gấp, khối đua) dưới dạng path SVG theo tỉ lệ thật, mỗi path kín là một cấu kiện, rồi đùn vào trong theo `depth_mm` (mặt đứng) hoặc đùn lên theo `height_mm` (mặt bằng). Cạnh vát, cung, chữ L/U giữ đúng như nét vẽ, path con bên trong thành lỗ. Khi dựng từ ảnh, AI nên cho bạn xem bản SVG và bảng cấu kiện (hình dạng mặt bằng, độ đua, vật liệu) để duyệt trước khi dựng. `check_model` có thêm mục `shapes`: nếu gần như toàn bộ cấu kiện là hộp chữ nhật, nó nhắc AI so lại với ảnh và dựng lại các khối gấp, vát, cong.
 
+Vật liệu m_* chỉ có màu có thể được thêm texture: **Load Tag Template** có thêm lựa chọn *Add textures to colour-only m_\* materials* (AI gọi `setup_tags` với `textures: true`). Ưu tiên file `<tag>.skm` hoặc ảnh `<tag>.jpg/.png` trong thư mục materials, nếu không có thì dùng vật liệu texture có sẵn của SketchUp theo nhóm (gạch, đá marble, bê tông, gỗ, kim loại, gạch ốp, vữa, mái, đất). Vật liệu đã có texture không bị thay; kính giữ màu trong suốt.
+
 `create_mesh` nhận thêm `smooth_edges`: danh sách cặp chỉ số đỉnh của các cạnh cần làm mịn (tối đa 1024). Chỉ các cạnh này được làm mịn, nên mặt đáy thang cong liền mà mép bậc vẫn sắc. Không có `smooth_edges` thì vẫn dùng `smooth_angle_deg` như trước.
 
 ### Remote MCP và dữ liệu dự án
