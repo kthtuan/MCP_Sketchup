@@ -497,7 +497,8 @@ static partial class Bridge
         "list_extensions", "select_entities", "read_drawing", "check_clashes", "check_model",
         "create_boxes", "create_extrusions", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
-        "delete_entities", "place_component", "create_section", "update_section", "create_key_board"
+        "delete_entities", "place_component", "create_section", "update_section", "create_key_board",
+        "place_entourage", "run_ruby"
     };
     static readonly string[] ReadDrawingKeys = { "path", "mode", "region", "origin_mm", "layers", "types", "expand_blocks", "limit" };
     static Map Call(string tool, Map args) {
@@ -508,7 +509,8 @@ static partial class Bridge
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
             || tool == "delete_entities" || tool == "place_component"
-            || tool == "create_section" || tool == "update_section" || tool == "create_key_board";
+            || tool == "create_section" || tool == "update_section" || tool == "create_key_board"
+            || tool == "place_entourage" || tool == "run_ruby";
         Require(readOnly || edit, "Unknown tool.");
         Require(args != null, "Invalid tool arguments.");
         if (tool == "model_info" || tool == "list_materials" || tool == "list_extensions") Require(args.Count == 0, "Invalid tool arguments.");
@@ -518,7 +520,7 @@ static partial class Bridge
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = (tool == "create_section" || tool == "update_section") ? 120 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
+        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
             if (tool == "list_entities") {
@@ -605,6 +607,14 @@ static partial class Bridge
                 foreach (var k in new[]{"name","section_id"}) if(args.ContainsKey(k)) payload[k] = args[k];
             } else if(tool == "create_key_board") {
                 foreach (var k in new[]{"prefixes","swatch_mm","text_height_mm","origin_mm"}) if(args.ContainsKey(k)) payload[k] = args[k];
+            } else if(tool == "place_entourage") {
+                Require(Read(args, "placements") is System.Collections.ArrayList, "Provide model_token and placements.");
+                payload["placements"] = args["placements"];
+            } else if(tool == "run_ruby") {
+                string code = Read(args, "code") as string;
+                Require(!string.IsNullOrEmpty(code) && code.Length <= 30000, "Provide model_token and code (up to 30000 characters).");
+                payload["code"] = code;
+                if(Read(args, "purpose") is string) payload["purpose"] = args["purpose"];
             }
         }
         string prefix = Path.Combine(session, Guid.NewGuid().ToString("N"));
@@ -899,6 +909,16 @@ static partial class Bridge
                       properties = new { model_token = new {type="string"}, prefixes = new {type="array", minItems=1, maxItems=8, items=new {type="string", minLength=1, maxLength=16}},
                           swatch_mm = new {type="array", minItems=2, maxItems=2, items=new {type="number", minimum=50, maximum=5000}},
                           text_height_mm = new {type="number", minimum=20, maximum=1000}, origin_mm = new {type="array", minItems=3, maxItems=3, items=new {type="number"}} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "place_entourage", description = "Place trees, plants, people and cars from ~/.ai_sketch_bridge/components/: a .png/.jpg (cut-out with transparency) becomes a face-me image standing on origin_mm, scaled to height_mm; a .skp is scaled uniformly to height_mm. Use it for every tree and plant instead of modelling them from boxes.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","placements"},
+                      properties = new { model_token = new {type="string"}, placements = new {type="array", minItems=1, maxItems=24, items=new {type="object", additionalProperties=false, required=new[]{"file","origin_mm","height_mm"},
+                          properties = new { file = new {type="string", minLength=1, maxLength=128}, origin_mm = new {type="array", minItems=3, maxItems=3, items=new {type="number"}},
+                              height_mm = new {type="number", minimum=100, maximum=40000}, rotate_z_deg = new {type="number"}, name = tagSchema, tag = tagSchema } } } } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "run_ruby", description = "Run a Ruby script in SketchUp for geometry the other tools cannot build well: arrays of fins or slats, panel cladding, patterned screens, textured materials, many similar parts in one go. Off until the user turns on Extensions > AI Sketch Bridge > Allow AI to run Ruby code; the user sees the whole script and approves every run, and it is one Undo step (undone on error). The script sees model and entities (active entities); use .mm for lengths, put new geometry in named, tagged groups, and do not touch files, network or other models. Prefer plan_* planners for doors, windows, stairs, roofs and mouldings. Returns the script's value, printed output and how many entities it added.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","code"},
+                      properties = new { model_token = new {type="string"}, code = new {type="string", minLength=1, maxLength=30000}, purpose = new {type="string", maxLength=200} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} }
         };
     }

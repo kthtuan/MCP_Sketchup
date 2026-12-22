@@ -86,7 +86,7 @@ Section Fill gốc của SketchUp chỉ tô một màu. Bộ công cụ này d�
 
 ## Công cụ MCP
 
-Bản 1.8.3 có **26 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
+Bản 1.8.4 có **28 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
 
 | Công việc | Công cụ |
 | --- | --- |
@@ -96,7 +96,12 @@ Bản 1.8.3 có **26 công cụ cục bộ** trong [máy chủ Node.js](node/lib
 | Mặt cắt và hồ sơ LayOut | `create_section`, `update_section`, `create_key_board` |
 | Dựng hình | `create_boxes`, `create_extrusions`, `create_curves`, `create_mesh`, `follow_me` |
 | Chỉnh sửa | `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
-| Tổ chức mô hình và thư viện | `group_entities`, `apply_materials`, `place_component`, `setup_tags` |
+| Tổ chức mô hình và thư viện | `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
+| Script Ruby (tắt sẵn) | `run_ruby` |
+
+`place_entourage` đặt cây, người, xe từ `~/.ai_sketch_bridge/components/`: ảnh `.png` nền trong suốt thành hình face-me (luôn quay về camera) theo chiều cao `height_mm`, file `.skp` được co giãn đều theo chiều cao. Chép các cây hay dùng từ thư viện vào thư mục này.
+
+`run_ruby` cho AI chạy một đoạn Ruby khi các công cụ khác dựng không tốt (lam, ốp tấm, mảng lặp, vật liệu texture). Mặc định tắt; bật ở **Extensions → AI Sketch Bridge → Allow AI to run Ruby code**. Mỗi lần chạy, SketchUp hiện toàn bộ đoạn code để bạn duyệt (kể cả khi đang auto-approve), cả đoạn là một lần Undo và tự hoàn tác nếu lỗi; code được lưu ở `~/.ai_sketch_bridge/run_ruby/`. Ruby trong SketchUp không thể cô lập: đoạn code chạy với quyền của bạn, nên chỉ duyệt code bạn hiểu.
 
 `create_mesh` nhận thêm `smooth_edges`: danh sách cặp chỉ số đỉnh của các cạnh cần làm mịn (tối đa 1024). Chỉ các cạnh này được làm mịn, nên mặt đáy thang cong liền mà mép bậc vẫn sắc. Không có `smooth_edges` thì vẫn dùng `smooth_angle_deg` như trước.
 

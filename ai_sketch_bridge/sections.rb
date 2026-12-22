@@ -78,6 +78,7 @@ module AISketchBridge
     loose = model.entities.count { |c| c.is_a?(Sketchup::Face) || c.is_a?(Sketchup::Edge) }
     check_opening_units(model, parts).each { |k, rows| found[k] = rows }
     check_structure(model, parts).each { |k, rows| found[k] = rows }
+    check_contacts(model, parts).each { |k, rows| found[k] = rows }
 
     report = {}
     (%w[not_solid inside_out untagged faces_beside_groups flat_split_edges] + ASSEMBLY_ISSUES).each do |key|
@@ -105,7 +106,8 @@ module AISketchBridge
                 'bar_past_frame: a bar running beyond its frame; opening_part_without_frame: a bar with no frame around it. ' \
                 'Rebuild square-headed doors and windows with plan_door_window and arched ones with plan_arch_opening instead of placing bars by hand; parts inside a leaf are not measured. ' \
                 'molding_inside_wall_or_opening: a moulding or casing grouped inside a wall, door or window; keep it a group of its own. ' \
-                'unnamed_top_level: a top-level group with no name.',
+                'unnamed_top_level: a top-level group with no name. ' \
+                'gap_below and gap_above: a column, wall or railing that stops 1–300 mm short of the part below or above it.',
       'seconds' => (Time.now.to_f - started).round(2)
     }
   end
