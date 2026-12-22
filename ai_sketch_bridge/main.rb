@@ -13,6 +13,7 @@ Sketchup.require('ai_sketch_bridge/drawing')
 Sketchup.require('ai_sketch_bridge/clashes')
 Sketchup.require('ai_sketch_bridge/sections')
 Sketchup.require('ai_sketch_bridge/assembly_checks')
+Sketchup.require('ai_sketch_bridge/power_tools')
 Sketchup.require('ai_sketch_bridge/updates')
 Sketchup.require('ai_sketch_bridge/chat_dialog')
 
@@ -37,6 +38,8 @@ module AISketchBridge
       File.expand_path('drawing.rb', EXTENSION_ROOT),
       File.expand_path('clashes.rb', EXTENSION_ROOT),
       File.expand_path('sections.rb', EXTENSION_ROOT),
+      File.expand_path('assembly_checks.rb', EXTENSION_ROOT),
+      File.expand_path('power_tools.rb', EXTENSION_ROOT),
       File.expand_path('updates.rb', EXTENSION_ROOT),
       File.expand_path('chat_dialog.rb', EXTENSION_ROOT),
       File.expand_path('main.rb', EXTENSION_ROOT)
@@ -44,7 +47,7 @@ module AISketchBridge
   end
 
   def self.extension_version
-    '1.8.3'
+    '1.8.4'
   end
 
   def self.protocol_version
@@ -59,6 +62,7 @@ module AISketchBridge
       apply_materials group_entities transform_entities clone_entities
       delete_entities place_component setup_tags
       create_section update_section create_key_board
+      place_entourage run_ruby
     ]
   end
 
@@ -474,6 +478,10 @@ module AISketchBridge
       update_section(model, request)
     when 'create_key_board'
       create_key_board(model, request)
+    when 'place_entourage'
+      place_entourage(model, request)
+    when 'run_ruby'
+      run_ruby(model, request)
     else
       raise ArgumentError, 'Unknown tool.'
     end
@@ -713,6 +721,8 @@ module AISketchBridge
     menu.add_item('Remote MCP settings...') { remote_mcp_settings }
     auto_item = menu.add_item('Auto-approve AI edits (30 min)') { toggle_auto_approve }
     menu.set_validation_proc(auto_item) { auto_approve? ? MF_CHECKED : MF_UNCHECKED }
+    ruby_item = menu.add_item('Allow AI to run Ruby code') { toggle_run_ruby }
+    menu.set_validation_proc(ruby_item) { run_ruby_allowed? ? MF_CHECKED : MF_UNCHECKED }
     browser = menu.add_submenu('Open official sign-in guides')
     BROWSER_PAGES.each { |name, url| browser.add_item(name) { UI.openURL(url) } }
     menu.add_separator

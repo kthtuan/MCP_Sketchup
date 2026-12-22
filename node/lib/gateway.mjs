@@ -141,6 +141,8 @@ export const KNOWN_TOOLS = [
   'create_section',
   'update_section',
   'create_key_board',
+  'place_entourage',
+  'run_ruby',
 ];
 
 
@@ -851,6 +853,52 @@ export function buildCatalog() {
       annotations: wr,
     },
     {
+      name: 'place_entourage',
+      description: 'Place trees, plants, people and cars from ~/.ai_sketch_bridge/components/: a .png/.jpg (cut-out with transparency) becomes a face-me image standing on origin_mm, scaled to height_mm; a .skp is scaled uniformly to height_mm. Use it for every tree and plant instead of modelling them from boxes.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'placements'],
+        properties: {
+          model_token: { type: 'string' },
+          placements: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 24,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['file', 'origin_mm', 'height_mm'],
+              properties: {
+                file: { type: 'string', minLength: 1, maxLength: 128 },
+                origin_mm: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'number' } },
+                height_mm: { type: 'number', minimum: 100, maximum: 40000 },
+                rotate_z_deg: { type: 'number' },
+                name: tagSchema,
+                tag: tagSchema,
+              },
+            },
+          },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'run_ruby',
+      description: "Run a Ruby script in SketchUp for geometry the other tools cannot build well: arrays of fins or slats, panel cladding, patterned screens, textured materials, many similar parts in one go. Off until the user turns on Extensions > AI Sketch Bridge > Allow AI to run Ruby code; the user sees the whole script and approves every run, and it is one Undo step (undone on error). The script sees model and entities (active entities); use .mm for lengths, put new geometry in named, tagged groups, and do not touch files, network or other models. Prefer plan_* planners for doors, windows, stairs, roofs and mouldings. Returns the script's value, printed output and how many entities it added.",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'code'],
+        properties: {
+          model_token: { type: 'string' },
+          code: { type: 'string', minLength: 1, maxLength: 30000 },
+          purpose: { type: 'string', maxLength: 200 },
+        },
+      },
+      annotations: wr,
+    },
+    {
       name: 'setup_tags',
       description: 'Create SketchUp Tag Folders, Tags, RGB colors, and dash line styles from a built-in IFC4-based preset ("ifc_bim" full, "ifc_compact") and/or a custom folders array (e.g. a company template) in one undoable step. Each tag may carry an IFC4 class (ifc) stored as a tag attribute. materials: true also creates one material per m_* tag, named like the tag, from <tag>.skm or <tag>.jpg/.png in the materials folder or else the tag colour; existing materials of the template are never changed.',
       inputSchema: {
@@ -1132,7 +1180,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'update_section' ? 120 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -1234,6 +1282,13 @@ export async function callLocalTool(tool, args) {
       for (const k of ['name', 'section_id']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_key_board') {
       for (const k of ['prefixes', 'swatch_mm', 'text_height_mm', 'origin_mm']) if (k in args) payload[k] = args[k];
+    } else if (tool === 'place_entourage') {
+      requireCond(Array.isArray(args.placements), 'Provide model_token and placements.');
+      payload.placements = args.placements;
+    } else if (tool === 'run_ruby') {
+      requireCond(typeof args.code === 'string' && args.code.length > 0, 'Provide model_token and code.');
+      payload.code = args.code;
+      if (typeof args.purpose === 'string') payload.purpose = args.purpose;
     }
   }
 

@@ -304,9 +304,11 @@ test('Every SketchUp edit prompt goes through confirm_edit; delete and boolean a
   const files = fs.readdirSync(dir).filter(f => f.endsWith('.rb'));
   const src = Object.fromEntries(files.map(f => [f, fs.readFileSync(new URL(f, dir), 'utf8').replace(/\r\n/g, '\n')]));
   const all = Object.values(src).join('\n');
-  // Only the toggle itself and confirm_edit may show a raw Yes/No box for the model.
+  // Only the two toggles (auto-approve, run_ruby) and confirm_edit may show a raw Yes/No box.
   const modelSrc = Object.entries(src).filter(([f]) => f !== 'updates.rb').map(([, s]) => s).join('\n');
-  assert.equal((modelSrc.match(/UI\.messagebox\([^\n]*MB_YESNO/g) || []).length, 2);
+  assert.equal((modelSrc.match(/UI\.messagebox\([^\n]*MB_YESNO/g) || []).length, 3);
+  assert.match(src['power_tools.rb'], /confirm_edit\(ask, always_ask: true\)/);
+  assert.match(src['power_tools.rb'], /return unless|Sketchup\.write_default\('AISketchBridge', RUN_RUBY_PREF, true\) if UI\.messagebox/);
   // The update prompt only opens the release page; it never touches the model.
   const updateAsks = src['updates.rb'].split('\n').filter(l => /UI\.messagebox\([^\n]*MB_YESNO/.test(l));
   assert.equal(updateAsks.length, 1);
