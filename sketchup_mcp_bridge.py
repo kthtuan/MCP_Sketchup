@@ -30,6 +30,7 @@ LOCAL_TOOLS = frozenset({
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
     "delete_entities", "place_component", "read_drawing", "check_clashes",
     "check_model", "create_section", "update_section", "create_key_board",
+    "place_entourage", "run_ruby",
 })
 ALLOWED_REMOTE_TOOLS = frozenset({
     "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
@@ -262,7 +263,7 @@ def check_clashes(
 
 @mcp.tool()
 def check_model(limit: int = Field(default=50, ge=1, le=200)) -> dict:
-    """Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag."""
+    """Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag. It also checks doors and windows (A-DOOR/A-WINDOW tags, Frame/Mullion/Transom/Glass names): bars or glass outside the depth of their frame, bars running past their frame and bars with no frame; then rebuild that opening with plan_arch_opening or plan_opening. It lists mouldings grouped inside a wall, door or window (keep each one a group of its own) and top-level groups with no name."""
     return exchange("check_model", 40, limit=limit)
 
 
@@ -772,6 +773,37 @@ def create_key_board(
     if origin_mm is not None:
         payload["origin_mm"] = list(origin_mm)
     return exchange("create_key_board", 45, **payload)
+
+
+class EntouragePlacement(BaseModel):
+    file: str = Field(min_length=1, max_length=128)
+    origin_mm: tuple[float, float, float]
+    height_mm: float = Field(ge=100, le=40000)
+    rotate_z_deg: float | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    tag: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+@mcp.tool()
+def place_entourage(model_token: str, placements: list[EntouragePlacement]) -> dict:
+    """Place trees, plants, people and cars from ~/.ai_sketch_bridge/components/: a .png/.jpg (cut-out with transparency) becomes a face-me image standing on origin_mm, scaled to height_mm; a .skp is scaled uniformly to height_mm. Use it for every tree and plant instead of modelling them from boxes."""
+    items = [p.model_dump(exclude_none=True) for p in placements[:24]]
+    for item in items:
+        item["origin_mm"] = list(item["origin_mm"])
+    return exchange("place_entourage", 45, model_token=model_token, placements=items)
+
+
+@mcp.tool()
+def run_ruby(
+    model_token: str,
+    code: str = Field(min_length=1, max_length=30000),
+    purpose: str | None = Field(default=None, max_length=200),
+) -> dict:
+    """Run a Ruby script in SketchUp for geometry the other tools cannot build well: arrays of fins or slats, panel cladding, patterned screens, textured materials, many similar parts in one go. Off until the user turns on Extensions > AI Sketch Bridge > Allow AI to run Ruby code; the user sees the whole script and approves every run, and it is one Undo step (undone on error). The script sees model and entities (active entities); use .mm for lengths, put new geometry in named, tagged groups, and do not touch files, network or other models. Prefer plan_* planners for doors, windows, stairs, roofs and mouldings. Returns the script's value, printed output and how many entities it added."""
+    payload: dict = {"model_token": model_token, "code": code}
+    if purpose is not None:
+        payload["purpose"] = purpose
+    return exchange("run_ruby", 120, **payload)
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):

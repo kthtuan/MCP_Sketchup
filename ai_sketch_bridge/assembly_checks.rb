@@ -1,0 +1,157 @@
+module AISketchBridge
+  # Construction checks for doors and windows, and the structure of the model, used by check_model.
+  # Both work from names and tags, so they are hints for the AI: each row says what to look at.
+  OPENING_TAG_RE = /\A(A-DOOR|A-WINDOW|A-GLAZ|A-CURTWALL)/i unless defined?(OPENING_TAG_RE)
+  FRAME_NAME_RE = /frame|khung/i unless defined?(FRAME_NAME_RE)
+  BAR_NAME_RE = /mullion|transom|muntin|glazing ?bar|\bbar\b|stile|rail|đố|\bdo\b/i unless defined?(BAR_NAME_RE)
+  GLASS_NAME_RE = /glass|glazing|kính|kinh/i unless defined?(GLASS_NAME_RE)
+  MOLDING_NAME_RE = /molding|moulding|casing|trim|cornice|phào|phao|nẹp|nep|chỉ tường/i unless defined?(MOLDING_NAME_RE)
+  HOST_TAG_RE = /\A(A-WALL|A-DOOR|A-WINDOW)/i unless defined?(HOST_TAG_RE)
+  LEAF_NAME_RE = /leaf|cánh|canh/i unless defined?(LEAF_NAME_RE)
+  DEFAULT_DEF_RE = /\A(Group|Component|Nhóm)\d*(#\d+)*\z/i unless defined?(DEFAULT_DEF_RE)
+  ASSEMBLY_TOL_MM = 1.0 unless defined?(ASSEMBLY_TOL_MM)
+  ASSEMBLY_ISSUES = %w[bar_outside_frame_depth glass_outside_frame_depth bar_past_frame opening_part_without_frame
+                       molding_inside_wall_or_opening unnamed_top_level gap_below gap_above].freeze unless defined?(ASSEMBLY_ISSUES)
+
+  def self.part_names(part)
+    part[:chain].map { |e| [e.name, e.definition.name] }.flatten.compact.join(' ')
+  end
+
+  def self.part_own_name(part)
+    e = part[:entity]
+    "#{e.name} #{e.definition.name}"
+  end
+
+  def self.part_tag_name(model, part)
+    tagged = part[:chain].reverse.find { |e| e.layer && e.layer != model.layers[0] }
+    tagged ? tagged.layer.name : ''
+  end
+
+  def self.world_box_mm(part)
+    b = part[:entity].definition.bounds
+    pts = (0..7).map { |i| b.corner(i).transform(part[:tr]) }
+    lo = [pts.map(&:x).min, pts.map(&:y).min, pts.map(&:z).min].map(&:to_mm)
+    hi = [pts.map(&:x).max, pts.map(&:y).max, pts.map(&:z).max].map(&:to_mm)
+    [lo, hi]
+  end
+
+  def self.opening_role(model, part)
+    return nil unless part_tag_name(model, part) =~ OPENING_TAG_RE || part_names(part) =~ /door|window|cửa|opening/i
+
+    name = part_own_name(part)
+    return :glass if name =~ GLASS_NAME_RE
+    return :bar if name =~ BAR_NAME_RE
+    return :frame if name =~ FRAME_NAME_RE
+
+    mat = part[:entity].material
+    mat && mat.alpha < 0.9 ? :glass : nil
+  end
+
+  # depth axis of a frame: the thinner of its two horizontal extents (0 = x, 1 = y)
+  def self.depth_axis(box)
+    lo, hi = box
+    (hi[0] - lo[0]) <= (hi[1] - lo[1]) ? 0 : 1
+  end
+
+  def self.within?(a_lo, a_hi, b_lo, b_hi, tol = ASSEMBLY_TOL_MM)
+    a_lo >= b_lo - tol && a_hi <= b_hi + tol
+  end
+
+  # Doors and windows: bars and glass must sit inside the depth of their frame and stay within it.
+  def self.check_opening_units(model, parts)
+    found = Hash.new { |h, k| h[k] = [] }
+    roles = parts.map { |p| [p, opening_role(model, p)] }.reject { |_, r| r.nil? }
+    frames = roles.select { |_, r| r == :frame }.map { |p, _| [p, world_box_mm(p)] }
+    roles.each do |part, role|
+      next if role == :frame
+      # an opened leaf swings out of the frame depth by design, so parts inside a leaf are not measured against it
+      next if part[:chain][0..-2].any? { |e| "#{e.name} #{e.definition.name}" =~ LEAF_NAME_RE }
+
+      lo, hi = world_box_mm(part)
+      centre = (0..2).map { |i| (lo[i] + hi[i]) / 2.0 }
+      host = frames.find do |_, (flo, fhi)|
+        side = 1 - depth_axis([flo, fhi])
+        centre[side].between?(flo[side], fhi[side]) && centre[2].between?(flo[2], fhi[2])
+      end
+      unless host
+        found['opening_part_without_frame'] << part if role == :bar
+        next
+      end
+      flo, fhi = host[1]
+      d = depth_axis([flo, fhi])
+      side = 1 - d
+      unless within?(lo[d], hi[d], flo[d], fhi[d])
+        key = role == :bar ? 'bar_outside_frame_depth' : 'glass_outside_frame_depth'
+        found[key] << part.merge(detail: format('depth %.0f–%.0f mm, frame %.0f–%.0f mm', lo[d], hi[d], flo[d], fhi[d]))
+      end
+      next unless role == :bar
+      next if within?(lo[side], hi[side], flo[side], fhi[side]) && within?(lo[2], hi[2], flo[2], fhi[2])
+
+      found['bar_past_frame'] << part.merge(detail: 'runs beyond the outer edge of its frame')
+    end
+    found
+  end
+
+  # Structure: mouldings kept apart from walls and openings, and parts carrying real names.
+  def self.check_structure(model, parts)
+    found = Hash.new { |h, k| h[k] = [] }
+    parts.each do |part|
+      own = part_own_name(part)
+      own_tag = part[:entity].layer ? part[:entity].layer.name : ''
+      next unless own =~ MOLDING_NAME_RE || own_tag =~ /MOLD|TRIM/i
+
+      host = part[:chain][0..-2].find { |e| e.layer && e.layer.name =~ HOST_TAG_RE }
+      found['molding_inside_wall_or_opening'] << part.merge(detail: "inside #{host.layer.name} '#{host.name}'") if host
+    end
+    model.entities.each do |e|
+      next unless e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)
+      next unless e.name.to_s.strip.empty? && e.definition.name =~ DEFAULT_DEF_RE
+
+      found['unnamed_top_level'] << { entity: e, chain: [e], tr: e.transformation }
+    end
+    found
+  end
+
+  def self.assembly_label(part)
+    row = part_label(part)
+    row['detail'] = part[:detail] if part[:detail]
+    row
+  end
+end
+
+module AISketchBridge
+  CONTACT_TAG_RE = /COLUMN|COL\b|A-WALL|RAILING|S-BEAM/i unless defined?(CONTACT_TAG_RE)
+  CONTACT_NAME_RE = /column|pillar|\bpost\b|cột|\bcot\b|wall|tường|railing|lan can/i unless defined?(CONTACT_NAME_RE)
+  CONTACT_GAP_MAX_MM = 300.0 unless defined?(CONTACT_GAP_MAX_MM)
+
+  # Columns, walls and railings should meet what is above and below them: a small gap
+  # (1–300 mm) to the nearest part over the same footprint is almost always a modelling slip.
+  def self.check_contacts(model, parts)
+    found = Hash.new { |h, k| h[k] = [] }
+    boxes = parts.map { |p| world_box_mm(p) }
+    parts.each_with_index do |part, i|
+      next unless part_tag_name(model, part) =~ CONTACT_TAG_RE || part_own_name(part) =~ CONTACT_NAME_RE
+
+      lo, hi = boxes[i]
+      below = nil
+      above = nil
+      boxes.each_with_index do |(olo, ohi), j|
+        next if j == i
+        next unless olo[0] < hi[0] - ASSEMBLY_TOL_MM && ohi[0] > lo[0] + ASSEMBLY_TOL_MM &&
+                    olo[1] < hi[1] - ASSEMBLY_TOL_MM && ohi[1] > lo[1] + ASSEMBLY_TOL_MM
+
+        below = [below || -Float::INFINITY, ohi[2]].max if ohi[2] <= lo[2] + ASSEMBLY_TOL_MM
+        above = [above || Float::INFINITY, olo[2]].min if olo[2] >= hi[2] - ASSEMBLY_TOL_MM
+      end
+      if below
+        gap = lo[2] - below
+        found['gap_below'] << part.merge(detail: format('%.0f mm gap above the part below', gap)) if gap > ASSEMBLY_TOL_MM && gap <= CONTACT_GAP_MAX_MM
+      end
+      if above
+        gap = above - hi[2]
+        found['gap_above'] << part.merge(detail: format('%.0f mm gap under the part above', gap)) if gap > ASSEMBLY_TOL_MM && gap <= CONTACT_GAP_MAX_MM
+      end
+    end
+    found
+  end
+end

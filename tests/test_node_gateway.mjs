@@ -13,6 +13,7 @@ import {
   KNOWN_TOOLS,
   RemoteClient,
   createStdioHandler,
+  REMOTE_LIST_TIMEOUT_MS,
   isDefaultRemoteHost,
   maskTokenHint,
   rejectLocalSecrets,
@@ -303,9 +304,11 @@ test('Every SketchUp edit prompt goes through confirm_edit; delete and boolean a
   const files = fs.readdirSync(dir).filter(f => f.endsWith('.rb'));
   const src = Object.fromEntries(files.map(f => [f, fs.readFileSync(new URL(f, dir), 'utf8').replace(/\r\n/g, '\n')]));
   const all = Object.values(src).join('\n');
-  // Only the toggle itself and confirm_edit may show a raw Yes/No box for the model.
+  // Only the two toggles (auto-approve, run_ruby) and confirm_edit may show a raw Yes/No box.
   const modelSrc = Object.entries(src).filter(([f]) => f !== 'updates.rb').map(([, s]) => s).join('\n');
-  assert.equal((modelSrc.match(/UI\.messagebox\([^\n]*MB_YESNO/g) || []).length, 2);
+  assert.equal((modelSrc.match(/UI\.messagebox\([^\n]*MB_YESNO/g) || []).length, 3);
+  assert.match(src['power_tools.rb'], /confirm_edit\(ask, always_ask: true\)/);
+  assert.match(src['power_tools.rb'], /return unless|Sketchup\.write_default\('AISketchBridge', RUN_RUBY_PREF, true\) if UI\.messagebox/);
   // The update prompt only opens the release page; it never touches the model.
   const updateAsks = src['updates.rb'].split('\n').filter(l => /UI\.messagebox\([^\n]*MB_YESNO/.test(l));
   assert.equal(updateAsks.length, 1);
@@ -392,6 +395,41 @@ test('plugin keeps the installed gateway in step and reports other bridges', () 
   assert.match(rb, /def self\.sync_installed_gateway/);
   assert.match(rb, /def self\.other_live_sessions/);
   assert.match(rb, /updated = sync_installed_gateway/);
+});
+
+test('an unanswered planner list is retried in the background and the client is told to list again', async () => {
+  let listCalls = 0;
+  const fakeFetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    const ok = (result) => ({ ok: true, status: 200, headers: new Map([['content-type', 'application/json']]), json: async () => ({ jsonrpc: '2.0', id: body.id, result }), text: async () => JSON.stringify({ jsonrpc: '2.0', id: body.id, result }) });
+    if (body.method === 'initialize') return ok({ protocolVersion: '2025-11-25', capabilities: {}, instructions: 'x' });
+    if (body.method === 'notifications/initialized') return ok({});
+    if (body.method === 'tools/list') {
+      listCalls += 1;
+      if (listCalls <= 2) throw new Error('cold worker');
+      return ok({ tools: [{ name: 'plan_box', annotations: { readOnlyHint: true }, inputSchema: { type: 'object' } }] });
+    }
+    throw new Error(body.method);
+  };
+  const notes = [];
+  const handle = createStdioHandler({
+    remoteClient: new RemoteClient(fakeFetch),
+    configResolver: () => ({ endpoint: DEFAULT_REMOTE_URL, token: 'kts_live_fake00001111', fromEnv: true, source: 'env' }),
+    localCaller: async (tool) => ({ ok: true, tool }),
+    notify: (m) => notes.push(m),
+    retryDelaysMs: [5, 5],
+  });
+  const init = await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+  assert.equal(init.result.capabilities.tools.listChanged, true);
+  await handle({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  const first = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+  assert.ok(!first.result.tools.some((t) => t.name === 'plan_box'));
+  assert.equal(listCalls, 2, 'the first list is tried twice before giving up');
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepEqual(notes, [{ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }]);
+  const second = await handle({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} });
+  assert.ok(second.result.tools.some((t) => t.name === 'plan_box'));
+  assert.ok(REMOTE_LIST_TIMEOUT_MS >= 10000);
 });
 
 test('remote planner schemas are rewritten into the subset ChatGPT and Gemini accept', () => {

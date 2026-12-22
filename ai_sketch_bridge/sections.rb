@@ -76,13 +76,21 @@ module AISketchBridge
       found['flat_split_edges'] << part.merge(count: split) if split.positive?
     end
     loose = model.entities.count { |c| c.is_a?(Sketchup::Face) || c.is_a?(Sketchup::Edge) }
+    check_opening_units(model, parts).each { |k, rows| found[k] = rows }
+    check_structure(model, parts).each { |k, rows| found[k] = rows }
+    check_contacts(model, parts).each { |k, rows| found[k] = rows }
 
     report = {}
-    %w[not_solid inside_out untagged faces_beside_groups flat_split_edges].each do |key|
+    (%w[not_solid inside_out untagged faces_beside_groups flat_split_edges] + ASSEMBLY_ISSUES).each do |key|
       rows = found[key]
       report[key] = {
         'count' => rows.size,
-        'sample' => rows.first(limit).map { |p| key == 'flat_split_edges' ? part_label(p).merge('edges' => p[:count]) : part_label(p) }
+        'sample' => rows.first(limit).map do |p|
+          if key == 'flat_split_edges' then part_label(p).merge('edges' => p[:count])
+          elsif ASSEMBLY_ISSUES.include?(key) then assembly_label(p)
+          else part_label(p)
+          end
+        end
       }
     end
     {
@@ -92,7 +100,14 @@ module AISketchBridge
       'clean' => report.values.all? { |r| r['count'].zero? } && loose.zero?,
       'note' => 'not_solid: open or non-manifold parts (cut faces skip them). inside_out: a closed part whose faces point inwards. ' \
                 'untagged: neither the part nor any group above it has a tag. faces_beside_groups: faces loose next to nested groups. ' \
-                'flat_split_edges: edges that only split a flat face.',
+                'flat_split_edges: edges that only split a flat face. ' \
+                'Doors and windows (found by A-DOOR/A-WINDOW tags and Frame/Mullion/Transom/Glass names): ' \
+                'bar_outside_frame_depth and glass_outside_frame_depth: a bar or pane not inside the depth of its frame; ' \
+                'bar_past_frame: a bar running beyond its frame; opening_part_without_frame: a bar with no frame around it. ' \
+                'Rebuild square-headed doors and windows with plan_door_window and arched ones with plan_arch_opening instead of placing bars by hand; parts inside a leaf are not measured. ' \
+                'molding_inside_wall_or_opening: a moulding or casing grouped inside a wall, door or window; keep it a group of its own. ' \
+                'unnamed_top_level: a top-level group with no name. ' \
+                'gap_below and gap_above: a column, wall or railing that stops 1–300 mm short of the part below or above it.',
       'seconds' => (Time.now.to_f - started).round(2)
     }
   end
