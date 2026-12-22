@@ -3,8 +3,8 @@ require 'fileutils'
 
 module AISketchBridge
   # run_ruby: AI-written Ruby, run only when the user has switched it on, shown in full before
-  # it runs and wrapped in one Undo step. Ruby inside SketchUp cannot be sandboxed: the script
-  # can do anything this user can, which is why every run asks, even under auto-approve.
+  # it runs (or run straight away while the user's 30-minute auto-approve is on) and wrapped in one
+  # Undo step. Ruby inside SketchUp cannot be sandboxed: the script can do anything this user can.
   RUN_RUBY_PREF = 'allow_run_ruby' unless defined?(RUN_RUBY_PREF)
   RUN_RUBY_DIR = File.join(ROOT, 'run_ruby') unless defined?(RUN_RUBY_DIR)
   RUN_RUBY_MAX_CHARS = 30_000 unless defined?(RUN_RUBY_MAX_CHARS)
@@ -19,7 +19,7 @@ module AISketchBridge
       return
     end
     msg = "Let AI clients run Ruby code in SketchUp?\n\n" \
-          "Each script is shown to you before it runs and you approve it every time, even with auto-approve on. " \
+          "Each script is shown to you before it runs and you approve it, unless Auto-approve AI edits is on: then scripts run without asking for those 30 minutes. " \
           "A script runs with your rights: it can change any model and read or write files. Approve only code you understand."
     Sketchup.write_default('AISketchBridge', RUN_RUBY_PREF, true) if UI.messagebox(msg, MB_YESNO) == IDYES
   end
@@ -58,7 +58,7 @@ module AISketchBridge
     shown = code.size > 1800 ? "#{code[0, 1800]}\n… (#{code.size - 1800} more characters; full script: #{saved})" : code
     model_name = model.title.empty? ? 'Untitled' : model.title
     ask = "AI wants to run Ruby in #{model_name}#{purpose.empty? ? '' : ": #{purpose}"}\n\n#{shown}\n\nRun it? (One Undo step.)"
-    raise 'User declined in SketchUp.' unless confirm_edit(ask, always_ask: true)
+    raise 'User declined in SketchUp.' unless confirm_edit(ask)
 
     check_deadline(request)
     before = model.active_entities.length
