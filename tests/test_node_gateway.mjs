@@ -330,7 +330,7 @@ test('read_drawing is a local read-only tool with a strict schema', async () => 
   assert.ok(mod.KNOWN_TOOLS.includes('read_drawing'));
   assert.deepEqual(mod.READ_DRAWING_SCHEMA.required, ['path']);
   assert.equal(mod.READ_DRAWING_SCHEMA.additionalProperties, false);
-  assert.deepEqual(mod.READ_DRAWING_SCHEMA.properties.mode.enum, ['summary', 'extract']);
+  assert.deepEqual(mod.READ_DRAWING_SCHEMA.properties.mode.enum, ['summary', 'extract', 'recognize']);
   await assert.rejects(() => mod.callLocalTool('read_drawing', { path: 'C:/plans/house.dwg' }), /Only \.dxf files/);
   await assert.rejects(() => mod.callLocalTool('read_drawing', { path: 'C:/plans/house.dxf', write: true }), /Unknown read_drawing argument/);
 });

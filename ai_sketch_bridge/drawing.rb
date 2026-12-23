@@ -43,7 +43,8 @@ module AISketchBridge
       def read(request)
         path = validate_path(request['path'])
         mode = request['mode'] || 'summary'
-        raise ArgumentError, 'mode must be "summary" or "extract".' unless %w[summary extract].include?(mode)
+        raise ArgumentError, 'mode must be "summary", "extract" or "recognize".' unless %w[summary extract recognize].include?(mode)
+        return PlanReader.read(request) if mode == 'recognize'
 
         doc = load(path)
         mode == 'summary' ? summary(doc) : extract(doc, request)
@@ -568,7 +569,7 @@ module AISketchBridge
           'blocks' => blocks,
           'texts' => texts,
           'texts_truncated' => truncated_texts,
-          'next_step' => 'Find the plan or section you need from texts (titles and their at_mm), then call read_drawing with mode "extract", a region around it, an origin at a grid intersection and the layers you need. Ask the user which layers mean walls, doors and grid lines when the names are unclear.'
+          'next_step' => 'For a floor plan call read_drawing with mode "recognize" first: it finds walls, doors, windows, columns and rooms by itself. For other drawings find the plan or section you need from texts (titles and their at_mm), then call read_drawing with mode "extract", a region around it, an origin at a grid intersection and the layers you need. Ask the user which layers mean walls, doors and grid lines when the names are unclear.'
         }
       end
 

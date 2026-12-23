@@ -147,7 +147,7 @@ export const KNOWN_TOOLS = [
 
 
 export const READ_DRAWING_DESCRIPTION =
-  'Read an ASCII DXF drawing on this computer (read-only; save DWG as DXF first). mode "summary" lists units, extents, layers with entity counts, blocks with sizes and title/attribute texts with positions. mode "extract" returns lines, polylines, circles, arcs, texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside a region, filtered by layers and types, in mm relative to origin_mm; expand_blocks returns the geometry inside named blocks such as grid blocks. Build a dimension table from it and have the user approve it before modeling. It does not decide what a layer means: ask the user when layer names are unclear.';
+  'Read an ASCII DXF drawing on this computer (read-only; save DWG as DXF first). mode "recognize" is the first step for a floor plan: it finds walls, doors, windows, columns and room names by itself and returns them as a draft in mm, with a list of everything to check with the user (layer_roles names the layers when they are unclear, region picks one plan of a sheet, storey numbers the floor). mode "summary" lists units, extents, layers with entity counts, blocks with sizes and title/attribute texts with positions. mode "extract" returns lines, polylines, circles, arcs, texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside a region, filtered by layers and types, in mm relative to origin_mm; expand_blocks returns the geometry inside named blocks such as grid blocks. Build a dimension table from it and have the user approve it before modeling. It does not decide what a layer means: ask the user when layer names are unclear.';
 const xy = { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } };
 export const READ_DRAWING_SCHEMA = {
   type: 'object',
@@ -155,7 +155,7 @@ export const READ_DRAWING_SCHEMA = {
   required: ['path'],
   properties: {
     path: { type: 'string', minLength: 1, maxLength: 1024 },
-    mode: { type: 'string', enum: ['summary', 'extract'] },
+    mode: { type: 'string', enum: ['summary', 'extract', 'recognize'] },
     region: {
       type: 'object',
       additionalProperties: false,
@@ -172,9 +172,15 @@ export const READ_DRAWING_SCHEMA = {
     },
     expand_blocks: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'string', minLength: 1, maxLength: 255 } },
     limit: { type: 'integer', minimum: 1, maximum: 2000 },
+    layer_roles: {
+      type: 'object',
+      additionalProperties: false,
+      properties: Object.fromEntries(['wall', 'door', 'window', 'column', 'ignore'].map((role) => [role, { type: 'array', maxItems: 64, items: { type: 'string', minLength: 1, maxLength: 255 } }])),
+    },
+    storey: { type: 'integer', minimum: 1, maximum: 60 },
   },
 };
-const READ_DRAWING_KEYS = ['path', 'mode', 'region', 'origin_mm', 'layers', 'types', 'expand_blocks', 'limit'];
+const READ_DRAWING_KEYS = ['path', 'mode', 'region', 'origin_mm', 'layers', 'types', 'expand_blocks', 'limit', 'layer_roles', 'storey'];
 
 const READ_ONLY_TOOLS = new Set([
   'model_info',

@@ -36,12 +36,14 @@ jobs:
           ruby -c ai_sketch_bridge/chat_dialog.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby -c ai_sketch_bridge/drawing.rb
+          ruby -c ai_sketch_bridge/plan_reader.rb
           ruby -c ai_sketch_bridge/updates.rb
           ruby -c ai_sketch_bridge/curves.rb
           ruby -c ai_sketch_bridge/clashes.rb
           ruby -c ai_sketch_bridge/sections.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_drawing.rb
+          ruby tests/test_plan_reader.rb
           ruby tests/test_updates.rb
           ruby tests/test_curves.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

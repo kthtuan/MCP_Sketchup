@@ -500,7 +500,7 @@ static partial class Bridge
         "delete_entities", "place_component", "create_section", "update_section", "create_key_board",
         "place_entourage", "run_ruby"
     };
-    static readonly string[] ReadDrawingKeys = { "path", "mode", "region", "origin_mm", "layers", "types", "expand_blocks", "limit" };
+    static readonly string[] ReadDrawingKeys = { "path", "mode", "region", "origin_mm", "layers", "types", "expand_blocks", "limit", "layer_roles", "storey" };
     static Map Call(string tool, Map args) {
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view"
@@ -670,6 +670,7 @@ static partial class Bridge
                 alpha = new { type = "number", minimum = 0.0, maximum = 1.0 }
             }
         };
+        var layerNames = new { type = "array", maxItems = 64, items = new { type = "string", minLength = 1, maxLength = 255 } };
         var tagSchema = new { type = "string", minLength = 1, maxLength = 64 };
         var parentPathSchema = new { type = "array", minItems = 1, maxItems = 6, items = tagSchema };
         var idList12 = new { type = "array", minItems = 1, maxItems = 12, items = new { type = "string", minLength = 1, maxLength = 64 } };
@@ -802,11 +803,11 @@ static partial class Bridge
                           target_names = idList128
                       } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
-            new { name = "read_drawing", description = "Read an ASCII DXF drawing on this computer (read-only; save DWG as DXF first). mode \"summary\" lists units, extents, layers with entity counts, blocks with sizes and title/attribute texts with positions. mode \"extract\" returns lines, polylines, circles, arcs, texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside a region, filtered by layers and types, in mm relative to origin_mm; expand_blocks returns the geometry inside named blocks such as grid blocks. Build a dimension table from it and have the user approve it before modeling. It does not decide what a layer means: ask the user when layer names are unclear.",
+            new { name = "read_drawing", description = "Read an ASCII DXF drawing on this computer (read-only; save DWG as DXF first). mode \"recognize\" is the first step for a floor plan: it finds walls, doors, windows, columns and room names by itself and returns them as a draft in mm, with a list of everything to check with the user (layer_roles names the layers when they are unclear, region picks one plan of a sheet, storey numbers the floor). mode \"summary\" lists units, extents, layers with entity counts, blocks with sizes and title/attribute texts with positions. mode \"extract\" returns lines, polylines, circles, arcs, texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside a region, filtered by layers and types, in mm relative to origin_mm; expand_blocks returns the geometry inside named blocks such as grid blocks. Build a dimension table from it and have the user approve it before modeling. It does not decide what a layer means: ask the user when layer names are unclear.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"path"},
                       properties = new {
                           path = new { type = "string", minLength = 1, maxLength = 1024 },
-                          mode = new { type = "string", @enum = new[]{"summary","extract"} },
+                          mode = new { type = "string", @enum = new[]{"summary","extract","recognize"} },
                           region = new { type = "object", additionalProperties = false, required = new[]{"min_mm","max_mm"},
                               properties = new {
                                   min_mm = new { type = "array", minItems = 2, maxItems = 2, items = new { type = "number" } },
@@ -816,7 +817,10 @@ static partial class Bridge
                           layers = new { type = "array", minItems = 1, maxItems = 64, items = new { type = "string", minLength = 1, maxLength = 255 } },
                           types = new { type = "array", minItems = 1, maxItems = 8, items = new { type = "string", @enum = new[]{"line","polyline","circle","arc","text","dimension","insert","hatch"} } },
                           expand_blocks = new { type = "array", minItems = 1, maxItems = 16, items = new { type = "string", minLength = 1, maxLength = 255 } },
-                          limit = new { type = "integer", minimum = 1, maximum = 2000 }
+                          limit = new { type = "integer", minimum = 1, maximum = 2000 },
+                          layer_roles = new { type = "object", additionalProperties = false, properties = new {
+                              wall = layerNames, door = layerNames, window = layerNames, column = layerNames, ignore = layerNames } },
+                          storey = new { type = "integer", minimum = 1, maximum = 60 }
                       } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
             new { name = "check_clashes", description = "Find solids that run into each other (a stair tread through a wall, a window on a solid wall, overlapping walls). Read-only. Measures each overlap with SketchUp Pro solid intersection on temporary copies and returns volume_mm3, overlap box and both parts with id, path and tag. Touching faces thinner than tolerance_mm are ignored. target_ids limits the check to the parts inside those placed instances (other copies of the same component elsewhere are not targets) against the whole model. The temporary copies live in an operation that is always undone: the file is not marked modified and nothing enters Undo, but other extensions watching the model may see a scratch group added and removed.",

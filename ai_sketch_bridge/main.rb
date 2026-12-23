@@ -10,6 +10,7 @@ Sketchup.require('ai_sketch_bridge/geometry')
 Sketchup.require('ai_sketch_bridge/extrusions')
 Sketchup.require('ai_sketch_bridge/tags')
 Sketchup.require('ai_sketch_bridge/drawing')
+Sketchup.require('ai_sketch_bridge/plan_reader')
 Sketchup.require('ai_sketch_bridge/clashes')
 Sketchup.require('ai_sketch_bridge/sections')
 Sketchup.require('ai_sketch_bridge/assembly_checks')
@@ -36,6 +37,7 @@ module AISketchBridge
       File.expand_path('extrusions.rb', EXTENSION_ROOT),
       File.expand_path('tags.rb', EXTENSION_ROOT),
       File.expand_path('drawing.rb', EXTENSION_ROOT),
+      File.expand_path('plan_reader.rb', EXTENSION_ROOT),
       File.expand_path('clashes.rb', EXTENSION_ROOT),
       File.expand_path('sections.rb', EXTENSION_ROOT),
       File.expand_path('assembly_checks.rb', EXTENSION_ROOT),

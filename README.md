@@ -57,10 +57,11 @@ Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở ca
 
 `read_drawing` đọc **DXF dạng ASCII** trên máy, tối đa 64 MB. Với DWG, hãy lưu một bản sao sang DXF ASCII. Công cụ chưa đọc trực tiếp PDF hoặc DXF nhị phân.
 
-1. **Xác định đơn vị và layer.** Thay đường dẫn dưới đây bằng đường dẫn thực trên máy.
-   > Đọc `C:\DuAn\MatBang.dxf` bằng `read_drawing` ở chế độ `summary`. Liệt kê đơn vị, phạm vi, layer và block. Hỏi tôi nếu chưa rõ layer nào là tường, cửa hoặc trục.
-2. **Duyệt kích thước.** Chọn vùng cần dựng và giao hai trục làm gốc.
-   > Dùng `extract` cho vùng đã chọn, đặt `origin_mm` tại giao trục A–1. Lập bảng kích thước theo mm. Ghi riêng số đo còn thiếu, nhất là cao độ và chiều cao cửa. Chờ tôi duyệt trước khi dựng.
+1. **Cho công cụ tự nhận diện.** Thay đường dẫn dưới đây bằng đường dẫn thực trên máy.
+   > Đọc `C:\DuAn\MatBang.dxf` bằng `read_drawing` ở chế độ `recognize`. Cho tôi xem số tường, cửa đi, cửa sổ, cột, kích thước nhà và mọi mục trong `check`. Chưa dựng.
+
+   Công cụ tìm tường thẳng, cửa đi, cửa sổ, cột và tên phòng từ nét vẽ. Nếu một file có nhiều mặt bằng, công cụ liệt kê từng mặt bằng để bạn chọn. Kết quả là **bản nháp**: chưa đọc tường cong, cầu thang và tường xiên lẻ; chiều cao phải lấy từ mặt cắt hoặc do bạn cho biết.
+2. **Duyệt và sửa.** Trả lời các mục chưa chắc, ví dụ khoảng hở không có ký hiệu cửa, hoặc layer nào là tường. Với phần công cụ chưa đọc, dùng `extract` cho vùng cần xem.
 3. **Dựng thử một phòng.** Dùng `inspect_entities` đối chiếu kích thước với bảng đã duyệt. Nếu `truncated` là `true`, hãy chia nhỏ vùng đọc hoặc lọc layer trước khi kết luận dữ liệu đã đủ.
 
 <details>

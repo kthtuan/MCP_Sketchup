@@ -318,16 +318,22 @@ def select_entities(
 @mcp.tool()
 def read_drawing(
     path: str,
-    mode: Literal["summary", "extract"] = "summary",
+    mode: Literal["summary", "extract", "recognize"] = "summary",
     region: dict | None = None,
     origin_mm: list[float] | None = None,
     layers: list[str] | None = None,
     types: list[Literal["line", "polyline", "circle", "arc", "text", "dimension", "insert", "hatch"]] | None = None,
     expand_blocks: list[str] | None = None,
     limit: int | None = None,
+    layer_roles: dict[str, list[str]] | None = None,
+    storey: int | None = None,
 ) -> dict:
     """Read an ASCII DXF drawing on this computer (read-only; save DWG as DXF first).
 
+    mode "recognize" is the first step for a floor plan: it finds walls, doors, windows, columns and
+    room names by itself and returns them as a draft in mm, with a list of everything to check with the
+    user (layer_roles {"wall": [layer, ...], "door", "window", "column", "ignore"} names the layers when
+    they are unclear, region picks one plan of a sheet, storey numbers the floor).
     mode "summary" lists units, extents, layers with entity counts, blocks with sizes and
     title/attribute texts with positions. mode "extract" returns lines, polylines, circles, arcs,
     texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside
@@ -342,7 +348,8 @@ def read_drawing(
         raise ValueError("Only .dxf files can be read. Save DWG files as DXF first.")
     payload: dict = {"path": path, "mode": mode}
     for key, value in (("region", region), ("origin_mm", origin_mm), ("layers", layers),
-                       ("types", types), ("expand_blocks", expand_blocks), ("limit", limit)):
+                       ("types", types), ("expand_blocks", expand_blocks), ("limit", limit),
+                       ("layer_roles", layer_roles), ("storey", storey)):
         if value is not None:
             payload[key] = value
     return exchange("read_drawing", 60, **payload)
