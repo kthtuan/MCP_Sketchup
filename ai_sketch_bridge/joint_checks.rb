@@ -265,7 +265,8 @@ module AISketchBridge
         check_fill(s, solids, grid, add)
       end
       check_hanging_all(solids, grid, add, over)
-      gap_part = ->(s) { !(post?(s) || fill?(s) || s[:approx]) }
+      # Railings are thin parts set near steps and edges on purpose; their joints have their own rules.
+      gap_part = ->(s) { !(railing?(s) || post?(s) || fill?(s) || s[:approx]) }
       solids.each_with_index do |a, ia|
         break if over.call('parts_gap')
         next unless gap_part.call(a)

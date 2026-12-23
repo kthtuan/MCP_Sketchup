@@ -103,6 +103,10 @@ filled = J.run([stair_body, tread, post_block])
 check('no gap reported when a tread fills the space between body and guard', rows(filled, 'parts_gap').empty?)
 lifted = J.run([stair_body, box(1, 'STAIR_Tread_01', 'A-STAIR', [0, 0, 165], [1000, 300, 195])])
 check('a tread lifted 20 mm off the body is still a gap', rows(lifted, 'parts_gap').size == 1)
+# The guard of plan_stair_lines is one block of posts standing 40 mm in front of the next riser.
+riser = box(0, 'STAIR_Body', 'A-STAIR', [0, 300, 0], [1000, 600, 320])
+guard_front = box(1, 'STAIR_Guard', 'A-RAILING', [940, 240, 175], [960, 260, 1100])
+check('a railing standing near a riser is not a gap', rows(J.run([riser, guard_front]), 'parts_gap').empty?)
 
 # ---------------------------------------------------------------- 2b. hanging parts
 resting = J.run([slab, box(1, 'Bench', 'I-FURNITURE', [500, 500, 150], [1500, 900, 600])])
