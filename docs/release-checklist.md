@@ -13,6 +13,10 @@ ruby tests/test_drawing.rb
 ruby tests/test_curves.rb
 ruby tests/test_toolbar.rb
 ruby tests/test_updates.rb
+ruby tests/test_joint_checks.rb
+ruby tests/test_reload.rb
+ruby tests/test_receipts.rb
+ruby tests/test_locked_sizes.rb
 ```
 
 Trên Windows, biên dịch thêm bridge C# và chạy `Bridge-Setup.exe --test-stdio` (xem `.github/workflows/ci.yml`).
@@ -46,7 +50,7 @@ Cài RBZ vừa đóng gói (chưa ký cũng được), mở lại SketchUp và �
 
 - [ ] Bấm **Start bridge**: nếu máy đã cài máy chủ MCP bằng `Cai-MCP.cmd`, plugin báo đã cập nhật máy chủ đó. Mở lại ứng dụng AI và xác nhận danh sách công cụ đủ (26 công cụ cục bộ), `model_info` không có `gateway_warning`.
 - [ ] Chỉ một cửa sổ SketchUp bật bridge. Mở thêm cửa sổ thứ hai và bấm Start: plugin phải cảnh báo kèm phiên bản của cửa sổ kia.
-- [ ] Thanh công cụ đủ nút, icon hiển thị rõ. Open Chat, Load Tag Template, Start, Stop, Reload đều bấm được.
+- [ ] Thanh công cụ đủ nút, icon hiển thị rõ. AI Connection, Load Tag Template, Section Hatch, Start, Stop, Reload đều bấm được; cửa sổ Kết nối AI mở, lưu/kiểm tra/xoá token chạy (thử với token giả trong hồ sơ máy riêng).
 - [ ] Gọi từ ứng dụng AI ít nhất một lệnh ghi cho mỗi công cụ dựng hình: `create_boxes`, `create_extrusions`, `create_curves`, `create_mesh`, `follow_me`, `boolean_solid`.
 - [ ] Mỗi lệnh ghi là đúng một bước Undo. Undo xong mô hình trở về như cũ.
 - [ ] `create_section` và `update_section` cho mặt cắt tô đúng vật liệu, không trùng lặp. `create_key_board` thay bảng tại chỗ.

@@ -26,6 +26,7 @@ static partial class Bridge
     const string Name = "ai-sketch-bridge";
     const string Version = "2.1.0";
     const string DefaultRemoteUrl = "https://mcp.ktsdata.com/mcp";
+    const string LocalModelingGuide = "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: plan_opening. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group.";
     const string StaticRemoteFallbackInstructions =
         "AI Sketch Bridge provides 22 local SketchUp tools and optional read-only remote planning tools. " +
         "Always start with model_info; tag every created Group/Component, reusing existing tags or calling setup_tags with preset \"ifc_bim\" first if none exist. " +
@@ -498,32 +499,80 @@ static partial class Bridge
         "create_boxes", "create_extrusions", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component", "create_section", "update_section", "create_key_board",
-        "place_entourage", "run_ruby"
+        "place_entourage", "extrude_svg", "crop_image", "read_project", "save_project", "run_ruby"
     };
-    static readonly string[] ReadDrawingKeys = { "path", "mode", "region", "origin_mm", "layers", "types", "expand_blocks", "limit" };
+    static readonly string[] SaveProjectKeys = { "model_token", "record", "base_revision", "image_paths", "locked_sizes", "request_id" };
+    const int MaxLockedSizes = 64;
+    static readonly Regex RequestIdPattern = new Regex(@"\A[0-9a-f]{32}\z");
+    const string RequestIdHelp = "Optional. Only to send again a request that timed out: pass the request id named in the error. SketchUp then returns the old receipt instead of building it a second time.";
+    const string ReceiptIdHelp = "receipt_id: the request id named in a timeout error; the answer's receipt says whether that edit was committed (with created_ids), rolled_back, still started, or not_found (it never reached SketchUp and built nothing).";
+    static string EditTimeoutMessage(string requestId, int seconds) {
+        return "SketchUp did not answer within " + seconds + " s. Request id: " + requestId + ". Do not send this command again. " +
+            "Call model_info with receipt_id \"" + requestId + "\": committed means it was built (continue from created_ids), " +
+            "rolled_back means nothing was built, started means it is still running (wait and look again), " +
+            "not_found means it never reached SketchUp. To resend anyway, pass request_id \"" + requestId + "\" so it cannot be built twice.";
+    }
+    static bool IsNumber(object v) { return v is int || v is long || v is decimal || v is double; }
+    // Shape of locked_sizes, the same rules as the other bridges. Returns an error message or null.
+    static string LockedSizesError(object value) {
+        var list = value as System.Collections.IList;
+        if (list == null || list.Count > MaxLockedSizes) return "locked_sizes must be a list of at most " + MaxLockedSizes + " sizes.";
+        var seen = new HashSet<string>();
+        foreach (object item in list) {
+            var t = item as Map;
+            if (t == null) return "Each locked size must be an object.";
+            foreach (string k in t.Keys) if (Array.IndexOf(new[]{"target","axis","value_mm","tolerance_mm","source"}, k) < 0) return "Unknown locked size field: " + k;
+            string target = Read(t, "target") as string;
+            if (string.IsNullOrWhiteSpace(target) || target.Length > 128 || target.Any(c => c < ' ')) return "target must be a part name or persistent id of up to 128 characters.";
+            string axis = Read(t, "axis") as string;
+            if (axis != "x" && axis != "y" && axis != "z") return "axis must be x, y or z.";
+            object v = Read(t, "value_mm");
+            double vd = IsNumber(v) ? Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture) : double.NaN;
+            if (!(vd > 0 && vd <= 1000000)) return "value_mm must be a size above 0 and up to 1000000 mm.";
+            object tol = Read(t, "tolerance_mm");
+            double td = IsNumber(tol) ? Convert.ToDouble(tol, System.Globalization.CultureInfo.InvariantCulture) : double.NaN;
+            if (!(td >= 0 && td <= 1000)) return "tolerance_mm must be from 0 to 1000 mm.";
+            string source = Read(t, "source") as string;
+            if (string.IsNullOrWhiteSpace(source) || source.Length > 300) return "source must say where the size came from (up to 300 characters).";
+            string key = target.Trim() + ":" + axis;
+            if (!seen.Add(key)) return key + " is listed twice.";
+        }
+        return null;
+    }
+    const int MaxProjectRecordBytes = 65536;
+    static readonly System.Text.RegularExpressions.Regex CropImagePattern = new System.Text.RegularExpressions.Regex(@"\.(png|jpe?g|bmp|tiff?|webp)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    static readonly System.Text.RegularExpressions.Regex ProjectImagePattern = new System.Text.RegularExpressions.Regex(@"\.(png|jpe?g|webp|pdf)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    static readonly string[] ReadDrawingKeys = { "path", "mode", "region", "origin_mm", "layers", "types", "expand_blocks", "limit", "layer_roles", "storey" };
     static Map Call(string tool, Map args) {
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view"
-            || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model";
+            || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model" || tool == "read_project" || tool == "crop_image";
         bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_mesh"
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
             || tool == "delete_entities" || tool == "place_component"
             || tool == "create_section" || tool == "update_section" || tool == "create_key_board"
-            || tool == "place_entourage" || tool == "run_ruby";
+            || tool == "place_entourage" || tool == "run_ruby" || tool == "extrude_svg" || tool == "save_project";
         Require(readOnly || edit, "Unknown tool.");
         Require(args != null, "Invalid tool arguments.");
-        if (tool == "model_info" || tool == "list_materials" || tool == "list_extensions") Require(args.Count == 0, "Invalid tool arguments.");
+        if (tool == "list_materials" || tool == "list_extensions" || tool == "read_project") Require(args.Count == 0, "Invalid tool arguments.");
+        if (tool == "model_info") {
+            foreach (string key in args.Keys) Require(key == "receipt_id", "Unknown model_info argument: " + key);
+            if (args.ContainsKey("receipt_id")) Require(Read(args, "receipt_id") is string && RequestIdPattern.IsMatch((string)args["receipt_id"]), "receipt_id must be 32 lowercase hex characters.");
+        }
+        if (edit && args.ContainsKey("request_id")) Require(Read(args, "request_id") is string && RequestIdPattern.IsMatch((string)args["request_id"]), "request_id must be 32 lowercase hex characters, as named in the timeout error.");
         string session = LiveSession();
         Map meta = SessionMeta(session);
         var supported = Read(meta, "tools") as object[];
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
+        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : tool == "save_project" ? 90 : tool == "read_project" ? 30 : tool == "crop_image" ? 60 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
-            if (tool == "list_entities") {
+            if (tool == "model_info") {
+                if (args.ContainsKey("receipt_id")) payload["receipt_id"] = args["receipt_id"];
+            } else if (tool == "list_entities") {
                 if (args.ContainsKey("limit")) payload["limit"] = args["limit"];
                 if (args.ContainsKey("name_contains")) payload["name_contains"] = args["name_contains"];
                 if (args.ContainsKey("only_selected")) payload["only_selected"] = args["only_selected"];
@@ -544,15 +593,38 @@ static partial class Bridge
                 Require(path.Trim().EndsWith(".dxf", StringComparison.OrdinalIgnoreCase), "Only .dxf files can be read. Save DWG files as DXF first.");
                 foreach (string key in args.Keys) Require(Array.IndexOf(ReadDrawingKeys, key) >= 0, "Unknown read_drawing argument: " + key);
                 foreach (string key in ReadDrawingKeys) if (args.ContainsKey(key)) payload[key] = args[key];
+            } else if (tool == "crop_image") {
+                foreach (string key in args.Keys) Require(key == "path" || key == "region", "Unknown crop_image argument: " + key);
+                string p = Read(args, "path") as string;
+                Require(!string.IsNullOrWhiteSpace(p) && p.Length <= 1024 && !p.Any(c => c < ' '), "Provide path: the full path of an image file.");
+                Require(CropImagePattern.IsMatch(p.Trim()), "Only png, jpg, jpeg, bmp, tif and webp images can be cropped.");
+                payload["path"] = p;
+                if (args.ContainsKey("region")) {
+                    var r = Read(args, "region") as System.Collections.IList;
+                    Require(r != null && r.Count == 4, "region must be [left, top, right, bottom], each a share from 0 to 1.");
+                    var v = new double[4];
+                    for (int i = 0; i < 4; i++) {
+                        object item = r[i];
+                        Require(item is int || item is long || item is decimal || item is double, "region must be [left, top, right, bottom], each a share from 0 to 1.");
+                        v[i] = Convert.ToDouble(item, System.Globalization.CultureInfo.InvariantCulture);
+                        Require(v[i] >= 0 && v[i] <= 1, "region must be [left, top, right, bottom], each a share from 0 to 1.");
+                    }
+                    Require(v[2] > v[0] && v[3] > v[1], "region right must be greater than left, and bottom greater than top.");
+                    payload["region"] = r;
+                }
             } else if (tool == "select_entities") {
                 if (args.ContainsKey("clear")) payload["clear"] = args["clear"];
                 if (args.ContainsKey("target_ids")) payload["target_ids"] = args["target_ids"];
                 if (args.ContainsKey("target_names")) payload["target_names"] = args["target_names"];
             }
         }
+        string fileId = Guid.NewGuid().ToString("N");
+        string requestId = null;
         if(edit) {
             ValidateToken(args, session);
             payload["model_token"] = args["model_token"];
+            requestId = args.ContainsKey("request_id") ? (string)args["request_id"] : fileId;
+            payload["request_id"] = requestId;
             if(args.ContainsKey("parent_group")) payload["parent_group"] = args["parent_group"];
             if(args.ContainsKey("parent_path")) payload["parent_path"] = args["parent_path"];
             if(tool == "create_boxes") {
@@ -601,15 +673,45 @@ static partial class Bridge
             } else if(tool == "create_section") {
                 string kind = Read(args, "kind") as string;
                 Require(Read(args, "name") is string && (kind == "plan" || kind == "section"), "Provide model_token, name and kind (plan or section).");
-                foreach (var k in new[]{"name","kind","elevation_mm","cut_height_mm","line_mm","look","hide_tags","faces"}) if(args.ContainsKey(k)) payload[k] = args[k];
+                foreach (var k in new[]{"name","kind","elevation_mm","cut_height_mm","line_mm","look","hide_tags","faces","fill"}) if(args.ContainsKey(k)) payload[k] = args[k];
             } else if(tool == "update_section") {
                 Require(Read(args, "name") is string || Read(args, "section_id") is string, "Provide model_token and name or section_id.");
-                foreach (var k in new[]{"name","section_id"}) if(args.ContainsKey(k)) payload[k] = args[k];
+                foreach (var k in new[]{"name","section_id","fill","hatch_overrides"}) if(args.ContainsKey(k)) payload[k] = args[k];
             } else if(tool == "create_key_board") {
                 foreach (var k in new[]{"prefixes","swatch_mm","text_height_mm","origin_mm"}) if(args.ContainsKey(k)) payload[k] = args[k];
             } else if(tool == "place_entourage") {
-                Require(Read(args, "placements") is System.Collections.ArrayList, "Provide model_token and placements.");
+                Require(Read(args, "placements") is System.Collections.IList, "Provide model_token and placements.");
                 payload["placements"] = args["placements"];
+            } else if(tool == "extrude_svg") {
+                Require(Read(args, "paths") is System.Collections.IList, "Provide model_token and paths.");
+                foreach (var k in new[]{"view","mm_per_unit","origin_mm","rotate_z_deg","baseline_y","group","paths"}) if(args.ContainsKey(k)) payload[k] = args[k];
+            } else if(tool == "save_project") {
+                foreach (string key in args.Keys) Require(Array.IndexOf(SaveProjectKeys, key) >= 0, "Unknown save_project argument: " + key);
+                var record = Read(args, "record") as Map;
+                Require(record != null, "record must be a JSON object.");
+                int recordBytes = Utf8.GetByteCount(Json.Serialize(record));
+                Require(recordBytes <= MaxProjectRecordBytes, "record is " + recordBytes + " bytes; the limit is " + MaxProjectRecordBytes + " bytes.");
+                payload["record"] = record;
+                if (args.ContainsKey("base_revision")) {
+                    object rev = args["base_revision"];
+                    Require((rev is int && (int)rev >= 0) || (rev is long && (long)rev >= 0), "base_revision must be a whole number of 0 or more.");
+                    payload["base_revision"] = rev;
+                }
+                if (args.ContainsKey("image_paths")) {
+                    var list = Read(args, "image_paths") as System.Collections.IList;
+                    Require(list != null && list.Count >= 1 && list.Count <= 8, "image_paths must list 1 to 8 files.");
+                    foreach (object item in list) {
+                        string p = item as string;
+                        Require(!string.IsNullOrWhiteSpace(p) && p.Length <= 1024 && !p.Any(c => c < ' '), "Each image path must be a file path of up to 1024 characters.");
+                        Require(ProjectImagePattern.IsMatch(p.Trim()), "Only png, jpg, jpeg, webp and pdf files can be kept: " + Path.GetFileName(p.Trim()));
+                    }
+                    payload["image_paths"] = list;
+                }
+                if (args.ContainsKey("locked_sizes")) {
+                    string problem = LockedSizesError(args["locked_sizes"]);
+                    Require(problem == null, problem);
+                    payload["locked_sizes"] = args["locked_sizes"];
+                }
             } else if(tool == "run_ruby") {
                 string code = Read(args, "code") as string;
                 Require(!string.IsNullOrEmpty(code) && code.Length <= 30000, "Provide model_token and code (up to 30000 characters).");
@@ -617,12 +719,12 @@ static partial class Bridge
                 if(Read(args, "purpose") is string) payload["purpose"] = args["purpose"];
             }
         }
-        string prefix = Path.Combine(session, Guid.NewGuid().ToString("N"));
+        string prefix = Path.Combine(session, fileId);
         string tmp = prefix+".sending", req = prefix+".request", res = prefix+".response";
         var clock = Stopwatch.StartNew();
         payload["deadline"] = (DateTime.UtcNow - new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc)).TotalSeconds + seconds;
         byte[] data = Utf8.GetBytes(Json.Serialize(payload));
-        Require(data.Length <= 65536, "Request exceeds 64 KiB.");
+        Require(data.Length <= 131072, "Request exceeds 128 KiB.");
         try {
             using(var f = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 f.Write(data,0,data.Length);
@@ -644,7 +746,7 @@ static partial class Bridge
                 }
                 Thread.Sleep(75);
             }
-            throw new TimeoutException(edit ? "SketchUp timed out. Inspect the model before any retry." :
+            throw new TimeoutException(edit ? EditTimeoutMessage(requestId, seconds) :
                 "No reply in 8 seconds. Close dialogs in SketchUp and check Start bridge.");
         } catch(UnauthorizedAccessException) {
             throw new IOException("Cannot access the bridge session. Run under the same Windows account as SketchUp with access to .ai_sketch_bridge.");
@@ -652,7 +754,40 @@ static partial class Bridge
             RemoveOwnFile(tmp); RemoveOwnFile(req); RemoveOwnFile(res);
         }
     }
+    // Every editing tool takes an optional request_id; model_info takes receipt_id.
     static object[] Catalog() {
+        var tools = new List<object>();
+        foreach (object t in BaseCatalog()) {
+            var m = Parse(Json.Serialize(t));
+            string name = Read(m, "name") as string;
+            var schema = Read(m, "inputSchema") as Map;
+            var props = Read(schema, "properties") as Map;
+            if (props == null && schema != null) { props = new Map(); schema["properties"] = props; }
+            if (name == "model_info") {
+                m["description"] = (string)m["description"] + " " + ReceiptIdHelp;
+                props["receipt_id"] = new Map { {"type","string"}, {"pattern","^[0-9a-f]{32}$"} };
+            } else if (props != null && props.ContainsKey("model_token")) {
+                if (name == "save_project") {
+                    var item = new Map {
+                        {"type","object"}, {"additionalProperties",false},
+                        {"required", new object[]{"target","axis","value_mm","tolerance_mm","source"}},
+                        {"properties", new Map {
+                            {"target", new Map {{"type","string"},{"minLength",1},{"maxLength",128}}},
+                            {"axis", new Map {{"type","string"},{"enum", new object[]{"x","y","z"}}}},
+                            {"value_mm", new Map {{"type","number"},{"minimum",0.001},{"maximum",1000000}}},
+                            {"tolerance_mm", new Map {{"type","number"},{"minimum",0},{"maximum",1000}}},
+                            {"source", new Map {{"type","string"},{"minLength",1},{"maxLength",300}}}
+                        }}
+                    };
+                    props["locked_sizes"] = new Map {{"type","array"},{"maxItems",MaxLockedSizes},{"items",item}};
+                }
+                props["request_id"] = new Map { {"type","string"}, {"pattern","^[0-9a-f]{32}$"}, {"description", RequestIdHelp} };
+            }
+            tools.Add(m);
+        }
+        return tools.ToArray();
+    }
+    static object[] BaseCatalog() {
         var xyz = new { type = "array", items = new {type = "number", minimum = -1000000, maximum = 1000000}, minItems = 3, maxItems = 3 };
         var dims = new { type = "array", items = new {type = "number", minimum = 1, maximum = 1000000}, minItems = 3, maxItems = 3 };
         var scaleSchema = new { type = "array", items = new {type = "number", minimum = 0.01, maximum = 100}, minItems = 3, maxItems = 3 };
@@ -670,6 +805,7 @@ static partial class Bridge
                 alpha = new { type = "number", minimum = 0.0, maximum = 1.0 }
             }
         };
+        var layerNames = new { type = "array", maxItems = 64, items = new { type = "string", minLength = 1, maxLength = 255 } };
         var tagSchema = new { type = "string", minLength = 1, maxLength = 64 };
         var parentPathSchema = new { type = "array", minItems = 1, maxItems = 6, items = tagSchema };
         var idList12 = new { type = "array", minItems = 1, maxItems = 12, items = new { type = "string", minLength = 1, maxLength = 64 } };
@@ -802,11 +938,11 @@ static partial class Bridge
                           target_names = idList128
                       } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
-            new { name = "read_drawing", description = "Read an ASCII DXF drawing on this computer (read-only; save DWG as DXF first). mode \"summary\" lists units, extents, layers with entity counts, blocks with sizes and title/attribute texts with positions. mode \"extract\" returns lines, polylines, circles, arcs, texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside a region, filtered by layers and types, in mm relative to origin_mm; expand_blocks returns the geometry inside named blocks such as grid blocks. Build a dimension table from it and have the user approve it before modeling. It does not decide what a layer means: ask the user when layer names are unclear.",
+            new { name = "read_drawing", description = "Read an ASCII DXF drawing on this computer (read-only; save DWG as DXF first). mode \"recognize\" is the first step for a floor plan: it finds walls, doors, windows, columns and room names by itself and returns them as a draft in mm, with a list of everything to check with the user (layer_roles names the layers when they are unclear, region picks one plan of a sheet, storey numbers the floor). mode \"summary\" lists units, extents, layers with entity counts, blocks with sizes and title/attribute texts with positions. mode \"extract\" returns lines, polylines, circles, arcs, texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside a region, filtered by layers and types, in mm relative to origin_mm; expand_blocks returns the geometry inside named blocks such as grid blocks. Build a dimension table from it and have the user approve it before modeling. It does not decide what a layer means: ask the user when layer names are unclear.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"path"},
                       properties = new {
                           path = new { type = "string", minLength = 1, maxLength = 1024 },
-                          mode = new { type = "string", @enum = new[]{"summary","extract"} },
+                          mode = new { type = "string", @enum = new[]{"summary","extract","recognize"} },
                           region = new { type = "object", additionalProperties = false, required = new[]{"min_mm","max_mm"},
                               properties = new {
                                   min_mm = new { type = "array", minItems = 2, maxItems = 2, items = new { type = "number" } },
@@ -816,7 +952,10 @@ static partial class Bridge
                           layers = new { type = "array", minItems = 1, maxItems = 64, items = new { type = "string", minLength = 1, maxLength = 255 } },
                           types = new { type = "array", minItems = 1, maxItems = 8, items = new { type = "string", @enum = new[]{"line","polyline","circle","arc","text","dimension","insert","hatch"} } },
                           expand_blocks = new { type = "array", minItems = 1, maxItems = 16, items = new { type = "string", minLength = 1, maxLength = 255 } },
-                          limit = new { type = "integer", minimum = 1, maximum = 2000 }
+                          limit = new { type = "integer", minimum = 1, maximum = 2000 },
+                          layer_roles = new { type = "object", additionalProperties = false, properties = new {
+                              wall = layerNames, door = layerNames, window = layerNames, column = layerNames, ignore = layerNames } },
+                          storey = new { type = "integer", minimum = 1, maximum = 60 }
                       } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
             new { name = "check_clashes", description = "Find solids that run into each other (a stair tread through a wall, a window on a solid wall, overlapping walls). Read-only. Measures each overlap with SketchUp Pro solid intersection on temporary copies and returns volume_mm3, overlap box and both parts with id, path and tag. Touching faces thinner than tolerance_mm are ignored. target_ids limits the check to the parts inside those placed instances (other copies of the same component elsewhere are not targets) against the whole model. The temporary copies live in an operation that is always undone: the file is not marked modified and nothing enters Undo, but other extensions watching the model may see a scratch group added and removed.",
@@ -824,10 +963,10 @@ static partial class Bridge
                       properties = new { target_ids = new {type="array", minItems=1, maxItems=64, items=tagSchema},
                           tolerance_mm = new {type="number", minimum=0.1, maximum=100}, limit = new {type="integer", minimum=1, maximum=200} } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
-            new { name = "check_model", description = "Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag. It also checks doors and windows (A-DOOR/A-WINDOW tags, Frame/Mullion/Transom/Glass names): bars or glass outside the depth of their frame, bars running past their frame and bars with no frame; then rebuild that opening with plan_arch_opening or plan_opening. It lists mouldings grouped inside a wall, door or window (keep each one a group of its own) and top-level groups with no name.",
+            new { name = "check_model", description = "Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag. It also checks doors and windows (A-DOOR/A-WINDOW tags, Frame/Mullion/Transom/Glass names): bars or glass outside the depth of their frame, bars running past their frame and bars with no frame; then rebuild that opening with plan_arch_opening or plan_opening. It lists mouldings grouped inside a wall, door or window (keep each one a group of its own) and top-level groups with no name. It also checks joints on the real faces (5 mm tolerance, each row with the measured distance_mm): railing balusters whose top misses the handrail or whose foot misses the tread or slab, neighbouring parts 5-50 mm apart, parts hanging with nothing under or beside them within 300 mm, soil or water not touching its container on every side, and railings with no floor under them.",
                   inputSchema = new {type="object", additionalProperties=false, properties = new { limit = new {type="integer", minimum=1, maximum=200} } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
-            new { name = "create_boxes", description = "Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.",
+            new { name = "create_boxes", description = "Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags. Only for plain rectangular blocks: for folded, angled, L/U-shaped, chamfered or curved parts use create_extrusions or extrude_svg.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","boxes"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           boxes = new {type="array", minItems=1, maxItems=12, items=box} } },
@@ -893,16 +1032,17 @@ static partial class Bridge
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           placements = new {type="array", minItems=1, maxItems=16, items=placementSchema} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "create_section", description = "Create a named section plane and a scene for it in one undoable step: kind \"plan\" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind \"section\" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene.",
+            new { name = "create_section", description = "Create a named section plane and a scene for it in one undoable step: kind \"plan\" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind \"section\" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","name","kind"},
                       properties = new { model_token = new {type="string"}, name = tagSchema, kind = new {type="string", @enum=new[]{"plan","section"}},
                           elevation_mm = new {type="number"}, cut_height_mm = new {type="number", minimum=1, maximum=10000},
                           line_mm = new {type="array", minItems=2, maxItems=2, items=new {type="array", minItems=2, maxItems=2, items=new {type="number"}}},
-                          look = new {type="string", @enum=new[]{"left","right"}}, hide_tags = new {type="array", maxItems=64, items=tagSchema}, faces = new {type="boolean"} } },
+                          look = new {type="string", @enum=new[]{"left","right"}}, hide_tags = new {type="array", maxItems=64, items=tagSchema}, faces = new {type="boolean"}, fill = new {type="string", @enum=new[]{"hatch","material","white","black"}} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "update_section", description = "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too.",
+            new { name = "update_section", description = "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane. hatch_overrides: per-material settings saved in the model and used by every section, keyed like the materials list update_section returns: an m_* tag (m_brick…), or for a part without one its tag and material joined by · (A-WALL · Concrete): pattern (ansi31, ansi32, ansi33, ansi37, concrete, plaster, insulation, wood, earth, stone, glass, membrane, solid), scale_mm, background and line (#rrggbb), fill; an empty object {} resets a material to the automatic hatch. The user can set the same in Extensions > AI Sketch Bridge > Section Hatch.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token"},
-                      properties = new { model_token = new {type="string"}, name = tagSchema, section_id = tagSchema } },
+                      properties = new { model_token = new {type="string"}, name = tagSchema, section_id = tagSchema, fill = new {type="string", @enum=new[]{"hatch","material","white","black"}},
+                          hatch_overrides = new {type="object", maxProperties=64, additionalProperties=new {type="object", additionalProperties=false, properties=new { pattern = new {type="string", @enum=new[]{"ansi31","ansi32","ansi33","ansi37","concrete","plaster","insulation","wood","earth","stone","glass","membrane","solid"}}, scale_mm = new {type="number", minimum=20, maximum=5000}, background = new {type="string", pattern="^#?[0-9a-fA-F]{6}$"}, line = new {type="string", pattern="^#?[0-9a-fA-F]{6}$"}, fill = new {type="string", @enum=new[]{"hatch","material","white","black"}} } } } } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
             new { name = "create_key_board", description = "Build or rebuild the KEY board: one swatch and label per m_* / face_* / edge_* tag used in the model, with the tag's material, placed beside the model (or at origin_mm) for LayOut. Rebuilding replaces the old board in place.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token"},
@@ -916,7 +1056,29 @@ static partial class Bridge
                           properties = new { file = new {type="string", minLength=1, maxLength=128}, origin_mm = new {type="array", minItems=3, maxItems=3, items=new {type="number"}},
                               height_mm = new {type="number", minimum=100, maximum=40000}, rotate_z_deg = new {type="number"}, name = tagSchema, tag = tagSchema } } } } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "run_ruby", description = "Run a Ruby script in SketchUp for geometry the other tools cannot build well: arrays of fins or slats, panel cladding, patterned screens, textured materials, many similar parts in one go. Off until the user turns on Extensions > AI Sketch Bridge > Allow AI to run Ruby code; the user sees the whole script and approves every run, and it is one Undo step (undone on error). The script sees model and entities (active entities); use .mm for lengths, put new geometry in named, tagged groups, and do not touch files, network or other models. Prefer plan_* planners for doors, windows, stairs, roofs and mouldings. Returns the script's value, printed output and how many entities it added.",
+            new { name = "extrude_svg", description = "Build parts from a 2D vector trace instead of boxes. Send SVG path data (d), one closed path per part (M L H V C S Q T A Z, absolute or relative; inner closed subpaths become holes), traced at mm_per_unit scale (default 1 = mm). view elevation: drawn as seen from the front (x right, y down); each path is pushed back into +Y by depth_mm, starting offset_mm from origin_mm y (negative offset = projects in front of the wall line). view plan: drawn from above (x right, y down = toward the street); each path is pushed up by height_mm from origin_mm z + offset_mm. The drawing's lowest point (or baseline_y) sits on origin_mm. Use it for every part that is not a plain box: folded or angled fins and frames (trace their plan), frames with openings, arches, stepped or sloped parapets, curved canopies. When building from a photo, first show the user the SVG trace and a table of parts (name, plan shape, depth or projection, material) and get approval.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","paths"},
+                      properties = new { model_token = new {type="string"}, view = new {type="string", @enum=new[]{"elevation","plan"}},
+                          mm_per_unit = new {type="number", minimum=0.01, maximum=1000}, origin_mm = new {type="array", minItems=3, maxItems=3, items=new {type="number"}},
+                          rotate_z_deg = new {type="number"}, baseline_y = new {type="number"}, group = tagSchema,
+                          paths = new {type="array", minItems=1, maxItems=40, items=new {type="object", additionalProperties=false, required=new[]{"name","d"},
+                              properties = new { name = tagSchema, d = new {type="string", minLength=1, maxLength=60000},
+                                  depth_mm = new {type="number", minimum=1, maximum=100000}, height_mm = new {type="number", minimum=1, maximum=100000},
+                                  offset_mm = new {type="number", minimum=-100000, maximum=100000}, tag = tagSchema, material = tagSchema } } } } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "crop_image", description = "Cut a region out of an image file on this computer (png, jpg, jpeg, bmp, tif, webp) at its original resolution, to read small dimension text, levels and labels on a drawing or photo that you only see scaled down. region is [left, top, right, bottom] as shares 0 to 1 of the width and height, from the top left (default: the whole image). The longest side of the result is at most 2000 px; a larger region is scaled down, so crop smaller pieces to read fine text. Read-only: writes a PNG to ~/.ai_sketch_bridge/captures/ and returns its path, the source size and the crop in pixels.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"path"},
+                      properties = new { path = new {type="string", minLength=1, maxLength=1024}, region = new {type="array", minItems=4, maxItems=4, items=new {type="number", minimum=0, maximum=1}} } },
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=false} },
+            new { name = "read_project", description = "Read the project record kept in this .skp by save_project: record (the JSON object as saved, or null when there is none), revision, saved_at, the reference images with exists and hash_matches (false when the file was moved or changed), and locked_sizes with size_checks: each approved size measured again on the model as pass, fail or unverified. Read-only. Call it at the start of every new chat about a model, before building, so work goes on from the saved record instead of starting over.",
+                  inputSchema = new {type="object", additionalProperties=false, properties=new Map()},
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
+            new { name = "save_project", description = "Keep a project record inside the .skp so any later chat, with any AI client, can go on from it: record is a JSON object of your own (dimensions read from drawings, levels, checklist, assumptions, answers, build progress), at most 64 KB, stored as is without being checked. Send base_revision = the revision read_project returned (0 or none for a model without a record); a stale revision is refused so two chats do not overwrite each other. image_paths: up to 8 reference images on this computer the user chose (png, jpg, jpeg, webp, pdf); in a saved model they are copied to a folder next to the .skp named <model>_AI_Sketch_Bridge, never overwriting another file, and each is kept with its name, path and sha256. One undo step; asks the user like other edits. Nothing is sent to the remote planner. locked_sizes: sizes the user approved (up to 64): target (a part name or persistent id), axis x, y or z along the part's own axes, value_mm, tolerance_mm and source (where the size came from: drawing, dimension text, user). Leave locked_sizes out to keep the saved list, send [] to clear it. read_project and check_model measure them again and answer pass, fail or unverified for each.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","record"},
+                      properties = new { model_token = new {type="string"}, record = new {type="object"}, base_revision = new {type="integer", minimum=0},
+                          image_paths = new {type="array", minItems=1, maxItems=8, items=new {type="string", minLength=1, maxLength=1024}} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "run_ruby", description = "Run a Ruby script in SketchUp for geometry the other tools cannot build well: arrays of fins or slats, panel cladding, patterned screens, textured materials, many similar parts in one go. Off until the user turns on Extensions > AI Sketch Bridge > Allow AI to run Ruby code; the user sees the whole script and approves each run unless their 30-minute auto-approve is on, and it is one Undo step (undone on error). The script sees model and entities (active entities); use .mm for lengths, put new geometry in named, tagged groups, and do not touch files, network or other models. Prefer plan_* planners for doors, windows, stairs, roofs and mouldings. Returns the script's value, printed output and how many entities it added.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","code"},
                       properties = new { model_token = new {type="string"}, code = new {type="string", minLength=1, maxLength=30000}, purpose = new {type="string", maxLength=200} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} }
@@ -964,6 +1126,8 @@ static partial class Bridge
                             initRes["instructions"] = instructions;
                         }
                     }
+                    string baseInstructions = initRes.ContainsKey("instructions") ? initRes["instructions"] as string : StaticRemoteFallbackInstructions;
+                    initRes["instructions"] = baseInstructions + "\n\n" + LocalModelingGuide;
                     Reply(id, initRes);
                 } else if(method == "ping") Reply(id, new Map());
                 else if(!ready) Error(id,-32600,"Complete initialization first.");

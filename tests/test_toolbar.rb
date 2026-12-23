@@ -82,6 +82,15 @@ module Sketchup
 end
 
 load File.expand_path('../ai_sketch_bridge/updates.rb', __dir__)
+module AISketchBridge
+  module ConnectionDialog
+    class << self
+      attr_accessor :dropped
+      def drop_legacy_chat_api_key; self.dropped = true; end
+      def open; end
+    end
+  end
+end
 path = File.expand_path('../ai_sketch_bridge/main.rb', __dir__)
 eval(File.read(path, encoding: 'UTF-8').sub(/^require 'sketchup.rb'\r?\n/, ''), TOPLEVEL_BINDING, path)
 
@@ -114,13 +123,15 @@ end
 B = AISketchBridge
 items = UI::Toolbar.last.items
 buttons = items.compact
-check(buttons.map(&:name) == ['Open AI Chat', 'Load Tag Template', 'Start bridge', 'Stop bridge', 'Reload bridge', 'Auto-approve AI edits (30 min)'], 'Button order')
+check(buttons.map(&:name) == ['AI Connection', 'Load Tag Template', 'Section Hatch', 'Start bridge', 'Stop bridge', 'Reload bridge', 'Auto-approve AI edits (30 min)'], 'Button order')
+check(AISketchBridge::ConnectionDialog.dropped, 'The old chat API key is cleared on load')
+check(!UI::Menu.actions.key?('Open AI Chat...') && UI::Menu.actions.key?('AI Connection...'), 'Menu has AI Connection, not the chat')
 check(items.count(nil) == 2, 'Two separators')
 buttons.each { |b| [b.small_icon, b.large_icon].each { |f| check(File.file?(f), "Missing icon #{f}") } }
-%w[chat tags start stop reload auto].each do |k|
+%w[connect tags hatch start stop reload auto].each do |k|
   ["#{k}.svg", "#{k}_24.png", "#{k}_32.png"].each { |f| check(File.file?(File.expand_path("../ai_sketch_bridge/ui/icons/#{f}", __dir__)), "Missing #{f}") }
 end
-_chat, _tags, start, stop, reload, auto = buttons
+_connect, _tags, _hatch, start, stop, reload, auto = buttons
 
 check(start.state == MF_ENABLED && stop.state == MF_GRAYED, 'Stopped: only Start is live')
 start.press

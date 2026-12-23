@@ -1,17 +1,17 @@
 require 'json'
 
 module AISketchBridge
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[LATEST_RELEASE_API RELEASES_PAGE UPDATE_PREFS UPDATE_CHECK_SECONDS].each { |c| remove_const(c) if const_defined?(c, false) }
   # Check for updates: asks GitHub for the latest published (signed) release and, when it is
   # newer, offers to open its download page. Nothing is downloaded or installed automatically:
   # the signed .rbz is installed by the user in Extension Manager, then SketchUp is restarted.
   # The daily check runs at most once a day, a few seconds after SketchUp starts, and can be
   # turned off in the menu. It sends no model data, only an anonymous request for the release.
-  unless defined?(LATEST_RELEASE_API)
-    LATEST_RELEASE_API = 'https://api.github.com/repos/kthtuan/MCP_Sketchup/releases/latest'.freeze
-    RELEASES_PAGE = 'https://github.com/kthtuan/MCP_Sketchup/releases/latest'.freeze
-    UPDATE_PREFS = 'AISketchBridge'.freeze
-    UPDATE_CHECK_SECONDS = 24 * 60 * 60
-  end
+  LATEST_RELEASE_API = 'https://api.github.com/repos/kthtuan/MCP_Sketchup/releases/latest'.freeze
+  RELEASES_PAGE = 'https://github.com/kthtuan/MCP_Sketchup/releases/latest'.freeze
+  UPDATE_PREFS = 'AISketchBridge'.freeze
+  UPDATE_CHECK_SECONDS = 24 * 60 * 60
 
   # "v1.5.1" -> [1, 5, 1]; nil for anything that is not major.minor.patch.
   def self.parse_version(text)

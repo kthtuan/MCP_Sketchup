@@ -2,10 +2,10 @@ require 'fileutils'
 
 module AISketchBridge
   ROOT = File.join(Dir.home, '.ai_sketch_bridge') unless defined?(ROOT)
-  CAPTURES_DIR = File.join(ROOT, 'captures') unless defined?(CAPTURES_DIR)
-  unless defined?(ALLOWED_CAPTURE_EXT)
-    ALLOWED_CAPTURE_EXT = %w[.png .jpg .jpeg].freeze
-  end
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[CAPTURES_DIR ALLOWED_CAPTURE_EXT].each { |c| remove_const(c) if const_defined?(c, false) }
+  CAPTURES_DIR = File.join(ROOT, 'captures')
+  ALLOWED_CAPTURE_EXT = %w[.png .jpg .jpeg].freeze
 
   def self.round_pt_mm(pt)
     [pt.x.to_mm.round(1), pt.y.to_mm.round(1), pt.z.to_mm.round(1)]

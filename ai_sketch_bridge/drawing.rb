@@ -9,6 +9,8 @@
 # mapping layers to walls, doors and so on is left to the caller.
 module AISketchBridge
   module Drawing
+    # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+    %i[MAX_FILE_BYTES MAX_ENTITIES DEFAULT_LIMIT MAX_POLY_POINTS MAX_TEXTS MAX_BLOCK_DEPTH ENTITY_TYPES UNIT_SCALE CODEPAGES CP1258_HIGH CP1258_HIGH_CHARS].each { |c| remove_const(c) if const_defined?(c, false) }
     MAX_FILE_BYTES = 64 * 1024 * 1024
     MAX_ENTITIES = 2000
     DEFAULT_LIMIT = 500
@@ -43,7 +45,8 @@ module AISketchBridge
       def read(request)
         path = validate_path(request['path'])
         mode = request['mode'] || 'summary'
-        raise ArgumentError, 'mode must be "summary" or "extract".' unless %w[summary extract].include?(mode)
+        raise ArgumentError, 'mode must be "summary", "extract" or "recognize".' unless %w[summary extract recognize].include?(mode)
+        return PlanReader.read(request) if mode == 'recognize'
 
         doc = load(path)
         mode == 'summary' ? summary(doc) : extract(doc, request)
@@ -179,6 +182,7 @@ module AISketchBridge
             when 2 then current[:name] = value.strip
             when 70 then current[:flags] = value.to_i
             when 62 then current[:color] = value.to_i
+            when 6 then current[:ltype] = value.strip
             end
           end
           i += 1
@@ -235,6 +239,7 @@ module AISketchBridge
             case type
             when 'POLYLINE'
               poly, i = read_old_polyline(data, pairs, i)
+              keep_linetype(poly, data)
               out << poly
             when 'INSERT'
               ins = build_entity('INSERT', data)
@@ -244,6 +249,7 @@ module AISketchBridge
               out << ins if ins
             else
               ent = build_entity(type, data)
+              keep_linetype(ent, data) if ent && %w[LINE POLYLINE].include?(ent[:type])
               out << ent if ent
             end
           else
@@ -251,6 +257,12 @@ module AISketchBridge
           end
         end
         i
+      end
+
+      # Only written when the entity has its own linetype; otherwise the layer decides.
+      def keep_linetype(ent, data)
+        own = data.find { |c, _| c == 6 }
+        ent[:ltype] = own[1].strip if own && !own[1].strip.casecmp?('BYLAYER')
       end
 
       def read_attribs(pairs, i)
@@ -568,7 +580,7 @@ module AISketchBridge
           'blocks' => blocks,
           'texts' => texts,
           'texts_truncated' => truncated_texts,
-          'next_step' => 'Find the plan or section you need from texts (titles and their at_mm), then call read_drawing with mode "extract", a region around it, an origin at a grid intersection and the layers you need. Ask the user which layers mean walls, doors and grid lines when the names are unclear.'
+          'next_step' => 'For a floor plan call read_drawing with mode "recognize" first: it finds walls, doors, windows, columns and rooms by itself. For other drawings find the plan or section you need from texts (titles and their at_mm), then call read_drawing with mode "extract", a region around it, an origin at a grid intersection and the layers you need. Ask the user which layers mean walls, doors and grid lines when the names are unclear.'
         }
       end
 

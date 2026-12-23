@@ -1,0 +1,159 @@
+# Joint checks for check_model on plain data, no SketchUp needed: ruby tests/test_joint_checks.rb
+module AISketchBridge; end
+load File.expand_path('../ai_sketch_bridge/assembly_checks.rb', __dir__)
+load File.expand_path('../ai_sketch_bridge/joint_checks.rb', __dir__)
+
+J = AISketchBridge::Joints unless defined?(J)
+def check(label, ok)
+  raise "FAILED: #{label}" unless ok
+
+  puts "ok   #{label}"
+end
+
+def box(i, name, tag, lo, hi, material: '')
+  { i: i, name: name, own_name: name, tag: tag, material: material, lo: lo.map(&:to_f), hi: hi.map(&:to_f),
+    faces: AISketchBridge.box_faces(lo.map(&:to_f), hi.map(&:to_f)), approx: false }
+end
+
+# A closed solid from quads (4 points each); normals are turned to face away from the centre.
+def solid(i, name, tag, quads)
+  pts = quads.flatten(1)
+  centre = (0..2).map { |k| pts.sum { |p| p[k] } / pts.size.to_f }
+  faces = quads.map do |a, b, c, d|
+    n = J.cross(J.sub(b, a), J.sub(c, a))
+    n = J.mul(n, 1.0 / J.len(n))
+    mid = (0..2).map { |k| (a[k] + b[k] + c[k] + d[k]) / 4.0 }
+    n = J.mul(n, -1.0) if J.dot(n, J.sub(mid, centre)).negative?
+    { n: n, tris: [[a, b, c], [a, c, d]] }
+  end
+  lo = (0..2).map { |k| pts.map { |p| p[k] }.min.to_f }
+  hi = (0..2).map { |k| pts.map { |p| p[k] }.max.to_f }
+  { i: i, name: name, own_name: name, tag: tag, material: '', lo: lo, hi: hi, faces: faces, approx: false }
+end
+
+# A handrail 40 wide and 40 high running along x and rising 400 mm over 1000 mm; its underside
+# is at z = z0 + 0.4 * x.
+def sloped_rail(i, z0, y0 = 130.0)
+  y1 = y0 + 40
+  p = ->(x, y, dz) { [x.to_f, y.to_f, z0 + 0.4 * x + dz] }
+  b = [p[0, y0, 0], p[1000, y0, 0], p[1000, y1, 0], p[0, y1, 0]]
+  t = [p[0, y0, 40], p[1000, y0, 40], p[1000, y1, 40], p[0, y1, 40]]
+  solid(i, 'Stair_Handrail', 'A-RAILING', [b, t, [b[0], b[1], t[1], t[0]], [b[1], b[2], t[2], t[1]],
+                                           [b[2], b[3], t[3], t[2]], [b[3], b[0], t[0], t[3]]])
+end
+
+def rows(found, key)
+  found[key] || []
+end
+
+# ---------------------------------------------------------------- geometry
+q = J.closest_on_tri([5, 5, 10], [0, 0, 0], [10, 0, 0], [0, 10, 0])
+check('closest point on a triangle lies under the point', J.len(J.sub(q, [5, 5, 0])) < 1e-9)
+cube = box(0, 'Cube', 'A-WALL', [0, 0, 0], [100, 100, 100])
+check('inside a closed solid', J.inside?([50, 50, 50], cube))
+check('outside a closed solid', !J.inside?([50, 50, 150], cube))
+check('point distance to a face', (J.point_distance([50, 50, 130], cube) - 30).abs < 1e-9)
+a = box(0, 'A', 'A-WALL', [0, 0, 0], [100, 100, 10])
+b = box(1, 'B', 'A-WALL', [50, 50, 30], [150, 150, 40])
+check('distance between solids', (J.solid_distance(a, b) - 20).abs < 1e-9)
+top = a[:faces].find { |f| f[:n] == [0, 0, 1] }
+under = b[:faces].find { |f| f[:n] == [0, 0, -1] }
+check('facing area of two offset squares is their overlap', (J.facing_area(top, under, top[:n]) - 2500).abs < 1e-6)
+
+# ---------------------------------------------------------------- 1. balusters
+tread = box(0, 'Stair_T1', 'A-STAIR', [0, 0, 0], [1000, 300, 40])
+# underside of the rail over x = 500 is at 200 + 200 = 400: a baluster from 40 to 400 meets it.
+good = J.run([tread, sloped_rail(1, 200.0), box(2, 'Baluster_1', 'A-RAILING', [490, 140, 40], [510, 160, 400])])
+check('baluster that meets tread and sloped rail is clean',
+      rows(good, 'baluster_top_off_rail').empty? && rows(good, 'baluster_foot_off_floor').empty?)
+bad = J.run([tread, sloped_rail(1, 200.0), box(2, 'Baluster_1', 'A-RAILING', [490, 140, 60], [510, 160, 360])])
+top_row = rows(bad, 'baluster_top_off_rail').first
+foot_row = rows(bad, 'baluster_foot_off_floor').first
+check('baluster top 40 mm under the sloped rail is reported with the measured gap',
+      top_row && top_row[:i] == 2 && (top_row[:distance_mm] - 37.1).abs < 0.5 && top_row[:other] == 1)
+check('baluster foot 20 mm over the tread is reported', foot_row && (foot_row[:distance_mm] - 20).abs < 0.01)
+# the rail runs 100 mm to the side, as at the turn of a well where the rail is rounded off.
+aside = J.run([tread, sloped_rail(1, 200.0, 230.0), box(2, 'Baluster_1', 'A-RAILING', [490, 140, 40], [510, 160, 420])])
+row = rows(aside, 'baluster_top_off_rail').first
+check('baluster standing outside the rail line is reported', row && row[:distance_mm] > 60)
+# the box of the sloped rail starts at z = 200, far under the baluster top: no false gap from boxes.
+rail = sloped_rail(1, 200.0)
+post = box(2, 'Baluster_1', 'A-RAILING', [490, 140, 40], [510, 160, 400])
+check('box of a sloped rail overlaps the post but the faces just touch', rail[:lo][2] < 400 && J.solid_distance(post, rail) < 0.01)
+check('railings are left out of gap_below and gap_above', J.railing?(rail) && J.railing?(post))
+
+# ---------------------------------------------------------------- 2a. small gaps
+slab = box(0, 'Slab', 'S-SLAB', [0, 0, 0], [2000, 2000, 150])
+touching = J.run([slab, box(1, 'Wall', 'A-WALL', [0, 0, 150], [200, 2000, 3000])])
+check('wall standing on its slab has no gap', rows(touching, 'parts_gap').empty?)
+gap = J.run([slab, box(1, 'Wall', 'A-WALL', [0, 0, 170], [200, 2000, 3000])])
+row = rows(gap, 'parts_gap').first
+check('wall 20 mm over its slab is reported with distance and the other part',
+      row && (row[:distance_mm] - 20).abs < 0.01 && [row[:i], row[:other]].sort == [0, 1])
+check('gap of 80 mm is not a slip', rows(J.run([slab, box(1, 'Wall', 'A-WALL', [0, 0, 230], [200, 2000, 3000])]), 'parts_gap').empty?)
+check('gap of 3 mm is within tolerance', rows(J.run([slab, box(1, 'Wall', 'A-WALL', [0, 0, 153], [200, 2000, 3000])]), 'parts_gap').empty?)
+door = J.run([slab, box(1, 'Door leaf', 'A-DOOR', [0, 0, 170], [900, 40, 2100])])
+check('doors are left out of the joint checks', rows(door, 'parts_gap').empty?)
+# A stair body, a 30 mm tread on it and a post standing on the tread: body and post face each
+# other 30 mm apart, but the tread fills that space, so it is no gap (plan_stair_lines output).
+stair_body = box(0, 'STAIR_Body', 'A-STAIR', [0, 0, 0], [1000, 300, 145])
+tread = box(1, 'STAIR_Tread_01', 'A-STAIR', [0, 0, 145], [1000, 300, 175])
+post_block = box(2, 'STAIR_Guard', 'A-RAILING', [900, 0, 175], [1000, 300, 1100])
+filled = J.run([stair_body, tread, post_block])
+check('no gap reported when a tread fills the space between body and guard', rows(filled, 'parts_gap').empty?)
+lifted = J.run([stair_body, box(1, 'STAIR_Tread_01', 'A-STAIR', [0, 0, 165], [1000, 300, 195])])
+check('a tread lifted 20 mm off the body is still a gap', rows(lifted, 'parts_gap').size == 1)
+# The guard of plan_stair_lines is one block of posts standing 40 mm in front of the next riser.
+riser = box(0, 'STAIR_Body', 'A-STAIR', [0, 300, 0], [1000, 600, 320])
+guard_front = box(1, 'STAIR_Guard', 'A-RAILING', [940, 240, 175], [960, 260, 1100])
+check('a railing standing near a riser is not a gap', rows(J.run([riser, guard_front]), 'parts_gap').empty?)
+
+# ---------------------------------------------------------------- 2b. hanging parts
+resting = J.run([slab, box(1, 'Bench', 'I-FURNITURE', [500, 500, 150], [1500, 900, 600])])
+check('part resting on a slab is not hanging', rows(resting, 'hanging_part').empty?)
+floating = J.run([slab, box(1, 'Bench', 'I-FURNITURE', [500, 500, 650], [1500, 900, 1100])])
+check('part 500 mm over everything is hanging', rows(floating, 'hanging_part').map { |r| r[:i] } == [1])
+beside = J.run([slab, box(1, 'Wall', 'A-WALL', [0, 0, 150], [200, 2000, 3000]),
+                box(2, 'Shelf', 'I-CABINET', [200, 500, 1500], [500, 900, 1540])])
+check('part fixed beside a wall is not hanging', rows(beside, 'hanging_part').empty?)
+stacked = J.run([slab, box(1, 'Box A', 'A-SLAB', [500, 500, 1500], [1000, 1000, 1700]),
+                 box(2, 'Box B', 'A-SLAB', [500, 500, 1700], [1000, 1000, 1900])])
+check('two parts resting only on each other in mid-air both hang', rows(stacked, 'hanging_part').map { |r| r[:i] }.sort == [1, 2])
+twins = J.run([slab, box(1, 'Box A', 'A-SLAB', [500, 500, 1500], [1000, 1000, 1700]),
+               box(2, 'Box A copy', 'A-SLAB', [500, 500, 1500], [1000, 1000, 1700])])
+check('two copies on top of each other in mid-air both hang', rows(twins, 'hanging_part').size == 2)
+tower = J.run([slab, box(1, 'Wall F1', 'A-WALL', [0, 0, 150], [200, 2000, 3000]),
+               box(2, 'Wall F2', 'A-WALL', [0, 0, 3170], [200, 2000, 6000])])
+check('a wall standing on a wall that stands on the slab does not hang', rows(tower, 'hanging_part').empty?)
+
+# ---------------------------------------------------------------- 3. soil in a planter
+def planter(gap_right)
+  [box(0, 'Planter base', 'A-WALL', [0, 0, 0], [1000, 600, 50]),
+   box(1, 'Planter_L', 'A-WALL', [0, 0, 50], [50, 600, 450]),
+   box(2, 'Planter_R', 'A-WALL', [950 + gap_right, 0, 50], [1000 + gap_right, 600, 450]),
+   box(3, 'Planter_F', 'A-WALL', [50, 0, 50], [950, 50, 450]),
+   box(4, 'Planter_B', 'A-WALL', [50, 550, 50], [950, 600, 450]),
+   box(5, 'Planter_Soil', 'A-FINISH-FLOOR', [50, 50, 50], [950, 550, 400], material: 'X11_Soil')]
+end
+check('soil filling its planter is clean', rows(J.run(planter(0)), 'fill_not_touching_container').empty?)
+row = rows(J.run(planter(30)), 'fill_not_touching_container').first
+check('soil 30 mm short of one planter wall is reported for that side',
+      row && row[:i] == 5 && row[:detail].include?('+x side 30 mm') && !row[:detail].include?('-x'))
+check('planters are checked but plants are not', !J.skipped?(box(0, 'GF_Planter_US_F', 'A-WALL', [0, 0, 0], [1, 1, 1])) &&
+      J.skipped?(box(0, 'Trop_Stair_Monstera_1', 'I-DECOR', [0, 0, 0], [1, 1, 1])) && J.skipped?(box(0, 'Palm', 'A-WALL', [0, 0, 0], [1, 1, 1])))
+check('soil is found by name, tag or material', J.fill?(box(0, 'Group 7', 'm_earth', [0, 0, 0], [1, 1, 1])) &&
+      J.fill?(box(0, 'Bồn đất', 'A-WALL', [0, 0, 0], [1, 1, 1])) && !J.fill?(box(0, 'Update data', 'A-WALL', [0, 0, 0], [1, 1, 1])))
+
+# ---------------------------------------------------------------- 4. railing with no floor
+on_floor = J.run([slab, box(1, 'Balcony_Handrail', 'A-RAILING', [0, 1900, 1050], [2000, 1950, 1100])])
+check('handrail over a slab is clean', rows(on_floor, 'railing_without_floor').empty?)
+void = J.run([slab, box(1, 'Balcony_Handrail', 'A-RAILING', [0, 2300, 1050], [2000, 2350, 1100])])
+check('handrail with nothing under it is reported', rows(void, 'railing_without_floor').map { |r| r[:i] } == [1])
+
+# ---------------------------------------------------------------- limits
+late = J.run([slab, box(1, 'Wall', 'A-WALL', [0, 0, 170], [200, 2000, 3000])], seconds: 0.0)
+check('time limit stops the checks and says so', late[:meta]['stopped_early'] && rows(late, 'parts_gap').empty?)
+many = J.run([slab] + (1..30).map { |k| box(k, "Block #{k}", 'A-WALL', [k * 1000, 0, 1000], [k * 1000 + 20, 20, 1020]) }, max_rows: 5)
+check('rows per check are capped', rows(many, 'hanging_part').size == 5)
+
+puts 'joint checks: OK'

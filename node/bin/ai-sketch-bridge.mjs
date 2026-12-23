@@ -1,11 +1,10 @@
 #!/usr/bin/env node
-// AI Sketch Bridge — Zero-dependency Node.js STDIO MCP Gateway & Chat CLI.
+// AI Sketch Bridge — Zero-dependency Node.js STDIO MCP Gateway.
 // Run with no arguments as an MCP STDIO server, or with CLI flags
-// (--check, --token-hint, --set-token, --cli-status, --cli-install, --cli-login, --save-ai-settings, --chat, etc.).
+// (--check, --token-hint, --set-token, --clear-token, --install, --remove, --version).
 
 import fs from 'node:fs';
 import { main as gatewayMain } from '../lib/gateway.mjs';
-import { isChatCliCommand, runChatCliCommand } from '../lib/chat_runner.mjs';
 
 const rawArgs = process.argv.slice(2);
 const args = [];
@@ -24,9 +23,7 @@ for (let i = 0; i < rawArgs.length; i += 1) {
 if (inFile) process.env.ASB_IN_FILE = inFile;
 if (outFile) process.env.ASB_OUT_FILE = outFile;
 
-const runner = isChatCliCommand(args) ? runChatCliCommand : gatewayMain;
-
-runner(args).then(
+gatewayMain(args).then(
   (code) => {
     if (typeof code === 'number' && code !== 0) process.exit(code);
   },

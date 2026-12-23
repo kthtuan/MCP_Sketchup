@@ -33,19 +33,36 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby -c ai_sketch_bridge/extrusions.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ruby -c ai_sketch_bridge/chat_dialog.rb
+          ruby -c ai_sketch_bridge/connection_dialog.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby -c ai_sketch_bridge/project.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby -c ai_sketch_bridge/image_crop.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby -c ai_sketch_bridge/assembly_checks.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby -c ai_sketch_bridge/joint_checks.rb
+          ruby -c ai_sketch_bridge/receipts.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby -c ai_sketch_bridge/drawing.rb
+          ruby -c ai_sketch_bridge/plan_reader.rb
           ruby -c ai_sketch_bridge/updates.rb
           ruby -c ai_sketch_bridge/curves.rb
           ruby -c ai_sketch_bridge/clashes.rb
           ruby -c ai_sketch_bridge/sections.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_drawing.rb
+          ruby tests/test_plan_reader.rb
           ruby tests/test_updates.rb
           ruby tests/test_curves.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_toolbar.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tests/test_joint_checks.rb
+          ruby tests/test_reload.rb
+          ruby tests/test_image_crop.rb
+          ruby tests/test_receipts.rb
+          ruby tests/test_locked_sizes.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Set up Python

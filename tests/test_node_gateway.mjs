@@ -171,7 +171,10 @@ test('STDIO handler proxies allowlisted read-only remote tools and preserves arg
     method: 'initialize',
     params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } },
   });
-  assert.equal(init.result.instructions, 'Remote workflow instructions');
+  // The remote planner's instructions come first; the local modeling guide is always appended.
+  assert.ok(init.result.instructions.startsWith('Remote workflow instructions\n\n'));
+  assert.match(init.result.instructions, /extrude_svg/);
+  assert.match(init.result.instructions, /pick the tool by shape/);
 
   assert.equal(await handle({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
 
@@ -307,7 +310,9 @@ test('Every SketchUp edit prompt goes through confirm_edit; delete and boolean a
   // Only the two toggles (auto-approve, run_ruby) and confirm_edit may show a raw Yes/No box.
   const modelSrc = Object.entries(src).filter(([f]) => f !== 'updates.rb').map(([, s]) => s).join('\n');
   assert.equal((modelSrc.match(/UI\.messagebox\([^\n]*MB_YESNO/g) || []).length, 3);
-  assert.match(src['power_tools.rb'], /confirm_edit\(ask, always_ask: true\)/);
+  // run_ruby follows auto-approve like other edits, and only runs once the user has switched it on.
+  assert.match(src['power_tools.rb'], /confirm_edit\(ask\)/);
+  assert.match(src['power_tools.rb'], /unless run_ruby_allowed\?/);
   assert.match(src['power_tools.rb'], /return unless|Sketchup\.write_default\('AISketchBridge', RUN_RUBY_PREF, true\) if UI\.messagebox/);
   // The update prompt only opens the release page; it never touches the model.
   const updateAsks = src['updates.rb'].split('\n').filter(l => /UI\.messagebox\([^\n]*MB_YESNO/.test(l));
@@ -330,7 +335,7 @@ test('read_drawing is a local read-only tool with a strict schema', async () => 
   assert.ok(mod.KNOWN_TOOLS.includes('read_drawing'));
   assert.deepEqual(mod.READ_DRAWING_SCHEMA.required, ['path']);
   assert.equal(mod.READ_DRAWING_SCHEMA.additionalProperties, false);
-  assert.deepEqual(mod.READ_DRAWING_SCHEMA.properties.mode.enum, ['summary', 'extract']);
+  assert.deepEqual(mod.READ_DRAWING_SCHEMA.properties.mode.enum, ['summary', 'extract', 'recognize']);
   await assert.rejects(() => mod.callLocalTool('read_drawing', { path: 'C:/plans/house.dwg' }), /Only \.dxf files/);
   await assert.rejects(() => mod.callLocalTool('read_drawing', { path: 'C:/plans/house.dxf', write: true }), /Unknown read_drawing argument/);
 });
@@ -357,10 +362,10 @@ test('check_clashes is read-only and listed in every bridge', async () => {
   const cs = read('windows/Bridge.cs');
   assert.match(rb, /read_drawing check_clashes/);
   assert.match(rb, /when 'check_clashes'\s+check_clashes\(model, request\)/);
-  assert.match(gw, /'read_drawing',\n  'check_clashes',\n  'check_model',\n\]\);/);
+  assert.match(gw, /'read_drawing',\n  'check_clashes',\n  'check_model',\n  'read_project',\n  'crop_image',\n\]\);/);
   assert.match(py, /def check_clashes\(/);
   assert.match(cs, /name = "check_clashes"/);
-  assert.match(cs, /tool == "read_drawing" \|\| tool == "check_clashes" \|\| tool == "check_model";/);
+  assert.match(cs, /tool == "read_drawing" \|\| tool == "check_clashes" \|\| tool == "check_model" \|\| tool == "read_project" \|\| tool == "crop_image";/);
 });
 
 test('section tools are wired in every bridge', async () => {
@@ -379,6 +384,81 @@ test('section tools are wired in every bridge', async () => {
   assert.match(rb, /Sketchup\.require\('ai_sketch_bridge\/sections'\)/);
   assert.match(rb, /File\.expand_path\('sections\.rb', EXTENSION_ROOT\)/);
   assert.ok(fs.existsSync(new URL('../ai_sketch_bridge/sections.rb', import.meta.url)));
+});
+
+test('save_project and read_project are local tools wired in every bridge', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  assert.ok(mod.KNOWN_TOOLS.includes('save_project'));
+  assert.ok(mod.KNOWN_TOOLS.includes('read_project'));
+  assert.deepEqual(mod.SAVE_PROJECT_SCHEMA.required, ['model_token', 'record']);
+  assert.equal(mod.SAVE_PROJECT_SCHEMA.additionalProperties, false);
+  assert.equal(mod.SAVE_PROJECT_SCHEMA.properties.image_paths.maxItems, 8);
+  assert.ok(!mod.isAllowedRemoteTool('save_project', { allowPattern: true }));
+  assert.ok(!mod.isAllowedRemoteTool('read_project', { allowPattern: true }));
+  await assert.rejects(() => mod.callLocalTool('read_project', { anything: 1 }), /Invalid tool arguments/);
+  const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const rb = read('ai_sketch_bridge/main.rb');
+  const py = read('sketchup_mcp_bridge.py');
+  const cs = read('windows/Bridge.cs');
+  const project = read('ai_sketch_bridge/project.rb');
+  assert.match(rb, /save_project read_project/);
+  assert.match(rb, /when 'read_project'\s+Project\.read\(model\)/);
+  assert.match(rb, /when 'save_project'\s+raise 'The active model changed\. Call model_info again\.' unless request\['model_token'\] == model_token\(model\)\s+Project\.save\(model, request\)/);
+  assert.match(rb, /Sketchup\.require\('ai_sketch_bridge\/project'\)/);
+  assert.match(rb, /File\.expand_path\('project\.rb', EXTENSION_ROOT\)/);
+  assert.match(py, /def save_project\(/);
+  assert.match(py, /def read_project\(/);
+  assert.match(cs, /name = "save_project"/);
+  assert.match(cs, /name = "read_project"/);
+  assert.match(project, /AISketchBridge\.confirm_edit\(/);
+  assert.match(project, /start_operation\('AI Sketch Bridge: save project record', true\)/);
+  assert.match(project, /_AI_Sketch_Bridge/);
+  // Every bridge accepts a full 64 KB record plus the request envelope.
+  assert.match(rb, /raw\.bytesize > 131_072/);
+  assert.equal(mod.MAX_REQUEST_BYTES, 131072);
+  assert.match(cs, /data\.Length <= 131072/);
+});
+
+test('save_project arguments are checked before SketchUp sees them', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'asb-project-'));
+  const prev = process.env.AI_SKETCH_HOME;
+  process.env.AI_SKETCH_HOME = home;
+  try {
+    const big = { notes: 'x'.repeat(70000) };
+    const call = (args) => mod.callLocalTool('save_project', { model_token: 'a'.repeat(32) + ':1', ...args });
+    await assert.rejects(() => call({ record: [1, 2] }), /record must be a JSON object/);
+    await assert.rejects(() => call({ record: big }), /limit is 65536 bytes/);
+    await assert.rejects(() => call({ record: {}, image_paths: ['C:/a/plan.dwg'] }), /png, jpg/);
+    await assert.rejects(() => call({ record: {}, other: 1 }), /Unknown save_project argument/);
+  } finally {
+    if (prev === undefined) delete process.env.AI_SKETCH_HOME;
+    else process.env.AI_SKETCH_HOME = prev;
+  }
+});
+
+test('crop_image is a read-only local tool wired in every bridge', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  assert.ok(mod.KNOWN_TOOLS.includes('crop_image'));
+  assert.deepEqual(mod.CROP_IMAGE_SCHEMA.required, ['path']);
+  assert.equal(mod.CROP_IMAGE_SCHEMA.properties.region.minItems, 4);
+  assert.ok(!mod.isAllowedRemoteTool('crop_image', { allowPattern: true }));
+  await assert.rejects(() => mod.callLocalTool('crop_image', { path: 'C:/plans/plan.pdf' }), /can be cropped/);
+  await assert.rejects(() => mod.callLocalTool('crop_image', { path: 'C:/plans/plan.png', region: [0.5, 0, 0.2, 1] }), /right must be greater/);
+  await assert.rejects(() => mod.callLocalTool('crop_image', { path: 'C:/plans/plan.png', region: [0, 0, 2, 1] }), /share from 0 to 1/);
+  await assert.rejects(() => mod.callLocalTool('crop_image', { path: 'C:/plans/plan.png', save: true }), /Unknown crop_image argument/);
+  const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const rb = read('ai_sketch_bridge/main.rb');
+  const py = read('sketchup_mcp_bridge.py');
+  const cs = read('windows/Bridge.cs');
+  const crop = read('ai_sketch_bridge/image_crop.rb');
+  assert.match(rb, /when 'crop_image'\s+ImageCrop\.crop\(request\)/);
+  assert.match(rb, /File\.expand_path\('image_crop\.rb', EXTENSION_ROOT\)/);
+  assert.match(py, /def crop_image\(/);
+  assert.match(cs, /name = "crop_image"/);
+  assert.match(cs, /tool == "read_project" \|\| tool == "crop_image";/);
+  assert.match(crop, /MAX_SIDE = 2000/);
+  assert.doesNotMatch(crop, /File\.(write|delete|rename)|FileUtils\.(rm|mv|cp)/);
 });
 
 test('model_info warns when the AI app runs an older gateway than the plugin', () => {
@@ -449,4 +529,98 @@ test('remote planner schemas are rewritten into the subset ChatGPT and Gemini ac
     assert.ok(!Array.isArray(n.items)); Object.values(n).forEach(walk); };
   walk(out);
   assert.deepEqual(portableSchema(null), { type: 'object', properties: {} });
+});
+
+test('write receipts: request ids, timeout wording and the read-only lookup', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  const id = '0123456789abcdef0123456789abcdef';
+  const msg = mod.editTimeoutMessage(id, 45);
+  assert.match(msg, new RegExp(`Request id: ${id}`));
+  assert.match(msg, /Do not send this command again/);
+  assert.match(msg, /model_info with receipt_id/);
+  const catalog = mod.buildCatalog();
+  const info = catalog.find((t) => t.name === 'model_info');
+  assert.equal(info.inputSchema.properties.receipt_id.pattern, '^[0-9a-f]{32}$');
+  assert.equal(info.annotations.readOnlyHint, true);
+  for (const t of catalog) {
+    const edit = t.annotations.readOnlyHint === false;
+    assert.equal(Boolean(t.inputSchema.properties.request_id), edit, `${t.name} request_id`);
+  }
+  await assert.rejects(() => mod.callLocalTool('model_info', { receipt_id: 'ABC' }), /32 lowercase hex/);
+  await assert.rejects(() => mod.callLocalTool('model_info', { other: 1 }), /Unknown model_info argument/);
+  await assert.rejects(() => mod.callLocalTool('create_boxes', { model_token: 'a'.repeat(32) + ':1', request_id: '../x', boxes: [] }), /request_id must be 32/);
+
+  // A stand-in SketchUp: every edit carries its request id; a resent one keeps the id it was given.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'asb-receipt-'));
+  const session = path.join(home, '.ai_sketch_bridge', 'c'.repeat(32));
+  fs.mkdirSync(session, { recursive: true });
+  fs.writeFileSync(path.join(session, 'alive'), '');
+  const seen = [];
+  const timer = setInterval(() => {
+    for (const f of fs.readdirSync(session)) {
+      if (!f.endsWith('.request')) continue;
+      const req = JSON.parse(fs.readFileSync(path.join(session, f), 'utf8'));
+      fs.unlinkSync(path.join(session, f));
+      seen.push({ file: f.slice(0, 32), req });
+      const result = req.tool === 'model_info' ? { title: 't', selected_count: 0, receipt: { id: req.receipt_id, state: 'committed' } } : { created: ['1'] };
+      fs.writeFileSync(path.join(session, f.replace('.request', '.response')), JSON.stringify({ ok: true, result }));
+    }
+  }, 20);
+  const prev = process.env.AI_SKETCH_HOME;
+  process.env.AI_SKETCH_HOME = home;
+  try {
+    const token = 'c'.repeat(32) + ':1';
+    const box = { name: 'A', origin_mm: [0, 0, 0], size_mm: [10, 10, 10] };
+    await mod.callLocalTool('create_boxes', { model_token: token, boxes: [box] });
+    assert.equal(seen[0].req.request_id, seen[0].file, 'a new edit uses its request file name as id');
+    await mod.callLocalTool('create_boxes', { model_token: token, boxes: [box], request_id: id });
+    assert.equal(seen[1].req.request_id, id);
+    assert.notEqual(seen[1].file, id, 'a resent request gets a fresh file name');
+    const looked = await mod.callLocalTool('model_info', { receipt_id: id });
+    assert.equal(seen[2].req.receipt_id, id);
+    assert.equal(seen[2].req.request_id, undefined, 'reads carry no request id');
+    assert.equal(JSON.stringify(looked).includes('committed'), true);
+  } finally {
+    clearInterval(timer);
+    if (prev === undefined) delete process.env.AI_SKETCH_HOME;
+    else process.env.AI_SKETCH_HOME = prev;
+  }
+
+  const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const rb = read('ai_sketch_bridge/main.rb');
+  const py = read('sketchup_mcp_bridge.py');
+  const cs = read('windows/Bridge.cs');
+  assert.match(rb, /Sketchup\.require\('ai_sketch_bridge\/receipts'\)/);
+  assert.match(rb, /File\.expand_path\('receipts\.rb', EXTENSION_ROOT\)/);
+  assert.match(rb, /journal\.run\(request\['request_id'\]/);
+  assert.match(py, /def edit_timeout_message\(/);
+  assert.match(py, /def model_info\(receipt_id/);
+  assert.match(cs, /static string EditTimeoutMessage\(/);
+  assert.match(cs, /payload\["request_id"\] = requestId/);
+  // Every Ruby edit tool is journalled.
+  const rubyEdits = read('ai_sketch_bridge/receipts.rb').match(/EDIT_TOOLS = %w\[([^\]]+)\]/)[1].split(/\s+/).filter(Boolean).sort();
+  const gatewayEdits = catalog.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name);
+  for (const t of gatewayEdits) assert.ok(rubyEdits.includes(t), `${t} is journalled`);
+});
+
+test('locked sizes are checked the same way before SketchUp sees them', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  const good = { target: 'Stair_Tread_01', axis: 'x', value_mm: 1200, tolerance_mm: 2, source: 'A-201' };
+  assert.equal(mod.lockedSizesError([good]), null);
+  assert.equal(mod.lockedSizesError([]), null);
+  assert.match(mod.lockedSizesError('x'), /at most 64/);
+  assert.match(mod.lockedSizesError([{ ...good, axis: 'w' }]), /axis/);
+  assert.match(mod.lockedSizesError([{ ...good, value_mm: 0 }]), /value_mm/);
+  assert.match(mod.lockedSizesError([{ ...good, tolerance_mm: -1 }]), /tolerance_mm/);
+  assert.match(mod.lockedSizesError([{ ...good, unit: 'mm' }]), /Unknown locked size field/);
+  assert.match(mod.lockedSizesError([good, { ...good, value_mm: 1100 }]), /listed twice/);
+  assert.match(mod.lockedSizesError([{ ...good, source: '' }]), /source/);
+  const call = (args) => mod.callLocalTool('save_project', { model_token: 'a'.repeat(32) + ':1', record: {}, ...args });
+  await assert.rejects(() => call({ locked_sizes: [{ ...good, axis: 'q' }] }), /axis must be x, y or z/);
+  assert.equal(mod.SAVE_PROJECT_SCHEMA.properties.locked_sizes.maxItems, 64);
+  const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(read('sketchup_mcp_bridge.py'), /def locked_sizes_error\(/);
+  assert.match(read('windows/Bridge.cs'), /static string LockedSizesError\(/);
+  assert.match(read('ai_sketch_bridge/sections.rb'), /'size_checks' => size_checks/);
+  assert.match(read('ai_sketch_bridge/project.rb'), /'size_checks' => size_checks\(model\)/);
 });

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Section Hatch</title>
+<style>
+  body { font: 12px "Segoe UI", sans-serif; margin: 0; color: #1f2a33; background: #f6f7f8; }
+  header { padding: 10px 14px; background: #243B4A; color: #fff; display: flex; align-items: center; gap: 12px; }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; flex: 1; }
+  header select { font: inherit; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid #dde1e4; text-align: left; vertical-align: middle; }
+  th { background: #eceff1; font-weight: 600; position: sticky; top: 0; }
+  td.key { font-weight: 600; white-space: nowrap; }
+  td.key small { display: block; font-weight: 400; color: #6b7780; }
+  .sw { width: 54px; height: 54px; border: 1px solid #9aa5ad; background-size: 96px 96px; background-position: center; }
+  select, input[type=number] { font: inherit; }
+  input[type=number] { width: 70px; }
+  input[type=color] { width: 36px; height: 24px; padding: 0; border: 1px solid #9aa5ad; }
+  button { font: inherit; padding: 4px 10px; cursor: pointer; }
+  .img { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #6b7780; display: inline-block; vertical-align: middle; }
+  footer { position: sticky; bottom: 0; background: #fff; border-top: 1px solid #cfd5da; padding: 10px 14px; display: flex; gap: 10px; align-items: center; }
+  #msg { flex: 1; color: #2d6a3e; }
+  #msg.err { color: #b3261e; }
+  .empty { padding: 30px; text-align: center; color: #6b7780; }
+  #info { padding: 8px 14px; background: #fff; border-bottom: 1px solid #dde1e4; color: #3d4a53; }
+  #info:empty { display: none; }
+  button.primary { background: #E8A33D; border: 1px solid #c7861f; font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Section Hatch</h1>
+  <label>Fill every section
+    <select id="defaultFill"></select>
+  </label>
+</header>
+<div id="info"></div>
+<div id="body"><div class="empty">Loading…</div></div>
+<footer>
+  <span id="msg"></span>
+  <button onclick="sketchup.close()">Close</button>
+  <button class="primary" onclick="apply()">Apply to all sections</button>
+</footer>
+<script>
+var S = null, rows = {};
+function el(tag, attrs, kids) {
+  var e = document.createElement(tag);
+  for (var k in attrs || {}) { if (k === 'text') e.textContent = attrs[k]; else e.setAttribute(k, attrs[k]); }
+  (kids || []).forEach(function (c) { e.appendChild(c); });
+  return e;
+}
+function options(sel, list, value, labels) {
+  sel.innerHTML = '';
+  list.forEach(function (v) { var o = el('option', { value: v, text: labels ? labels[v] || v : v }); if (v === value) o.selected = true; sel.appendChild(o); });
+}
+var FILL_LABEL = { '': 'section default', hatch: 'hatch', material: 'material colour', white: 'white', black: 'black' };
+var PATTERN_LABEL = { ansi31: 'ANSI31 (brick)', ansi32: 'ANSI32 (steel)', ansi33: 'ANSI33 (stone)', ansi37: 'ANSI37 (block)',
+  concrete: 'AR-CONC (concrete)', plaster: 'dots (plaster)', insulation: 'INSUL (zigzag)', wood: 'timber grain', earth: 'EARTH',
+  stone: 'stone', glass: 'glass', membrane: 'membrane', solid: 'solid (no lines)' };
+function setState(state) {
+  S = state; rows = {};
+  options(document.getElementById('defaultFill'), state.fills, state.default_fill, FILL_LABEL);
+  var body = document.getElementById('body');
+  body.innerHTML = '';
+  var n = state.sections.length;
+  var info = n ? 'Sections found: ' + n + ' (' + state.sections.join(', ') + ').' : 'Sections found: 0.';
+  if (state.unkeyed_parts) info += ' ' + state.unkeyed_parts + ' cut part(s) have no tag or material and use the default hatch.';
+  if (state.too_large) info += ' The model is too large to list what the sections cut.';
+  document.getElementById('info').textContent = info;
+  if (!state.rows.length) {
+    body.appendChild(el('div', { 'class': 'empty', text: n
+      ? 'No part is cut: no closed solid crosses these sections.'
+      : 'No section yet. Make one with create_section (or ask the AI for a plan or section), then open this panel again.' }));
+    return;
+  }
+  var t = el('table');
+  t.appendChild(el('tr', {}, ['Material / tag', 'Preview', 'Pattern', 'Scale (mm)', 'Background', 'Lines', 'Fill', 'Own image', ''].map(function (h) { return el('th', { text: h }); })));
+  state.rows.forEach(function (r) {
+    var spec = Object.assign({}, r.spec); rows[r.key] = { key: r.key, spec: spec, touched: false, reset: false };
+    var sw = el('div', { 'class': 'sw', id: 'sw-' + r.key }); sw.style.backgroundImage = 'url(' + r.swatch + ')';
+    var pat = el('select'); options(pat, S.patterns, spec.pattern, PATTERN_LABEL);
+    var scale = el('input', { type: 'number', min: 20, max: 5000, step: 10, value: Math.round(spec.scale_mm) });
+    var bg = el('input', { type: 'color', value: spec.background });
+    var ln = el('input', { type: 'color', value: spec.line });
+    var fill = el('select'); options(fill, [''].concat(S.fills), spec.fill || '', FILL_LABEL);
+    var img = el('span', { 'class': 'img', id: 'img-' + r.key, text: spec.image ? spec.image.split(/[\\/]/).pop() : '—' });
+    var pick = el('button', { text: 'Image…' }); pick.onclick = function () { sketchup.pick_image(r.key); };
+    var clr = el('button', { text: 'Reset', title: 'Back to the automatic hatch for ' + r.key }); clr.onclick = function () {
+      rows[r.key].reset = true; rows[r.key].touched = true; msg('Reset ' + r.key + ' on Apply.');
+    };
+    function changed() {
+      var s = rows[r.key].spec;
+      s.pattern = pat.value; s.scale_mm = Number(scale.value); s.background = bg.value; s.line = ln.value;
+      if (fill.value) s.fill = fill.value; else delete s.fill;
+      rows[r.key].touched = true; rows[r.key].reset = false;
+      sketchup.preview(JSON.stringify(rows[r.key]));
+    }
+    [pat, scale, bg, ln, fill].forEach(function (c) { c.onchange = changed; });
+    t.appendChild(el('tr', {}, [
+      el('td', { 'class': 'key' }, [document.createTextNode(r.key), el('small', { text: describe(r) })]),
+      el('td', {}, [sw]), el('td', {}, [pat]), el('td', {}, [scale]), el('td', {}, [bg]), el('td', {}, [ln]),
+      el('td', {}, [fill]), el('td', {}, [img, document.createTextNode(' '), pick]), el('td', {}, [clr])
+    ]));
+  });
+  body.appendChild(t);
+  msg(n ? n + ' section(s) will be rebuilt on Apply.' : 'No sections with cut faces yet: settings are saved and used by the next create_section.');
+}
+function describe(r) {
+  var bits = [r.from_m_tag ? 'm_* tag' : (r.tag && r.material ? 'tag + material' : r.tag ? 'tag' : 'material')];
+  bits.push(r.parts ? r.parts + ' part(s) cut' : 'not cut now');
+  bits.push(r.custom ? 'custom' : 'auto: ' + (PATTERN_LABEL[r.auto_pattern] || r.auto_pattern));
+  return bits.join(' · ');
+}
+function setSwatch(d) { var sw = document.getElementById('sw-' + d.key); if (sw) sw.style.backgroundImage = 'url(' + d.swatch + ')'; }
+function setImage(d) {
+  rows[d.key].spec.image = d.image; rows[d.key].touched = true; rows[d.key].reset = false;
+  document.getElementById('img-' + d.key).textContent = d.image.split(/[\\/]/).pop();
+  sketchup.preview(JSON.stringify(rows[d.key]));
+}
+function msg(t, err) { var m = document.getElementById('msg'); m.textContent = t; m.className = err ? 'err' : ''; }
+function showError(t) { msg(t, true); }
+function showDone(t) { msg(t); }
+function apply() {
+  var out = { default_fill: document.getElementById('defaultFill').value, rows: [] };
+  for (var k in rows) if (rows[k].touched) out.rows.push({ key: k, reset: rows[k].reset, spec: rows[k].spec });
+  msg('Updating sections…');
+  sketchup.apply(JSON.stringify(out));
+}
+window.onload = function () { sketchup.ready(); };
+</script>
+</body>
+</html>

@@ -15,6 +15,9 @@ import { spawnSync } from 'node:child_process';
 export const NAME = 'ai-sketch-bridge';
 export const VERSION = '2.1.0';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
+export const LOCAL_MODELING_GUIDE =
+  "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: plan_opening. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group.";
+
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
   'AI Sketch Bridge provides 26 local SketchUp tools and optional read-only remote planning tools. ' +
   'Always start with model_info to inspect installed_extensions and tags_summary automatically (without asking the user). ' +
@@ -143,11 +146,15 @@ export const KNOWN_TOOLS = [
   'create_key_board',
   'place_entourage',
   'run_ruby',
+  'extrude_svg',
+  'save_project',
+  'read_project',
+  'crop_image',
 ];
 
 
 export const READ_DRAWING_DESCRIPTION =
-  'Read an ASCII DXF drawing on this computer (read-only; save DWG as DXF first). mode "summary" lists units, extents, layers with entity counts, blocks with sizes and title/attribute texts with positions. mode "extract" returns lines, polylines, circles, arcs, texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside a region, filtered by layers and types, in mm relative to origin_mm; expand_blocks returns the geometry inside named blocks such as grid blocks. Build a dimension table from it and have the user approve it before modeling. It does not decide what a layer means: ask the user when layer names are unclear.';
+  'Read an ASCII DXF drawing on this computer (read-only; save DWG as DXF first). mode "recognize" is the first step for a floor plan: it finds walls, doors, windows, columns and room names by itself and returns them as a draft in mm, with a list of everything to check with the user (layer_roles names the layers when they are unclear, region picks one plan of a sheet, storey numbers the floor). mode "summary" lists units, extents, layers with entity counts, blocks with sizes and title/attribute texts with positions. mode "extract" returns lines, polylines, circles, arcs, texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside a region, filtered by layers and types, in mm relative to origin_mm; expand_blocks returns the geometry inside named blocks such as grid blocks. Build a dimension table from it and have the user approve it before modeling. It does not decide what a layer means: ask the user when layer names are unclear.';
 const xy = { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } };
 export const READ_DRAWING_SCHEMA = {
   type: 'object',
@@ -155,7 +162,7 @@ export const READ_DRAWING_SCHEMA = {
   required: ['path'],
   properties: {
     path: { type: 'string', minLength: 1, maxLength: 1024 },
-    mode: { type: 'string', enum: ['summary', 'extract'] },
+    mode: { type: 'string', enum: ['summary', 'extract', 'recognize'] },
     region: {
       type: 'object',
       additionalProperties: false,
@@ -172,9 +179,81 @@ export const READ_DRAWING_SCHEMA = {
     },
     expand_blocks: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'string', minLength: 1, maxLength: 255 } },
     limit: { type: 'integer', minimum: 1, maximum: 2000 },
+    layer_roles: {
+      type: 'object',
+      additionalProperties: false,
+      properties: Object.fromEntries(['wall', 'door', 'window', 'column', 'ignore'].map((role) => [role, { type: 'array', maxItems: 64, items: { type: 'string', minLength: 1, maxLength: 255 } }])),
+    },
+    storey: { type: 'integer', minimum: 1, maximum: 60 },
   },
 };
-const READ_DRAWING_KEYS = ['path', 'mode', 'region', 'origin_mm', 'layers', 'types', 'expand_blocks', 'limit'];
+const READ_DRAWING_KEYS = ['path', 'mode', 'region', 'origin_mm', 'layers', 'types', 'expand_blocks', 'limit', 'layer_roles', 'storey'];
+export const READ_PROJECT_DESCRIPTION =
+  'Read the project record kept in this .skp by save_project: record (the JSON object as saved, or null when there is none), revision, saved_at, the reference images with exists and hash_matches (false when the file was moved or changed), and locked_sizes with size_checks: each approved size measured again on the model as pass, fail or unverified. Read-only. Call it at the start of every new chat about a model, before building, so work goes on from the saved record instead of starting over.';
+export const SAVE_PROJECT_DESCRIPTION =
+  'Keep a project record inside the .skp so any later chat, with any AI client, can go on from it: record is a JSON object of your own (dimensions read from drawings, levels, checklist, assumptions, answers, build progress), at most 64 KB, stored as is without being checked. Send base_revision = the revision read_project returned (0 or none for a model without a record); a stale revision is refused so two chats do not overwrite each other. image_paths: up to 8 reference images on this computer the user chose (png, jpg, jpeg, webp, pdf); in a saved model they are copied to a folder next to the .skp named <model>_AI_Sketch_Bridge, never overwriting another file, and each is kept with its name, path and sha256. One undo step; asks the user like other edits. Nothing is sent to the remote planner. locked_sizes: sizes the user approved (up to 64): target (a part name or persistent id), axis x, y or z along the part\'s own axes, value_mm, tolerance_mm and source (where the size came from: drawing, dimension text, user). Leave locked_sizes out to keep the saved list, send [] to clear it. read_project and check_model measure them again and answer pass, fail or unverified for each.';
+export const SAVE_PROJECT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['model_token', 'record'],
+  properties: {
+    model_token: { type: 'string' },
+    record: { type: 'object' },
+    base_revision: { type: 'integer', minimum: 0 },
+    image_paths: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', minLength: 1, maxLength: 1024 } },
+    locked_sizes: {
+      type: 'array',
+      maxItems: 64,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['target', 'axis', 'value_mm', 'tolerance_mm', 'source'],
+        properties: {
+          target: { type: 'string', minLength: 1, maxLength: 128 },
+          axis: { type: 'string', enum: ['x', 'y', 'z'] },
+          value_mm: { type: 'number', minimum: 0.001, maximum: 1000000 },
+          tolerance_mm: { type: 'number', minimum: 0, maximum: 1000 },
+          source: { type: 'string', minLength: 1, maxLength: 300 },
+        },
+      },
+    },
+  },
+};
+export const SAVE_PROJECT_KEYS = ['model_token', 'record', 'base_revision', 'image_paths', 'locked_sizes', 'request_id'];
+export const MAX_LOCKED_SIZES = 64;
+// Shape of locked_sizes, checked by every bridge before SketchUp sees it. Returns an error message or null.
+export function lockedSizesError(list) {
+  if (!Array.isArray(list) || list.length > MAX_LOCKED_SIZES) return `locked_sizes must be a list of at most ${MAX_LOCKED_SIZES} sizes.`;
+  const seen = new Set();
+  for (const t of list) {
+    if (!t || typeof t !== 'object' || Array.isArray(t)) return 'Each locked size must be an object.';
+    for (const k of Object.keys(t)) if (!['target', 'axis', 'value_mm', 'tolerance_mm', 'source'].includes(k)) return `Unknown locked size field: ${k}`;
+    if (typeof t.target !== 'string' || !t.target.trim() || t.target.length > 128 || /[\x00-\x1f]/.test(t.target)) return 'target must be a part name or persistent id of up to 128 characters.';
+    if (!['x', 'y', 'z'].includes(t.axis)) return 'axis must be x, y or z.';
+    if (typeof t.value_mm !== 'number' || !Number.isFinite(t.value_mm) || t.value_mm <= 0 || t.value_mm > 1000000) return 'value_mm must be a size above 0 and up to 1000000 mm.';
+    if (typeof t.tolerance_mm !== 'number' || !Number.isFinite(t.tolerance_mm) || t.tolerance_mm < 0 || t.tolerance_mm > 1000) return 'tolerance_mm must be from 0 to 1000 mm.';
+    if (typeof t.source !== 'string' || !t.source.trim() || t.source.length > 300) return 'source must say where the size came from (up to 300 characters).';
+    const key = `${t.target.trim()}:${t.axis}`;
+    if (seen.has(key)) return `${key} is listed twice.`;
+    seen.add(key);
+  }
+  return null;
+}
+export const CROP_IMAGE_DESCRIPTION =
+  'Cut a region out of an image file on this computer (png, jpg, jpeg, bmp, tif, webp) at its original resolution, to read small dimension text, levels and labels on a drawing or photo that you only see scaled down. region is [left, top, right, bottom] as shares 0 to 1 of the width and height, from the top left (default: the whole image). The longest side of the result is at most 2000 px; a larger region is scaled down, so crop smaller pieces to read fine text. Read-only: writes a PNG to ~/.ai_sketch_bridge/captures/ and returns its path, the source size and the crop in pixels.';
+export const CROP_IMAGE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['path'],
+  properties: {
+    path: { type: 'string', minLength: 1, maxLength: 1024 },
+    region: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number', minimum: 0, maximum: 1 } },
+  },
+};
+const CROP_IMAGE_PATTERN = /\.(png|jpe?g|bmp|tiff?|webp)$/i;
+export const MAX_PROJECT_RECORD_BYTES = 65536;
+export const MAX_REQUEST_BYTES = 131072;
+const PROJECT_IMAGE_PATTERN = /\.(png|jpe?g|webp|pdf)$/i;
 
 const READ_ONLY_TOOLS = new Set([
   'model_info',
@@ -187,8 +266,23 @@ const READ_ONLY_TOOLS = new Set([
   'read_drawing',
   'check_clashes',
   'check_model',
+  'read_project',
+  'crop_image',
 ]);
 const EDIT_TOOLS = new Set(KNOWN_TOOLS.filter((t) => !READ_ONLY_TOOLS.has(t)));
+export const REQUEST_ID_PATTERN = /^[0-9a-f]{32}$/;
+export const RECEIPT_ID_DESCRIPTION =
+  'receipt_id: the request id named in a timeout error; the answer\'s receipt says whether that edit was committed (with created_ids), rolled_back, still started, or not_found (it never reached SketchUp and built nothing).';
+export const REQUEST_ID_DESCRIPTION =
+  'Optional. Only to send again a request that timed out: pass the request id named in the error. SketchUp then returns the old receipt instead of building it a second time.';
+export function editTimeoutMessage(requestId, seconds) {
+  return (
+    `SketchUp did not answer within ${seconds} s. Request id: ${requestId}. Do not send this command again. ` +
+    `Call model_info with receipt_id "${requestId}": committed means it was built (continue from created_ids), ` +
+    'rolled_back means nothing was built, started means it is still running (wait and look again), ' +
+    `not_found means it never reached SketchUp. To resend anyway, pass request_id "${requestId}" so it cannot be built twice.`
+  );
+}
 const FORBIDDEN_REMOTE_KEYS = new Set([
   'model_token',
   'session',
@@ -622,11 +716,11 @@ export function buildCatalog() {
   const wr = { readOnlyHint: false, destructiveHint: false, openWorldHint: false, idempotentHint: false };
   const de = { readOnlyHint: false, destructiveHint: true, openWorldHint: false, idempotentHint: false };
 
-  return [
+  const catalog = [
     {
       name: 'model_info',
-      description: 'Read active SketchUp model title, version, entity count, installed_extensions (loaded plugins), tags_summary (existing tags/folders and detected naming scheme: none, ifc_bim, discipline_codes or custom), materials_dir, captures_dir, components_dir and model_token.',
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      description: 'Read active SketchUp model title, version, entity count, installed_extensions (loaded plugins), tags_summary (existing tags/folders and detected naming scheme: none, ifc_bim, discipline_codes or custom), materials_dir, captures_dir, components_dir and model_token. ' + RECEIPT_ID_DESCRIPTION,
+      inputSchema: { type: 'object', properties: { receipt_id: { type: 'string', pattern: '^[0-9a-f]{32}$' } }, additionalProperties: false },
       annotations: ro,
     },
     {
@@ -671,7 +765,7 @@ export function buildCatalog() {
     },
     {
       name: 'check_model',
-      description: "Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag. It also checks doors and windows (A-DOOR/A-WINDOW tags, Frame/Mullion/Transom/Glass names): bars or glass outside the depth of their frame, bars running past their frame and bars with no frame; then rebuild that opening with plan_arch_opening or plan_opening. It lists mouldings grouped inside a wall, door or window (keep each one a group of its own) and top-level groups with no name.",
+      description: "Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag. It also checks doors and windows (A-DOOR/A-WINDOW tags, Frame/Mullion/Transom/Glass names): bars or glass outside the depth of their frame, bars running past their frame and bars with no frame; then rebuild that opening with plan_arch_opening or plan_opening. It lists mouldings grouped inside a wall, door or window (keep each one a group of its own) and top-level groups with no name. It also checks joints on the real faces (5 mm tolerance, each row with the measured distance_mm): railing balusters whose top misses the handrail or whose foot misses the tread or slab, neighbouring parts 5-50 mm apart, parts hanging with nothing under or beside them within 300 mm, soil or water not touching its container on every side, and railings with no floor under them.",
       inputSchema: { type: 'object', additionalProperties: false, properties: { limit: { type: 'integer', minimum: 1, maximum: 200 } } },
       annotations: ro,
     },
@@ -718,7 +812,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_boxes',
-      description: 'Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.',
+      description: 'Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags. Only for plain rectangular blocks: for folded, angled, L/U-shaped, chamfered or curved parts use create_extrusions or extrude_svg.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -805,7 +899,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_section',
-      description: "Create a named section plane and a scene for it in one undoable step: kind \"plan\" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind \"section\" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene.",
+      description: "Create a named section plane and a scene for it in one undoable step: kind \"plan\" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind \"section\" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane.",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -820,18 +914,19 @@ export function buildCatalog() {
           look: { type: 'string', enum: ['left', 'right'] },
           hide_tags: { type: 'array', maxItems: 64, items: tagSchema },
           faces: { type: 'boolean' },
+          fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] },
         },
       },
       annotations: wr,
     },
     {
       name: 'update_section',
-      description: "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too.",
+      description: "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane. hatch_overrides: per-material settings saved in the model and used by every section, keyed like the materials list update_section returns: an m_* tag (m_brick…), or for a part without one its tag and material joined by · (A-WALL · Concrete): pattern (ansi31, ansi32, ansi33, ansi37, concrete, plaster, insulation, wood, earth, stone, glass, membrane, solid), scale_mm, background and line (#rrggbb), fill; an empty object {} resets a material to the automatic hatch. The user can set the same in Extensions > AI Sketch Bridge > Section Hatch.",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
         required: ['model_token'],
-        properties: { model_token: { type: 'string' }, name: tagSchema, section_id: tagSchema },
+        properties: { model_token: { type: 'string' }, name: tagSchema, section_id: tagSchema, fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] }, hatch_overrides: { type: 'object', maxProperties: 64, additionalProperties: { type: 'object', additionalProperties: false, properties: { pattern: { type: 'string', enum: ['ansi31', 'ansi32', 'ansi33', 'ansi37', 'concrete', 'plaster', 'insulation', 'wood', 'earth', 'stone', 'glass', 'membrane', 'solid'] }, scale_mm: { type: 'number', minimum: 20, maximum: 5000 }, background: { type: 'string', pattern: '^#?[0-9a-fA-F]{6}$' }, line: { type: 'string', pattern: '^#?[0-9a-fA-F]{6}$' }, fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] } } } } },
       },
       annotations: wr,
     },
@@ -884,8 +979,64 @@ export function buildCatalog() {
       annotations: wr,
     },
     {
+      name: 'crop_image',
+      description: CROP_IMAGE_DESCRIPTION,
+      inputSchema: CROP_IMAGE_SCHEMA,
+      annotations: ro,
+    },
+    {
+      name: 'read_project',
+      description: READ_PROJECT_DESCRIPTION,
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations: ro,
+    },
+    {
+      name: 'save_project',
+      description: SAVE_PROJECT_DESCRIPTION,
+      inputSchema: SAVE_PROJECT_SCHEMA,
+      annotations: wr,
+    },
+    {
+      name: 'extrude_svg',
+      description: "Build parts from a 2D vector trace instead of boxes. Send SVG path data (d), one closed path per part (M L H V C S Q T A Z, absolute or relative; inner closed subpaths become holes), traced at mm_per_unit scale (default 1 = mm). view elevation: drawn as seen from the front (x right, y down); each path is pushed back into +Y by depth_mm, starting offset_mm from origin_mm y (negative offset = projects in front of the wall line). view plan: drawn from above (x right, y down = toward the street); each path is pushed up by height_mm from origin_mm z + offset_mm. The drawing's lowest point (or baseline_y) sits on origin_mm. Use it for every part that is not a plain box: folded or angled fins and frames (trace their plan), frames with openings, arches, stepped or sloped parapets, curved canopies. When building from a photo, first show the user the SVG trace and a table of parts (name, plan shape, depth or projection, material) and get approval.",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'paths'],
+        properties: {
+          model_token: { type: 'string' },
+          view: { type: 'string', enum: ['elevation', 'plan'] },
+          mm_per_unit: { type: 'number', minimum: 0.01, maximum: 1000 },
+          origin_mm: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'number' } },
+          rotate_z_deg: { type: 'number' },
+          baseline_y: { type: 'number' },
+          group: tagSchema,
+          paths: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 40,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['name', 'd'],
+              properties: {
+                name: tagSchema,
+                d: { type: 'string', minLength: 1, maxLength: 60000 },
+                depth_mm: { type: 'number', minimum: 1, maximum: 100000 },
+                height_mm: { type: 'number', minimum: 1, maximum: 100000 },
+                offset_mm: { type: 'number', minimum: -100000, maximum: 100000 },
+                tag: tagSchema,
+                material: tagSchema,
+              },
+            },
+          },
+        },
+      },
+      annotations: wr,
+    },
+    {
       name: 'run_ruby',
-      description: "Run a Ruby script in SketchUp for geometry the other tools cannot build well: arrays of fins or slats, panel cladding, patterned screens, textured materials, many similar parts in one go. Off until the user turns on Extensions > AI Sketch Bridge > Allow AI to run Ruby code; the user sees the whole script and approves every run, and it is one Undo step (undone on error). The script sees model and entities (active entities); use .mm for lengths, put new geometry in named, tagged groups, and do not touch files, network or other models. Prefer plan_* planners for doors, windows, stairs, roofs and mouldings. Returns the script's value, printed output and how many entities it added.",
+      description: "Run a Ruby script in SketchUp for geometry the other tools cannot build well: arrays of fins or slats, panel cladding, patterned screens, textured materials, many similar parts in one go. Off until the user turns on Extensions > AI Sketch Bridge > Allow AI to run Ruby code; the user sees the whole script and approves each run unless their 30-minute auto-approve is on, and it is one Undo step (undone on error). The script sees model and entities (active entities); use .mm for lengths, put new geometry in named, tagged groups, and do not touch files, network or other models. Prefer plan_* planners for doors, windows, stairs, roofs and mouldings. Returns the script's value, printed output and how many entities it added.",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -900,7 +1051,7 @@ export function buildCatalog() {
     },
     {
       name: 'setup_tags',
-      description: 'Create SketchUp Tag Folders, Tags, RGB colors, and dash line styles from a built-in IFC4-based preset ("ifc_bim" full, "ifc_compact") and/or a custom folders array (e.g. a company template) in one undoable step. Each tag may carry an IFC4 class (ifc) stored as a tag attribute. materials: true also creates one material per m_* tag, named like the tag, from <tag>.skm or <tag>.jpg/.png in the materials folder or else the tag colour; existing materials of the template are never changed.',
+      description: 'Create SketchUp Tag Folders, Tags, RGB colors, and dash line styles from a built-in IFC4-based preset ("ifc_bim" full, "ifc_compact") and/or a custom folders array (e.g. a company template) in one undoable step. Each tag may carry an IFC4 class (ifc) stored as a tag attribute. materials: true also creates one material per m_* tag, named like the tag, from <tag>.skm or <tag>.jpg/.png in the materials folder or else the tag colour; existing materials of the template are never changed. textures: true gives every m_* material that has only a colour a texture: <tag>.skm or a picture in the materials folder first, else SketchUp\'s own material for that family (brick, marble/stone, concrete, wood, metal, tile, plaster, roofing, ground); materials that already have a texture are never changed. It can be sent alone.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -909,6 +1060,7 @@ export function buildCatalog() {
           model_token: { type: 'string' },
           preset: { type: 'string', enum: ['ifc_bim', 'ifc_compact'] },
           materials: { type: 'boolean' },
+          textures: { type: 'boolean' },
           folders: {
             type: 'array',
             maxItems: 50,
@@ -1067,6 +1219,11 @@ export function buildCatalog() {
       annotations: wr,
     },
   ];
+  // Every editing tool takes an optional request_id, so a request can be sent again without being built twice.
+  for (const t of catalog) {
+    if (EDIT_TOOLS.has(t.name)) t.inputSchema.properties.request_id = { type: 'string', pattern: '^[0-9a-f]{32}$', description: REQUEST_ID_DESCRIPTION };
+  }
+  return catalog;
 }
 
 // --- Local SketchUp File-IPC ---
@@ -1160,8 +1317,49 @@ export async function callLocalTool(tool, args) {
   const edit = EDIT_TOOLS.has(tool);
   requireCond(readOnly || edit, 'Unknown tool.');
   requireCond(args && typeof args === 'object' && !Array.isArray(args), 'Invalid tool arguments.');
-  if (tool === 'model_info' || tool === 'list_materials' || tool === 'list_extensions') {
+  if (tool === 'list_materials' || tool === 'list_extensions') {
     requireCond(Object.keys(args).length === 0, 'Invalid tool arguments.');
+  }
+  if (tool === 'model_info') {
+    for (const k of Object.keys(args)) requireCond(k === 'receipt_id', `Unknown model_info argument: ${k}`);
+    if ('receipt_id' in args) requireCond(typeof args.receipt_id === 'string' && REQUEST_ID_PATTERN.test(args.receipt_id), 'receipt_id must be 32 lowercase hex characters.');
+  }
+  if (edit && 'request_id' in args) {
+    requireCond(typeof args.request_id === 'string' && REQUEST_ID_PATTERN.test(args.request_id), 'request_id must be 32 lowercase hex characters, as named in the timeout error.');
+  }
+
+  if (tool === 'read_project') {
+    requireCond(Object.keys(args).length === 0, 'Invalid tool arguments.');
+  }
+
+  if (tool === 'crop_image') {
+    for (const k of Object.keys(args)) requireCond(['path', 'region'].includes(k), `Unknown crop_image argument: ${k}`);
+    requireCond(typeof args.path === 'string' && args.path.trim().length > 0 && args.path.length <= 1024 && !/[\x00-\x1f]/.test(args.path), 'Provide path: the full path of an image file.');
+    requireCond(CROP_IMAGE_PATTERN.test(args.path.trim()), 'Only png, jpg, jpeg, bmp, tif and webp images can be cropped.');
+    if ('region' in args) {
+      const r = args.region;
+      requireCond(Array.isArray(r) && r.length === 4 && r.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1), 'region must be [left, top, right, bottom], each a share from 0 to 1.');
+      requireCond(r[2] > r[0] && r[3] > r[1], 'region right must be greater than left, and bottom greater than top.');
+    }
+  }
+
+  if (tool === 'save_project') {
+    for (const k of Object.keys(args)) requireCond(SAVE_PROJECT_KEYS.includes(k), `Unknown save_project argument: ${k}`);
+    requireCond(args.record && typeof args.record === 'object' && !Array.isArray(args.record), 'record must be a JSON object.');
+    const recordBytes = Buffer.byteLength(JSON.stringify(args.record), 'utf8');
+    requireCond(recordBytes <= MAX_PROJECT_RECORD_BYTES, `record is ${recordBytes} bytes; the limit is ${MAX_PROJECT_RECORD_BYTES} bytes.`);
+    if ('base_revision' in args) requireCond(Number.isInteger(args.base_revision) && args.base_revision >= 0, 'base_revision must be a whole number of 0 or more.');
+    if ('locked_sizes' in args) {
+      const problem = lockedSizesError(args.locked_sizes);
+      requireCond(problem === null, problem);
+    }
+    if ('image_paths' in args) {
+      requireCond(Array.isArray(args.image_paths) && args.image_paths.length >= 1 && args.image_paths.length <= 8, 'image_paths must list 1 to 8 files.');
+      for (const p of args.image_paths) {
+        requireCond(typeof p === 'string' && p.trim().length > 0 && p.length <= 1024 && !/[\x00-\x1f]/.test(p), 'Each image path must be a file path of up to 1024 characters.');
+        requireCond(PROJECT_IMAGE_PATTERN.test(p.trim()), `Only png, jpg, jpeg, webp and pdf files can be kept: ${path.basename(p)}`);
+      }
+    }
   }
 
   if (tool === 'read_drawing') {
@@ -1180,7 +1378,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' ? 90 : tool === 'read_project' ? 30 : tool === 'crop_image' ? 60 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -1199,8 +1397,12 @@ export async function callLocalTool(tool, args) {
       for (const k of ['target_ids', 'tolerance_mm', 'limit']) if (k in args) payload[k] = args[k];
     } else if (tool === 'check_model') {
       if ('limit' in args) payload.limit = args.limit;
+    } else if (tool === 'crop_image') {
+      for (const k of ['path', 'region']) if (k in args) payload[k] = args[k];
     } else if (tool === 'read_drawing') {
       for (const k of READ_DRAWING_KEYS) if (k in args) payload[k] = args[k];
+    } else if (tool === 'model_info') {
+      if ('receipt_id' in args) payload.receipt_id = args.receipt_id;
     } else if (tool === 'select_entities') {
       if ('clear' in args) payload.clear = args.clear;
       if ('target_ids' in args) payload.target_ids = args.target_ids;
@@ -1208,9 +1410,12 @@ export async function callLocalTool(tool, args) {
     }
   }
 
+  let requestId = null;
   if (edit) {
     validateModelToken(args, session);
     payload.model_token = args.model_token;
+    requestId = args.request_id || crypto.randomBytes(16).toString('hex');
+    payload.request_id = requestId;
     if ('parent_group' in args) payload.parent_group = args.parent_group;
     if ('parent_path' in args) payload.parent_path = args.parent_path;
 
@@ -1236,12 +1441,13 @@ export async function callLocalTool(tool, args) {
       payload.curves = args.curves;
     } else if (tool === 'setup_tags') {
       requireCond(
-        typeof args.preset === 'string' || Array.isArray(args.folders),
-        'Provide model_token and preset ("ifc_bim", "ifc_compact") or folders.'
+        typeof args.preset === 'string' || Array.isArray(args.folders) || args.textures === true,
+        'Provide model_token and preset ("ifc_bim", "ifc_compact"), folders or textures: true.'
       );
       if (typeof args.preset === 'string') payload.preset = args.preset;
       if (Array.isArray(args.folders)) payload.folders = args.folders;
       if ('materials' in args) payload.materials = args.materials;
+      if ('textures' in args) payload.textures = args.textures;
     } else if (tool === 'follow_me') {
       requireCond(Array.isArray(args.sweeps), 'Provide model_token and sweeps.');
       payload.sweeps = args.sweeps;
@@ -1276,15 +1482,20 @@ export async function callLocalTool(tool, args) {
       payload.placements = args.placements;
     } else if (tool === 'create_section') {
       requireCond(typeof args.name === 'string' && ['plan', 'section'].includes(args.kind), 'Provide model_token, name and kind (plan or section).');
-      for (const k of ['name', 'kind', 'elevation_mm', 'cut_height_mm', 'line_mm', 'look', 'hide_tags', 'faces']) if (k in args) payload[k] = args[k];
+      for (const k of ['name', 'kind', 'elevation_mm', 'cut_height_mm', 'line_mm', 'look', 'hide_tags', 'faces', 'fill']) if (k in args) payload[k] = args[k];
     } else if (tool === 'update_section') {
       requireCond(typeof args.name === 'string' || typeof args.section_id === 'string', 'Provide model_token and name or section_id.');
-      for (const k of ['name', 'section_id']) if (k in args) payload[k] = args[k];
+      for (const k of ['name', 'section_id', 'fill', 'hatch_overrides']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_key_board') {
       for (const k of ['prefixes', 'swatch_mm', 'text_height_mm', 'origin_mm']) if (k in args) payload[k] = args[k];
     } else if (tool === 'place_entourage') {
       requireCond(Array.isArray(args.placements), 'Provide model_token and placements.');
       payload.placements = args.placements;
+    } else if (tool === 'extrude_svg') {
+      requireCond(Array.isArray(args.paths), 'Provide model_token and paths.');
+      for (const k of ['view', 'mm_per_unit', 'origin_mm', 'rotate_z_deg', 'baseline_y', 'group', 'paths']) if (k in args) payload[k] = args[k];
+    } else if (tool === 'save_project') {
+      for (const k of ['record', 'base_revision', 'image_paths', 'locked_sizes']) if (k in args) payload[k] = args[k];
     } else if (tool === 'run_ruby') {
       requireCond(typeof args.code === 'string' && args.code.length > 0, 'Provide model_token and code.');
       payload.code = args.code;
@@ -1294,9 +1505,9 @@ export async function callLocalTool(tool, args) {
 
   payload.deadline = Date.now() / 1000 + seconds;
   const data = Buffer.from(JSON.stringify(payload), 'utf8');
-  requireCond(data.length <= 65536, 'Request exceeds 64 KiB.');
+  requireCond(data.length <= MAX_REQUEST_BYTES, 'Request exceeds 128 KiB.');
 
-  const prefix = path.join(session, crypto.randomBytes(16).toString('hex'));
+  const prefix = path.join(session, requestId && !('request_id' in args) ? requestId : crypto.randomBytes(16).toString('hex'));
   const tmp = `${prefix}.sending`;
   const req = `${prefix}.request`;
   const res = `${prefix}.response`;
@@ -1327,7 +1538,7 @@ export async function callLocalTool(tool, args) {
     }
     throw new Error(
       edit
-        ? 'SketchUp timed out. Inspect the model before any retry.'
+        ? editTimeoutMessage(requestId, seconds)
         : 'No reply in 8 seconds. Close dialogs in SketchUp and check Start bridge.'
     );
   } finally {
@@ -1581,6 +1792,7 @@ export function createStdioHandler({
           const instructions = await remoteClient.initialize(cfg, protocol, 2500);
           if (instructions) initRes.instructions = instructions;
         }
+        initRes.instructions = `${initRes.instructions}\n\n${LOCAL_MODELING_GUIDE}`;
         return { jsonrpc: '2.0', id, result: initRes };
       }
 
@@ -1879,14 +2091,11 @@ export async function runInstallFlow(remove = false) {
     const srcNodeDir = path.resolve(path.dirname(thisLib), '..');
     const srcBin = path.join(srcNodeDir, 'bin', 'ai-sketch-bridge.mjs');
     const srcLib = path.join(srcNodeDir, 'lib', 'gateway.mjs');
-    const srcChat = path.join(srcNodeDir, 'lib', 'chat_runner.mjs');
     requireCond(fs.existsSync(srcBin) && fs.existsSync(srcLib), 'Missing node gateway source files.');
     fs.mkdirSync(dest.binDir, { recursive: true });
     fs.mkdirSync(dest.libDir, { recursive: true });
     if (path.resolve(srcBin) !== path.resolve(dest.binFile)) fs.copyFileSync(srcBin, dest.binFile);
     if (path.resolve(srcLib) !== path.resolve(dest.libFile)) fs.copyFileSync(srcLib, dest.libFile);
-    const destChat = path.join(dest.libDir, 'chat_runner.mjs');
-    if (fs.existsSync(srcChat) && path.resolve(srcChat) !== path.resolve(destChat)) fs.copyFileSync(srcChat, destChat);
     console.log(`[OK] NODE MCP   /  Installed zero-exe gateway at ${dest.binFile}`);
   }
 
