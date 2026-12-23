@@ -362,10 +362,10 @@ test('check_clashes is read-only and listed in every bridge', async () => {
   const cs = read('windows/Bridge.cs');
   assert.match(rb, /read_drawing check_clashes/);
   assert.match(rb, /when 'check_clashes'\s+check_clashes\(model, request\)/);
-  assert.match(gw, /'read_drawing',\n  'check_clashes',\n  'check_model',\n  'read_project',\n\]\);/);
+  assert.match(gw, /'read_drawing',\n  'check_clashes',\n  'check_model',\n  'read_project',\n  'crop_image',\n\]\);/);
   assert.match(py, /def check_clashes\(/);
   assert.match(cs, /name = "check_clashes"/);
-  assert.match(cs, /tool == "read_drawing" \|\| tool == "check_clashes" \|\| tool == "check_model" \|\| tool == "read_project";/);
+  assert.match(cs, /tool == "read_drawing" \|\| tool == "check_clashes" \|\| tool == "check_model" \|\| tool == "read_project" \|\| tool == "crop_image";/);
 });
 
 test('section tools are wired in every bridge', async () => {
@@ -435,6 +435,30 @@ test('save_project arguments are checked before SketchUp sees them', async () =>
     if (prev === undefined) delete process.env.AI_SKETCH_HOME;
     else process.env.AI_SKETCH_HOME = prev;
   }
+});
+
+test('crop_image is a read-only local tool wired in every bridge', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  assert.ok(mod.KNOWN_TOOLS.includes('crop_image'));
+  assert.deepEqual(mod.CROP_IMAGE_SCHEMA.required, ['path']);
+  assert.equal(mod.CROP_IMAGE_SCHEMA.properties.region.minItems, 4);
+  assert.ok(!mod.isAllowedRemoteTool('crop_image', { allowPattern: true }));
+  await assert.rejects(() => mod.callLocalTool('crop_image', { path: 'C:/plans/plan.pdf' }), /can be cropped/);
+  await assert.rejects(() => mod.callLocalTool('crop_image', { path: 'C:/plans/plan.png', region: [0.5, 0, 0.2, 1] }), /right must be greater/);
+  await assert.rejects(() => mod.callLocalTool('crop_image', { path: 'C:/plans/plan.png', region: [0, 0, 2, 1] }), /share from 0 to 1/);
+  await assert.rejects(() => mod.callLocalTool('crop_image', { path: 'C:/plans/plan.png', save: true }), /Unknown crop_image argument/);
+  const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const rb = read('ai_sketch_bridge/main.rb');
+  const py = read('sketchup_mcp_bridge.py');
+  const cs = read('windows/Bridge.cs');
+  const crop = read('ai_sketch_bridge/image_crop.rb');
+  assert.match(rb, /when 'crop_image'\s+ImageCrop\.crop\(request\)/);
+  assert.match(rb, /File\.expand_path\('image_crop\.rb', EXTENSION_ROOT\)/);
+  assert.match(py, /def crop_image\(/);
+  assert.match(cs, /name = "crop_image"/);
+  assert.match(cs, /tool == "read_project" \|\| tool == "crop_image";/);
+  assert.match(crop, /MAX_SIDE = 2000/);
+  assert.doesNotMatch(crop, /File\.(write|delete|rename)|FileUtils\.(rm|mv|cp)/);
 });
 
 test('model_info warns when the AI app runs an older gateway than the plugin', () => {

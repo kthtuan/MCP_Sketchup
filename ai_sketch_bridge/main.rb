@@ -20,6 +20,7 @@ Sketchup.require('ai_sketch_bridge/svg_extrude')
 Sketchup.require('ai_sketch_bridge/updates')
 Sketchup.require('ai_sketch_bridge/chat_dialog')
 Sketchup.require('ai_sketch_bridge/project')
+Sketchup.require('ai_sketch_bridge/image_crop')
 
 module AISketchBridge
   EXTENSION_ROOT = File.expand_path(File.dirname(__FILE__)) unless defined?(EXTENSION_ROOT)
@@ -50,6 +51,7 @@ module AISketchBridge
       File.expand_path('updates.rb', EXTENSION_ROOT),
       File.expand_path('chat_dialog.rb', EXTENSION_ROOT),
       File.expand_path('project.rb', EXTENSION_ROOT),
+      File.expand_path('image_crop.rb', EXTENSION_ROOT),
       File.expand_path('main.rb', EXTENSION_ROOT)
     ].freeze
   end
@@ -71,7 +73,7 @@ module AISketchBridge
       delete_entities place_component setup_tags
       create_section update_section create_key_board
       place_entourage run_ruby extrude_svg
-      save_project read_project
+      save_project read_project crop_image
     ]
   end
 
@@ -493,6 +495,8 @@ module AISketchBridge
       run_ruby(model, request)
     when 'extrude_svg'
       extrude_svg(model, request)
+    when 'crop_image'
+      ImageCrop.crop(request)
     when 'read_project'
       Project.read(model)
     when 'save_project'

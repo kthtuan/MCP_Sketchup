@@ -499,16 +499,17 @@ static partial class Bridge
         "create_boxes", "create_extrusions", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component", "create_section", "update_section", "create_key_board",
-        "place_entourage", "extrude_svg", "run_ruby", "save_project", "read_project"
+        "place_entourage", "extrude_svg", "run_ruby", "save_project", "read_project", "crop_image"
     };
     static readonly string[] SaveProjectKeys = { "model_token", "record", "base_revision", "image_paths" };
     const int MaxProjectRecordBytes = 65536;
+    static readonly System.Text.RegularExpressions.Regex CropImagePattern = new System.Text.RegularExpressions.Regex(@"\.(png|jpe?g|bmp|tiff?|webp)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     static readonly System.Text.RegularExpressions.Regex ProjectImagePattern = new System.Text.RegularExpressions.Regex(@"\.(png|jpe?g|webp|pdf)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     static readonly string[] ReadDrawingKeys = { "path", "mode", "region", "origin_mm", "layers", "types", "expand_blocks", "limit" };
     static Map Call(string tool, Map args) {
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view"
-            || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model" || tool == "read_project";
+            || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model" || tool == "read_project" || tool == "crop_image";
         bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_mesh"
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
@@ -524,7 +525,7 @@ static partial class Bridge
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : tool == "save_project" ? 90 : tool == "read_project" ? 30 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
+        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : tool == "save_project" ? 90 : tool == "read_project" ? 30 : tool == "crop_image" ? 60 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
             if (tool == "list_entities") {
@@ -548,6 +549,25 @@ static partial class Bridge
                 Require(path.Trim().EndsWith(".dxf", StringComparison.OrdinalIgnoreCase), "Only .dxf files can be read. Save DWG files as DXF first.");
                 foreach (string key in args.Keys) Require(Array.IndexOf(ReadDrawingKeys, key) >= 0, "Unknown read_drawing argument: " + key);
                 foreach (string key in ReadDrawingKeys) if (args.ContainsKey(key)) payload[key] = args[key];
+            } else if (tool == "crop_image") {
+                foreach (string key in args.Keys) Require(key == "path" || key == "region", "Unknown crop_image argument: " + key);
+                string p = Read(args, "path") as string;
+                Require(!string.IsNullOrWhiteSpace(p) && p.Length <= 1024 && !p.Any(c => c < ' '), "Provide path: the full path of an image file.");
+                Require(CropImagePattern.IsMatch(p.Trim()), "Only png, jpg, jpeg, bmp, tif and webp images can be cropped.");
+                payload["path"] = p;
+                if (args.ContainsKey("region")) {
+                    var r = Read(args, "region") as System.Collections.ArrayList;
+                    Require(r != null && r.Count == 4, "region must be [left, top, right, bottom], each a share from 0 to 1.");
+                    var v = new double[4];
+                    for (int i = 0; i < 4; i++) {
+                        object item = r[i];
+                        Require(item is int || item is long || item is decimal || item is double, "region must be [left, top, right, bottom], each a share from 0 to 1.");
+                        v[i] = Convert.ToDouble(item, System.Globalization.CultureInfo.InvariantCulture);
+                        Require(v[i] >= 0 && v[i] <= 1, "region must be [left, top, right, bottom], each a share from 0 to 1.");
+                    }
+                    Require(v[2] > v[0] && v[3] > v[1], "region right must be greater than left, and bottom greater than top.");
+                    payload["region"] = r;
+                }
             } else if (tool == "select_entities") {
                 if (args.ContainsKey("clear")) payload["clear"] = args["clear"];
                 if (args.ContainsKey("target_ids")) payload["target_ids"] = args["target_ids"];
@@ -956,6 +976,10 @@ static partial class Bridge
                                   depth_mm = new {type="number", minimum=1, maximum=100000}, height_mm = new {type="number", minimum=1, maximum=100000},
                                   offset_mm = new {type="number", minimum=-100000, maximum=100000}, tag = tagSchema, material = tagSchema } } } } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "crop_image", description = "Cut a region out of an image file on this computer (png, jpg, jpeg, bmp, tif, webp) at its original resolution, to read small dimension text, levels and labels on a drawing or photo that you only see scaled down. region is [left, top, right, bottom] as shares 0 to 1 of the width and height, from the top left (default: the whole image). The longest side of the result is at most 2000 px; a larger region is scaled down, so crop smaller pieces to read fine text. Read-only: writes a PNG to ~/.ai_sketch_bridge/captures/ and returns its path, the source size and the crop in pixels.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"path"},
+                      properties = new { path = new {type="string", minLength=1, maxLength=1024}, region = new {type="array", minItems=4, maxItems=4, items=new {type="number", minimum=0, maximum=1}} } },
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=false} },
             new { name = "read_project", description = "Read the project record kept in this .skp by save_project: record (the JSON object as saved, or null when there is none), revision, saved_at and the reference images with exists and hash_matches (false when the file was moved or changed). Read-only. Call it at the start of every new chat about a model, before building, so work goes on from the saved record instead of starting over.",
                   inputSchema = new {type="object", additionalProperties=false, properties=new Map()},
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },

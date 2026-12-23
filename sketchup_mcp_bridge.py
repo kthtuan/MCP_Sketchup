@@ -30,7 +30,7 @@ LOCAL_TOOLS = frozenset({
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
     "delete_entities", "place_component", "read_drawing", "check_clashes",
     "check_model", "create_section", "update_section", "create_key_board",
-    "place_entourage", "run_ruby", "extrude_svg", "save_project", "read_project",
+    "place_entourage", "run_ruby", "extrude_svg", "save_project", "read_project", "crop_image",
 })
 ALLOWED_REMOTE_TOOLS = frozenset({
     "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
@@ -349,6 +349,25 @@ def read_drawing(
         if value is not None:
             payload[key] = value
     return exchange("read_drawing", 60, **payload)
+
+
+CROP_IMAGE_PATTERN = re.compile(r"\.(png|jpe?g|bmp|tiff?|webp)$", re.IGNORECASE)
+
+
+@mcp.tool()
+def crop_image(path: str, region: list[float] | None = None) -> dict:
+    """Cut a region out of an image file on this computer (png, jpg, jpeg, bmp, tif, webp) at its original resolution, to read small dimension text, levels and labels on a drawing or photo that you only see scaled down. region is [left, top, right, bottom] as shares 0 to 1 of the width and height, from the top left (default: the whole image). The longest side of the result is at most 2000 px; a larger region is scaled down, so crop smaller pieces to read fine text. Read-only: writes a PNG to ~/.ai_sketch_bridge/captures/ and returns its path, the source size and the crop in pixels."""
+    if not isinstance(path, str) or not path.strip() or len(path) > 1024 or re.search(r"[\x00-\x1f]", path):
+        raise ValueError("Provide path: the full path of an image file.")
+    if not CROP_IMAGE_PATTERN.search(path.strip()):
+        raise ValueError("Only png, jpg, jpeg, bmp, tif and webp images can be cropped.")
+    payload: dict = {"path": path}
+    if region is not None:
+        ok = len(region) == 4 and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in region)
+        if not ok or not (region[2] > region[0] and region[3] > region[1]):
+            raise ValueError("region must be [left, top, right, bottom], each a share from 0 to 1, right > left and bottom > top.")
+        payload["region"] = region
+    return exchange("crop_image", 60, **payload)
 
 
 MAX_PROJECT_RECORD_BYTES = 65536

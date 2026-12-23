@@ -1,0 +1,103 @@
+require 'fileutils'
+
+# crop_image: cut a region out of an image file on this computer at its original resolution, so an
+# AI client that only sees a scaled-down copy of a drawing can read small dimension text. Read-only:
+# the source is never changed; the crop is written to ~/.ai_sketch_bridge/captures/ like capture_view.
+module AISketchBridge
+  module ImageCrop
+    MAX_SIDE = 2000 unless defined?(MAX_SIDE)
+    MAX_SOURCE_BYTES = 50 * 1024 * 1024 unless defined?(MAX_SOURCE_BYTES)
+    MAX_SOURCE_PIXELS = 60_000_000 unless defined?(MAX_SOURCE_PIXELS)
+    EXTS = %w[.png .jpg .jpeg .bmp .tif .tiff .webp].freeze unless defined?(EXTS)
+
+    class << self
+      def crop(request)
+        path = validate_path(request['path'])
+        left, top, right, bottom = validate_region(request['region'])
+
+        rep = begin
+          Sketchup::ImageRep.new(path)
+        rescue StandardError
+          raise ArgumentError, "SketchUp cannot read #{File.basename(path)}. Save it as PNG or JPG and try again."
+        end
+        width = rep.width
+        height = rep.height
+        raise ArgumentError, 'The image is empty.' unless width.positive? && height.positive?
+        raise ArgumentError, 'The image is too large to crop.' if width * height > MAX_SOURCE_PIXELS
+
+        bytes = rep.bits_per_pixel / 8
+        raise ArgumentError, 'Unsupported pixel format.' unless [3, 4].include?(bytes)
+
+        stride = width * bytes + rep.row_padding
+        data = rep.data
+
+        x0 = (left * width).floor.clamp(0, width - 1)
+        x1 = (right * width).ceil.clamp(x0 + 1, width)
+        y0 = (top * height).floor.clamp(0, height - 1)
+        y1 = (bottom * height).ceil.clamp(y0 + 1, height)
+        cw = x1 - x0
+        ch = y1 - y0
+        scale = [MAX_SIDE.to_f / [cw, ch].max, 1.0].min
+        ow = [(cw * scale).round, 1].max
+        oh = [(ch * scale).round, 1].max
+
+        xs = ow == cw ? nil : Array.new(ow) { |i| (i * cw / ow) }
+        # ImageRep rows run from the bottom of the picture up; region shares are measured from the top.
+        rows = Array.new(oh) do |j|
+          src_y = y0 + (oh == ch ? j : (j * ch / oh))
+          base = (height - 1 - src_y) * stride + x0 * bytes
+          line = data.byteslice(base, cw * bytes)
+          if xs
+            px = line.unpack("a#{bytes}" * cw)
+            px.values_at(*xs).join
+          else
+            line
+          end
+        end
+        out = rows.reverse.join
+
+        result = Sketchup::ImageRep.new
+        result.set_data(ow, oh, bytes * 8, 0, out)
+        FileUtils.mkdir_p(CAPTURES_DIR, :mode => 0o700)
+        stem = File.basename(path, '.*').gsub(/[^0-9A-Za-z_-]+/, '_')[0, 40]
+        out_path = File.join(CAPTURES_DIR, "crop_#{stem}_#{Time.now.strftime('%Y%m%d_%H%M%S_%L')}.png")
+        raise 'SketchUp could not write the cropped image.' unless result.save_file(out_path)
+
+        {
+          'path' => out_path,
+          'source' => { 'name' => File.basename(path), 'width_px' => width, 'height_px' => height },
+          'crop_px' => { 'x' => x0, 'y' => y0, 'width' => cw, 'height' => ch },
+          'output_px' => { 'width' => ow, 'height' => oh },
+          'scale' => (ow.to_f / cw).round(4),
+          'note' => scale < 1 ? "The region was larger than #{MAX_SIDE} px, so it was scaled down; crop a smaller region to read it at full resolution." : nil
+        }.compact
+      end
+
+      def validate_path(path)
+        raise ArgumentError, 'Give path: the full path of an image file on this computer.' unless path.is_a?(String) && !path.strip.empty?
+        raise ArgumentError, 'path is too long.' if path.length > 1024
+        raise ArgumentError, 'path contains control characters.' if path.match?(/[\x00-\x1f]/)
+
+        full = File.expand_path(path.strip)
+        raise ArgumentError, "Only #{EXTS.join(', ')} images can be cropped." unless EXTS.include?(File.extname(full).downcase)
+        raise ArgumentError, "File not found: #{full}" unless File.file?(full)
+        raise ArgumentError, 'Links are not accepted.' if File.symlink?(full)
+        raise ArgumentError, "The file is larger than #{MAX_SOURCE_BYTES / 1024 / 1024} MB." if File.size(full) > MAX_SOURCE_BYTES
+
+        full
+      end
+
+      # region: [left, top, right, bottom] as shares 0..1 of the width and height, measured from the top left.
+      def validate_region(region)
+        return [0.0, 0.0, 1.0, 1.0] if region.nil?
+        ok = region.is_a?(Array) && region.size == 4 && region.all? { |v| v.is_a?(Numeric) && v.finite? && v >= 0 && v <= 1 }
+        raise ArgumentError, 'region must be [left, top, right, bottom], each a share from 0 to 1 of the width or height.' unless ok
+
+        left, top, right, bottom = region.map(&:to_f)
+        raise ArgumentError, 'region right must be greater than left, and bottom greater than top.' unless right > left && bottom > top
+
+        [left, top, right, bottom]
+      end
+    end
+  end
+end

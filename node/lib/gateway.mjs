@@ -149,6 +149,7 @@ export const KNOWN_TOOLS = [
   'extrude_svg',
   'save_project',
   'read_project',
+  'crop_image',
 ];
 
 
@@ -196,6 +197,18 @@ export const SAVE_PROJECT_SCHEMA = {
     image_paths: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', minLength: 1, maxLength: 1024 } },
   },
 };
+export const CROP_IMAGE_DESCRIPTION =
+  'Cut a region out of an image file on this computer (png, jpg, jpeg, bmp, tif, webp) at its original resolution, to read small dimension text, levels and labels on a drawing or photo that you only see scaled down. region is [left, top, right, bottom] as shares 0 to 1 of the width and height, from the top left (default: the whole image). The longest side of the result is at most 2000 px; a larger region is scaled down, so crop smaller pieces to read fine text. Read-only: writes a PNG to ~/.ai_sketch_bridge/captures/ and returns its path, the source size and the crop in pixels.';
+export const CROP_IMAGE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['path'],
+  properties: {
+    path: { type: 'string', minLength: 1, maxLength: 1024 },
+    region: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number', minimum: 0, maximum: 1 } },
+  },
+};
+const CROP_IMAGE_PATTERN = /\.(png|jpe?g|bmp|tiff?|webp)$/i;
 export const MAX_PROJECT_RECORD_BYTES = 65536;
 export const MAX_REQUEST_BYTES = 131072;
 const PROJECT_IMAGE_PATTERN = /\.(png|jpe?g|webp|pdf)$/i;
@@ -212,6 +225,7 @@ const READ_ONLY_TOOLS = new Set([
   'check_clashes',
   'check_model',
   'read_project',
+  'crop_image',
 ]);
 const EDIT_TOOLS = new Set(KNOWN_TOOLS.filter((t) => !READ_ONLY_TOOLS.has(t)));
 const FORBIDDEN_REMOTE_KEYS = new Set([
@@ -910,6 +924,12 @@ export function buildCatalog() {
       annotations: wr,
     },
     {
+      name: 'crop_image',
+      description: CROP_IMAGE_DESCRIPTION,
+      inputSchema: CROP_IMAGE_SCHEMA,
+      annotations: ro,
+    },
+    {
       name: 'read_project',
       description: READ_PROJECT_DESCRIPTION,
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -1245,6 +1265,17 @@ export async function callLocalTool(tool, args) {
     requireCond(Object.keys(args).length === 0, 'Invalid tool arguments.');
   }
 
+  if (tool === 'crop_image') {
+    for (const k of Object.keys(args)) requireCond(['path', 'region'].includes(k), `Unknown crop_image argument: ${k}`);
+    requireCond(typeof args.path === 'string' && args.path.trim().length > 0 && args.path.length <= 1024 && !/[\x00-\x1f]/.test(args.path), 'Provide path: the full path of an image file.');
+    requireCond(CROP_IMAGE_PATTERN.test(args.path.trim()), 'Only png, jpg, jpeg, bmp, tif and webp images can be cropped.');
+    if ('region' in args) {
+      const r = args.region;
+      requireCond(Array.isArray(r) && r.length === 4 && r.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1), 'region must be [left, top, right, bottom], each a share from 0 to 1.');
+      requireCond(r[2] > r[0] && r[3] > r[1], 'region right must be greater than left, and bottom greater than top.');
+    }
+  }
+
   if (tool === 'save_project') {
     for (const k of Object.keys(args)) requireCond(['model_token', 'record', 'base_revision', 'image_paths'].includes(k), `Unknown save_project argument: ${k}`);
     requireCond(args.record && typeof args.record === 'object' && !Array.isArray(args.record), 'record must be a JSON object.');
@@ -1276,7 +1307,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' ? 90 : tool === 'read_project' ? 30 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' ? 90 : tool === 'read_project' ? 30 : tool === 'crop_image' ? 60 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -1295,6 +1326,8 @@ export async function callLocalTool(tool, args) {
       for (const k of ['target_ids', 'tolerance_mm', 'limit']) if (k in args) payload[k] = args[k];
     } else if (tool === 'check_model') {
       if ('limit' in args) payload.limit = args.limit;
+    } else if (tool === 'crop_image') {
+      for (const k of ['path', 'region']) if (k in args) payload[k] = args[k];
     } else if (tool === 'read_drawing') {
       for (const k of READ_DRAWING_KEYS) if (k in args) payload[k] = args[k];
     } else if (tool === 'select_entities') {
