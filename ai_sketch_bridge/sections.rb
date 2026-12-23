@@ -5,6 +5,7 @@ module AISketchBridge
   SECTION_TAG_PREFIX = 'SF-' unless defined?(SECTION_TAG_PREFIX)
   SECTION_FACE_OFFSET_MM = 0.5 unless defined?(SECTION_FACE_OFFSET_MM)
   KEY_PREFIXES = %w[m_ face_ edge_].freeze unless defined?(KEY_PREFIXES)
+  KEY_SEPARATOR = ' · ' unless defined?(KEY_SEPARATOR)
 
   # Leaf parts with faces, their world transformation and the instances above them.
   def self.document_parts(model, budget: 6000)
@@ -157,13 +158,67 @@ module AISketchBridge
     layer
   end
 
-  # Material key of a part: the nearest m_* tag on the part or a group above it, else its material.
+  # Material key of a part: the nearest m_* tag on the part or a group above it. A part without one
+  # is keyed by its building tag (A-WALL, S-SLAB…) and its material, joined by KEY_SEPARATOR, so the
+  # Section Hatch panel can set a hatch for each; a part with only a material keeps the material name.
   def self.cut_material_key(part)
     tagged = part[:chain].reverse.find { |e| e.layer && e.layer.name.start_with?('m_') }
     return tagged.layer.name if tagged
 
     holder = part[:chain].reverse.find(&:material)
-    holder ? holder.material.name : nil
+    key = [part_building_tag(part), holder ? holder.material.name : nil].compact.join(KEY_SEPARATOR)
+    key.empty? ? nil : key[0, 64]
+  end
+
+  # Nearest tag on the part or a group above it that is not Untagged, an m_* tag or a section-face tag.
+  def self.part_building_tag(part)
+    holder = part[:chain].reverse.find do |e|
+      l = e.layer
+      l && l != e.model.layers[0] && !l.name.start_with?('m_') && !l.name.start_with?(SECTION_TAG_PREFIX)
+    end
+    holder ? holder.layer.name : nil
+  end
+
+  # The SketchUp material behind a key: the key itself, or the part after KEY_SEPARATOR.
+  def self.key_material_name(model, key)
+    return nil unless key
+
+    k = key.to_s
+    return k if model.materials[k]
+
+    i = k.index(KEY_SEPARATOR)
+    name = i ? k[(i + KEY_SEPARATOR.size)..-1] : nil
+    name && model.materials[name] ? name : nil
+  end
+
+  # Every key the cut faces of these sections are grouped by, with the tag and material behind it
+  # and how many parts it covers, as the Section Hatch panel lists them. Uses the same parts as
+  # build_section_faces: visible, closed solids that cross the plane.
+  def self.section_cut_keys(model, sections)
+    out = {}
+    return out if sections.empty?
+
+    parts = document_parts(model).reject { |p| p[:nested] }
+    solid = {}
+    sections.each do |sp|
+      origin, normal = plane_of(sp)
+      hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| model.layers[n] }.compact
+      parts.each do |p|
+        next unless cut_visible?(p, hidden) && straddles?(p, origin, normal)
+        next unless solid.fetch(p[:entity]) { solid[p[:entity]] = p[:entity].manifold? }
+
+        key = cut_material_key(p)
+        row = out[key] ||= begin
+          m_tag = p[:chain].any? { |e| e.layer && e.layer.name == key } && key.start_with?('m_') ? key : nil
+          { 'tag' => m_tag || part_building_tag(p), 'material' => key_material_name(model, key),
+            'from_m_tag' => !m_tag.nil?, 'parts' => 0, 'sections' => [] }
+        end
+        row['parts'] += 1
+        label = sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name
+        row['sections'] << label unless row['sections'].include?(label)
+      end
+    end
+    out
   end
 
   def self.plane_of(sp)
@@ -207,7 +262,8 @@ module AISketchBridge
   end
 
   def self.cut_fill_material(model, key, part)
-    return model.materials[key] if key && model.materials[key]
+    own = key_material_name(model, key)
+    return model.materials[own] if own
 
     name = "SF_#{key || 'none'}"[0, 64]
     mat = model.materials[name]
@@ -259,7 +315,7 @@ module AISketchBridge
         f.erase! unless group_parts.any? { |p| point_inside?(p, mid) }
       end
       grp.entities.grep(Sketchup::Edge).each { |e| e.erase! if e.valid? && e.faces.empty? }
-      missing << key if key && !model.materials[key]
+      missing << key if key && !key_material_name(model, key)
       mat = section_fill_material(model, key, group_parts.first, fill)
       grp.entities.grep(Sketchup::Face).each do |f|
         f.reverse! if f.normal.dot(normal).negative?
@@ -270,7 +326,7 @@ module AISketchBridge
       faces = grp.entities.grep(Sketchup::Face)
       area = faces.sum(&:area) * 645.16
       grp.erase! if faces.empty?
-      { 'material' => key || 'no material', 'fill_material' => mat.name, 'hatch' => fill == 'hatch' ? (mat.get_attribute(SECTION_DICT, 'hatch_pattern') || hatch_pattern_for(key)) : nil, 'faces' => faces.size, 'area_m2' => (area / 1e6).round(3), 'parts' => group_parts.size }
+      { 'material' => key || 'no material', 'fill_material' => mat.name, 'hatch' => fill == 'hatch' ? (mat.get_attribute(SECTION_DICT, 'hatch_pattern') || hatch_pattern_for(key, model)) : nil, 'faces' => faces.size, 'area_m2' => (area / 1e6).round(3), 'parts' => group_parts.size }
     end
     # Sit just behind the cut, on the side the section keeps (the side its normal points to), so the faces stay visible.
     holder.transform!(Geom::Transformation.translation(normal.clone.tap { |v| v.length = SECTION_FACE_OFFSET_MM.mm }))

@@ -3,8 +3,9 @@ require 'base64'
 require 'fileutils'
 
 module AISketchBridge
-  # Extensions > AI Sketch Bridge > Section Hatch…: one row per m_* material in the model
-  # (pattern, scale, background and line colour, fill, own image). Apply saves the settings in
+  # Extensions > AI Sketch Bridge > Section Hatch…: one row per key the sections cut (an m_* tag,
+  # or a building tag with its material such as A-WALL · Concrete) plus every m_* tag in use, with
+  # pattern, scale, background and line colour, fill and own image. Apply saves the settings in
   # the .skp and rebuilds the cut faces of every section made by this extension.
   module HatchDialog
     TITLE = 'Section Hatch' unless defined?(TITLE)
@@ -40,16 +41,32 @@ module AISketchBridge
 
     def self.state
       model = Sketchup.active_model
-      keys = AISketchBridge.key_tags_in_use(model, ['m_']).keys.sort
+      planes = AISketchBridge.sections_with_faces(model)
+      too_large = false
+      cut = begin
+        AISketchBridge.section_cut_keys(model, planes)
+      rescue ArgumentError
+        too_large = true
+        {}
+      end
+      unkeyed = cut.key?(nil) ? cut.delete(nil)['parts'] : 0
+      AISketchBridge.key_tags_in_use(model, ['m_']).each_key do |tag|
+        cut[tag] ||= { 'tag' => tag, 'material' => nil, 'from_m_tag' => true, 'parts' => 0, 'sections' => [] }
+      end
       saved = AISketchBridge.hatch_settings(model)
+      # m_* tags first, as they decide the cut wherever they are used; then the rest by name.
+      keys = cut.keys.sort_by { |k| [cut[k]['from_m_tag'] ? 0 : 1, k.downcase] }
       rows = keys.map do |key|
         spec = AISketchBridge.hatch_spec(model, key)
-        { 'key' => key, 'spec' => spec, 'auto_pattern' => AISketchBridge.hatch_pattern_for(key),
-          'custom' => saved['materials'].key?(key), 'swatch' => swatch(spec) }
+        info = cut[key]
+        { 'key' => key, 'spec' => spec, 'auto_pattern' => AISketchBridge.hatch_pattern_for(key, model),
+          'custom' => saved['materials'].key?(key), 'swatch' => swatch(spec),
+          'tag' => info['tag'], 'material' => info['material'], 'from_m_tag' => info['from_m_tag'],
+          'parts' => info['parts'], 'cut_by' => info['sections'] }
       end
-      sections = AISketchBridge.sections_with_faces(model).map { |sp| sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name }
+      sections = planes.map { |sp| sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name }
       { 'rows' => rows, 'patterns' => HATCH_PATTERNS, 'fills' => SECTION_FILLS, 'sections' => sections,
-        'default_fill' => saved['default_fill'] || 'hatch' }
+        'unkeyed_parts' => unkeyed, 'too_large' => too_large, 'default_fill' => saved['default_fill'] || 'hatch' }
     end
 
     def self.push_state

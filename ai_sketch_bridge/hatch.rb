@@ -29,9 +29,15 @@ module AISketchBridge
     [/stone|da\b|granite|marble|ceramic|tile/i, 'ansi33']
   ].freeze unless defined?(HATCH_RULES)
 
-  def self.hatch_pattern_for(key)
-    rule = HATCH_RULES.find { |re, _| key.to_s.match?(re) }
-    rule ? rule[1] : 'ansi31'
+  # Automatic pattern for a key. A key made of a tag and a material (A-WALL · Concrete) is matched
+  # on the material first, then on the whole key.
+  def self.hatch_pattern_for(key, model = nil)
+    mat = model ? key_material_name(model, key) : nil
+    [mat, key].compact.each do |text|
+      rule = HATCH_RULES.find { |re, _| text.to_s.match?(re) }
+      return rule[1] if rule
+    end
+    'ansi31'
   end
 
   # ---- tiny PNG writer (RGB, 8 bit)
@@ -167,10 +173,13 @@ module AISketchBridge
     data
   end
 
-  # What a key will be drawn with: saved overrides on top of the automatic choice.
+  # What a key will be drawn with: saved overrides on top of the automatic choice. Settings saved
+  # under the material name alone still apply to a key made of a tag and that material.
   def self.hatch_spec(model, key, part = nil)
-    ov = hatch_settings(model)['materials'][key.to_s] || {}
-    base = model.materials[key.to_s]
+    saved = hatch_settings(model)['materials']
+    mat_name = key_material_name(model, key)
+    ov = saved[key.to_s] || (mat_name && saved[mat_name]) || {}
+    base = mat_name ? model.materials[mat_name] : nil
     c = base ? base.color : nil
     if c.nil? && part
       layer = part[:chain].reverse.map(&:layer).find { |l| l && l.name.start_with?('m_') }
@@ -181,7 +190,7 @@ module AISketchBridge
     ink = rgb.map { |v| (v * 0.35).round }
     ink = [40, 40, 40] if ink.sum > 400
     {
-      'pattern' => ov['pattern'] || hatch_pattern_for(key),
+      'pattern' => ov['pattern'] || hatch_pattern_for(key, model),
       'scale_mm' => ov['scale_mm'] || HATCH_TILE_MM,
       'background' => ov['background'] || rgb_hex(rgb.map { |v| (v + (255 - v) * 0.7).round }),
       'line' => ov['line'] || rgb_hex(ink),

@@ -23,6 +23,8 @@
   #msg { flex: 1; color: #2d6a3e; }
   #msg.err { color: #b3261e; }
   .empty { padding: 30px; text-align: center; color: #6b7780; }
+  #info { padding: 8px 14px; background: #fff; border-bottom: 1px solid #dde1e4; color: #3d4a53; }
+  #info:empty { display: none; }
   button.primary { background: #E8A33D; border: 1px solid #c7861f; font-weight: 600; }
 </style>
 </head>
@@ -33,6 +35,7 @@
     <select id="defaultFill"></select>
   </label>
 </header>
+<div id="info"></div>
 <div id="body"><div class="empty">Loading…</div></div>
 <footer>
   <span id="msg"></span>
@@ -60,12 +63,19 @@ function setState(state) {
   options(document.getElementById('defaultFill'), state.fills, state.default_fill, FILL_LABEL);
   var body = document.getElementById('body');
   body.innerHTML = '';
+  var n = state.sections.length;
+  var info = n ? 'Sections found: ' + n + ' (' + state.sections.join(', ') + ').' : 'Sections found: 0.';
+  if (state.unkeyed_parts) info += ' ' + state.unkeyed_parts + ' cut part(s) have no tag or material and use the default hatch.';
+  if (state.too_large) info += ' The model is too large to list what the sections cut.';
+  document.getElementById('info').textContent = info;
   if (!state.rows.length) {
-    body.appendChild(el('div', { 'class': 'empty', text: 'No m_* material tags are used in this model yet. Tag the innermost groups with m_brick, m_concrete, m_plaster… and open this panel again.' }));
+    body.appendChild(el('div', { 'class': 'empty', text: n
+      ? 'No part is cut: no closed solid crosses these sections.'
+      : 'No section yet. Make one with create_section (or ask the AI for a plan or section), then open this panel again.' }));
     return;
   }
   var t = el('table');
-  t.appendChild(el('tr', {}, ['Material', 'Preview', 'Pattern', 'Scale (mm)', 'Background', 'Lines', 'Fill', 'Own image', ''].map(function (h) { return el('th', { text: h }); })));
+  t.appendChild(el('tr', {}, ['Material / tag', 'Preview', 'Pattern', 'Scale (mm)', 'Background', 'Lines', 'Fill', 'Own image', ''].map(function (h) { return el('th', { text: h }); })));
   state.rows.forEach(function (r) {
     var spec = Object.assign({}, r.spec); rows[r.key] = { key: r.key, spec: spec, touched: false, reset: false };
     var sw = el('div', { 'class': 'sw', id: 'sw-' + r.key }); sw.style.backgroundImage = 'url(' + r.swatch + ')';
@@ -88,13 +98,19 @@ function setState(state) {
     }
     [pat, scale, bg, ln, fill].forEach(function (c) { c.onchange = changed; });
     t.appendChild(el('tr', {}, [
-      el('td', { 'class': 'key' }, [document.createTextNode(r.key), el('small', { text: r.custom ? 'custom' : 'auto: ' + (PATTERN_LABEL[r.auto_pattern] || r.auto_pattern) })]),
+      el('td', { 'class': 'key' }, [document.createTextNode(r.key), el('small', { text: describe(r) })]),
       el('td', {}, [sw]), el('td', {}, [pat]), el('td', {}, [scale]), el('td', {}, [bg]), el('td', {}, [ln]),
       el('td', {}, [fill]), el('td', {}, [img, document.createTextNode(' '), pick]), el('td', {}, [clr])
     ]));
   });
   body.appendChild(t);
-  msg(state.sections.length ? state.sections.length + ' section(s) will be rebuilt: ' + state.sections.join(', ') : 'No sections with cut faces yet: settings are saved and used by the next create_section.');
+  msg(n ? n + ' section(s) will be rebuilt on Apply.' : 'No sections with cut faces yet: settings are saved and used by the next create_section.');
+}
+function describe(r) {
+  var bits = [r.from_m_tag ? 'm_* tag' : (r.tag && r.material ? 'tag + material' : r.tag ? 'tag' : 'material')];
+  bits.push(r.parts ? r.parts + ' part(s) cut' : 'not cut now');
+  bits.push(r.custom ? 'custom' : 'auto: ' + (PATTERN_LABEL[r.auto_pattern] || r.auto_pattern));
+  return bits.join(' · ');
 }
 function setSwatch(d) { var sw = document.getElementById('sw-' + d.key); if (sw) sw.style.backgroundImage = 'url(' + d.swatch + ')'; }
 function setImage(d) {
