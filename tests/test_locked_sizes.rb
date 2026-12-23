@@ -22,6 +22,11 @@ module Geom
       @z = z.to_f
     end
 
+    # Like SketchUp: a point is moved by a transformation, not the other way round.
+    def transform(tr)
+      tr.apply(self)
+    end
+
     def distance(o)
       Math.sqrt((x - o.x)**2 + (y - o.y)**2 + (z - o.z)**2)
     end
@@ -40,7 +45,7 @@ module Geom
       Transformation.new(s.zip(o.s).map { |a, b| a * b }, [0, 1, 2].map { |i| t[i] + s[i] * o.t[i] })
     end
 
-    def transform(p)
+    def apply(p)
       Point3d.new(p.x * s[0] + t[0], p.y * s[1] + t[1], p.z * s[2] + t[2])
     end
   end

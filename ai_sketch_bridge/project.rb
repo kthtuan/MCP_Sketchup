@@ -242,7 +242,7 @@ module AISketchBridge
              when 'y' then Geom::Point3d.new(lo.x, box.max.y, lo.z)
              else Geom::Point3d.new(lo.x, lo.y, box.max.z)
              end
-        world.transform(lo).distance(world.transform(hi)).to_mm
+        lo.transform(world).distance(hi.transform(world)).to_mm
       end
 
       def current_revision(model)
