@@ -185,6 +185,8 @@ module AISketchBridge
       layer = part[:chain].reverse.map(&:layer).find { |l| l && l.name.start_with?('m_') }
       c = layer.color if layer
     end
+    # No part given (the Section Hatch panel): an m_* tag key takes the tag colour, as the cut does.
+    c ||= model.layers[key.to_s].color if c.nil? && key.to_s.start_with?('m_') && model.layers[key.to_s]
     c ||= Sketchup::Color.new(200, 200, 200)
     rgb = [c.red, c.green, c.blue]
     ink = rgb.map { |v| (v * 0.35).round }
