@@ -266,6 +266,27 @@ check('dashed by layer reads the same', r2['parts'] == r['parts'] && r2['check']
 table = AISketchBridge::Drawing.parse([0, 'SECTION', 2, 'TABLES', 0, 'TABLE', 2, 'LAYER', 0, 'LAYER', 2, 'BEAM', 70, 0, 62, 7, 6, 'HIDDEN', 0, 'ENDTAB', 0, 'ENDSEC', 0, 'EOF'].each_slice(2).map { |c, v| "#{c}\n#{v}\n" }.join)
 check('layer linetype is read', table[:layers]['BEAM'][:ltype] == 'HIDDEN', table[:layers].inspect)
 
+# A thick wall that thins to 100 for a cupboard, and two walls back to back sharing a face.
+s = Sheet.new
+[[0, 0, 9000, 0], [0, 200, 9000, 200], [0, 0, 0, 200], [9000, 0, 9000, 200]].each { |l| s.line('TUONG', *l) }
+[[3000, 200, 3000, 6000], [3200, 200, 3200, 2000], [3200, 3800, 3200, 6000], [3100, 2000, 3100, 3800], [3100, 2000, 3200, 2000], [3100, 3800, 3200, 3800], [3000, 6000, 3200, 6000]].each { |l| s.line('TUONG', *l) }
+s.line('TU GIAY', 3150, 2000, 3150, 3800)
+[[6000, 200, 6000, 5000], [6200, 200, 6200, 5000], [6300, 1500, 6300, 2500], [6200, 1500, 6300, 1500], [6200, 2500, 6300, 2500], [6000, 5000, 6200, 5000]].each { |l| s.line('TUONG', *l) }
+r = R.recognise(s.doc)
+walls = rects(r, 'wall').sort
+check('cupboard: the thin wall takes over, no opening, no overlap', r['counts'].values_at('door', 'window') == [0, 0] && [[3000, 3200, 200, 2000], [3000, 3100, 2000, 3800], [3000, 3200, 3800, 6000]].all? { |w| walls.include?(w) }, [walls, r['check']].inspect)
+check('walls back to back are both read', [[6000, 6200, 200, 5000], [6200, 6300, 1500, 2500]].all? { |w| walls.include?(w) }, walls.inspect)
+
+# Two walls in one line on both sides of a stair hall. The swing of a door elsewhere falls between them.
+s = Sheet.new
+[0, 200].each { |y| s.line('TUONG', 0, y, 9000, y) }
+[0, 200, 3000, 3200, 7000, 7200, 8800, 9000].each { |x| s.line('TUONG', x, 200, x, 7000) }
+[7000, 7200].each { |y| s.line('TUONG', 0, y, 9000, y) }
+[4000, 4100].each { |y| [[200, 3000], [7200, 8800]].each { |a, b| s.line('TUONG', a, y, b, y) } }
+s.arc('CUA', 5000, 4150, 760, 0, 90)
+r = R.recognise(s.doc)
+check('no wall across the stair hall', rects(r, 'wall').none? { |b| b[0].between?(3100, 6900) && b[2] == 4000 } && r['counts']['door'].zero?, r['parts'].inspect)
+
 # A big sheet: twelve floors and a lot of furniture lines.
 s = Sheet.new
 12.times do |n|

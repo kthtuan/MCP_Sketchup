@@ -107,7 +107,7 @@ module AISketchBridge
         symbols_in_solid_walls(walls, flat)
         walls = windows_in_solid_walls(walls, flat)
         doors_by_elevation(walls, flat, notes)
-        walls = join(walls)
+        walls = join(walls, loose)
         result(doc, flat, walls, columns, loose, notes, scale, turn, raw, wall_layers, request)
       end
 
@@ -379,13 +379,22 @@ module AISketchBridge
         return [] if bundle.size > 12 # hatching or a very dense drawing
 
         taken = {}
-        bundle.combination(2).select { |a, b| usual.include?(thickness(b - a)) }.sort_by { |a, b| b - a }.each_with_object([]) do |(a, b), out|
+        fits = bundle.combination(2).select { |a, b| usual.include?(thickness(b - a)) }.sort_by { |a, b| b - a }
+        found = fits.each_with_object([]) do |(a, b), out|
           inner = bundle.select { |v| v.between?(a, b) }
           next if inner.any? { |v| taken[v] }
 
           inner.each { |v| taken[v] = true }
           out << [a, b]
         end
+        # Two walls back to back share a face.
+        fits.each do |a, b|
+          next if taken[a].nil? == taken[b].nil? || bundle.any? { |v| v > a && v < b }
+
+          taken[a] = taken[b] = true
+          found << [a, b]
+        end
+        found
       end
 
       # ----------------------------------------------------- drawings on one sheet
@@ -524,7 +533,7 @@ module AISketchBridge
           current = row.shift
           reach_back(current, cross, posts, flat, walls)
           row.each do |nxt|
-            found = explain(current.e, nxt.s, current, cross, posts, flat)
+            found = explain(current.e, nxt.s, current, cross, posts, flat) unless thinner_wall?(current, current.e, nxt.s, walls)
             if found
               current.openings.concat(found, nxt.openings)
               current.e = nxt.e
@@ -576,6 +585,12 @@ module AISketchBridge
         inner = flat[:arcs].select do |a|
           %i[door opening].include?(a.role) && a.r.between?(450, 1300) && a.c[j].between?(wall.lo - slack, wall.hi + slack) && a.c[i].between?(s + 90, e - 90)
         end
+        # They belong here only when their symbol is as wide as the opening, or the leaves fill half of it.
+        inner = inner.select do |a|
+          mark = a.mark && (flat[:frames][a.mark] || flat[:symbols][a.mark])
+          from, to = mark ? mark.span(wall.axis) : [s, e]
+          mark ? [to, e].min - [from, s].max >= width * 0.9 : inner.sum(&:r) >= width * 0.5
+        end
         if inner.any?
           side = inner[0].m[j] > (wall.lo + wall.hi) / 2 ? 'plus' : 'minus'
           return Opening.new('door', s, e, nil, side, [inner.map { |a| a.c[i].round }.uniq.size, 2].min, true)
@@ -606,6 +621,12 @@ module AISketchBridge
       # Another wall already stands somewhere in [s, e] on the same line.
       def built_there?(wall, s, e, all)
         all.any? { |w| w != wall && w.axis == wall.axis && w.lo < wall.hi && w.hi > wall.lo && w.s < e - TOUCH && w.e > s + TOUCH }
+      end
+
+      # The break is no opening: a thinner wall runs on there.
+      def thinner_wall?(wall, s, e, all)
+        spans = all.select { |w| w != wall && w.axis == wall.axis && w.lo >= wall.lo - 1 && w.hi <= wall.hi + 1 && w.thick < wall.thick - 5 }
+        spans.map { |w| [w.s.clamp(s, e), w.e.clamp(s, e)] }.then { |list| merge(list, 1.0) }.sum { |a, b| b - a } > (e - s) * 0.6
       end
 
       # A door hard against a crossing wall leaves no wall piece on that side.
@@ -652,7 +673,7 @@ module AISketchBridge
 
       # Walls meet face to face: at a corner the longer wall runs through, a wall that ends on another
       # stops at its face, and of two crossing walls the shorter one is cut in two. Nothing overlaps.
-      def join(walls)
+      def join(walls, loose)
         flat, tall = walls.partition { |w| w.axis == :x }
         near = ->(v, w) { v.between?(w.lo - TOUCH, w.hi + TOUCH) }
         flat.each do |h|
@@ -686,7 +707,13 @@ module AISketchBridge
         end
         cut.group_by(&:first).each do |w, cuts|
           rest = [w]
-          cuts.sort_by { |c| c[1] }.each do |_, a, b|
+          spans = cuts.map { |c| c[1, 2] }
+          # An opening cannot run through a crossing wall: leave that stretch open and ask.
+          w.openings.select { |o| spans.any? { |a, b| o.s < a - 1 && o.e > a + 1 || o.s < b - 1 && o.e > b + 1 } }.each do |o|
+            spans << [o.s, o.e]
+            loose << [w.axis, w.lo, w.hi, o.s, o.e]
+          end
+          merge(spans, 1.0).each do |a, b|
             last = rest.last
             tail = Wall.new(w.axis, w.lo, w.hi, b, last.e, last.openings.select { |o| o.s >= b - 1 })
             last.openings = last.openings.select { |o| o.e <= a + 1 }
