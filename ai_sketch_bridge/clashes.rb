@@ -1,7 +1,9 @@
 module AISketchBridge
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[MM3_PER_INCH3].each { |c| remove_const(c) if const_defined?(c, false) }
   # Finds solids that run into each other, such as a stair tread that passes through a wall.
   # Read-only: overlaps are measured on temporary copies inside an operation that is always aborted.
-  MM3_PER_INCH3 = 16_387.064 unless defined?(MM3_PER_INCH3)
+  MM3_PER_INCH3 = 16_387.064
 
   # Leaf parts: groups and components that hold faces of their own and no nested parts.
   def self.clash_parts(model, budget)

@@ -1,10 +1,13 @@
 module AISketchBridge
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[SECTION_DICT SECTION_TAG_PREFIX SECTION_FACE_OFFSET_MM KEY_PREFIXES KEY_SEPARATOR].each { |c| remove_const(c) if const_defined?(c, false) }
   # Drawings for LayOut: model checks, section planes with scenes, cut faces that carry the
   # material of each m_* tag, and a KEY board of the material tags in use.
-  SECTION_DICT = 'ai_sketch_bridge' unless defined?(SECTION_DICT)
-  SECTION_TAG_PREFIX = 'SF-' unless defined?(SECTION_TAG_PREFIX)
-  SECTION_FACE_OFFSET_MM = 0.5 unless defined?(SECTION_FACE_OFFSET_MM)
-  KEY_PREFIXES = %w[m_ face_ edge_].freeze unless defined?(KEY_PREFIXES)
+  SECTION_DICT = 'ai_sketch_bridge'
+  SECTION_TAG_PREFIX = 'SF-'
+  SECTION_FACE_OFFSET_MM = 0.5
+  KEY_PREFIXES = %w[m_ face_ edge_].freeze
+  KEY_SEPARATOR = ' · '
 
   # Leaf parts with faces, their world transformation and the instances above them.
   def self.document_parts(model, budget: 6000)
@@ -26,6 +29,24 @@ module AISketchBridge
       end
     end
     walk.call(model.entities, IDENTITY, [], 0)
+    out
+  end
+
+  # A plain rectangular block: six faces, each facing along one of its own axes.
+  def self.box_part?(ents)
+    faces = ents.grep(Sketchup::Face)
+    faces.size == 6 && faces.all? { |f| n = f.normal; [n.x.abs, n.y.abs, n.z.abs].max > 0.9999 }
+  end
+
+  # Not an error: tells the AI when nearly everything is a box, which in a model built from a photo
+  # usually means folded, angled or curved parts were simplified.
+  def self.shape_mix(total, boxes)
+    share = total.zero? ? 0 : (100.0 * boxes / total).round
+    out = { 'parts' => total, 'plain_boxes' => boxes, 'box_share_percent' => share }
+    if total >= 20 && share >= 90
+      out['note'] = "#{share}% of parts are plain boxes. If the model was built from a photo or render, compare it with the image " \
+                    'and rebuild folded, angled, curved or framed parts with create_extrusions or extrude_svg.'
+    end
     out
   end
 
@@ -55,9 +76,11 @@ module AISketchBridge
     parts = document_parts(model)
     found = Hash.new { |h, k| h[k] = [] }
     edges_checked = 0
+    boxes = 0
     parts.each do |part|
       e = part[:entity]
       ents = e.definition.entities
+      boxes += 1 if !part[:nested] && box_part?(ents)
       if part[:nested]
         found['faces_beside_groups'] << part
       elsif !e.manifold?
@@ -78,7 +101,10 @@ module AISketchBridge
     loose = model.entities.count { |c| c.is_a?(Sketchup::Face) || c.is_a?(Sketchup::Edge) }
     check_opening_units(model, parts).each { |k, rows| found[k] = rows }
     check_structure(model, parts).each { |k, rows| found[k] = rows }
-    check_contacts(model, parts).each { |k, rows| found[k] = rows }
+    solids = joint_solids(model, parts)
+    check_contacts(model, parts, solids).each { |k, rows| found[k] = rows }
+    joint_rows, joint_meta = check_joints(parts, solids)
+    joint_rows.each { |k, rows| found[k] = rows }
 
     report = {}
     (%w[not_solid inside_out untagged faces_beside_groups flat_split_edges] + ASSEMBLY_ISSUES).each do |key|
@@ -93,11 +119,16 @@ module AISketchBridge
         end
       }
     end
+    size_checks = Project.size_checks(model)
+    size_fails = size_checks.count { |c| c['status'] == 'fail' }
     {
       'parts_checked' => parts.size,
       'loose_geometry_at_root' => loose,
       'issues' => report,
-      'clean' => report.values.all? { |r| r['count'].zero? } && loose.zero?,
+      'clean' => report.values.all? { |r| r['count'].zero? } && loose.zero? && size_fails.zero?,
+      'size_checks' => size_checks,
+      'shapes' => shape_mix(parts.count { |p| !p[:nested] }, boxes),
+      'joints' => joint_meta,
       'note' => 'not_solid: open or non-manifold parts (cut faces skip them). inside_out: a closed part whose faces point inwards. ' \
                 'untagged: neither the part nor any group above it has a tag. faces_beside_groups: faces loose next to nested groups. ' \
                 'flat_split_edges: edges that only split a flat face. ' \
@@ -107,7 +138,16 @@ module AISketchBridge
                 'Rebuild square-headed doors and windows with plan_door_window and arched ones with plan_arch_opening instead of placing bars by hand; parts inside a leaf are not measured. ' \
                 'molding_inside_wall_or_opening: a moulding or casing grouped inside a wall, door or window; keep it a group of its own. ' \
                 'unnamed_top_level: a top-level group with no name. ' \
-                'gap_below and gap_above: a column, wall or railing that stops 1–300 mm short of the part below or above it.',
+                'size_checks: the approved sizes kept by save_project locked_sizes, measured again (pass, fail, unverified with a reason). ' \
+                'gap_below and gap_above: a column or wall that stops 1–300 mm short of the part below or above it, measured on its faces. ' \
+                'Joints, measured on real faces with a 5 mm tolerance (distance_mm is the measured gap; other is the part it was measured to): ' \
+                'baluster_top_off_rail and baluster_foot_off_floor: a tall thin railing post whose top does not touch a handrail or whose foot does not stand on a tread or slab; ' \
+                'parts_gap: two neighbouring parts whose faces face each other 5–50 mm apart; ' \
+                'hanging_part: a part with nothing under or beside it within 300 mm (parts on the lowest level are skipped); ' \
+                'fill_not_touching_container: soil, sand or water whose sides do not all touch their container; ' \
+                'railing_without_floor: a railing or handrail with no floor, tread or slab within 1200 mm under it. ' \
+                'Doors, windows and plants are left out of the joint checks. joints.stopped_early: the time limit was reached and later checks were skipped; ' \
+                'joints.approx_parts: parts with too many faces, measured by their box. Fix stair and railing joints by rebuilding with plan_stair or plan_stair_lines.',
       'seconds' => (Time.now.to_f - started).round(2)
     }
   end
@@ -136,13 +176,67 @@ module AISketchBridge
     layer
   end
 
-  # Material key of a part: the nearest m_* tag on the part or a group above it, else its material.
+  # Material key of a part: the nearest m_* tag on the part or a group above it. A part without one
+  # is keyed by its building tag (A-WALL, S-SLAB…) and its material, joined by KEY_SEPARATOR, so the
+  # Section Hatch panel can set a hatch for each; a part with only a material keeps the material name.
   def self.cut_material_key(part)
     tagged = part[:chain].reverse.find { |e| e.layer && e.layer.name.start_with?('m_') }
     return tagged.layer.name if tagged
 
     holder = part[:chain].reverse.find(&:material)
-    holder ? holder.material.name : nil
+    key = [part_building_tag(part), holder ? holder.material.name : nil].compact.join(KEY_SEPARATOR)
+    key.empty? ? nil : key[0, 64]
+  end
+
+  # Nearest tag on the part or a group above it that is not Untagged, an m_* tag or a section-face tag.
+  def self.part_building_tag(part)
+    holder = part[:chain].reverse.find do |e|
+      l = e.layer
+      l && l != e.model.layers[0] && !l.name.start_with?('m_') && !l.name.start_with?(SECTION_TAG_PREFIX)
+    end
+    holder ? holder.layer.name : nil
+  end
+
+  # The SketchUp material behind a key: the key itself, or the part after KEY_SEPARATOR.
+  def self.key_material_name(model, key)
+    return nil unless key
+
+    k = key.to_s
+    return k if model.materials[k]
+
+    i = k.index(KEY_SEPARATOR)
+    name = i ? k[(i + KEY_SEPARATOR.size)..-1] : nil
+    name && model.materials[name] ? name : nil
+  end
+
+  # Every key the cut faces of these sections are grouped by, with the tag and material behind it
+  # and how many parts it covers, as the Section Hatch panel lists them. Uses the same parts as
+  # build_section_faces: visible, closed solids that cross the plane.
+  def self.section_cut_keys(model, sections)
+    out = {}
+    return out if sections.empty?
+
+    parts = document_parts(model).reject { |p| p[:nested] }
+    solid = {}
+    sections.each do |sp|
+      origin, normal = plane_of(sp)
+      hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| model.layers[n] }.compact
+      parts.each do |p|
+        next unless cut_visible?(p, hidden) && straddles?(p, origin, normal)
+        next unless solid.fetch(p[:entity]) { solid[p[:entity]] = p[:entity].manifold? }
+
+        key = cut_material_key(p)
+        row = out[key] ||= begin
+          m_tag = p[:chain].any? { |e| e.layer && e.layer.name == key } && key.start_with?('m_') ? key : nil
+          { 'tag' => m_tag || part_building_tag(p), 'material' => key_material_name(model, key),
+            'from_m_tag' => !m_tag.nil?, 'parts' => 0, 'sections' => [] }
+        end
+        row['parts'] += 1
+        label = sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name
+        row['sections'] << label unless row['sections'].include?(label)
+      end
+    end
+    out
   end
 
   def self.plane_of(sp)
@@ -186,7 +280,8 @@ module AISketchBridge
   end
 
   def self.cut_fill_material(model, key, part)
-    return model.materials[key] if key && model.materials[key]
+    own = key_material_name(model, key)
+    return model.materials[own] if own
 
     name = "SF_#{key || 'none'}"[0, 64]
     mat = model.materials[name]
@@ -206,7 +301,14 @@ module AISketchBridge
     part[:chain].none? { |e| e.hidden? || (e.layer && hidden_layers.include?(e.layer)) }
   end
 
-  def self.build_section_faces(model, sp, layer, hidden_layers = [])
+  def self.section_fill_of(request, sp = nil)
+    fill = request['fill'] || (sp && sp.get_attribute(SECTION_DICT, 'fill')) || hatch_settings(Sketchup.active_model)['default_fill'] || 'hatch'
+    raise ArgumentError, "fill must be one of #{SECTION_FILLS.join(', ')}." unless SECTION_FILLS.include?(fill)
+
+    fill
+  end
+
+  def self.build_section_faces(model, sp, layer, hidden_layers = [], fill = 'hatch')
     origin, normal = plane_of(sp)
     parts = document_parts(model).reject { |p| p[:nested] }.select { |p| cut_visible?(p, hidden_layers) }
     crossing = parts.select { |p| straddles?(p, origin, normal) }
@@ -231,8 +333,8 @@ module AISketchBridge
         f.erase! unless group_parts.any? { |p| point_inside?(p, mid) }
       end
       grp.entities.grep(Sketchup::Edge).each { |e| e.erase! if e.valid? && e.faces.empty? }
-      mat = cut_fill_material(model, key, group_parts.first)
-      missing << key if key && mat.name != key
+      missing << key if key && !key_material_name(model, key)
+      mat = section_fill_material(model, key, group_parts.first, fill)
       grp.entities.grep(Sketchup::Face).each do |f|
         f.reverse! if f.normal.dot(normal).negative?
         f.material = mat
@@ -242,13 +344,14 @@ module AISketchBridge
       faces = grp.entities.grep(Sketchup::Face)
       area = faces.sum(&:area) * 645.16
       grp.erase! if faces.empty?
-      { 'material' => key || 'no material', 'fill' => mat.name, 'faces' => faces.size, 'area_m2' => (area / 1e6).round(3), 'parts' => group_parts.size }
+      { 'material' => key || 'no material', 'fill_material' => mat.name, 'hatch' => fill == 'hatch' ? (mat.get_attribute(SECTION_DICT, 'hatch_pattern') || hatch_pattern_for(key, model)) : nil, 'faces' => faces.size, 'area_m2' => (area / 1e6).round(3), 'parts' => group_parts.size }
     end
     # Sit just behind the cut, on the side the section keeps (the side its normal points to), so the faces stay visible.
     holder.transform!(Geom::Transformation.translation(normal.clone.tap { |v| v.length = SECTION_FACE_OFFSET_MM.mm }))
     holder.erase! if holder.entities.length.zero?
     {
       'faces_group_id' => holder.valid? ? holder.persistent_id.to_s : nil,
+      'fill' => fill,
       'materials' => stats.reject { |s| s['faces'].zero? },
       'missing_hatch_materials' => missing.uniq,
       'open_parts_skipped' => open.size,
@@ -343,6 +446,7 @@ module AISketchBridge
     end
     hide = validate_tags(model, request['hide_tags'])
     faces = request.key?('faces') ? request['faces'] == true : true
+    fill = section_fill_of(request)
 
     raise 'User declined in SketchUp.' unless confirm_edit("Create section '#{name}' (#{summary}) and a scene in #{model.title.empty? ? 'Untitled' : model.title}?")
     check_deadline(request)
@@ -354,8 +458,9 @@ module AISketchBridge
       sp.symbol = name[0, 3] if sp.respond_to?(:symbol=)
       sp.set_attribute(SECTION_DICT, 'section_kind', kind)
       sp.set_attribute(SECTION_DICT, 'hide_tags', hide.map(&:name))
+      sp.set_attribute(SECTION_DICT, 'fill', fill)
       layer = section_tag(model, name)
-      result = faces ? build_section_faces(model, sp, layer, hide) : {}
+      result = faces ? build_section_faces(model, sp, layer, hide, fill) : {}
       sp.activate
       view = model.active_view
       view.camera = section_camera(model, kind, origin, normal)
@@ -365,6 +470,7 @@ module AISketchBridge
       native_fill_off = faces && model.rendering_options.keys.include?('SectionCutFilled')
       if native_fill_off
         model.rendering_options['SectionCutFilled'] = false
+        model.rendering_options['SectionCutWidth'] = 3 if model.rendering_options.keys.include?('SectionCutWidth') && model.rendering_options['SectionCutWidth'].to_i < 3
         # Scenes re-apply their style, so the style must keep the change too.
         model.styles.update_selected_style if model.styles.respond_to?(:update_selected_style)
       end
@@ -392,22 +498,45 @@ module AISketchBridge
     ensure_root_editing_context(model)
     sp = find_section(model, request)
     label = sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name
+    fill = section_fill_of(request, sp)
+    overrides = request['hatch_overrides']
+    if overrides
+      raise ArgumentError, 'hatch_overrides must be an object of material names.' unless overrides.is_a?(Hash) && overrides.size <= 64
+
+      overrides.each { |k, ov| clean_hatch_override(k, ov) unless ov.nil? || ov == {} }
+    end
     raise 'User declined in SketchUp.' unless confirm_edit("Rebuild the cut faces of '#{label}' in #{model.title.empty? ? 'Untitled' : model.title}?")
     check_deadline(request)
 
     model.start_operation('Update Section Faces', true)
     begin
-      erase_section_faces(model, sp)
+      save_hatch_overrides(model, overrides) if overrides
+      result = rebuild_section(model, sp, fill)
       layer = section_tag(model, label)
-      hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| model.layers[n] }.compact
-      result = build_section_faces(model, sp, layer, hidden)
-      model.pages.each { |p| p.set_visibility(layer, false) unless p.name == sp.name }
       model.commit_operation
     rescue StandardError
       model.abort_operation
       raise
     end
     { 'section_id' => sp.persistent_id.to_s, 'faces_tag' => layer.name }.merge(result)
+  end
+
+  # Rebuild one section's cut faces; call inside an operation.
+  def self.rebuild_section(model, sp, fill)
+    label = sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name
+    erase_section_faces(model, sp)
+    layer = section_tag(model, label)
+    hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| model.layers[n] }.compact
+    sp.set_attribute(SECTION_DICT, 'fill', fill)
+    result = build_section_faces(model, sp, layer, hidden, fill)
+    model.pages.each { |p| p.set_visibility(layer, false) unless p.name == sp.name }
+    result
+  end
+
+  # Sections that carry cut faces made by this extension.
+  def self.sections_with_faces(model)
+    ids = model.entities.grep(Sketchup::Group).map { |g| g.get_attribute(SECTION_DICT, 'section_faces') }.compact
+    model.entities.grep(Sketchup::SectionPlane).select { |sp| ids.include?(sp.persistent_id.to_s) || sp.get_attribute(SECTION_DICT, 'section_kind') }
   end
 
   # ---------------------------------------------------------------- KEY board

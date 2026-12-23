@@ -12,44 +12,56 @@ Sketchup.require('ai_sketch_bridge/tags')
 Sketchup.require('ai_sketch_bridge/drawing')
 Sketchup.require('ai_sketch_bridge/plan_reader')
 Sketchup.require('ai_sketch_bridge/clashes')
+Sketchup.require('ai_sketch_bridge/hatch')
 Sketchup.require('ai_sketch_bridge/sections')
+Sketchup.require('ai_sketch_bridge/hatch_dialog')
 Sketchup.require('ai_sketch_bridge/assembly_checks')
+Sketchup.require('ai_sketch_bridge/joint_checks')
+Sketchup.require('ai_sketch_bridge/receipts')
 Sketchup.require('ai_sketch_bridge/power_tools')
+Sketchup.require('ai_sketch_bridge/svg_extrude')
 Sketchup.require('ai_sketch_bridge/updates')
-Sketchup.require('ai_sketch_bridge/chat_dialog')
+Sketchup.require('ai_sketch_bridge/connection_dialog')
+Sketchup.require('ai_sketch_bridge/project')
+Sketchup.require('ai_sketch_bridge/image_crop')
 
 module AISketchBridge
   EXTENSION_ROOT = File.expand_path(File.dirname(__FILE__)) unless defined?(EXTENSION_ROOT)
   ROOT = File.join(Dir.home, '.ai_sketch_bridge') unless defined?(ROOT)
-  unless defined?(BROWSER_PAGES)
-    BROWSER_PAGES = {
-      'Claude Code' => 'https://code.claude.com/docs/en/authentication',
-      'Codex / ChatGPT' => 'https://developers.openai.com/codex/auth',
-      'Google Antigravity' => 'https://antigravity.google/docs/getting-started/'
-    }.freeze
-  end
-  unless defined?(PLUGIN_FILES)
-    PLUGIN_FILES = [
-      File.expand_path('materials.rb', EXTENSION_ROOT),
-      File.expand_path('scene.rb', EXTENSION_ROOT),
-      File.expand_path('curves.rb', EXTENSION_ROOT),
-      File.expand_path('geometry.rb', EXTENSION_ROOT),
-      File.expand_path('extrusions.rb', EXTENSION_ROOT),
-      File.expand_path('tags.rb', EXTENSION_ROOT),
-      File.expand_path('drawing.rb', EXTENSION_ROOT),
-      File.expand_path('plan_reader.rb', EXTENSION_ROOT),
-      File.expand_path('clashes.rb', EXTENSION_ROOT),
-      File.expand_path('sections.rb', EXTENSION_ROOT),
-      File.expand_path('assembly_checks.rb', EXTENSION_ROOT),
-      File.expand_path('power_tools.rb', EXTENSION_ROOT),
-      File.expand_path('updates.rb', EXTENSION_ROOT),
-      File.expand_path('chat_dialog.rb', EXTENSION_ROOT),
-      File.expand_path('main.rb', EXTENSION_ROOT)
-    ].freeze
-  end
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[BROWSER_PAGES PLUGIN_FILES AUTO_APPROVE_SECONDS].each { |c| remove_const(c) if const_defined?(c, false) }
+  BROWSER_PAGES = {
+    'Claude Code' => 'https://code.claude.com/docs/en/authentication',
+    'Codex / ChatGPT' => 'https://developers.openai.com/codex/auth',
+    'Google Antigravity' => 'https://antigravity.google/docs/getting-started/'
+  }.freeze
+  PLUGIN_FILES = [
+    File.expand_path('materials.rb', EXTENSION_ROOT),
+    File.expand_path('scene.rb', EXTENSION_ROOT),
+    File.expand_path('curves.rb', EXTENSION_ROOT),
+    File.expand_path('geometry.rb', EXTENSION_ROOT),
+    File.expand_path('extrusions.rb', EXTENSION_ROOT),
+    File.expand_path('tags.rb', EXTENSION_ROOT),
+    File.expand_path('drawing.rb', EXTENSION_ROOT),
+    File.expand_path('plan_reader.rb', EXTENSION_ROOT),
+    File.expand_path('clashes.rb', EXTENSION_ROOT),
+    File.expand_path('hatch.rb', EXTENSION_ROOT),
+    File.expand_path('sections.rb', EXTENSION_ROOT),
+    File.expand_path('hatch_dialog.rb', EXTENSION_ROOT),
+    File.expand_path('assembly_checks.rb', EXTENSION_ROOT),
+    File.expand_path('joint_checks.rb', EXTENSION_ROOT),
+    File.expand_path('receipts.rb', EXTENSION_ROOT),
+    File.expand_path('power_tools.rb', EXTENSION_ROOT),
+    File.expand_path('svg_extrude.rb', EXTENSION_ROOT),
+    File.expand_path('updates.rb', EXTENSION_ROOT),
+    File.expand_path('connection_dialog.rb', EXTENSION_ROOT),
+    File.expand_path('project.rb', EXTENSION_ROOT),
+    File.expand_path('image_crop.rb', EXTENSION_ROOT),
+    File.expand_path('main.rb', EXTENSION_ROOT)
+  ].freeze
 
   def self.extension_version
-    '1.8.4'
+    '1.8.5'
   end
 
   def self.protocol_version
@@ -64,7 +76,8 @@ module AISketchBridge
       apply_materials group_entities transform_entities clone_entities
       delete_entities place_component setup_tags
       create_section update_section create_key_board
-      place_entourage run_ruby
+      place_entourage run_ruby extrude_svg
+      save_project read_project crop_image
     ]
   end
 
@@ -284,11 +297,17 @@ module AISketchBridge
   end
 
   def self.process(request_path, response_path)
-    raw = File.binread(request_path, 65_537)
+    raw = File.binread(request_path, 131_073)
     File.delete(request_path)
-    raise ArgumentError, 'Request is too large.' if raw.bytesize > 65_536
+    raise ArgumentError, 'Request is too large.' if raw.bytesize > 131_072
 
     request = JSON.parse(raw)
+    raise ArgumentError, 'Invalid request.' unless request.is_a?(Hash)
+
+    # The request file name is the gateway's random id; a request_id sent by the AI (to resend a
+    # request safely) takes its place.
+    file_id = File.basename(request_path, '.request')
+    request['request_id'] = file_id unless Receipts.valid_id?(request['request_id'])
     answer = { 'ok' => true, 'result' => dispatch(request) }
   rescue StandardError => e
     answer = { 'ok' => false, 'error' => e.message }
@@ -408,14 +427,50 @@ module AISketchBridge
     }
   end
 
+  def self.receipts_journal
+    return nil unless @session && File.directory?(@session)
+
+    Receipts::Journal.new(File.join(@session, Receipts::FILE_NAME))
+  end
+
+  # Edits go through the receipt journal: recorded before they start and when they end, and run
+  # only once for a request id.
   def self.dispatch(request)
     check_deadline(request)
     model = Sketchup.active_model
     raise 'Open a SketchUp model first.' unless model
 
+    tool = request.fetch('tool')
+    journal = Receipts.edit_tool?(tool) ? receipts_journal : nil
+    return dispatch_tool(model, request) unless journal
+
+    journal.run(request['request_id'], tool, request, model_token(model)) { dispatch_tool(model, request) }
+  end
+
+  # model_info with receipt_id: what happened to an earlier editing request.
+  def self.receipt_lookup(model, id)
+    journal = receipts_journal
+    entry = journal && journal.lookup(id)
+    unless entry
+      return { 'id' => id, 'state' => 'not_found',
+               'note' => 'No editing request with this id reached SketchUp in this bridge session, so it built nothing. ' \
+                         '(Receipts are kept until the bridge is stopped or reloaded.)' }
+    end
+
+    out = entry.reject { |k, _| k == 'model_token' }
+    out['same_model'] = entry['model_token'] == model_token(model)
+    out['note'] = case entry['state']
+                  when 'committed' then 'It was built and committed. Do not send it again; continue from created_ids.'
+                  when 'rolled_back' then 'It was undone: nothing from it is in the model. Fix the request and send it again.'
+                  else 'It started but has not reported an end: wait, then look it up again before doing anything.'
+                  end
+    out
+  end
+
+  def self.dispatch_tool(model, request)
     case request.fetch('tool')
     when 'model_info'
-      {
+      info = {
         'model_token' => model_token(model), 'title' => model.title,
         'bridge_extension_version' => extension_version,
         'protocol_version' => protocol_version,
@@ -430,6 +485,12 @@ module AISketchBridge
         'installed_extensions' => model_extensions_summary,
         'tags_summary' => model_tags_summary(model)
       }
+      if request.key?('receipt_id')
+        raise ArgumentError, 'receipt_id must be 32 lowercase hex characters.' unless Receipts.valid_id?(request['receipt_id'])
+
+        info['receipt'] = receipt_lookup(model, request['receipt_id'])
+      end
+      info
     when 'list_materials'
       list_materials(model)
     when 'list_entities'
@@ -484,6 +545,15 @@ module AISketchBridge
       place_entourage(model, request)
     when 'run_ruby'
       run_ruby(model, request)
+    when 'extrude_svg'
+      extrude_svg(model, request)
+    when 'crop_image'
+      ImageCrop.crop(request)
+    when 'read_project'
+      Project.read(model)
+    when 'save_project'
+      raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
+      Project.save(model, request)
     else
       raise ArgumentError, 'Unknown tool.'
     end
@@ -688,7 +758,7 @@ module AISketchBridge
   # AI edit. It lasts AUTO_APPROVE_SECONDS and turns off on file switch, on
   # Stop bridge and when SketchUp closes. Delete and Solid Boolean always ask,
   # and every edit stays one Undo step. Only the user can turn it on.
-  AUTO_APPROVE_SECONDS = 30 * 60 unless defined?(AUTO_APPROVE_SECONDS)
+  AUTO_APPROVE_SECONDS = 30 * 60
 
   def self.auto_approve?
     !@auto_approve_until.nil? && Time.now < @auto_approve_until
@@ -714,8 +784,9 @@ module AISketchBridge
 
   unless file_loaded?(__FILE__)
     menu = UI.menu('Extensions').add_submenu('AI Sketch Bridge')
-    menu.add_item('Open AI Chat...') { ChatDialog.open }
+    menu.add_item('AI Connection...') { ConnectionDialog.open }
     menu.add_item('Load Tag Template...') { load_tag_template_dialog }
+    menu.add_item('Section Hatch...') { open_section_hatch }
     menu.add_separator
     menu.add_item('Start bridge') { start }
     menu.add_item('Stop bridge') { stop }
@@ -733,8 +804,9 @@ module AISketchBridge
     menu.set_validation_proc(daily_item) { daily_update_check? ? MF_CHECKED : MF_UNCHECKED }
 
     # Toolbar (View > Toolbars > AI Sketch Bridge). Start and Stop grey out to show the bridge state.
-    chat_cmd = toolbar_command('Open AI Chat', 'chat', 'Open the AI Sketch Bridge chat panel.') { ChatDialog.open }
+    connect_cmd = toolbar_command('AI Connection', 'connect', 'Server token, bridge status and MCP setup for ChatGPT, Antigravity and Claude.') { ConnectionDialog.open }
     tags_cmd = toolbar_command('Load Tag Template', 'tags', 'Load the IFC4 tag set or your office template, and create missing m_* materials.') { load_tag_template_dialog }
+    hatch_cmd = toolbar_command('Section Hatch', 'hatch', 'Choose the hatch pattern, scale and colours of each m_* material in section cuts, then rebuild all sections.') { open_section_hatch }
     start_cmd = toolbar_command('Start bridge', 'start', 'Let AI clients on this computer reach this SketchUp window.') { start_from_toolbar }
     start_cmd.set_validation_proc { running? ? MF_GRAYED : MF_ENABLED }
     stop_cmd = toolbar_command('Stop bridge', 'stop', 'Disconnect AI clients and turn auto-approve off.') { stop_from_toolbar }
@@ -743,14 +815,16 @@ module AISketchBridge
     auto_cmd = toolbar_command('Auto-approve AI edits (30 min)', 'auto', 'Run AI edits without a Yes/No prompt for 30 minutes. Delete and Solid Boolean still ask.') { toggle_auto_approve }
     auto_cmd.set_validation_proc { auto_approve? ? MF_CHECKED : MF_UNCHECKED }
     toolbar = UI::Toolbar.new('AI Sketch Bridge')
-    toolbar.add_item(chat_cmd)
+    toolbar.add_item(connect_cmd)
     toolbar.add_item(tags_cmd)
+    toolbar.add_item(hatch_cmd)
     toolbar.add_separator
     [start_cmd, stop_cmd, reload_cmd].each { |cmd| toolbar.add_item(cmd) }
     toolbar.add_separator
     toolbar.add_item(auto_cmd)
     toolbar.get_last_state == TB_NEVER_SHOWN ? toolbar.show : toolbar.restore
     schedule_daily_update_check
+    ConnectionDialog.drop_legacy_chat_api_key
     file_loaded(__FILE__)
   end
 end

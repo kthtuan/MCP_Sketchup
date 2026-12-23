@@ -10,6 +10,7 @@
 # explained by a crossing wall, a column, a door or a window; what is left over is reported.
 module AISketchBridge
   module PlanReader
+    %i[MIN_THICK MAX_THICK MIN_OPENING MAX_OPENING SNAP TOUCH PLAN_GAP MAX_SEGMENTS MAX_WALLS MAX_PARTS WORDS DASHED_TYPE DASHED_LAYER ROLES Seg Arc Mark Wall Opening].each { |c| remove_const(c) if const_defined?(c, false) }
     MIN_THICK = 60.0
     MAX_THICK = 500.0
     MIN_OPENING = 400.0

@@ -1,11 +1,13 @@
 module AISketchBridge
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[MAX_CURVE_POINTS MAX_FACET_TURN TANGENT_TOLERANCE SWEEP_PLANES].each { |c| remove_const(c) if const_defined?(c, false) }
   # Shared curve and surface quality for every builder. Arcs are written like in DXF:
   # a third number on a point, the bulge, bends the segment that starts there.
   # bulge = tan(included angle / 4) = 2 * rise / chord, positive when the arc turns left.
-  MAX_CURVE_POINTS = 512 unless defined?(MAX_CURVE_POINTS)
-  MAX_FACET_TURN = 15.0 * Math::PI / 180 unless defined?(MAX_FACET_TURN)
+  MAX_CURVE_POINTS = 512
+  MAX_FACET_TURN = 15.0 * Math::PI / 180
   # An arc end is smoothed into its neighbour only when the two meet within this angle (tangent).
-  TANGENT_TOLERANCE = 0.5 * Math::PI / 180 unless defined?(TANGENT_TOLERANCE)
+  TANGENT_TOLERANCE = 0.5 * Math::PI / 180
 
   def self.validate_curve_tolerance(value)
     return 0.5 if value.nil?
@@ -183,7 +185,7 @@ module AISketchBridge
     'XY' => [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
     'XZ' => [[1, 0, 0], [0, 0, 1], [0, -1, 0]],
     'YZ' => [[0, 1, 0], [0, 0, 1], [1, 0, 0]]
-  }.freeze unless defined?(SWEEP_PLANES)
+  }.freeze
 
   # Mitred corner positions of a flat path for one sideways offset (right of travel).
   def self.offset_path(path, closed, offset)

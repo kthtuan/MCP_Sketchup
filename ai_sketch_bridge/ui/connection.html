@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>Kết nối AI</title>
+  <style>
+    :root { --bg: #F6F3EA; --card: #FFFFFF; --ink: #243B4A; --muted: #6E6A61; --line: #DDD8CB; --ok: #14A36B; --bad: #C2452D; --accent: #D0662A; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 14px; background: var(--bg); color: var(--ink); font: 13px/1.45 "Segoe UI", system-ui, sans-serif; }
+    h1 { font-size: 15px; margin: 0 0 4px; }
+    .lead { color: var(--muted); margin: 0 0 12px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+    .card h2 { font-size: 13px; margin: 0 0 8px; }
+    .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .status { display: inline-flex; align-items: center; gap: 6px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+    .dot.on { background: var(--ok); }
+    .dot.off { background: var(--bad); }
+    .mono { font-family: Consolas, "Courier New", monospace; }
+    input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+    button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; }
+    button.primary { background: var(--ink); border-color: var(--ink); color: #fff; }
+    button:disabled { opacity: .5; cursor: default; }
+    .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+    pre { white-space: pre-wrap; word-break: break-word; background: #F1EEE5; border-radius: 6px; padding: 8px; margin: 8px 0 0; max-height: 180px; overflow: auto; font-size: 12px; }
+    #toast { position: fixed; left: 14px; right: 14px; bottom: 12px; padding: 8px 10px; border-radius: 6px; color: #fff; display: none; }
+    #toast.ok { background: var(--ok); display: block; }
+    #toast.bad { background: var(--bad); display: block; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Kết nối AI</h1>
+  <p class="lead">Làm việc với AI trong ChatGPT, Antigravity hoặc Claude (hay ứng dụng AI khác có MCP). Cửa sổ này chỉ để kết nối các ứng dụng đó với SketchUp.</p>
+
+  <div class="card">
+    <h2>Cầu nối SketchUp</h2>
+    <div class="row">
+      <span class="status"><span id="bridgeDot" class="dot"></span><span id="bridgeText">Đang kiểm tra...</span></span>
+      <button id="startBtn" type="button" class="hidden">Bật cầu nối</button>
+    </div>
+    <div id="modelText" class="hint"></div>
+  </div>
+
+  <div class="card">
+    <h2>Token máy chủ</h2>
+    <div class="row">Token hiện tại: <span id="tokenHint" class="mono">...</span></div>
+    <div class="row" style="margin-top: 8px;">
+      <input id="tokenInput" type="password" autocomplete="off" placeholder="Dán token mới" />
+      <button id="saveBtn" type="button" class="primary">Lưu</button>
+    </div>
+    <div class="row" style="margin-top: 8px;">
+      <button id="checkBtn" type="button">Kiểm tra kết nối</button>
+      <button id="clearBtn" type="button">Xoá token</button>
+    </div>
+    <div class="hint">Token được mã hoá trên máy này và không bao giờ hiện đầy đủ. Không có token thì vẫn dùng được các công cụ trên máy.</div>
+  </div>
+
+  <div class="card">
+    <h2>Ứng dụng AI</h2>
+    <div class="row"><button id="installBtn" type="button">Đăng ký MCP cho ứng dụng AI</button></div>
+    <div class="hint">Ghi cấu hình MCP cho Antigravity, ChatGPT (Codex) và Claude trên máy này. Sau đó khởi động lại ứng dụng AI.</div>
+    <pre id="output" class="hidden"></pre>
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+    (function () {
+      var $ = function (id) { return document.getElementById(id); };
+      var toastTimer = null;
+      function callRuby(name, arg) {
+        if (!window.sketchup || typeof window.sketchup[name] !== 'function') return false;
+        if (arguments.length > 1) window.sketchup[name](arg); else window.sketchup[name]();
+        return true;
+      }
+      function setBusy(on) {
+        ['saveBtn', 'checkBtn', 'clearBtn', 'installBtn', 'startBtn'].forEach(function (id) { $(id).disabled = !!on; });
+      }
+      window.ASB = {
+        setState: function (s) {
+          s = s || {};
+          var on = !!s.bridge_running;
+          $('bridgeDot').className = 'dot ' + (on ? 'on' : 'off');
+          $('bridgeText').textContent = on ? 'Đang chạy: ứng dụng AI kết nối được với SketchUp.' : 'Đang tắt: ứng dụng AI chưa kết nối được.';
+          $('startBtn').classList.toggle('hidden', on);
+          $('modelText').textContent = s.model_title ? 'Mô hình đang mở: ' + s.model_title : '';
+          if (!s.cli_found) {
+            $('tokenHint').textContent = '(cần Node.js)';
+          } else {
+            $('tokenHint').textContent = s.token_hint || '(chưa đặt)';
+          }
+        },
+        busy: setBusy,
+        toast: function (t) {
+          t = t || {};
+          var el = $('toast');
+          el.textContent = t.message || '';
+          el.className = t.ok ? 'ok' : 'bad';
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(function () { el.className = ''; }, 5000);
+        },
+        showOutput: function (text) {
+          var el = $('output');
+          el.textContent = text || '';
+          el.classList.toggle('hidden', !text);
+        }
+      };
+      $('saveBtn').addEventListener('click', function () {
+        var v = $('tokenInput').value.trim();
+        $('tokenInput').value = '';
+        callRuby('save_token', v);
+      });
+      $('tokenInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('saveBtn').click(); });
+      $('checkBtn').addEventListener('click', function () { callRuby('check'); });
+      $('clearBtn').addEventListener('click', function () {
+        if (window.confirm('Xoá token máy chủ trên máy này? Các công cụ trên máy vẫn dùng được.')) callRuby('clear_token');
+      });
+      $('installBtn').addEventListener('click', function () { callRuby('install_mcp'); });
+      $('startBtn').addEventListener('click', function () { callRuby('start_bridge'); });
+      function ready() { if (!callRuby('ready')) setTimeout(ready, 300); }
+      ready();
+    })();
+  </script>
+</body>
+</html>

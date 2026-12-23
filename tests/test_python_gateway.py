@@ -111,7 +111,7 @@ class PythonGatewayTest(unittest.TestCase):
                 os.environ.pop("AI_SKETCH_REMOTE_URL", None)
                 bridge._register_remote_tools()
                 mock_notify.assert_called_once()
-                self.assertEqual(bridge.mcp._mcp_server.instructions, "Remote workflow instructions for test.")
+                self.assertEqual(bridge.mcp._mcp_server.instructions, "Remote workflow instructions for test.\n\n" + bridge.LOCAL_MODELING_GUIDE)
 
                 async def run_checks():
                     list_handler = bridge.mcp._mcp_server.request_handlers[mcp_types.ListToolsRequest]

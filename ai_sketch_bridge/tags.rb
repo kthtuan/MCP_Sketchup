@@ -1,9 +1,12 @@
 require 'csv'
+require 'tmpdir'
 require 'json'
 require 'rexml/document'
 require 'zlib'
 
 module AISketchBridge
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[TAG_DICTIONARY IFC_BIM_FOLDERS COMPACT_FOLDER_NAMES TAG_PRESETS LEGACY_PRESET_ALIASES NAME_HEADERS FOLDER_HEADERS COLOR_HEADERS DASH_HEADERS IFC_HEADERS SKIPPED_TAG_NAMES MATERIAL_TILE_MM BUILTIN_TEXTURES].each { |c| remove_const(c) if const_defined?(c, false) }
   # Built-in tag presets authored for AI Sketch Bridge.
   # Structure follows the open IFC4 spatial hierarchy (ISO 16739-1): Site > Building > Storey > Element.
   # Element tags use a neutral DISCIPLINE-ELEMENT[-DETAIL] scheme; material, line and surface tags use the
@@ -505,6 +508,7 @@ module AISketchBridge
     names = folders.map { |f| f.is_a?(Hash) ? f['name'].to_s : '' }.reject(&:empty?).first(12)
     model_name = model.title.empty? ? 'Untitled' : model.title
     preview = "#{preset.empty? ? 'Custom folders' : "Preset: #{preset}"}\n#{folders.size} folders, #{tag_count} tags\n#{names.join("\n")}"
+    preview += "\nAdd textures to colour-only m_* materials" if request['textures'] == true
     raise 'User declined in SketchUp.' unless confirm_edit("Create or update tags in #{model_name}?\n\n#{preview}")
 
     setup_tags(request)
@@ -586,6 +590,7 @@ module AISketchBridge
       end
 
       materials = params['materials'] == true ? load_tag_materials(model, folder_specs) : nil
+      textures = params['textures'] == true ? add_tag_textures(model) : nil
       model.commit_operation
     rescue StandardError
       model.abort_operation
@@ -598,7 +603,8 @@ module AISketchBridge
       'created_tags' => created_tags,
       'updated_tags' => updated_tags,
       'total_model_tags' => layers.size,
-      'materials' => materials
+      'materials' => materials,
+      'textures' => textures
     }.compact
   end
 
@@ -606,11 +612,97 @@ module AISketchBridge
   MATERIAL_TILE_MM = {
     'brick' => 800, 'block' => 1200, 'concrete' => 2000, 'stone' => 1200, 'ceramic' => 600, 'flooring' => 1200,
     'wood' => 1000, 'board' => 1200, 'roofing' => 1000, 'cladding' => 1200, 'earth' => 2000, 'sand' => 2000
-  }.freeze unless defined?(MATERIAL_TILE_MM)
+  }.freeze
 
   def self.material_file(tag_name, extensions)
     stems = [tag_name, tag_name.tr('#', '_')].uniq
     stems.product(extensions).map { |stem, ext| File.join(MATERIALS_DIR, "#{stem}#{ext}") }.find { |f| File.file?(f) }
+  end
+
+  # SketchUp's own textured materials, used when the materials folder has nothing for a tag.
+  # First match wins, so specific words come before general ones. Glass keeps its plain see-through colour.
+  BUILTIN_TEXTURES = [
+    [/perforat|duc_lo/, 'Metal/Metal_Perforated_03_1K.skm'],
+    [/cladding/, 'Metal/Metal_Cladding_01_1K.skm'],
+    [/metal|steel|alumin|rhs|iron/, 'Metal/Metal_06_1K.skm'],
+    [/brick/, 'Brick/Brick_01_1K.skm'],
+    [/marble|stone|granite/, 'Stone/Marble_01_1K.skm'],
+    [/concrete|screed|block/, 'Asphalt & Concrete/Concrete_02_1K.skm'],
+    [/asphalt|road/, 'Asphalt & Concrete/Asphalt_01_1K.skm'],
+    [/ceramic|tile/, 'Tile/Tile_Exterior_07_1K.skm'],
+    [/flooring|parquet/, 'Wood/Wood_Floor_01_1K.skm'],
+    [/board|plywood/, 'Wood/Plywood_01_1K.skm'],
+    [/wood|timber/, 'Wood/Wood_Planks_01_1K.skm'],
+    [/plaster|render|paint/, 'Plaster/Plaster_02_1K.skm'],
+    [/roof/, 'Roofing/Roofing_01_1K.skm'],
+    [/gravel|sand/, 'Ground/Gravel_01_1K.skm'],
+    [/earth|soil/, 'Ground/Soil_03_1K.skm'],
+    [/grass|lawn/, 'Ground/Forest_Floor_01_1K.skm']
+  ].freeze
+
+  def self.builtin_materials_dirs
+    year = "SketchUp 20#{Sketchup.version.to_i}"
+    [Sketchup.find_support_file('Materials'),
+     ENV['ProgramData'] && File.join(ENV['ProgramData'], 'SketchUp', year, 'SketchUp', 'Materials'),
+     ENV['APPDATA'] && File.join(ENV['APPDATA'], 'SketchUp', year, 'SketchUp', 'Materials')].compact.uniq.select { |d| File.directory?(d) }
+  rescue StandardError
+    []
+  end
+
+  def self.builtin_texture_file(tag_name)
+    return nil if tag_name.include?('glass')
+
+    rule = BUILTIN_TEXTURES.find { |re, _| tag_name.downcase.match?(re) }
+    return nil unless rule
+
+    builtin_materials_dirs.map { |d| File.join(d, rule[1]) }.find { |f| File.file?(f) }
+  end
+
+  # Gives a colour-only material the texture of a .skm (its own texture, colour and tile size), then
+  # removes the copy SketchUp loaded. Returns true when a texture was added.
+  def self.texture_from_skm(model, mat, skm)
+    loaded = model.materials.load(skm)
+    return false unless loaded&.texture
+
+    tmp = File.join(Dir.tmpdir, "aisb_tex_#{Process.pid}_#{rand(1_000_000)}.png")
+    begin
+      loaded.texture.write(tmp)
+      w = loaded.texture.width
+      h = loaded.texture.height
+      mat.texture = tmp
+      mat.texture.size = [w, h] if mat.texture
+    ensure
+      File.delete(tmp) if File.exist?(tmp)
+    end
+    model.materials.remove(loaded) if loaded.valid? && loaded != mat
+    !mat.texture.nil?
+  end
+
+  # Adds a texture to every m_* material that has only a colour: the user's <tag>.skm or picture in the
+  # materials folder first, else SketchUp's own material for that family. Materials that already have a
+  # texture are never touched.
+  def self.add_tag_textures(model)
+    report = { 'textured' => [], 'already_textured' => [], 'no_match' => [] }
+    model.materials.to_a.select { |m| m.name.start_with?('m_') }.each do |mat|
+      if mat.texture
+        report['already_textured'] << mat.name
+        next
+      end
+      picture = material_file(mat.name, %w[.jpg .jpeg .png])
+      skm = material_file(mat.name, ['.skm']) || (picture ? nil : builtin_texture_file(mat.name))
+      done = false
+      if picture
+        mat.texture = picture
+        family = MATERIAL_TILE_MM.keys.find { |k| mat.name.include?(k) }
+        tile = (MATERIAL_TILE_MM[family] || 1000).mm
+        mat.texture.size = [tile, tile] if mat.texture
+        done = !mat.texture.nil?
+      elsif skm && model.materials.respond_to?(:load)
+        done = texture_from_skm(model, mat, skm)
+      end
+      (done ? report['textured'] : report['no_match']) << mat.name
+    end
+    report
   end
 
   # One material per m_* tag, named like the tag, so cut faces and the KEY board find it.
@@ -667,23 +759,25 @@ module AISketchBridge
       'IFC4 BIM (Compact)',
       'Import Company Template (.xlsx / .csv / .json)...'
     ]
-    res = UI.inputbox(['Tag Template:', 'Create missing m_* materials:'], [choices[0], 'Yes'], [choices.join('|'), 'Yes|No'],
+    res = UI.inputbox(['Tag Template:', 'Create missing m_* materials:', 'Add textures to colour-only m_* materials:'],
+                      [choices[0], 'Yes', 'Yes'], [choices.join('|'), 'Yes|No', 'Yes|No'],
                       'AI Sketch Bridge — Load Tag Template')
     return unless res
 
     selected = res[0].to_s
     with_materials = res[1] == 'Yes'
+    with_textures = res[2] == 'Yes'
     summary = case selected
               when choices[0]
-                setup_tags({ 'preset' => 'ifc_bim', 'materials' => with_materials })
+                setup_tags({ 'preset' => 'ifc_bim', 'materials' => with_materials, 'textures' => with_textures })
               when choices[1]
-                setup_tags({ 'preset' => 'ifc_compact', 'materials' => with_materials })
+                setup_tags({ 'preset' => 'ifc_compact', 'materials' => with_materials, 'textures' => with_textures })
               else
                 path = UI.openpanel('Select Tag Template (.xlsx / .csv / .json)', '', 'Tag Templates|*.xlsx;*.csv;*.json||')
                 return if path.nil? || path.empty? || !File.file?(path)
 
                 folders = parse_tag_template_file(path)
-                setup_tags({ 'folders' => folders, 'materials' => with_materials })
+                setup_tags({ 'folders' => folders, 'materials' => with_materials, 'textures' => with_textures })
               end
 
     UI.messagebox(
@@ -692,7 +786,8 @@ module AISketchBridge
       "Tags created: #{summary['created_tags']}\n" \
       "Tags updated: #{summary['updated_tags']}\n" \
       "Total tags in model: #{summary['total_model_tags']}" \
-      "#{material_summary(summary['materials'])}"
+      "#{material_summary(summary['materials'])}" \
+      "#{summary['textures'] ? "\nTextures added: #{summary['textures']['textured'].size}, already textured: #{summary['textures']['already_textured'].size}, no match: #{summary['textures']['no_match'].size}" : ''}"
     )
   rescue StandardError => e
     UI.messagebox("Load Tag Template failed: #{e.message}")

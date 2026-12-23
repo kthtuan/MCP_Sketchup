@@ -43,13 +43,13 @@ Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở ca
 
 | Nút | Chức năng |
 | --- | --- |
-| ![Chat](ai_sketch_bridge/ui/icons/chat_24.png) **Open AI Chat** | Mở khung chat trong SketchUp. Vào Cài đặt để chọn nhà cung cấp AI. |
+| ![AI Connection](ai_sketch_bridge/ui/icons/connect_24.png) **AI Connection** | Cửa sổ **Kết nối AI**: lưu, kiểm tra hoặc xoá token máy chủ (chỉ hiện dạng che), xem cầu nối đang chạy hay tắt, và một nút đăng ký MCP cho Antigravity, ChatGPT (Codex) và Claude. |
 | ![Start](ai_sketch_bridge/ui/icons/start_24.png) **Start** | Kết nối ứng dụng AI với mô hình đang mở. |
 | ![Stop](ai_sketch_bridge/ui/icons/stop_24.png) **Stop** | Ngắt kết nối và tắt tự động duyệt. |
 | ![Reload](ai_sketch_bridge/ui/icons/reload_24.png) **Reload** | Khởi động lại kết nối khi AI không nhận được phản hồi. |
 | ![Auto-approve](ai_sketch_bridge/ui/icons/auto_24.png) **Auto-approve** | Tự duyệt chỉnh sửa trong 30 phút. Xóa đối tượng và phép Boolean vẫn cần xác nhận. |
 
-**Chat trong SketchUp.** Chọn **Đăng nhập tài khoản (CLI)** để dùng một công cụ dòng lệnh có kết nối MCP. Chế độ **API Key trực tiếp** gửi câu hỏi đến nhà cung cấp AI. Để thao tác trên mô hình, dùng CLI hoặc ứng dụng đã đăng ký MCP và thử `model_info` trước.
+**Làm việc với AI ở đâu.** Từ bản 1.8.5 plugin **không còn khung chat trong SketchUp**. Hãy trò chuyện với AI trong ChatGPT, Antigravity hoặc Claude (hay ứng dụng AI khác có MCP): các ứng dụng này nhớ cả cuộc trò chuyện, xem được ảnh và gọi đủ công cụ, còn khung chat cũ quên sau mỗi tin nhắn. Khi nâng cấp, plugin xoá API key trực tiếp mà khung chat cũ đã lưu (không còn dùng); token máy chủ giữ nguyên.
 
 **Quyền chỉnh sửa.** Khi làm trên hồ sơ thật, hãy lưu một bản sao và giữ chế độ xác nhận từng lệnh. Tự động duyệt sẽ tắt khi chuyển mô hình, dừng hoặc tải lại bridge.
 
@@ -79,7 +79,7 @@ Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở ca
 Section Fill gốc của SketchUp chỉ tô một màu. Bộ công cụ này dựng mặt cắt thật để hồ sơ LayOut có hatch theo vật liệu.
 
 - **Chuẩn bị**: mỗi vật liệu nằm trong một group gắn tag `m_*` (ví dụ `m_brick#1`), group này nằm trong group cấu kiện (`A-WALL`) và group tầng (`LVL-01`). Vật liệu hatch đặt tên trùng tag, lấy từ template văn phòng. `setup_tags` với `materials: true` tạo vật liệu cho các tag `m_*` còn thiếu: ưu tiên file `<tag>.skm`, rồi ảnh `<tag>.jpg/.png` trong thư mục vật liệu, cuối cùng là màu của tag. Vật liệu đã có trong template không bị đổi.
-- **`check_model`**: chạy trước để tìm khối hở (không dựng được mặt cắt), mặt quay ngược, khối chưa gắn tag và cạnh thừa trên mặt phẳng.
+- **`check_model`**: chạy trước để tìm khối hở (không dựng được mặt cắt), mặt quay ngược, khối chưa gắn tag và cạnh thừa trên mặt phẳng. Nó còn đo mối nối trên mặt thật (sai số 5 mm, mỗi dòng ghi khoảng hở đo được): con tiện không chạm tay vịn hoặc không đứng trên bậc, sàn; hai cấu kiện kề nhau hở 5–50 mm; cấu kiện lơ lửng (không có gì bên dưới hay bên cạnh trong 300 mm); đất, nước không chạm đủ các mặt bồn; lan can không có sàn bên dưới. Cửa, cây cảnh không nằm trong phần đo này; nhà lớn thì phần đo tự dừng sau 12 giây và báo `joints.stopped_early`.
 - **`create_section`**: `kind: "plan"` cắt ngang ở `elevation_mm + cut_height_mm` (mặc định 1200) và nhìn xuống; `kind: "section"` cắt đứng theo `line_mm` (hai điểm trên mặt bằng), nhìn sang trái hoặc phải. Mỗi lần tạo một section plane, một scene cùng tên và mặt cắt tô theo vật liệu của từng tag `m_*`, đặt trên tag `SF-<tên>` chỉ hiện trong scene đó. Một lần Undo.
 - **`update_section`**: sau khi sửa mô hình, dựng lại mặt cắt của một section (theo tên hoặc id), xóa sạch mặt cắt cũ. Dùng được cả với section plane vẽ tay.
 - **`create_key_board`**: dựng bảng KEY gồm ô mẫu và tên cho mỗi tag `m_*`, `face_*`, `edge_*` đang dùng, đặt cạnh mô hình. Chạy lại thì bảng được thay tại chỗ, không trùng lặp.
@@ -87,7 +87,7 @@ Section Fill gốc của SketchUp chỉ tô một màu. Bộ công cụ này d�
 
 ## Công cụ MCP
 
-Bản 1.8.4 có **28 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
+Bản 1.8.5 có **32 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
 
 | Công việc | Công cụ |
 | --- | --- |
@@ -95,20 +95,35 @@ Bản 1.8.4 có **28 công cụ cục bộ** trong [máy chủ Node.js](node/lib
 | Tìm, chọn, đo và chụp góc nhìn | `list_entities`, `select_entities`, `inspect_entities`, `capture_view` |
 | Đọc bản vẽ và kiểm tra mô hình | `read_drawing`, `check_clashes`, `check_model` |
 | Mặt cắt và hồ sơ LayOut | `create_section`, `update_section`, `create_key_board` |
-| Dựng hình | `create_boxes`, `create_extrusions`, `create_curves`, `create_mesh`, `follow_me` |
+| Dựng hình | `create_boxes`, `create_extrusions`, `extrude_svg`, `create_curves`, `create_mesh`, `follow_me` |
 | Chỉnh sửa | `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Tổ chức mô hình và thư viện | `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
+| Hồ sơ dự án và đọc ảnh | `save_project`, `read_project`, `crop_image` |
 | Script Ruby (tắt sẵn) | `run_ruby` |
+
+`create_section` và `update_section` tô mặt cắt bằng **hatch kiểu CAD** theo tag vật liệu `m_*` (mặc định `fill: "hatch"`): gạch ANSI31, bê tông có hạt cốt liệu, gạch block đan chéo, vữa trát chấm, cách nhiệt zigzag, gỗ vân, thép, đất, đá, kính; nền là màu vật liệu nhạt. `fill: "material"` dùng màu phẳng như trước, `"white"`/`"black"` tô trắng hoặc đen toàn bộ. Lựa chọn được nhớ trên mặt cắt; ảnh hatch lưu ở `~/.ai_sketch_bridge/hatches/`. Muốn chỉnh từng vật liệu, bấm nút **Section Hatch** trên toolbar (hoặc **Extensions → AI Sketch Bridge → Section Hatch…**): bảng liệt kê mọi phần bị cắt: theo tag `m_*` nếu có, còn phần chưa gắn `m_*` thì gom theo tag cấu kiện và vật liệu SketchUp (vd. `A-WALL · Concrete`), kèm số mặt cắt tìm thấy; mỗi dòng chọn được mẫu (ANSI31/32/33/37, AR-CONC, EARTH, INSUL, gỗ, vữa, kính, màng, solid), tỉ lệ, màu nền, màu nét, kiểu tô, hoặc ảnh riêng; **Apply** lưu vào file .skp và dựng lại mọi mặt cắt (một lần Ctrl+Z). AI chỉnh cùng các cài đặt đó qua tham số `hatch_overrides` của `update_section`. Tường dựng nhiều lớp (trát, gạch, cách nhiệt) sẽ hiện đúng từng lớp.
+
+`save_project` lưu **hồ sơ dự án** ngay trong file .skp: một bảng JSON do AI ghi (kích thước đọc từ bản vẽ, cao độ các tầng, bảng kiểm, giá trị giả định, câu trả lời của bạn, tiến độ dựng), tối đa 64 KB, plugin giữ nguyên không đọc nội dung. Kèm theo được tối đa 8 ảnh tham khảo do bạn chọn (png, jpg, webp, pdf): nếu file .skp đã lưu, ảnh được chép vào thư mục `<tên file>_AI_Sketch_Bridge` cạnh file, không ghi đè file khác cùng tên. Mỗi lần lưu tăng số `revision`; AI phải gửi đúng revision vừa đọc nên hai cuộc chat không ghi đè lẫn nhau. `read_project` đọc lại hồ sơ, kèm trạng thái từng ảnh (còn hay mất, có bị sửa không). Mở chat mới hoặc đổi ứng dụng AI, chỉ cần bảo AI gọi `read_project` trước là làm tiếp được. Hồ sơ không được gửi lên máy chủ remote.
+
+**Kích thước đã chốt**: `save_project` nhận thêm `locked_sizes`, danh sách tối đa 64 kích thước bạn đã duyệt (tên hoặc persistent id cấu kiện, trục x/y/z theo trục riêng của cấu kiện, giá trị mm, sai số cho phép, nguồn: bản vẽ, ghi kích thước, bạn nói). `read_project` và `check_model` đo lại từng kích thước trên mô hình và trả `pass`, `fail` hoặc `unverified` (không tìm thấy cấu kiện, hoặc nhiều cấu kiện trùng tên: khi đó nên chốt bằng persistent id).
+
+**Biên nhận lệnh sửa**: mỗi lệnh sửa mô hình mang một mã `request_id`. Plugin ghi sổ biên nhận (bắt đầu, đã xong kèm id cấu kiện tạo ra, hoặc đã hoàn tác) trong thư mục phiên của bridge, không ghi vào file .skp nên không làm file đổi trạng thái và không thêm bước Undo. Khi lệnh sửa quá thời gian, lỗi báo mã lệnh và bảo AI gọi `model_info` với `receipt_id` để xem lệnh đã chạy chưa, thay vì gửi lại (dễ dựng trùng). Gửi lại với cùng `request_id` thì plugin trả biên nhận cũ, không dựng lần hai. Sổ giữ 200 lệnh gần nhất và mất khi dừng hoặc nạp lại bridge.
+
+`crop_image` cắt một vùng của file ảnh trên máy ở độ phân giải gốc (vùng tính theo tỉ lệ 0–1 từ góc trên trái, kết quả tối đa 2000 px mỗi chiều) và lưu vào `~/.ai_sketch_bridge/captures/`. Ứng dụng AI thường chỉ thấy ảnh bản vẽ đã thu nhỏ; cắt từng dãy kích thước giúp AI đọc đúng chữ số nhỏ thay vì đoán.
 
 `place_entourage` đặt cây, người, xe từ `~/.ai_sketch_bridge/components/`: ảnh `.png` nền trong suốt thành hình face-me (luôn quay về camera) theo chiều cao `height_mm`, file `.skp` được co giãn đều theo chiều cao. Chép các cây hay dùng từ thư viện vào thư mục này.
 
-`run_ruby` cho AI chạy một đoạn Ruby khi các công cụ khác dựng không tốt (lam, ốp tấm, mảng lặp, vật liệu texture). Mặc định tắt; bật ở **Extensions → AI Sketch Bridge → Allow AI to run Ruby code**. Mỗi lần chạy, SketchUp hiện toàn bộ đoạn code để bạn duyệt (kể cả khi đang auto-approve), cả đoạn là một lần Undo và tự hoàn tác nếu lỗi; code được lưu ở `~/.ai_sketch_bridge/run_ruby/`. Ruby trong SketchUp không thể cô lập: đoạn code chạy với quyền của bạn, nên chỉ duyệt code bạn hiểu.
+`run_ruby` cho AI chạy một đoạn Ruby khi các công cụ khác dựng không tốt (lam, ốp tấm, mảng lặp, vật liệu texture). Mặc định tắt; bật ở **Extensions → AI Sketch Bridge → Allow AI to run Ruby code**. Mỗi lần chạy, SketchUp hiện toàn bộ đoạn code để bạn duyệt; khi đang bật **Auto-approve AI edits (30 phút)** thì script chạy luôn không hỏi, cả đoạn là một lần Undo và tự hoàn tác nếu lỗi; code được lưu ở `~/.ai_sketch_bridge/run_ruby/`. Ruby trong SketchUp không thể cô lập: đoạn code chạy với quyền của bạn, nên chỉ duyệt code bạn hiểu.
+
+`extrude_svg` dựng cấu kiện từ nét vector: AI vẽ lại mặt đứng (hoặc mặt bằng của khối gấp, khối đua) dưới dạng path SVG theo tỉ lệ thật, mỗi path kín là một cấu kiện, rồi đùn vào trong theo `depth_mm` (mặt đứng) hoặc đùn lên theo `height_mm` (mặt bằng). Cạnh vát, cung, chữ L/U giữ đúng như nét vẽ, path con bên trong thành lỗ. Khi dựng từ ảnh, AI nên cho bạn xem bản SVG và bảng cấu kiện (hình dạng mặt bằng, độ đua, vật liệu) để duyệt trước khi dựng. `check_model` có thêm mục `shapes`: nếu gần như toàn bộ cấu kiện là hộp chữ nhật, nó nhắc AI so lại với ảnh và dựng lại các khối gấp, vát, cong.
+
+Vật liệu m_* chỉ có màu có thể được thêm texture: **Load Tag Template** có thêm lựa chọn *Add textures to colour-only m_\* materials* (AI gọi `setup_tags` với `textures: true`). Ưu tiên file `<tag>.skm` hoặc ảnh `<tag>.jpg/.png` trong thư mục materials, nếu không có thì dùng vật liệu texture có sẵn của SketchUp theo nhóm (gạch, đá marble, bê tông, gỗ, kim loại, gạch ốp, vữa, mái, đất). Vật liệu đã có texture không bị thay; kính giữ màu trong suốt.
 
 `create_mesh` nhận thêm `smooth_edges`: danh sách cặp chỉ số đỉnh của các cạnh cần làm mịn (tối đa 1024). Chỉ các cạnh này được làm mịn, nên mặt đáy thang cong liền mà mép bậc vẫn sắc. Không có `smooth_edges` thì vẫn dùng `smooth_angle_deg` như trước.
 
 ### Remote MCP và dữ liệu dự án
 
-Các công cụ cục bộ không cần token Remote MCP. Nếu cần công cụ lập phương án từ máy chủ, vào **Extensions → AI Sketch Bridge → Remote MCP settings…** rồi mở lại ứng dụng AI. Token Remote MCP và API key của nhà cung cấp AI có mục đích khác nhau.
+Các công cụ cục bộ không cần token Remote MCP. Nếu cần công cụ lập phương án từ máy chủ, bấm nút **AI Connection** (hoặc **Extensions → AI Sketch Bridge → AI Connection…**), dán token rồi mở lại ứng dụng AI. Mục **Remote MCP settings…** cũ vẫn dùng được.
 
 - Gateway chuyển tham số của các công cụ từ xa được phép qua HTTPS. Các công cụ này phải khai báo `readOnlyHint: true`. Thay đổi hình học diễn ra trong SketchUp.
 - Tệp DXF được đọc trên máy. Kết quả đọc, thông tin mô hình hoặc ảnh chụp có thể được ứng dụng AI gửi đến nhà cung cấp. Kiểm tra quyền chia sẻ hồ sơ trước khi dùng dữ liệu khách hàng.
@@ -178,6 +193,10 @@ ruby tests/test_drawing.rb
 ruby tests/test_curves.rb
 ruby tests/test_toolbar.rb
 ruby tests/test_updates.rb
+ruby tests/test_joint_checks.rb
+ruby tests/test_reload.rb
+ruby tests/test_receipts.rb
+ruby tests/test_locked_sizes.rb
 python package.py
 ```
 

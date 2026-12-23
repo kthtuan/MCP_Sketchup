@@ -2,13 +2,11 @@ require 'json'
 
 module AISketchBridge
   ROOT = File.join(Dir.home, '.ai_sketch_bridge') unless defined?(ROOT)
-  MATERIALS_DIR = File.join(ROOT, 'materials') unless defined?(MATERIALS_DIR)
-  unless defined?(ALLOWED_TEXTURE_EXT)
-    ALLOWED_TEXTURE_EXT = %w[.png .jpg .jpeg .bmp .tif .tiff .webp].freeze
-  end
-  unless defined?(GITHUB_REPO)
-    GITHUB_REPO = 'kthtuan/MCP_Sketchup'.freeze
-  end
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[MATERIALS_DIR ALLOWED_TEXTURE_EXT GITHUB_REPO].each { |c| remove_const(c) if const_defined?(c, false) }
+  MATERIALS_DIR = File.join(ROOT, 'materials')
+  ALLOWED_TEXTURE_EXT = %w[.png .jpg .jpeg .bmp .tif .tiff .webp].freeze
+  GITHUB_REPO = 'kthtuan/MCP_Sketchup'.freeze
 
   def self.validate_visible_name(value, label: 'Name')
     unless value.is_a?(String) && (1..64).cover?(value.size) && !value.strip.empty? && !value.match?(/[[:cntrl:]]/)
