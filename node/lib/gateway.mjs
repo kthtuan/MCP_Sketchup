@@ -2015,14 +2015,11 @@ export async function runInstallFlow(remove = false) {
     const srcNodeDir = path.resolve(path.dirname(thisLib), '..');
     const srcBin = path.join(srcNodeDir, 'bin', 'ai-sketch-bridge.mjs');
     const srcLib = path.join(srcNodeDir, 'lib', 'gateway.mjs');
-    const srcChat = path.join(srcNodeDir, 'lib', 'chat_runner.mjs');
     requireCond(fs.existsSync(srcBin) && fs.existsSync(srcLib), 'Missing node gateway source files.');
     fs.mkdirSync(dest.binDir, { recursive: true });
     fs.mkdirSync(dest.libDir, { recursive: true });
     if (path.resolve(srcBin) !== path.resolve(dest.binFile)) fs.copyFileSync(srcBin, dest.binFile);
     if (path.resolve(srcLib) !== path.resolve(dest.libFile)) fs.copyFileSync(srcLib, dest.libFile);
-    const destChat = path.join(dest.libDir, 'chat_runner.mjs');
-    if (fs.existsSync(srcChat) && path.resolve(srcChat) !== path.resolve(destChat)) fs.copyFileSync(srcChat, destChat);
     console.log(`[OK] NODE MCP   /  Installed zero-exe gateway at ${dest.binFile}`);
   }
 

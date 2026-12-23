@@ -43,13 +43,13 @@ Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở ca
 
 | Nút | Chức năng |
 | --- | --- |
-| ![Chat](ai_sketch_bridge/ui/icons/chat_24.png) **Open AI Chat** | Mở khung chat trong SketchUp. Vào Cài đặt để chọn nhà cung cấp AI. |
+| ![AI Connection](ai_sketch_bridge/ui/icons/connect_24.png) **AI Connection** | Cửa sổ **Kết nối AI**: lưu, kiểm tra hoặc xoá token máy chủ (chỉ hiện dạng che), xem cầu nối đang chạy hay tắt, và một nút đăng ký MCP cho Antigravity, ChatGPT (Codex) và Claude. |
 | ![Start](ai_sketch_bridge/ui/icons/start_24.png) **Start** | Kết nối ứng dụng AI với mô hình đang mở. |
 | ![Stop](ai_sketch_bridge/ui/icons/stop_24.png) **Stop** | Ngắt kết nối và tắt tự động duyệt. |
 | ![Reload](ai_sketch_bridge/ui/icons/reload_24.png) **Reload** | Khởi động lại kết nối khi AI không nhận được phản hồi. |
 | ![Auto-approve](ai_sketch_bridge/ui/icons/auto_24.png) **Auto-approve** | Tự duyệt chỉnh sửa trong 30 phút. Xóa đối tượng và phép Boolean vẫn cần xác nhận. |
 
-**Chat trong SketchUp.** Chọn **Đăng nhập tài khoản (CLI)** để dùng một công cụ dòng lệnh có kết nối MCP. Chế độ **API Key trực tiếp** gửi câu hỏi đến nhà cung cấp AI. Để thao tác trên mô hình, dùng CLI hoặc ứng dụng đã đăng ký MCP và thử `model_info` trước.
+**Làm việc với AI ở đâu.** Từ bản 1.8.5 plugin **không còn khung chat trong SketchUp**. Hãy trò chuyện với AI trong ChatGPT, Antigravity hoặc Claude (hay ứng dụng AI khác có MCP): các ứng dụng này nhớ cả cuộc trò chuyện, xem được ảnh và gọi đủ công cụ, còn khung chat cũ quên sau mỗi tin nhắn. Khi nâng cấp, plugin xoá API key trực tiếp mà khung chat cũ đã lưu (không còn dùng); token máy chủ giữ nguyên.
 
 **Quyền chỉnh sửa.** Khi làm trên hồ sơ thật, hãy lưu một bản sao và giữ chế độ xác nhận từng lệnh. Tự động duyệt sẽ tắt khi chuyển mô hình, dừng hoặc tải lại bridge.
 
@@ -118,7 +118,7 @@ Vật liệu m_* chỉ có màu có thể được thêm texture: **Load Tag Tem
 
 ### Remote MCP và dữ liệu dự án
 
-Các công cụ cục bộ không cần token Remote MCP. Nếu cần công cụ lập phương án từ máy chủ, vào **Extensions → AI Sketch Bridge → Remote MCP settings…** rồi mở lại ứng dụng AI. Token Remote MCP và API key của nhà cung cấp AI có mục đích khác nhau.
+Các công cụ cục bộ không cần token Remote MCP. Nếu cần công cụ lập phương án từ máy chủ, bấm nút **AI Connection** (hoặc **Extensions → AI Sketch Bridge → AI Connection…**), dán token rồi mở lại ứng dụng AI. Mục **Remote MCP settings…** cũ vẫn dùng được.
 
 - Gateway chuyển tham số của các công cụ từ xa được phép qua HTTPS. Các công cụ này phải khai báo `readOnlyHint: true`. Thay đổi hình học diễn ra trong SketchUp.
 - Tệp DXF được đọc trên máy. Kết quả đọc, thông tin mô hình hoặc ảnh chụp có thể được ứng dụng AI gửi đến nhà cung cấp. Kiểm tra quyền chia sẻ hồ sơ trước khi dùng dữ liệu khách hàng.
