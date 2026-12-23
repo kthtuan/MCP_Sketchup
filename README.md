@@ -86,7 +86,7 @@ Section Fill gốc của SketchUp chỉ tô một màu. Bộ công cụ này d�
 
 ## Công cụ MCP
 
-Bản 1.8.5 có **28 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
+Bản 1.8.5 có **32 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
 
 | Công việc | Công cụ |
 | --- | --- |
@@ -94,12 +94,17 @@ Bản 1.8.5 có **28 công cụ cục bộ** trong [máy chủ Node.js](node/lib
 | Tìm, chọn, đo và chụp góc nhìn | `list_entities`, `select_entities`, `inspect_entities`, `capture_view` |
 | Đọc bản vẽ và kiểm tra mô hình | `read_drawing`, `check_clashes`, `check_model` |
 | Mặt cắt và hồ sơ LayOut | `create_section`, `update_section`, `create_key_board` |
-| Dựng hình | `create_boxes`, `create_extrusions`, `create_curves`, `create_mesh`, `follow_me` |
+| Dựng hình | `create_boxes`, `create_extrusions`, `extrude_svg`, `create_curves`, `create_mesh`, `follow_me` |
 | Chỉnh sửa | `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Tổ chức mô hình và thư viện | `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
+| Hồ sơ dự án và đọc ảnh | `save_project`, `read_project`, `crop_image` |
 | Script Ruby (tắt sẵn) | `run_ruby` |
 
 `create_section` và `update_section` tô mặt cắt bằng **hatch kiểu CAD** theo tag vật liệu `m_*` (mặc định `fill: "hatch"`): gạch ANSI31, bê tông có hạt cốt liệu, gạch block đan chéo, vữa trát chấm, cách nhiệt zigzag, gỗ vân, thép, đất, đá, kính; nền là màu vật liệu nhạt. `fill: "material"` dùng màu phẳng như trước, `"white"`/`"black"` tô trắng hoặc đen toàn bộ. Lựa chọn được nhớ trên mặt cắt; ảnh hatch lưu ở `~/.ai_sketch_bridge/hatches/`. Muốn chỉnh từng vật liệu, bấm nút **Section Hatch** trên toolbar (hoặc **Extensions → AI Sketch Bridge → Section Hatch…**): bảng liệt kê mọi phần bị cắt: theo tag `m_*` nếu có, còn phần chưa gắn `m_*` thì gom theo tag cấu kiện và vật liệu SketchUp (vd. `A-WALL · Concrete`), kèm số mặt cắt tìm thấy; mỗi dòng chọn được mẫu (ANSI31/32/33/37, AR-CONC, EARTH, INSUL, gỗ, vữa, kính, màng, solid), tỉ lệ, màu nền, màu nét, kiểu tô, hoặc ảnh riêng; **Apply** lưu vào file .skp và dựng lại mọi mặt cắt (một lần Ctrl+Z). AI chỉnh cùng các cài đặt đó qua tham số `hatch_overrides` của `update_section`. Tường dựng nhiều lớp (trát, gạch, cách nhiệt) sẽ hiện đúng từng lớp.
+
+`save_project` lưu **hồ sơ dự án** ngay trong file .skp: một bảng JSON do AI ghi (kích thước đọc từ bản vẽ, cao độ các tầng, bảng kiểm, giá trị giả định, câu trả lời của bạn, tiến độ dựng), tối đa 64 KB, plugin giữ nguyên không đọc nội dung. Kèm theo được tối đa 8 ảnh tham khảo do bạn chọn (png, jpg, webp, pdf): nếu file .skp đã lưu, ảnh được chép vào thư mục `<tên file>_AI_Sketch_Bridge` cạnh file, không ghi đè file khác cùng tên. Mỗi lần lưu tăng số `revision`; AI phải gửi đúng revision vừa đọc nên hai cuộc chat không ghi đè lẫn nhau. `read_project` đọc lại hồ sơ, kèm trạng thái từng ảnh (còn hay mất, có bị sửa không). Mở chat mới hoặc đổi ứng dụng AI, chỉ cần bảo AI gọi `read_project` trước là làm tiếp được. Hồ sơ không được gửi lên máy chủ remote.
+
+`crop_image` cắt một vùng của file ảnh trên máy ở độ phân giải gốc (vùng tính theo tỉ lệ 0–1 từ góc trên trái, kết quả tối đa 2000 px mỗi chiều) và lưu vào `~/.ai_sketch_bridge/captures/`. Ứng dụng AI thường chỉ thấy ảnh bản vẽ đã thu nhỏ; cắt từng dãy kích thước giúp AI đọc đúng chữ số nhỏ thay vì đoán.
 
 `place_entourage` đặt cây, người, xe từ `~/.ai_sketch_bridge/components/`: ảnh `.png` nền trong suốt thành hình face-me (luôn quay về camera) theo chiều cao `height_mm`, file `.skp` được co giãn đều theo chiều cao. Chép các cây hay dùng từ thư viện vào thư mục này.
 
