@@ -15,6 +15,7 @@ Sketchup.require('ai_sketch_bridge/hatch')
 Sketchup.require('ai_sketch_bridge/sections')
 Sketchup.require('ai_sketch_bridge/hatch_dialog')
 Sketchup.require('ai_sketch_bridge/assembly_checks')
+Sketchup.require('ai_sketch_bridge/joint_checks')
 Sketchup.require('ai_sketch_bridge/power_tools')
 Sketchup.require('ai_sketch_bridge/svg_extrude')
 Sketchup.require('ai_sketch_bridge/updates')
@@ -46,6 +47,7 @@ module AISketchBridge
       File.expand_path('sections.rb', EXTENSION_ROOT),
       File.expand_path('hatch_dialog.rb', EXTENSION_ROOT),
       File.expand_path('assembly_checks.rb', EXTENSION_ROOT),
+      File.expand_path('joint_checks.rb', EXTENSION_ROOT),
       File.expand_path('power_tools.rb', EXTENSION_ROOT),
       File.expand_path('svg_extrude.rb', EXTENSION_ROOT),
       File.expand_path('updates.rb', EXTENSION_ROOT),

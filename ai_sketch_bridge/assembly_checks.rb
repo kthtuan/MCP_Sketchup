@@ -11,7 +11,9 @@ module AISketchBridge
   DEFAULT_DEF_RE = /\A(Group|Component|Nhóm)\d*(#\d+)*\z/i unless defined?(DEFAULT_DEF_RE)
   ASSEMBLY_TOL_MM = 1.0 unless defined?(ASSEMBLY_TOL_MM)
   ASSEMBLY_ISSUES = %w[bar_outside_frame_depth glass_outside_frame_depth bar_past_frame opening_part_without_frame
-                       molding_inside_wall_or_opening unnamed_top_level gap_below gap_above].freeze unless defined?(ASSEMBLY_ISSUES)
+                       molding_inside_wall_or_opening unnamed_top_level gap_below gap_above
+                       baluster_top_off_rail baluster_foot_off_floor parts_gap hanging_part fill_not_touching_container
+                       railing_without_floor].freeze unless defined?(ASSEMBLY_ISSUES)
 
   def self.part_names(part)
     part[:chain].map { |e| [e.name, e.definition.name] }.flatten.compact.join(' ')
@@ -114,7 +116,10 @@ module AISketchBridge
 
   def self.assembly_label(part)
     row = part_label(part)
+    row['name'] = part[:entity].name.to_s.empty? ? part[:entity].definition.name : part[:entity].name
     row['detail'] = part[:detail] if part[:detail]
+    row['distance_mm'] = part[:distance_mm] if part.key?(:distance_mm)
+    row['other'] = { 'id' => part[:other][:entity].persistent_id.to_s, 'path' => part_path(part[:other]) } if part[:other]
     row
   end
 end
@@ -123,14 +128,20 @@ module AISketchBridge
   CONTACT_TAG_RE = /COLUMN|COL\b|A-WALL|RAILING|S-BEAM/i unless defined?(CONTACT_TAG_RE)
   CONTACT_NAME_RE = /column|pillar|\bpost\b|cột|\bcot\b|wall|tường|railing|lan can/i unless defined?(CONTACT_NAME_RE)
   CONTACT_GAP_MAX_MM = 300.0 unless defined?(CONTACT_GAP_MAX_MM)
+  JOINT_TRI_BUDGET = 300_000 unless defined?(JOINT_TRI_BUDGET)
+  JOINT_PART_FACES = 4000 unless defined?(JOINT_PART_FACES)
+  JOINT_SECONDS = 12.0 unless defined?(JOINT_SECONDS)
 
   # Columns, walls and railings should meet what is above and below them: a small gap
   # (1–300 mm) to the nearest part over the same footprint is almost always a modelling slip.
-  def self.check_contacts(model, parts)
+  # Boxes find the part above or below; the gap is then measured on the real faces, so a sloped
+  # part whose box only looks apart is not reported. Railings are left to the joint checks.
+  def self.check_contacts(model, parts, solids = nil)
     found = Hash.new { |h, k| h[k] = [] }
     boxes = parts.map { |p| world_box_mm(p) }
     parts.each_with_index do |part, i|
       next unless part_tag_name(model, part) =~ CONTACT_TAG_RE || part_own_name(part) =~ CONTACT_NAME_RE
+      next if solids && Joints.railing?(solids[i])
 
       lo, hi = boxes[i]
       below = nil
@@ -140,18 +151,77 @@ module AISketchBridge
         next unless olo[0] < hi[0] - ASSEMBLY_TOL_MM && ohi[0] > lo[0] + ASSEMBLY_TOL_MM &&
                     olo[1] < hi[1] - ASSEMBLY_TOL_MM && ohi[1] > lo[1] + ASSEMBLY_TOL_MM
 
-        below = [below || -Float::INFINITY, ohi[2]].max if ohi[2] <= lo[2] + ASSEMBLY_TOL_MM
-        above = [above || Float::INFINITY, olo[2]].min if olo[2] >= hi[2] - ASSEMBLY_TOL_MM
+        below = [ohi[2], j] if ohi[2] <= lo[2] + ASSEMBLY_TOL_MM && (below.nil? || ohi[2] > below[0])
+        above = [olo[2], j] if olo[2] >= hi[2] - ASSEMBLY_TOL_MM && (above.nil? || olo[2] < above[0])
       end
-      if below
-        gap = lo[2] - below
-        found['gap_below'] << part.merge(detail: format('%.0f mm gap above the part below', gap)) if gap > ASSEMBLY_TOL_MM && gap <= CONTACT_GAP_MAX_MM
-      end
-      if above
-        gap = above - hi[2]
-        found['gap_above'] << part.merge(detail: format('%.0f mm gap under the part above', gap)) if gap > ASSEMBLY_TOL_MM && gap <= CONTACT_GAP_MAX_MM
+      [['gap_below', below, lo[2] - (below ? below[0] : 0), 'above the part below'],
+       ['gap_above', above, (above ? above[0] : 0) - hi[2], 'under the part above']].each do |key, hit, gap, where|
+        next unless hit && gap > ASSEMBLY_TOL_MM && gap <= CONTACT_GAP_MAX_MM
+
+        if solids
+          gap = Joints.solid_distance(solids[i], solids[hit[1]], ASSEMBLY_TOL_MM)
+          next if gap <= ASSEMBLY_TOL_MM
+        end
+        found[key] << part.merge(detail: format('%.0f mm gap %s', gap, where), distance_mm: gap.round(1), other: parts[hit[1]])
       end
     end
     found
+  end
+
+  # Parts as plain data for Joints: names, tag, material, box and faces as triangles in world mm.
+  # A part with too many faces, or past the overall budget, is stood in for by its box.
+  def self.joint_solids(model, parts)
+    budget = JOINT_TRI_BUDGET
+    parts.each_with_index.map do |part, i|
+      e = part[:entity]
+      lo, hi = world_box_mm(part)
+      faces = e.definition.entities.grep(Sketchup::Face)
+      approx = faces.size > JOINT_PART_FACES || budget <= 0
+      tris = approx ? box_faces(lo, hi) : faces.map { |f| face_tris(f, part[:tr]) }.compact
+      budget -= tris.sum { |f| f[:tris].size }
+      holder = part[:chain].reverse.find(&:material)
+      { i: i, name: part_names(part), own_name: part_own_name(part), tag: part_tag_name(model, part),
+        material: holder ? holder.material.name : '', lo: lo, hi: hi, faces: tris, approx: approx }
+    end
+  end
+
+  def self.face_tris(face, tr)
+    mesh = face.mesh(0)
+    pts = mesh.points.map { |p| q = p.transform(tr); [q.x.to_mm, q.y.to_mm, q.z.to_mm] }
+    tris = mesh.polygons.map { |poly| poly.map { |k| pts[k.abs - 1] } }.select { |t| t.size == 3 }
+    return nil if tris.empty?
+
+    n = face.normal.transform(tr)
+    return nil if n.length.zero?
+
+    n.normalize!
+    { n: [n.x, n.y, n.z], tris: tris }
+  end
+
+  def self.box_faces(lo, hi)
+    x0, y0, z0 = lo
+    x1, y1, z1 = hi
+    quad = lambda do |n, a, b, c, d|
+      { n: n, tris: [[a, b, c], [a, c, d]] }
+    end
+    [quad.call([0, 0, -1], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]),
+     quad.call([0, 0, 1], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]),
+     quad.call([-1, 0, 0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]),
+     quad.call([1, 0, 0], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]),
+     quad.call([0, -1, 0], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]),
+     quad.call([0, 1, 0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0])]
+  end
+
+  # Joint checks (see joint_checks.rb) as rows check_model can list.
+  def self.check_joints(parts, solids)
+    joints = Joints.run(solids, seconds: JOINT_SECONDS)
+    meta = joints.delete(:meta)
+    found = Hash.new { |h, k| h[k] = [] }
+    Joints::KEYS.each do |key|
+      found[key] = joints[key].map do |r|
+        parts[r[:i]].merge(detail: r[:detail], distance_mm: r[:distance_mm], other: r[:other] ? parts[r[:other]] : nil)
+      end
+    end
+    [found, meta]
   end
 end

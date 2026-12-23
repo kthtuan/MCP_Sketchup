@@ -99,7 +99,10 @@ module AISketchBridge
     loose = model.entities.count { |c| c.is_a?(Sketchup::Face) || c.is_a?(Sketchup::Edge) }
     check_opening_units(model, parts).each { |k, rows| found[k] = rows }
     check_structure(model, parts).each { |k, rows| found[k] = rows }
-    check_contacts(model, parts).each { |k, rows| found[k] = rows }
+    solids = joint_solids(model, parts)
+    check_contacts(model, parts, solids).each { |k, rows| found[k] = rows }
+    joint_rows, joint_meta = check_joints(parts, solids)
+    joint_rows.each { |k, rows| found[k] = rows }
 
     report = {}
     (%w[not_solid inside_out untagged faces_beside_groups flat_split_edges] + ASSEMBLY_ISSUES).each do |key|
@@ -120,6 +123,7 @@ module AISketchBridge
       'issues' => report,
       'clean' => report.values.all? { |r| r['count'].zero? } && loose.zero?,
       'shapes' => shape_mix(parts.count { |p| !p[:nested] }, boxes),
+      'joints' => joint_meta,
       'note' => 'not_solid: open or non-manifold parts (cut faces skip them). inside_out: a closed part whose faces point inwards. ' \
                 'untagged: neither the part nor any group above it has a tag. faces_beside_groups: faces loose next to nested groups. ' \
                 'flat_split_edges: edges that only split a flat face. ' \
@@ -129,7 +133,15 @@ module AISketchBridge
                 'Rebuild square-headed doors and windows with plan_door_window and arched ones with plan_arch_opening instead of placing bars by hand; parts inside a leaf are not measured. ' \
                 'molding_inside_wall_or_opening: a moulding or casing grouped inside a wall, door or window; keep it a group of its own. ' \
                 'unnamed_top_level: a top-level group with no name. ' \
-                'gap_below and gap_above: a column, wall or railing that stops 1–300 mm short of the part below or above it.',
+                'gap_below and gap_above: a column or wall that stops 1–300 mm short of the part below or above it, measured on its faces. ' \
+                'Joints, measured on real faces with a 5 mm tolerance (distance_mm is the measured gap; other is the part it was measured to): ' \
+                'baluster_top_off_rail and baluster_foot_off_floor: a tall thin railing post whose top does not touch a handrail or whose foot does not stand on a tread or slab; ' \
+                'parts_gap: two neighbouring parts whose faces face each other 5–50 mm apart; ' \
+                'hanging_part: a part with nothing under or beside it within 300 mm (parts on the lowest level are skipped); ' \
+                'fill_not_touching_container: soil, sand or water whose sides do not all touch their container; ' \
+                'railing_without_floor: a railing or handrail with no floor, tread or slab within 1200 mm under it. ' \
+                'Doors, windows and plants are left out of the joint checks. joints.stopped_early: the time limit was reached and later checks were skipped; ' \
+                'joints.approx_parts: parts with too many faces, measured by their box. Fix stair and railing joints by rebuilding with plan_stair or plan_stair_lines.',
       'seconds' => (Time.now.to_f - started).round(2)
     }
   end

@@ -33,7 +33,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby -c ai_sketch_bridge/extrusions.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ruby -c ai_sketch_bridge/chat_dialog.rb
+          ruby -c ai_sketch_bridge/connection_dialog.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby -c ai_sketch_bridge/project.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby -c ai_sketch_bridge/image_crop.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby -c ai_sketch_bridge/assembly_checks.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby -c ai_sketch_bridge/joint_checks.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby -c ai_sketch_bridge/drawing.rb
           ruby -c ai_sketch_bridge/updates.rb
@@ -46,6 +54,8 @@ jobs:
           ruby tests/test_curves.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_toolbar.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tests/test_joint_checks.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Set up Python

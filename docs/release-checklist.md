@@ -13,6 +13,7 @@ ruby tests/test_drawing.rb
 ruby tests/test_curves.rb
 ruby tests/test_toolbar.rb
 ruby tests/test_updates.rb
+ruby tests/test_joint_checks.rb
 ```
 
 Trên Windows, biên dịch thêm bridge C# và chạy `Bridge-Setup.exe --test-stdio` (xem `.github/workflows/ci.yml`).

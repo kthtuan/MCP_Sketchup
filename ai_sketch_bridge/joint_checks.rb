@@ -1,0 +1,524 @@
+# Joint checks for check_model: how parts meet each other, measured on their real faces.
+# Pure Ruby on plain data (no SketchUp calls), so tests/test_joint_checks.rb runs without SketchUp.
+#
+# A solid is a Hash:
+#   i:        index of the part in the caller's list
+#   name:     names of the part and the groups above it (for matching)
+#   tag:      nearest tag on the part or a group above it
+#   material: material name or ''
+#   lo, hi:   world box in mm, [x, y, z]
+#   faces:    [{ n: [nx, ny, nz] (unit, outward), tris: [[a, b, c], ...] }] with points in world mm
+#   approx:   true when the part had too many faces and its box stands in for it
+#
+# Joints.run returns { 'key' => [{ i:, distance_mm:, detail:, other: }], ... } and a :meta Hash.
+module AISketchBridge
+  module Joints
+    TOL_MM = 5.0
+    GAP_MAX_MM = 50.0
+    HANG_MM = 300.0
+    RAIL_FLOOR_MAX_MM = 1200.0
+    MIN_FACING_AREA_MM2 = 2500.0
+    MAX_ROWS = 500
+    POST_MIN_HEIGHT_MM = 250.0
+    POST_MAX_WIDTH_MM = 150.0
+    CELL_MM = 1000.0
+    KEYS = %w[baluster_top_off_rail baluster_foot_off_floor parts_gap hanging_part fill_not_touching_container
+              railing_without_floor].freeze
+
+    RAILING_TAG_RE = /RAILING|BALUST|LAN.?CAN/i
+    RAILING_NAME_RE = /railing|balustrade|baluster|handrail|lan can|tay vịn|tay vin|con tiện|con tien|spindle|newel/i
+    POST_NAME_RE = /baluster|spindle|newel|con tiện|con tien|\bpost\b|trụ lan can|tru lan can/i
+    HANDRAIL_NAME_RE = /handrail|hand rail|top rail|tay vịn|tay vin/i
+    FILL_RE = /soil|đất|(?<![a-z])dat(?![a-z])|water|nước|(?<![a-z])nuoc(?![a-z])|m_earth|m_fill|m_sand|m_water/i
+    SKIP_TAG_RE = /\A(A-DOOR|A-WINDOW|A-GLAZ|A-CURTWALL)|DECOR|ENTOURAGE|PLANT(?!ER)|VEG|TREE|PEOPLE|\bCARS?\b|ANNO/i
+    SKIP_NAME_RE = /tree|plant(?!er)|palm|monstera|shrub|bush|grass|(?<![a-zà-ỹ])cây|person|people|\bcar\b|entourage/i
+
+    # ---------------------------------------------------------------- vector maths
+    def self.sub(a, b)
+      [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    end
+    def self.add(a, b)
+      [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+    end
+    def self.mul(a, s)
+      [a[0] * s, a[1] * s, a[2] * s]
+    end
+    def self.dot(a, b)
+      a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    end
+    def self.cross(a, b)
+      [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    end
+    def self.len(a)
+      Math.sqrt(dot(a, a))
+    end
+
+    # Closest point on triangle abc to p (Ericson, Real-Time Collision Detection 5.1.5).
+    def self.closest_on_tri(p, a, b, c)
+      ab = sub(b, a); ac = sub(c, a); ap = sub(p, a)
+      d1 = dot(ab, ap); d2 = dot(ac, ap)
+      return a if d1 <= 0 && d2 <= 0
+
+      bp = sub(p, b); d3 = dot(ab, bp); d4 = dot(ac, bp)
+      return b if d3 >= 0 && d4 <= d3
+
+      vc = d1 * d4 - d3 * d2
+      return add(a, mul(ab, d1.to_f / (d1 - d3))) if vc <= 0 && d1 >= 0 && d3 <= 0
+
+      cp = sub(p, c); d5 = dot(ab, cp); d6 = dot(ac, cp)
+      return c if d6 >= 0 && d5 <= d6
+
+      vb = d5 * d2 - d1 * d6
+      return add(a, mul(ac, d2.to_f / (d2 - d6))) if vb <= 0 && d2 >= 0 && d6 <= 0
+
+      va = d3 * d6 - d5 * d4
+      return add(b, mul(sub(c, b), (d4 - d3).to_f / ((d4 - d3) + (d5 - d6)))) if va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0
+
+      denom = 1.0 / (va + vb + vc)
+      add(a, add(mul(ab, vb * denom), mul(ac, vc * denom)))
+    end
+
+    def self.tri_box(t)
+      [[t[0][0], t[1][0], t[2][0]].min, [t[0][1], t[1][1], t[2][1]].min, [t[0][2], t[1][2], t[2][2]].min,
+       [t[0][0], t[1][0], t[2][0]].max, [t[0][1], t[1][1], t[2][1]].max, [t[0][2], t[1][2], t[2][2]].max]
+    end
+
+    def self.all_tris(solid)
+      solid[:all_tris] ||= solid[:faces].flat_map { |f| f[:tris] }
+    end
+
+    def self.vertices(solid)
+      solid[:vertices] ||= all_tris(solid).flatten(1).uniq
+    end
+
+    # Smallest distance from p to the surface of a solid; stops early once below `enough`.
+    def self.point_distance(p, solid, enough = 0.0)
+      best = Float::INFINITY
+      boxes = (solid[:tri_boxes] ||= all_tris(solid).map { |x| tri_box(x) })
+      all_tris(solid).each_with_index do |t, k|
+        b = boxes[k]
+        dx = [b[0] - p[0], p[0] - b[3], 0.0].max
+        dy = [b[1] - p[1], p[1] - b[4], 0.0].max
+        dz = [b[2] - p[2], p[2] - b[5], 0.0].max
+        next if dx * dx + dy * dy + dz * dz >= best * best
+
+        q = closest_on_tri(p, t[0], t[1], t[2])
+        d = len(sub(p, q))
+        if d < best
+          best = d
+          return best if best <= enough
+        end
+      end
+      best
+    end
+
+    # z of every face of the solid crossed by the vertical line through (x, y), sorted.
+    # The line is nudged off shared edges so that a crossing is not counted twice.
+    def self.vertical_hits(solid, x, y)
+      x += 0.0137; y += 0.0071
+      zs = []
+      all_tris(solid).each do |a, b, c|
+        next if x < [a[0], b[0], c[0]].min || x > [a[0], b[0], c[0]].max
+        next if y < [a[1], b[1], c[1]].min || y > [a[1], b[1], c[1]].max
+
+        det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        next if det.abs < 1e-9
+
+        l1 = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / det
+        l2 = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / det
+        l3 = 1.0 - l1 - l2
+        next if l1.negative? || l2.negative? || l3.negative?
+
+        zs << l1 * a[2] + l2 * b[2] + l3 * c[2]
+      end
+      zs.sort
+    end
+
+    # Inside a closed solid: an odd number of faces above the point on the vertical line.
+    def self.inside?(p, solid)
+      return false unless box_contains?(solid, p, 0.0)
+
+      vertical_hits(solid, p[0], p[1]).count { |z| z > p[2] }.odd?
+    end
+
+    def self.box_contains?(solid, p, margin)
+      (0..2).all? { |k| p[k] >= solid[:lo][k] - margin && p[k] <= solid[:hi][k] + margin }
+    end
+
+    def self.box_distance(a, b)
+      d = (0..2).map { |k| [a[:lo][k] - b[:hi][k], b[:lo][k] - a[:hi][k], 0.0].max }
+      len(d)
+    end
+
+    # Gap between two solids, from the vertices of each to the faces of the other; 0 when one
+    # pokes into the other. Stops early once below `enough`.
+    def self.solid_distance(a, b, enough = 0.0)
+      best = Float::INFINITY
+      [[a, b], [b, a]].each do |from, to|
+        vertices(from).each do |p|
+          next if box_distance_point(to, p) >= best
+
+          return 0.0 if inside?(p, to)
+
+          d = point_distance(p, to, enough)
+          best = d if d < best
+          return best if best <= enough
+        end
+      end
+      best
+    end
+
+    def self.box_distance_point(solid, p)
+      len((0..2).map { |k| [solid[:lo][k] - p[k], p[k] - solid[:hi][k], 0.0].max })
+    end
+
+    # ---------------------------------------------------------------- roles
+    def self.skipped?(s)
+      s[:tag].to_s =~ SKIP_TAG_RE || s[:own_name].to_s =~ SKIP_NAME_RE
+    end
+
+    def self.railing?(s)
+      s[:tag].to_s =~ RAILING_TAG_RE || s[:name].to_s =~ RAILING_NAME_RE
+    end
+
+    def self.size(s)
+      (0..2).map { |k| s[:hi][k] - s[:lo][k] }
+    end
+
+    # Tall and thin, in a railing or named like a baluster.
+    def self.post?(s)
+      return false unless railing?(s) || s[:own_name].to_s =~ POST_NAME_RE
+      return false if s[:own_name].to_s =~ HANDRAIL_NAME_RE
+
+      dx, dy, dz = size(s)
+      w = [dx, dy].max
+      dz >= POST_MIN_HEIGHT_MM && w <= POST_MAX_WIDTH_MM && dz >= 3.0 * w
+    end
+
+    def self.handrail?(s)
+      railing?(s) && !post?(s)
+    end
+
+    def self.fill?(s)
+      "#{s[:own_name]} #{s[:tag]} #{s[:material]}" =~ FILL_RE ? true : false
+    end
+
+    # ---------------------------------------------------------------- spatial index
+    class Grid
+      def initialize(solids, cell)
+        @cell = cell
+        @cells = Hash.new { |h, k| h[k] = [] }
+        @solids = solids
+        solids.each_with_index { |s, idx| keys(s[:lo], s[:hi], 0.0).each { |k| @cells[k] << idx } }
+      end
+
+      def keys(lo, hi, margin)
+        r = (0..2).map { |k| ((lo[k] - margin) / @cell).floor..((hi[k] + margin) / @cell).floor }
+        r[0].to_a.product(r[1].to_a, r[2].to_a)
+      end
+
+      # Indices of solids whose boxes come within margin of solid s.
+      def near(s, margin)
+        out = {}
+        keys(s[:lo], s[:hi], margin).each { |k| @cells.fetch(k, []).each { |j| out[j] = true } }
+        out.keys.select { |j| !@solids[j].equal?(s) && Joints.box_distance(s, @solids[j]) <= margin }
+      end
+    end
+
+    # ---------------------------------------------------------------- run
+    def self.run(solids, seconds: 10.0, max_rows: MAX_ROWS)
+      deadline = Time.now.to_f + seconds
+      found = Hash.new { |h, k| h[k] = [] }
+      meta = { 'stopped_early' => false, 'approx_parts' => solids.count { |s| s[:approx] } }
+      solids = solids.reject { |s| skipped?(s) }
+      grid = Grid.new(solids, CELL_MM)
+      over = lambda do |rule|
+        next false if Time.now.to_f < deadline
+
+        meta['stopped_early'] = true
+        meta['stopped_at'] ||= rule
+        true
+      end
+      add = lambda { |key, row| found[key] << row if found[key].size < max_rows }
+
+      posts, others = solids.partition { |s| post?(s) }
+      rails = others.select { |s| handrail?(s) }
+      supports = others.reject { |s| railing?(s) || fill?(s) }
+
+      posts.each do |s|
+        break if over.call('balusters')
+
+        check_post(s, rails, supports, grid, solids, add)
+      end
+      others.each do |s|
+        break if over.call('railing_without_floor')
+        next unless handrail?(s)
+
+        check_railing_floor(s, supports, add)
+      end
+      solids.each do |s|
+        break if over.call('fill')
+        next unless fill?(s)
+
+        check_fill(s, solids, grid, add)
+      end
+      ground = solids.map { |s| s[:lo][2] }.min
+      solids.each do |s|
+        break if over.call('hanging_part')
+        next if post?(s) || ground.nil? || s[:lo][2] <= ground + TOL_MM
+
+        check_hanging(s, solids, grid, add)
+      end
+      gap_part = ->(s) { !(post?(s) || fill?(s) || s[:approx]) }
+      solids.each_with_index do |a, ia|
+        break if over.call('parts_gap')
+        next unless gap_part.call(a)
+
+        grid.near(a, GAP_MAX_MM).each do |j|
+          next if j <= ia || !gap_part.call(solids[j])
+
+          check_gap(a, solids[j], add)
+        end
+      end
+      found[:meta] = meta
+      found
+    end
+
+    # ---------------------------------------------------------------- rule 1: balusters
+    # The top of a baluster must touch a handrail and its foot must stand on a tread or slab,
+    # measured from the end points on its own axis to the real faces around it.
+    def self.post_ends(s)
+      cx = (s[:lo][0] + s[:hi][0]) / 2.0
+      cy = (s[:lo][1] + s[:hi][1]) / 2.0
+      zs = vertical_hits(s, cx, cy)
+      top = zs.empty? ? s[:hi][2] : zs.max
+      foot = zs.empty? ? s[:lo][2] : zs.min
+      [[cx, cy, top], [cx, cy, foot]]
+    end
+
+    def self.nearest(p, candidates)
+      best = nil
+      candidates.each do |c|
+        next if best && box_distance_point(c, p) >= best[1]
+        return [c, 0.0] if inside?(p, c)
+
+        d = point_distance(p, c, TOL_MM)
+        best = [c, d] if best.nil? || d < best[1]
+      end
+      best
+    end
+
+    def self.check_post(s, rails, supports, grid, solids, add)
+      top, foot = post_ends(s)
+      near_ids = grid.near(s, HANG_MM).map { |j| solids[j] }
+      near_rails = near_ids & rails
+      hit = nearest(top, near_rails)
+      if hit.nil?
+        add.call('baluster_top_off_rail', { i: s[:i], distance_mm: nil, detail: 'no handrail within 300 mm of its top' })
+      elsif hit[1] > TOL_MM
+        add.call('baluster_top_off_rail', { i: s[:i], distance_mm: hit[1].round(1), other: hit[0][:i],
+                                            detail: format('top stops %.0f mm from the handrail', hit[1]) })
+      end
+      near_supports = near_ids & supports
+      hit = nearest(foot, near_supports)
+      if hit.nil?
+        add.call('baluster_foot_off_floor', { i: s[:i], distance_mm: nil, detail: 'no tread or slab within 300 mm of its foot' })
+      elsif hit[1] > TOL_MM
+        add.call('baluster_foot_off_floor', { i: s[:i], distance_mm: hit[1].round(1), other: hit[0][:i],
+                                              detail: format('foot stands %.0f mm off the nearest tread or slab', hit[1]) })
+      end
+    end
+
+    # ---------------------------------------------------------------- rule 4: railing with no floor
+    # Under the lowest points of a railing there must be a floor, tread or slab within 1200 mm.
+    def self.check_railing_floor(s, supports, add)
+      samples = low_points(s, 12)
+      return if samples.empty?
+
+      drops = samples.map do |x, y, z|
+        best = nil
+        supports.each do |o|
+          next if x < o[:lo][0] || x > o[:hi][0] || y < o[:lo][1] || y > o[:hi][1] || o[:lo][2] > z + TOL_MM
+
+          vertical_hits(o, x, y).each do |hz|
+            next if hz > z + TOL_MM
+
+            d = [z - hz, 0.0].max
+            best = d if best.nil? || d < best
+          end
+        end
+        best
+      end
+      missing = drops.count { |d| d.nil? || d > RAIL_FLOOR_MAX_MM }
+      return unless missing * 2 > samples.size
+
+      known = drops.compact
+      detail = known.empty? ? 'nothing under it' : format('the floor under it is %.0f mm down', known.max)
+      add.call('railing_without_floor', { i: s[:i], distance_mm: known.empty? ? nil : known.max.round(1),
+                                          detail: "#{detail} at #{missing} of #{samples.size} points along it" })
+    end
+
+    # Lowest vertex in each of up to n slices along the longer horizontal side of the part.
+    def self.low_points(s, n)
+      dx, dy, = size(s)
+      axis = dx >= dy ? 0 : 1
+      span = [s[:hi][axis] - s[:lo][axis], 1e-6].max
+      buckets = {}
+      vertices(s).each do |p|
+        k = [((p[axis] - s[:lo][axis]) / span * n).floor, n - 1].min
+        buckets[k] = p if buckets[k].nil? || p[2] < buckets[k][2]
+      end
+      buckets.values
+    end
+
+    # ---------------------------------------------------------------- rule 3: soil and filling
+    # Each side of a soil, sand or water fill must touch its container (or the next fill).
+    def self.check_fill(s, solids, grid, add)
+      near = grid.near(s, HANG_MM).map { |j| solids[j] }.reject { |o| skipped?(o) }
+      sides = Hash.new { |h, k| h[k] = [] }
+      s[:faces].each do |f|
+        n = f[:n]
+        next if n[2].abs > 0.3
+
+        dir = side_name(n)
+        f[:tris].each do |a, b, c|
+          area = len(cross(sub(b, a), sub(c, a))) / 2.0
+          next if area < 1.0
+
+          centre = mul(add(add(a, b), c), 1.0 / 3.0)
+          probe = add(centre, mul(n, 0.5))
+          d = near.map { |o| inside?(probe, o) ? 0.0 : point_distance(centre, o, TOL_MM) }.min || Float::INFINITY
+          sides[dir] << [d, area]
+        end
+      end
+      open = sides.filter_map do |dir, rows|
+        total = rows.sum { |_, a| a }
+        loose = rows.select { |d, _| d > TOL_MM }
+        next if loose.sum { |_, a| a } <= 0.2 * total
+
+        worst = loose.map(&:first).max
+        [dir, worst]
+      end
+      return if open.empty?
+
+      text = open.map { |dir, d| d.finite? && d <= HANG_MM ? format('%s side %.0f mm', dir, d) : "#{dir} side nothing" }.join(', ')
+      worst = open.map(&:last).select(&:finite?).max
+      add.call('fill_not_touching_container', { i: s[:i], distance_mm: worst && worst <= HANG_MM ? worst.round(1) : nil,
+                                                detail: "does not touch its container: #{text}" })
+    end
+
+    def self.side_name(n)
+      n[0].abs >= n[1].abs ? (n[0].positive? ? '+x' : '-x') : (n[1].positive? ? '+y' : '-y')
+    end
+
+    # ---------------------------------------------------------------- rule 2b: hanging parts
+    # Nothing under or beside the part within 300 mm (parts wholly above it do not count).
+    def self.check_hanging(s, solids, grid, add)
+      cands = grid.near(s, HANG_MM).map { |j| solids[j] }.reject { |o| o[:lo][2] >= s[:hi][2] - TOL_MM }
+      cands.sort_by! { |o| box_distance(s, o) }
+      best = Float::INFINITY
+      cands.each do |o|
+        d = solid_distance(s, o, HANG_MM)
+        best = d if d < best
+        return if best <= HANG_MM
+      end
+      add.call('hanging_part', { i: s[:i], distance_mm: nil, detail: 'nothing under or beside it within 300 mm' })
+    end
+
+    # ---------------------------------------------------------------- rule 2a: small gaps
+    # Two neighbouring parts with faces that face each other 5–50 mm apart over a real area.
+    def self.check_gap(a, b, add)
+      best = nil
+      a[:faces].each do |fa|
+        na = fa[:n]
+        pa = fa[:tris][0][0]
+        b[:faces].each do |fb|
+          nb = fb[:n]
+          next unless dot(na, nb) < -0.996
+
+          pb = fb[:tris][0][0]
+          d = dot(na, sub(pb, pa))
+          next unless d > TOL_MM && d <= GAP_MAX_MM
+
+          area = facing_area(fa, fb, na)
+          next if area < MIN_FACING_AREA_MM2
+
+          best = [d, area] if best.nil? || area > best[1]
+        end
+      end
+      return unless best
+
+      add.call('parts_gap', { i: a[:i], other: b[:i], distance_mm: best[0].round(1),
+                              detail: format('%.0f mm gap to the next part over %.2f m² of facing faces', best[0], best[1] / 1e6) })
+    end
+
+    # Area where two parallel faces overlap when seen along normal n.
+    def self.facing_area(fa, fb, n)
+      u = len(cross(n, [0, 0, 1])) > 0.1 ? cross(n, [0, 0, 1]) : cross(n, [1, 0, 0])
+      u = mul(u, 1.0 / len(u))
+      v = cross(n, u)
+      flat = ->(t) { t.map { |p| [dot(p, u), dot(p, v)] } }
+      ta = fa[:tris].map(&flat)
+      tb = fb[:tris].map(&flat)
+      total = 0.0
+      ta.each do |x|
+        xb = poly_box(x)
+        tb.each do |y|
+          yb = poly_box(y)
+          next if xb[0] > yb[2] || yb[0] > xb[2] || xb[1] > yb[3] || yb[1] > xb[3]
+
+          total += poly_area(clip(x, y))
+        end
+      end
+      total
+    end
+
+    def self.poly_box(p)
+      [p.map(&:first).min, p.map(&:last).min, p.map(&:first).max, p.map(&:last).max]
+    end
+
+    def self.poly_area(p)
+      return 0.0 if p.size < 3
+
+      s = 0.0
+      p.each_with_index { |a, k| b = p[(k + 1) % p.size]; s += a[0] * b[1] - b[0] * a[1] }
+      (s / 2.0).abs
+    end
+
+    # Sutherland–Hodgman: subject polygon clipped by a triangle (made counter-clockwise first).
+    def self.clip(subject, tri)
+      c = tri.dup
+      s = 0.0
+      c.each_with_index { |a, k| b = c[(k + 1) % 3]; s += a[0] * b[1] - b[0] * a[1] }
+      c.reverse! if s.negative?
+      out = subject
+      c.each_with_index do |e1, k|
+        e2 = c[(k + 1) % 3]
+        input = out
+        out = []
+        break if input.empty?
+
+        inside = ->(p) { (e2[0] - e1[0]) * (p[1] - e1[1]) - (e2[1] - e1[1]) * (p[0] - e1[0]) >= 0 }
+        input.each_with_index do |p, m|
+          q = input[(m + 1) % input.size]
+          if inside.call(q)
+            out << cut(p, q, e1, e2) unless inside.call(p)
+            out << q
+          elsif inside.call(p)
+            out << cut(p, q, e1, e2)
+          end
+        end
+      end
+      out
+    end
+
+    def self.cut(p, q, e1, e2)
+      a1 = e2[1] - e1[1]; b1 = e1[0] - e2[0]; c1 = a1 * e1[0] + b1 * e1[1]
+      a2 = q[1] - p[1]; b2 = p[0] - q[0]; c2 = a2 * p[0] + b2 * p[1]
+      det = a1 * b2 - a2 * b1
+      return p if det.abs < 1e-12
+
+      [(b2 * c1 - b1 * c2) / det, (a1 * c2 - a2 * c1) / det]
+    end
+  end
+end
