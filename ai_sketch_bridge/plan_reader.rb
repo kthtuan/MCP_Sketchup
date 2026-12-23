@@ -31,10 +31,23 @@ module AISketchBridge
       column: %w[COT COLUMN COLS COL PILLAR],
       wall: %w[TUONG WALL WALLS VACH XAY MURO PARED]
     }.freeze
+    # Dashed lines show what is above or hidden (beams, eaves, axes), never a wall, a door or glass.
+    DASHED_TYPE = /HIDDEN|DASH|KHUAT|CENTER|PHANTOM|DOT|DIVIDE|ACAD_ISO(?!01)/
+    DASHED_LAYER = /KHUAT|HIDDEN|HIDE|DASH/
     ROLES = %w[wall door window column ignore].freeze
 
-    Seg = Struct.new(:a, :b, :role, :layer)
-    Arc = Struct.new(:c, :r, :p, :q, :m, :role)
+    Seg = Struct.new(:a, :b, :role, :layer, :dashed, :mark)
+    Arc = Struct.new(:c, :r, :p, :q, :m, :role, :mark)
+    # One door or window symbol (a block or a closed outline): its box on the squared plan.
+    Mark = Struct.new(:box, :role, :radius) do
+      def span(axis)
+        axis == :x ? [box[0], box[2]] : [box[1], box[3]]
+      end
+
+      def band(axis)
+        span(axis == :x ? :y : :x)
+      end
+    end
     # A straight wall along the sweep: across = [lo, hi], along = [s, e].
     Wall = Struct.new(:axis, :lo, :hi, :s, :e, :openings, :id) do
       def thick
@@ -68,7 +81,7 @@ module AISketchBridge
         scale = choose_scale(raw, wall_layers, doc, notes)
         turn = main_angle(raw[:segs].select { |s| wall_layers[s.layer] })
         flat = square(raw, scale, turn)
-        walls = find_walls(flat[:segs].select { |s| wall_layers[s.layer] })
+        walls = find_walls(solid_lines(flat[:segs].select { |s| wall_layers[s.layer] }))
         if walls.empty?
           return { 'status' => 'no_walls', 'layers' => layer_report(raw, wall_layers), 'check' => notes,
                    'next_step' => 'No pairs of parallel lines at a wall distance were found. Ask the user which layers are walls and pass them in layer_roles, or give a region around the floor plan.' }
@@ -84,11 +97,16 @@ module AISketchBridge
 
         raise ArgumentError, "More than #{MAX_WALLS} wall pieces here. Name the wall layers in layer_roles." if walls.size > MAX_WALLS
 
-        flat[:marks] = flat[:segs].select { |g| %i[door window opening].include?(g.role) }
-        flat[:other] = flat[:segs].reject { |g| wall_layers[g.layer] && walls.size > 300 }
+        symbols = find_symbols(flat)
+        flat[:frames], flat[:symbols] = symbols.partition { |_, m| elevation?(m) }.map(&:to_h)
+        drawn = flat[:segs].reject { |g| g.dashed || flat[:frames].key?(g.mark) }
+        flat[:marks] = drawn.select { |g| %i[door window opening].include?(g.role) }
+        flat[:other] = drawn.reject { |g| wall_layers[g.layer] && walls.size > 300 }
         columns = find_columns(flat)
         walls, loose = explain_breaks(walls, flat, columns, notes)
+        symbols_in_solid_walls(walls, flat)
         walls = windows_in_solid_walls(walls, flat)
+        doors_by_elevation(walls, flat, notes)
         walls = join(walls)
         result(doc, flat, walls, columns, loose, notes, scale, turn, raw, wall_layers, request)
       end
@@ -129,7 +147,10 @@ module AISketchBridge
         hidden = Hash.new { |h, n| l = doc[:layers][n]; h[n] = !l.nil? && (l[:color].to_i.negative? || l[:flags].to_i.anybits?(1)) }
         inside = ->(pts) { region.nil? || pts.any? { |x, y| x.between?(region[0], region[2]) && y.between?(region[1], region[3]) } }
 
-        walk = lambda do |ents, chain, parent_layer, parent_role|
+        dashed = Hash.new { |h, n| h[n] = plain(n).match?(DASHED_LAYER) || plain(doc[:layers][n]&.dig(:ltype)).match?(DASHED_TYPE) }
+        marks = 0
+
+        walk = lambda do |ents, chain, parent_layer, parent_role, mark|
           tp = ->(pt) { chain.reverse.reduce(pt) { |p, ins| Drawing.transform_point(p, ins, doc[:blocks][ins[:name]][:base]) } }
           ents.each do |ent|
             layer = ent[:layer] == '0' && parent_layer ? parent_layer : ent[:layer]
@@ -138,6 +159,7 @@ module AISketchBridge
               next
             end
             role = mapping.key?(layer.downcase) ? mapping[layer.downcase] : (parent_role || roles[layer])
+            dash = ent[:ltype] ? plain(ent[:ltype]).match?(DASHED_TYPE) || plain(layer).match?(DASHED_LAYER) : dashed[layer]
             case ent[:type]
             when 'INSERT'
               block = doc[:blocks][ent[:name]]
@@ -147,17 +169,19 @@ module AISketchBridge
               corners = [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]].map(&tp)
               kind = parent_role || block_roles[ent[:name]] || (%i[door window opening column ignore].include?(role) ? role : nil)
               out[:shapes] << [corners, kind] if kind == :column && inside.(corners)
-              walk.call(block[:entities], chain + [ent], layer, kind)
+              inner = mark || (%i[door window opening].include?(kind) ? marks += 1 : nil)
+              walk.call(block[:entities], chain + [ent], layer, kind, inner)
             when 'LINE'
-              add_seg(out, tp.(ent[:p][0, 2]), tp.(ent[:p][2, 2]), role, layer, inside)
+              add_seg(out, tp.(ent[:p][0, 2]), tp.(ent[:p][2, 2]), role, layer, inside, dash, mark)
             when 'POLYLINE'
               pts = ent[:pts].map(&tp)
               pts += [pts.first] if ent[:closed] && pts.size > 2
+              own = mark || (ent[:closed] && %i[door window opening].include?(role) ? marks += 1 : nil)
               pts.each_cons(2).with_index do |(a, b), i|
                 if ent[:bulges][i].to_f.abs > 0.01
-                  add_bulge(out, ent[:pts][i], ent[:pts][(i + 1) % ent[:pts].size], ent[:bulges][i], tp, role, layer, inside)
+                  add_bulge(out, ent[:pts][i], ent[:pts][(i + 1) % ent[:pts].size], ent[:bulges][i], tp, role, layer, inside, own)
                 else
-                  add_seg(out, a, b, role, layer, inside)
+                  add_seg(out, a, b, role, layer, inside, dash, own)
                 end
               end
               closed = pts.size > 3 && Math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 1e-6
@@ -166,7 +190,7 @@ module AISketchBridge
               c, r = ent[:c], ent[:r]
               sweep = (ent[:a1] - ent[:a0]) % 360.0
               on = ->(deg) { tp.([c[0] + r * Math.cos(deg * Math::PI / 180), c[1] + r * Math.sin(deg * Math::PI / 180)]) }
-              add_arc(out, tp.(c), on.(ent[:a0]), on.(ent[:a0] + sweep), on.(ent[:a0] + sweep / 2), role, layer, inside)
+              add_arc(out, tp.(c), on.(ent[:a0]), on.(ent[:a0] + sweep), on.(ent[:a0] + sweep / 2), role, layer, inside, mark)
             when 'CIRCLE'
               c, r = ent[:c], ent[:r]
               pts = [[c[0] - r, c[1] - r], [c[0] + r, c[1] - r], [c[0] + r, c[1] + r], [c[0] - r, c[1] + r]].map(&tp)
@@ -177,28 +201,28 @@ module AISketchBridge
             end
           end
         end
-        walk.call(doc[:entities], [], nil, nil)
+        walk.call(doc[:entities], [], nil, nil, nil)
         out
       end
 
-      def add_seg(out, a, b, role, layer, inside)
-        out[:segs] << Seg.new(a, b, role, layer) if role != :ignore && inside.([a, b]) && (a[0] != b[0] || a[1] != b[1])
+      def add_seg(out, a, b, role, layer, inside, dashed, mark)
+        out[:segs] << Seg.new(a, b, role, layer, dashed, mark) if role != :ignore && inside.([a, b]) && (a[0] != b[0] || a[1] != b[1])
       end
 
-      def add_arc(out, c, p, q, m, role, layer, inside)
+      def add_arc(out, c, p, q, m, role, layer, inside, mark)
         return if role == :ignore || !inside.([c, p, q])
 
-        out[:arcs] << Arc.new(c, Math.hypot(p[0] - c[0], p[1] - c[1]), p, q, m, role)
+        out[:arcs] << Arc.new(c, Math.hypot(p[0] - c[0], p[1] - c[1]), p, q, m, role, mark)
         out[:curved][layer] += 1 if role == :wall
       end
 
       # A bulged polyline edge as an arc: bulge = tan(angle / 4).
-      def add_bulge(out, a, b, bulge, tp, role, layer, inside)
+      def add_bulge(out, a, b, bulge, tp, role, layer, inside, mark)
         dx, dy = b[0] - a[0], b[1] - a[1]
         k = (1.0 / bulge - bulge) / 4.0
         c = [(a[0] + b[0]) / 2 - dy * k, (a[1] + b[1]) / 2 + dx * k]
         m = [(a[0] + b[0]) / 2 + dy * bulge / 2, (a[1] + b[1]) / 2 - dx * bulge / 2]
-        add_arc(out, tp.(c), tp.(a), tp.(b), tp.(m), role, layer, inside)
+        add_arc(out, tp.(c), tp.(a), tp.(b), tp.(m), role, layer, inside, mark)
       end
 
       # ------------------------------------------------- layers, unit, direction
@@ -213,7 +237,7 @@ module AISketchBridge
         named = raw[:segs].select { |s| s.role == :wall }.map(&:layer).uniq
         return named.to_h { |l| [l, true] } if named.any?
 
-        scores = raw[:segs].select { |s| s.role.nil? }.group_by(&:layer).transform_values { |list| pair_length(list, scale) }
+        scores = raw[:segs].select { |s| s.role.nil? && !s.dashed }.group_by(&:layer).transform_values { |list| pair_length(list, scale) }
         best = scores.values.max.to_f
         return {} unless best.positive?
 
@@ -256,13 +280,19 @@ module AISketchBridge
         a = -turn * Math::PI / 180
         co, si = Math.cos(a) * scale, Math.sin(a) * scale
         f = ->(p) { [p[0] * co - p[1] * si, p[0] * si + p[1] * co] }
-        { segs: raw[:segs].map { |s| Seg.new(f.(s.a), f.(s.b), s.role, s.layer) },
-          arcs: raw[:arcs].map { |r| Arc.new(f.(r.c), r.r * scale, f.(r.p), f.(r.q), f.(r.m), r.role) },
+        { segs: raw[:segs].map { |s| Seg.new(f.(s.a), f.(s.b), s.role, s.layer, s.dashed, s.mark) },
+          arcs: raw[:arcs].map { |r| Arc.new(f.(r.c), r.r * scale, f.(r.p), f.(r.q), f.(r.m), r.role, r.mark) },
           texts: raw[:texts].map { |t, p, h, l| [t, f.(p), h * scale, l] },
           shapes: raw[:shapes].map { |pts, role| [pts.map(&f), role] } }
       end
 
       # -------------------------------------------------------------------- walls
+
+      # Wall lines without the dashed ones, unless the whole layer is drawn dashed.
+      def solid_lines(segs)
+        solid = segs.reject(&:dashed)
+        solid.size * 2 >= segs.size ? solid : segs
+      end
 
       # Lines along one axis as { offset => [[from, to], ...] }, joined where they touch.
       def face_lines(segs, axis)
@@ -318,8 +348,16 @@ module AISketchBridge
 
         bands = Hash.new { |h, k| h[k] = [] }
         strips.each { |s, e, act| bundles(act).each { |b| pairs(b, usual).each { |lo, hi| bands[[lo, hi]] << [s, e] } } }
-        bands.flat_map do |(lo, hi), spans|
+        same_faces(bands).flat_map do |(lo, hi), spans|
           merge(spans, 1.0).select { |s, e| e - s >= [hi - lo, 100.0].max - 1.0 }.map { |s, e| Wall.new(axis, lo, hi, s, e, []) }
+        end
+      end
+
+      # Pieces of one wall drawn a few millimetres apart get the faces of the longest piece.
+      def same_faces(bands)
+        bands.sort_by { |_, spans| -spans.sum { |s, e| e - s } }.each_with_object({}) do |((lo, hi), spans), out|
+          key = out.keys.find { |a, b| (a - lo).abs <= 5 && (b - hi).abs <= 5 } || [lo, hi]
+          (out[key] ||= []).concat(spans)
         end
       end
 
@@ -365,7 +403,7 @@ module AISketchBridge
           break if done
         end
         big = boxes.map { |b| (b[2] - b[0]) * (b[3] - b[1]) }.max
-        boxes.select { |b| (b[2] - b[0]) * (b[3] - b[1]) >= big * 0.1 && [b[2] - b[0], b[3] - b[1]].min > 1500 }.sort_by { |b| [b[0], b[1]] }
+        boxes.select { |b| (b[2] - b[0]) * (b[3] - b[1]) >= big * 0.15 && [b[2] - b[0], b[3] - b[1]].min > 1500 }.sort_by { |b| [b[0], b[1]] }
       end
 
       # file_mm: region_mm uses the unit written in the file, like mode summary does, even when that unit is wrong.
@@ -391,6 +429,87 @@ module AISketchBridge
 
           box
         end.uniq { |b| b.map { |v| (v / 20).round } }
+      end
+
+      # --------------------------------------------------- door and window symbols
+
+      def find_symbols(flat)
+        points = Hash.new { |h, k| h[k] = [] }
+        role = {}
+        radius = Hash.new(0.0)
+        flat[:segs].each do |g|
+          next if g.mark.nil? || g.dashed
+
+          points[g.mark].push(g.a, g.b)
+          role[g.mark] ||= g.role
+        end
+        flat[:arcs].each do |a|
+          next if a.mark.nil?
+
+          points[a.mark].push(a.p, a.q, a.m)
+          role[a.mark] ||= a.role
+          radius[a.mark] = [radius[a.mark], a.r].max
+        end
+        points.to_h { |id, pts| [id, Mark.new(Drawing.bbox_of(pts), role[id], radius[id])] }
+      end
+
+      # The front view of a door or window, laid flat on the plan beside its opening. A plain door
+      # symbol is as large, but there the swing is about as wide as the symbol.
+      def elevation?(mark)
+        w, d = mark.box[2] - mark.box[0], mark.box[3] - mark.box[1]
+        [w, d].min > MAX_THICK + 100 && mark.radius < [w, d].max * 0.4
+      end
+
+      # How deep the front view beside this opening is, nil if there is none as wide as the opening.
+      def elevation_depth(wall, opening, flat)
+        width = opening.e - opening.s
+        flat[:frames].values.filter_map do |m|
+          s, e = m.span(wall.axis)
+          lo, hi = m.band(wall.axis)
+          next unless lo <= wall.hi + TOUCH && hi >= wall.lo - TOUCH
+          next unless [e, opening.e].min - [s, opening.s].max >= width * 0.9 && e - s <= width * 1.25
+
+          hi - lo
+        end.max
+      end
+
+      # Openings with the same symbol, told apart by the front view laid beside them: a door is taller
+      # than the windows, or has no front view while the windows have one.
+      def doors_by_elevation(walls, flat, notes)
+        list = walls.flat_map { |w| w.openings.map { |o| [o, elevation_depth(w, o, flat)] } }
+        depths = list.filter_map(&:last)
+        return if depths.size < 3
+
+        low = depths.select { |d| d <= 1900 }
+        usual = depths.group_by { |d| (d / 50).round }.values.max_by(&:size)
+        return if low.size < 2 && usual.size < 3
+
+        limit = low.size >= 2 ? 1900 : usual.max + 150
+        changed = false
+        list.each do |o, depth|
+          next if o.sure
+
+          o.kind = depth && depth <= limit ? 'window' : 'door'
+          o.sure = changed = true
+        end
+        notes << 'Doors and windows share one symbol here. They were told apart by the front views laid beside the openings: no front view, or a taller one, was read as a door. Show the user the list of doors and windows to confirm.' if changed
+      end
+
+      # Openings drawn as a symbol over a wall whose faces run through: the symbol that fills the wall
+      # from face to face gives the true width, sliding leaves and tracks beside it do not.
+      def symbols_in_solid_walls(walls, flat)
+        walls.each do |w|
+          flat[:symbols].each_value do |m|
+            s, e = m.span(w.axis)
+            lo, hi = m.band(w.axis)
+            next unless (e - s).between?(MIN_OPENING, MAX_OPENING) && s >= w.s - 1 && e <= w.e + 1
+            next unless lo.between?(w.lo - 40, w.lo + 10) && hi.between?(w.hi - 10, w.hi + 40)
+            next if w.openings.any? { |o| o.s < e - 1 && o.e > s + 1 }
+
+            w.openings << (evidence(s, e, w, flat) || Opening.new('window', s, e, nil, nil, nil, false))
+          end
+          w.openings.sort_by!(&:s)
+        end
       end
 
       # ------------------------------------------------------ breaks and openings
@@ -453,6 +572,15 @@ module AISketchBridge
           return Opening.new('door', s, e, double ? 'both' : ((big.c[i] - s).abs < (big.c[i] - e).abs ? 'start' : 'end'), side, double ? 2 : 1, true)
         end
 
+        # Leaves hung inside the opening, with fixed glass or a side leaf next to them.
+        inner = flat[:arcs].select do |a|
+          %i[door opening].include?(a.role) && a.r.between?(450, 1300) && a.c[j].between?(wall.lo - slack, wall.hi + slack) && a.c[i].between?(s + 90, e - 90)
+        end
+        if inner.any?
+          side = inner[0].m[j] > (wall.lo + wall.hi) / 2 ? 'plus' : 'minus'
+          return Opening.new('door', s, e, nil, side, [inner.map { |a| a.c[i].round }.uniq.size, 2].min, true)
+        end
+
         # Lines of a door or window: along the wall, or a leaf as long as the opening that starts at a jamb.
         near = flat[:marks].select do |g|
           [g.a[j], g.b[j]].max >= wall.lo - TOUCH && [g.a[j], g.b[j]].min <= wall.hi + TOUCH &&
@@ -469,8 +597,9 @@ module AISketchBridge
         return Opening.new('door', s, e, nil, nil, nil, true) if near.any? { |g| g.role == :door }
         return Opening.new(glass ? 'window' : 'door', s, e, nil, nil, nil, false) if near.any?
 
-        # Thin lines of an unnamed layer inside the wall, from side to side: glass.
-        pane = flat[:other].select { |g| (g.a[j] - g.b[j]).abs < 1 && g.a[j].between?(wall.lo - 1, wall.hi + 1) && [g.a[i], g.b[i]].min <= s + TOUCH && [g.a[i], g.b[i]].max.between?(e - TOUCH, e + TOUCH) && [g.a[i], g.b[i]].min >= s - TOUCH }
+        # Thin lines of an unnamed layer inside the wall, from side to side: glass. Lines on the faces
+        # only are a floor edge or a beam.
+        pane = flat[:other].select { |g| (g.a[j] - g.b[j]).abs < 1 && g.a[j].between?(wall.lo + 5, wall.hi - 5) && [g.a[i], g.b[i]].min <= s + TOUCH && [g.a[i], g.b[i]].max.between?(e - TOUCH, e + TOUCH) && [g.a[i], g.b[i]].min >= s - TOUCH }
         pane.size >= 1 ? Opening.new('window', s, e, nil, nil, nil, false) : nil
       end
 
@@ -509,6 +638,8 @@ module AISketchBridge
             # An open door leaf resting on this wall is no window.
             next if flat[:arcs].any? { |a| a.c[j].between?(w.lo - 80, w.hi + 80) && [(a.c[i] - s).abs, (a.c[i] - e).abs].min <= 60 && (a.r - (e - s)).abs <= 60 }
             next if lines.none? { |g| g.role == :window } && lines.select { |g| [g.a[i], g.b[i]].max > s && [g.a[i], g.b[i]].min < e }.map { |g| g.a[j].round }.uniq.size < 2
+            # Pockets or leaves of a sliding door, drawn right beside the opening.
+            next if lines.none? { |g| g.role == :window } && w.openings.any? { |o| (o.e - s).abs <= TOUCH || (o.s - e).abs <= TOUCH }
             next if s < w.s - TOUCH || e > w.e + TOUCH || e - s < MIN_OPENING || w.openings.any? { |o| o.s < e - 1 && o.e > s + 1 }
 
             w.openings << Opening.new('window', s, e, nil, nil, nil, true)
@@ -617,9 +748,12 @@ module AISketchBridge
         notes << "About #{(slanted / 1000).round(1)} m of wall lines run at another angle and were not read as walls." if slanted > 500
         notes << "Lines on hidden or frozen layers were skipped: #{raw[:hidden].keys.first(12).join(', ')}." if raw[:hidden].any?
         loose.each do |axis, lo, hi, s, e|
+          next if walls.any? { |w| w.axis == axis && w.lo < hi && w.hi > lo && w.s <= s + TOUCH && w.e >= e - TOUCH }
+
           r = axis == :x ? [s, lo, e, hi] : [lo, s, hi, e]
           p = place.(r)
-          notes << "Break of #{(e - s).round} mm in a wall at x #{p['x_from']}..#{p['x_to']}, y #{p['y_from']}..#{p['y_to']} with no door or window drawn. Ask: open passage, door or window?"
+          ask = beam_over?(axis, lo, hi, s, e, flat) ? 'Only dashed lines cross it, so it was left open as a passage under a beam. Confirm with the user.' : 'Ask: open passage, door or window?'
+          notes << "Break of #{(e - s).round} mm in a wall at x #{p['x_from']}..#{p['x_to']}, y #{p['y_from']}..#{p['y_to']} with no door or window drawn. #{ask}"
         end
         alone = walls.select { |w| walls.none? { |o| o != w && touch?(o.rect, w.rect) } && columns.none? { |c| touch?(c, w.rect) } }
         notes << "Walls that touch nothing, possibly furniture or a fence: #{alone.map(&:id).first(20).join(', ')}." if alone.any?
@@ -640,6 +774,12 @@ module AISketchBridge
           'layers' => layer_report(raw, wall_layers), 'check' => notes,
           'next_step' => 'Show the user the counts, sizes and every line of check, and correct the draft with the answers. x runs from the left, y from the bottom of the drawing. If remote tool plan_project is available call it with the fields of plan_project plus parts, wall_mm and the levels the user gives; build only after the user agrees.'
         }
+      end
+
+      def beam_over?(axis, lo, hi, s, e, flat)
+        i, j = axis == :x ? [0, 1] : [1, 0]
+        lines = flat[:segs].select { |g| g.dashed && (g.a[j] - g.b[j]).abs < 1 && g.a[j].between?(lo - TOUCH, hi + TOUCH) }
+        merge(lines.map { |g| [g.a[i], g.b[i]].minmax.map { |v| v.clamp(s, e) } }, 60).sum { |a, b| b - a } >= (e - s) * 0.6
       end
 
       def touch?(a, b)

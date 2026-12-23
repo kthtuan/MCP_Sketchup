@@ -217,6 +217,55 @@ r = R.recognise(s.doc(units: 1))
 r = R.recognise(s.doc(units: 1), 'region' => r['plans'][1]['region_mm'])
 compare('second plan of a file with the wrong unit', r)
 
+# Every opening is the same plain symbol on one layer, without swings. The front view of each window lies
+# beside it; dashed beams cross the open passages; a sliding door has its pockets drawn in an unbroken wall.
+def symbol(sheet, x1, y1, x2, y2) = sheet.poly('CUA', [[x1, y1], [x2, y1], [x2, y2], [x1, y2]])
+
+def front_view(sheet, name, w, d)
+  lines = [[0, 0, w, 0], [w, 0, w, d], [w, d, 0, d], [0, d, 0, 0], [60, 0, 60, d], [w - 60, 0, w - 60, d], [0, 60, w, 60], [0, d - 60, w, d - 60]]
+  sheet.blocks.concat([0, 'BLOCK', 2, name, 10, 0, 20, 0] + lines.flat_map { |a, b, c, e| [0, 'LINE', 8, '0', 10, a, 20, b, 11, c, 21, e] } + [0, 'ENDBLK'])
+end
+
+def symbol_plan(own_linetype: true)
+  s = Sheet.new
+  [0, 200, 7800, 8000].each { |y| s.line('TUONG', y.between?(1, 7999) ? 200 : 0, y, y.between?(1, 7999) ? 9800 : 10_000, y) }
+  [0, 200, 9800, 10_000].each { |x| s.line('TUONG', x, x.between?(1, 9999) ? 200 : 0, x, x.between?(1, 9999) ? 7800 : 8000) }
+  # Inside wall with an open passage from 3000 to 5000 under a beam, then solid with a sliding door.
+  [4000, 4200].each do |y|
+    s.line('TUONG', 200, y, 3000, y)
+    s.line('TUONG', 5000, y, 9800, y)
+    s.line(own_linetype ? '0' : 'BEAM', 3000, y, 5000, y)
+    s.out.concat([6, 'HIDDEN2']) if own_linetype
+  end
+  [3000, 5000].each { |x| s.line('TUONG', x, 4000, x, 4200) }
+  symbol(s, 6500, 4000 - 8, 7700, 4200 + 8)
+  symbol(s, 5700, 4050, 6500, 4150)
+  symbol(s, 7700, 4050, 8500, 4150)
+  front_view(s, '*U7', 1500, 2200)
+  front_view(s, '*U8', 2600, 2700)
+  [1000, 4000, 7000].each do |x| # windows
+    symbol(s, x, 7800, x + 1500, 8000)
+    s.insert('CUA', '*U7', x, 7900, 1, 1, 0)
+  end
+  symbol(s, 1000, 0, 1900, 200)   # door, no front view
+  symbol(s, 5000, 0, 7600, 200)   # terrace door, tall front view that runs across the plan
+  s.insert('CUA', '*U8', 5000, -2600, 1, 1, 0)
+  s
+end
+r = R.recognise(symbol_plan.doc)
+near = ->(type) { rects(r, type).sort }
+check('same symbol everywhere: windows are those with the usual front view', near.('window').map { |b| b[0, 2] } == [[1000, 2500], [4000, 5500], [7000, 8500]], r['parts'].inspect)
+check('same symbol everywhere: the others are doors, sliding door at its true width', near.('door').map { |b| b[0, 2] } == [[1000, 1900], [5000, 7600], [6500, 7700]], r['parts'].inspect)
+check('the way doors were told apart is reported', r['check'].any? { |c| c.include?('front views') }, r['check'].inspect)
+check('dashed beam is no window: passage stays open and is asked about', r['check'].any? { |c| c.include?('Break of 2000 mm') && c.include?('beam') }, r['check'].inspect)
+check('front views make no walls', r['counts']['wall'] == 6 && r['front_mm'] == 10_000 && r['depth_mm'] == 8000, r['parts'].inspect)
+d = symbol_plan(own_linetype: false).doc
+d[:layers]['BEAM'] = { name: 'BEAM', flags: 0, color: 7, ltype: 'DASHED' }
+r2 = R.recognise(d)
+check('dashed by layer reads the same', r2['parts'] == r['parts'] && r2['check'] == r['check'], r2['check'].inspect)
+table = AISketchBridge::Drawing.parse([0, 'SECTION', 2, 'TABLES', 0, 'TABLE', 2, 'LAYER', 0, 'LAYER', 2, 'BEAM', 70, 0, 62, 7, 6, 'HIDDEN', 0, 'ENDTAB', 0, 'ENDSEC', 0, 'EOF'].each_slice(2).map { |c, v| "#{c}\n#{v}\n" }.join)
+check('layer linetype is read', table[:layers]['BEAM'][:ltype] == 'HIDDEN', table[:layers].inspect)
+
 # A big sheet: twelve floors and a lot of furniture lines.
 s = Sheet.new
 12.times do |n|

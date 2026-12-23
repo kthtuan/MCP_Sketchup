@@ -180,6 +180,7 @@ module AISketchBridge
             when 2 then current[:name] = value.strip
             when 70 then current[:flags] = value.to_i
             when 62 then current[:color] = value.to_i
+            when 6 then current[:ltype] = value.strip
             end
           end
           i += 1
@@ -236,6 +237,7 @@ module AISketchBridge
             case type
             when 'POLYLINE'
               poly, i = read_old_polyline(data, pairs, i)
+              keep_linetype(poly, data)
               out << poly
             when 'INSERT'
               ins = build_entity('INSERT', data)
@@ -245,6 +247,7 @@ module AISketchBridge
               out << ins if ins
             else
               ent = build_entity(type, data)
+              keep_linetype(ent, data) if ent && %w[LINE POLYLINE].include?(ent[:type])
               out << ent if ent
             end
           else
@@ -252,6 +255,12 @@ module AISketchBridge
           end
         end
         i
+      end
+
+      # Only written when the entity has its own linetype; otherwise the layer decides.
+      def keep_linetype(ent, data)
+        own = data.find { |c, _| c == 6 }
+        ent[:ltype] = own[1].strip if own && !own[1].strip.casecmp?('BYLAYER')
       end
 
       def read_attribs(pairs, i)
