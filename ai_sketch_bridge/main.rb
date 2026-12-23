@@ -16,6 +16,7 @@ Sketchup.require('ai_sketch_bridge/sections')
 Sketchup.require('ai_sketch_bridge/hatch_dialog')
 Sketchup.require('ai_sketch_bridge/assembly_checks')
 Sketchup.require('ai_sketch_bridge/joint_checks')
+Sketchup.require('ai_sketch_bridge/receipts')
 Sketchup.require('ai_sketch_bridge/power_tools')
 Sketchup.require('ai_sketch_bridge/svg_extrude')
 Sketchup.require('ai_sketch_bridge/updates')
@@ -48,6 +49,7 @@ module AISketchBridge
       File.expand_path('hatch_dialog.rb', EXTENSION_ROOT),
       File.expand_path('assembly_checks.rb', EXTENSION_ROOT),
       File.expand_path('joint_checks.rb', EXTENSION_ROOT),
+      File.expand_path('receipts.rb', EXTENSION_ROOT),
       File.expand_path('power_tools.rb', EXTENSION_ROOT),
       File.expand_path('svg_extrude.rb', EXTENSION_ROOT),
       File.expand_path('updates.rb', EXTENSION_ROOT),
@@ -300,6 +302,12 @@ module AISketchBridge
     raise ArgumentError, 'Request is too large.' if raw.bytesize > 131_072
 
     request = JSON.parse(raw)
+    raise ArgumentError, 'Invalid request.' unless request.is_a?(Hash)
+
+    # The request file name is the gateway's random id; a request_id sent by the AI (to resend a
+    # request safely) takes its place.
+    file_id = File.basename(request_path, '.request')
+    request['request_id'] = file_id unless Receipts.valid_id?(request['request_id'])
     answer = { 'ok' => true, 'result' => dispatch(request) }
   rescue StandardError => e
     answer = { 'ok' => false, 'error' => e.message }
@@ -419,14 +427,50 @@ module AISketchBridge
     }
   end
 
+  def self.receipts_journal
+    return nil unless @session && File.directory?(@session)
+
+    Receipts::Journal.new(File.join(@session, Receipts::FILE_NAME))
+  end
+
+  # Edits go through the receipt journal: recorded before they start and when they end, and run
+  # only once for a request id.
   def self.dispatch(request)
     check_deadline(request)
     model = Sketchup.active_model
     raise 'Open a SketchUp model first.' unless model
 
+    tool = request.fetch('tool')
+    journal = Receipts.edit_tool?(tool) ? receipts_journal : nil
+    return dispatch_tool(model, request) unless journal
+
+    journal.run(request['request_id'], tool, request, model_token(model)) { dispatch_tool(model, request) }
+  end
+
+  # model_info with receipt_id: what happened to an earlier editing request.
+  def self.receipt_lookup(model, id)
+    journal = receipts_journal
+    entry = journal && journal.lookup(id)
+    unless entry
+      return { 'id' => id, 'state' => 'not_found',
+               'note' => 'No editing request with this id reached SketchUp in this bridge session, so it built nothing. ' \
+                         '(Receipts are kept until the bridge is stopped or reloaded.)' }
+    end
+
+    out = entry.reject { |k, _| k == 'model_token' }
+    out['same_model'] = entry['model_token'] == model_token(model)
+    out['note'] = case entry['state']
+                  when 'committed' then 'It was built and committed. Do not send it again; continue from created_ids.'
+                  when 'rolled_back' then 'It was undone: nothing from it is in the model. Fix the request and send it again.'
+                  else 'It started but has not reported an end: wait, then look it up again before doing anything.'
+                  end
+    out
+  end
+
+  def self.dispatch_tool(model, request)
     case request.fetch('tool')
     when 'model_info'
-      {
+      info = {
         'model_token' => model_token(model), 'title' => model.title,
         'bridge_extension_version' => extension_version,
         'protocol_version' => protocol_version,
@@ -441,6 +485,12 @@ module AISketchBridge
         'installed_extensions' => model_extensions_summary,
         'tags_summary' => model_tags_summary(model)
       }
+      if request.key?('receipt_id')
+        raise ArgumentError, 'receipt_id must be 32 lowercase hex characters.' unless Receipts.valid_id?(request['receipt_id'])
+
+        info['receipt'] = receipt_lookup(model, request['receipt_id'])
+      end
+      info
     when 'list_materials'
       list_materials(model)
     when 'list_entities'

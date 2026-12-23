@@ -104,6 +104,10 @@ Bản 1.8.5 có **32 công cụ cục bộ** trong [máy chủ Node.js](node/lib
 
 `save_project` lưu **hồ sơ dự án** ngay trong file .skp: một bảng JSON do AI ghi (kích thước đọc từ bản vẽ, cao độ các tầng, bảng kiểm, giá trị giả định, câu trả lời của bạn, tiến độ dựng), tối đa 64 KB, plugin giữ nguyên không đọc nội dung. Kèm theo được tối đa 8 ảnh tham khảo do bạn chọn (png, jpg, webp, pdf): nếu file .skp đã lưu, ảnh được chép vào thư mục `<tên file>_AI_Sketch_Bridge` cạnh file, không ghi đè file khác cùng tên. Mỗi lần lưu tăng số `revision`; AI phải gửi đúng revision vừa đọc nên hai cuộc chat không ghi đè lẫn nhau. `read_project` đọc lại hồ sơ, kèm trạng thái từng ảnh (còn hay mất, có bị sửa không). Mở chat mới hoặc đổi ứng dụng AI, chỉ cần bảo AI gọi `read_project` trước là làm tiếp được. Hồ sơ không được gửi lên máy chủ remote.
 
+**Kích thước đã chốt**: `save_project` nhận thêm `locked_sizes`, danh sách tối đa 64 kích thước bạn đã duyệt (tên hoặc persistent id cấu kiện, trục x/y/z theo trục riêng của cấu kiện, giá trị mm, sai số cho phép, nguồn: bản vẽ, ghi kích thước, bạn nói). `read_project` và `check_model` đo lại từng kích thước trên mô hình và trả `pass`, `fail` hoặc `unverified` (không tìm thấy cấu kiện, hoặc nhiều cấu kiện trùng tên: khi đó nên chốt bằng persistent id).
+
+**Biên nhận lệnh sửa**: mỗi lệnh sửa mô hình mang một mã `request_id`. Plugin ghi sổ biên nhận (bắt đầu, đã xong kèm id cấu kiện tạo ra, hoặc đã hoàn tác) trong thư mục phiên của bridge, không ghi vào file .skp nên không làm file đổi trạng thái và không thêm bước Undo. Khi lệnh sửa quá thời gian, lỗi báo mã lệnh và bảo AI gọi `model_info` với `receipt_id` để xem lệnh đã chạy chưa, thay vì gửi lại (dễ dựng trùng). Gửi lại với cùng `request_id` thì plugin trả biên nhận cũ, không dựng lần hai. Sổ giữ 200 lệnh gần nhất và mất khi dừng hoặc nạp lại bridge.
+
 `crop_image` cắt một vùng của file ảnh trên máy ở độ phân giải gốc (vùng tính theo tỉ lệ 0–1 từ góc trên trái, kết quả tối đa 2000 px mỗi chiều) và lưu vào `~/.ai_sketch_bridge/captures/`. Ứng dụng AI thường chỉ thấy ảnh bản vẽ đã thu nhỏ; cắt từng dãy kích thước giúp AI đọc đúng chữ số nhỏ thay vì đoán.
 
 `place_entourage` đặt cây, người, xe từ `~/.ai_sketch_bridge/components/`: ảnh `.png` nền trong suốt thành hình face-me (luôn quay về camera) theo chiều cao `height_mm`, file `.skp` được co giãn đều theo chiều cao. Chép các cây hay dùng từ thư viện vào thư mục này.
@@ -189,6 +193,8 @@ ruby tests/test_curves.rb
 ruby tests/test_toolbar.rb
 ruby tests/test_updates.rb
 ruby tests/test_joint_checks.rb
+ruby tests/test_receipts.rb
+ruby tests/test_locked_sizes.rb
 python package.py
 ```
 

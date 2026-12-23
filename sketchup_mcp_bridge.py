@@ -6,6 +6,7 @@ and local model_token / session data is never sent remotely.
 """
 
 import json
+import math
 import os
 import re
 import ssl
@@ -191,15 +192,36 @@ def unsupported_tool_message(tool: str, running_version: str | None = None) -> s
     )
 
 
-def exchange(tool: str, timeout: float, **arguments) -> dict:
+REQUEST_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
+REQUEST_ID_HELP = (
+    "Optional. Only to send again a request that timed out: pass the request id named in the error. "
+    "SketchUp then returns the old receipt instead of building it a second time."
+)
+
+
+def edit_timeout_message(request_id: str, seconds: float) -> str:
+    return (
+        f"SketchUp did not answer within {int(seconds)} s. Request id: {request_id}. Do not send this command again. "
+        f'Call model_info with receipt_id "{request_id}": committed means it was built (continue from created_ids), '
+        "rolled_back means nothing was built, started means it is still running (wait and look again), "
+        f'not_found means it never reached SketchUp. To resend anyway, pass request_id "{request_id}" so it cannot be built twice.'
+    )
+
+
+def exchange(tool: str, timeout: float, request_id: str | None = None, **arguments) -> dict:
     session = active_session()
     meta = session_meta(session)
     if meta is not None and isinstance(meta.get("tools"), list) and tool not in meta["tools"]:
         raise RuntimeError(unsupported_tool_message(tool, meta.get("extension_version")))
-    request_id = uuid.uuid4().hex
-    pending = session / f"{request_id}.request"
-    temporary = session / f"{request_id}.sending"
-    response = session / f"{request_id}.response"
+    edit = "model_token" in arguments
+    if request_id is not None and (not edit or not isinstance(request_id, str) or not REQUEST_ID_PATTERN.fullmatch(request_id)):
+        raise ValueError("request_id must be 32 lowercase hex characters, as named in the timeout error.")
+    file_id = uuid.uuid4().hex
+    if edit:
+        arguments["request_id"] = request_id or file_id
+    pending = session / f"{file_id}.request"
+    temporary = session / f"{file_id}.sending"
+    response = session / f"{file_id}.response"
     deadline = time.time() + timeout
     wall_limit = time.monotonic() + timeout
     try:
@@ -220,6 +242,8 @@ def exchange(tool: str, timeout: float, **arguments) -> dict:
                     raise RuntimeError(unsupported_tool_message(tool))
                 raise RuntimeError(error)
             return result["result"]
+        if edit:
+            raise TimeoutError(edit_timeout_message(arguments["request_id"], timeout))
         raise TimeoutError("SketchUp did not respond in time. Inspect the model before retrying.")
     finally:
         for path in (temporary, pending, response):
@@ -227,9 +251,13 @@ def exchange(tool: str, timeout: float, **arguments) -> dict:
 
 
 @mcp.tool()
-def model_info() -> dict:
-    """Read the active model and get the model_token required for editing."""
-    return exchange("model_info", 8)
+def model_info(receipt_id: str | None = None) -> dict:
+    """Read the active model and get the model_token required for editing. receipt_id: the request id named in a timeout error; the answer's receipt says whether that edit was committed (with created_ids), rolled_back, still started, or not_found (it never reached SketchUp and built nothing)."""
+    if receipt_id is None:
+        return exchange("model_info", 8)
+    if not isinstance(receipt_id, str) or not REQUEST_ID_PATTERN.fullmatch(receipt_id):
+        raise ValueError("receipt_id must be 32 lowercase hex characters.")
+    return exchange("model_info", 8, receipt_id=receipt_id)
 
 
 @mcp.tool()
@@ -372,11 +400,45 @@ def crop_image(path: str, region: list[float] | None = None) -> dict:
 
 MAX_PROJECT_RECORD_BYTES = 65536
 PROJECT_IMAGE_PATTERN = re.compile(r"\.(png|jpe?g|webp|pdf)$", re.IGNORECASE)
+MAX_LOCKED_SIZES = 64
+LOCKED_SIZE_KEYS = {"target", "axis", "value_mm", "tolerance_mm", "source"}
+
+
+def locked_sizes_error(items) -> str | None:
+    """Shape of locked_sizes, the same rules as the other bridges. Returns an error message or None."""
+    if not isinstance(items, list) or len(items) > MAX_LOCKED_SIZES:
+        return f"locked_sizes must be a list of at most {MAX_LOCKED_SIZES} sizes."
+    seen = set()
+    for t in items:
+        if not isinstance(t, dict):
+            return "Each locked size must be an object."
+        for k in t:
+            if k not in LOCKED_SIZE_KEYS:
+                return f"Unknown locked size field: {k}"
+        target = t.get("target")
+        if not isinstance(target, str) or not target.strip() or len(target) > 128 or re.search(r"[\x00-\x1f]", target):
+            return "target must be a part name or persistent id of up to 128 characters."
+        if t.get("axis") not in ("x", "y", "z"):
+            return "axis must be x, y or z."
+        value = t.get("value_mm")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0 or value > 1_000_000:
+            return "value_mm must be a size above 0 and up to 1000000 mm."
+        tol = t.get("tolerance_mm")
+        if isinstance(tol, bool) or not isinstance(tol, (int, float)) or not math.isfinite(tol) or tol < 0 or tol > 1000:
+            return "tolerance_mm must be from 0 to 1000 mm."
+        source = t.get("source")
+        if not isinstance(source, str) or not source.strip() or len(source) > 300:
+            return "source must say where the size came from (up to 300 characters)."
+        key = f"{target.strip()}:{t['axis']}"
+        if key in seen:
+            return f"{key} is listed twice."
+        seen.add(key)
+    return None
 
 
 @mcp.tool()
 def read_project() -> dict:
-    """Read the project record kept in this .skp by save_project: record (the JSON object as saved, or null when there is none), revision, saved_at and the reference images with exists and hash_matches (false when the file was moved or changed). Read-only. Call it at the start of every new chat about a model, before building, so work goes on from the saved record instead of starting over."""
+    """Read the project record kept in this .skp by save_project: record (the JSON object as saved, or null when there is none), revision, saved_at, the reference images with exists and hash_matches (false when the file was moved or changed), and locked_sizes with size_checks: each approved size measured again on the model as pass, fail or unverified. Read-only. Call it at the start of every new chat about a model, before building, so work goes on from the saved record instead of starting over."""
     return exchange("read_project", 30)
 
 
@@ -386,8 +448,10 @@ def save_project(
     record: dict,
     base_revision: int | None = Field(default=None, ge=0),
     image_paths: list[str] | None = None,
+    locked_sizes: list[dict] | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Keep a project record inside the .skp so any later chat, with any AI client, can go on from it: record is a JSON object of your own (dimensions read from drawings, levels, checklist, assumptions, answers, build progress), at most 64 KB, stored as is without being checked. Send base_revision = the revision read_project returned (0 or none for a model without a record); a stale revision is refused so two chats do not overwrite each other. image_paths: up to 8 reference images on this computer the user chose (png, jpg, jpeg, webp, pdf); in a saved model they are copied to a folder next to the .skp named <model>_AI_Sketch_Bridge, never overwriting another file, and each is kept with its name, path and sha256. One undo step; asks the user like other edits. Nothing is sent to the remote planner."""
+    """Keep a project record inside the .skp so any later chat, with any AI client, can go on from it: record is a JSON object of your own (dimensions read from drawings, levels, checklist, assumptions, answers, build progress), at most 64 KB, stored as is without being checked. Send base_revision = the revision read_project returned (0 or none for a model without a record); a stale revision is refused so two chats do not overwrite each other. image_paths: up to 8 reference images on this computer the user chose (png, jpg, jpeg, webp, pdf); in a saved model they are copied to a folder next to the .skp named <model>_AI_Sketch_Bridge, never overwriting another file, and each is kept with its name, path and sha256. One undo step; asks the user like other edits. Nothing is sent to the remote planner. locked_sizes: sizes the user approved (up to 64): target (a part name or persistent id), axis x, y or z along the part's own axes, value_mm, tolerance_mm and source (where the size came from: drawing, dimension text, user). Leave locked_sizes out to keep the saved list, send [] to clear it. read_project and check_model measure them again and answer pass, fail or unverified for each."""
     if not isinstance(record, dict):
         raise ValueError("record must be a JSON object.")
     size = len(json.dumps(record, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"))
@@ -405,7 +469,12 @@ def save_project(
             if not PROJECT_IMAGE_PATTERN.search(item.strip()):
                 raise ValueError(f"Only png, jpg, jpeg, webp and pdf files can be kept: {Path(item).name}")
         payload["image_paths"] = image_paths
-    return exchange("save_project", 90, **payload)
+    if locked_sizes is not None:
+        problem = locked_sizes_error(locked_sizes)
+        if problem:
+            raise ValueError(problem)
+        payload["locked_sizes"] = locked_sizes
+    return exchange("save_project", 90, request_id=request_id, **payload)
 
 
 @mcp.tool()
@@ -414,6 +483,7 @@ def create_boxes(
     boxes: list[Box],
     parent_group: str | None = None,
     parent_path: list[str] | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Create 1–12 named solid box groups at world coordinates after local confirmation. Only for plain rectangular blocks: for folded, angled, L/U-shaped, chamfered or curved parts use create_extrusions or extrude_svg."""
     if not 1 <= len(boxes) <= 12:
@@ -426,7 +496,7 @@ def create_boxes(
         payload["parent_group"] = parent_group
     if parent_path is not None:
         payload["parent_path"] = parent_path
-    return exchange("create_boxes", 45, **payload)
+    return exchange("create_boxes", 45, request_id=request_id, **payload)
 
 
 # [x, y] or [x, y, bulge]: the bulge bends the segment that starts at the point.
@@ -454,6 +524,7 @@ def create_extrusions(
     profiles: list[ExtrusionProfile],
     parent_group: str | None = None,
     parent_path: list[str] | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Draw closed profiles and extrude them as editable groups after confirmation."""
     if not 1 <= len(profiles) <= 12:
@@ -466,7 +537,7 @@ def create_extrusions(
         payload["parent_group"] = parent_group
     if parent_path is not None:
         payload["parent_path"] = parent_path
-    return exchange("create_extrusions", 45, **payload)
+    return exchange("create_extrusions", 45, request_id=request_id, **payload)
 
 
 class MeshSpec(BaseModel):
@@ -487,6 +558,7 @@ def create_mesh(
     meshes: list[MeshSpec],
     parent_group: str | None = None,
     parent_path: list[str] | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Create 1–8 true 3D polygon meshes/solids (sloped roofs, gables, chamfers, polyhedra)."""
     if not 1 <= len(meshes) <= 8:
@@ -499,7 +571,7 @@ def create_mesh(
         payload["parent_group"] = parent_group
     if parent_path is not None:
         payload["parent_path"] = parent_path
-    return exchange("create_mesh", 45, **payload)
+    return exchange("create_mesh", 45, request_id=request_id, **payload)
 
 
 class CurveSpec(BaseModel):
@@ -516,6 +588,7 @@ def create_curves(
     curves: list[CurveSpec],
     parent_group: str | None = None,
     parent_path: list[str] | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Create 1–16 named 3D guide curves/polylines in mm."""
     if not 1 <= len(curves) <= 16:
@@ -528,7 +601,7 @@ def create_curves(
         payload["parent_group"] = parent_group
     if parent_path is not None:
         payload["parent_path"] = parent_path
-    return exchange("create_curves", 45, **payload)
+    return exchange("create_curves", 45, request_id=request_id, **payload)
 
 
 @mcp.tool()
@@ -538,6 +611,7 @@ def setup_tags(
     folders: list[dict] | None = None,
     materials: bool = False,
     textures: bool = False,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Create SketchUp Tag Folders, Tags, RGB colors, and dash styles from a preset or custom folders. materials=True also creates one material per m_* tag (named like the tag) without changing materials already in the model. textures: true gives every m_* material that has only a colour a texture: <tag>.skm or a picture in the materials folder first, else SketchUp's own material for that family (brick, marble/stone, concrete, wood, metal, tile, plaster, roofing, ground); materials that already have a texture are never changed. It can be sent alone."""
     if not preset and not folders and not textures:
@@ -551,7 +625,7 @@ def setup_tags(
         payload["materials"] = True
     if textures:
         payload["textures"] = True
-    return exchange("setup_tags", 20, **payload)
+    return exchange("setup_tags", 20, request_id=request_id, **payload)
 
 
 class FollowMeSweep(BaseModel):
@@ -575,6 +649,7 @@ def follow_me(
     sweeps: list[FollowMeSweep],
     parent_group: str | None = None,
     parent_path: list[str] | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Sweep 1–8 2D cross-section profiles along a flat path_2d_mm (exact mitres, arcs) or a free path_3d_mm."""
     if not 1 <= len(sweeps) <= 8:
@@ -587,7 +662,7 @@ def follow_me(
         payload["parent_group"] = parent_group
     if parent_path is not None:
         payload["parent_path"] = parent_path
-    return exchange("follow_me", 45, **payload)
+    return exchange("follow_me", 45, request_id=request_id, **payload)
 
 
 class BooleanOp(BaseModel):
@@ -600,13 +675,14 @@ class BooleanOp(BaseModel):
 
 
 @mcp.tool()
-def boolean_solid(model_token: str, operations: list[BooleanOp]) -> dict:
+def boolean_solid(model_token: str, operations: list[BooleanOp], request_id: str | None = Field(default=None, description=REQUEST_ID_HELP)) -> dict:
     """Run 1–16 SketchUp Pro Solid Tools boolean ops (subtract, trim, union, intersect)."""
     if not 1 <= len(operations) <= 16:
         raise ValueError("Send between 1 and 16 boolean operations.")
     return exchange(
         "boolean_solid",
         45,
+        request_id=request_id,
         model_token=model_token,
         operations=[op.model_dump(mode="json", exclude_none=True) for op in operations],
     )
@@ -620,7 +696,7 @@ class MaterialAssignment(BaseModel):
 
 
 @mcp.tool()
-def apply_materials(model_token: str, assignments: list[MaterialAssignment]) -> dict:
+def apply_materials(model_token: str, assignments: list[MaterialAssignment], request_id: str | None = Field(default=None, description=REQUEST_ID_HELP)) -> dict:
     """Apply named materials, texture maps (from ~/.ai_sketch_bridge/materials/), and optional tags
     to 1–64 existing groups matched by target_id or target_name.
     """
@@ -629,6 +705,7 @@ def apply_materials(model_token: str, assignments: list[MaterialAssignment]) -> 
     return exchange(
         "apply_materials",
         45,
+        request_id=request_id,
         model_token=model_token,
         assignments=[item.model_dump(mode="json", exclude_none=True) for item in assignments],
     )
@@ -644,6 +721,7 @@ def group_entities(
     as_component: bool = False,
     parent_group: str | None = None,
     parent_path: list[str] | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Wrap existing entities into a single named Group or reusable Component after confirmation."""
     if not target_ids and not target_names:
@@ -659,7 +737,7 @@ def group_entities(
         payload["parent_group"] = parent_group
     if parent_path is not None:
         payload["parent_path"] = parent_path
-    return exchange("group_entities", 45, **payload)
+    return exchange("group_entities", 45, request_id=request_id, **payload)
 
 
 class TransformOp(BaseModel):
@@ -674,13 +752,14 @@ class TransformOp(BaseModel):
 
 
 @mcp.tool()
-def transform_entities(model_token: str, operations: list[TransformOp]) -> dict:
+def transform_entities(model_token: str, operations: list[TransformOp], request_id: str | None = Field(default=None, description=REQUEST_ID_HELP)) -> dict:
     """Move, 3D-rotate, mirror, and/or scale 1–32 Groups/ComponentInstances after confirmation."""
     if not 1 <= len(operations) <= 32:
         raise ValueError("Send between 1 and 32 transform operations.")
     return exchange(
         "transform_entities",
         45,
+        request_id=request_id,
         model_token=model_token,
         operations=[op.model_dump(mode="json", exclude_none=True) for op in operations],
     )
@@ -714,6 +793,7 @@ def clone_entities(
     clones: list[CloneItem],
     parent_group: str | None = None,
     parent_path: list[str] | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Clone 1–32 existing Groups/Components with 3D rotation, mirror, scale, and linear_array."""
     if not 1 <= len(clones) <= 32:
@@ -726,7 +806,7 @@ def clone_entities(
         payload["parent_group"] = parent_group
     if parent_path is not None:
         payload["parent_path"] = parent_path
-    return exchange("clone_entities", 45, **payload)
+    return exchange("clone_entities", 45, request_id=request_id, **payload)
 
 
 @mcp.tool()
@@ -734,6 +814,7 @@ def delete_entities(
     model_token: str,
     target_ids: list[str] | None = None,
     target_names: list[str] | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Delete 1–128 Groups/ComponentInstances matched by target_ids or target_names (undoable)."""
     if not target_ids and not target_names:
@@ -743,7 +824,7 @@ def delete_entities(
         payload["target_ids"] = target_ids
     if target_names:
         payload["target_names"] = target_names
-    return exchange("delete_entities", 45, **payload)
+    return exchange("delete_entities", 45, request_id=request_id, **payload)
 
 
 class ComponentPlacement(BaseModel):
@@ -763,6 +844,7 @@ def place_component(
     placements: list[ComponentPlacement],
     parent_group: str | None = None,
     parent_path: list[str] | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Load and place 1–16 local .skp components from ~/.ai_sketch_bridge/components/."""
     if not 1 <= len(placements) <= 16:
@@ -775,7 +857,7 @@ def place_component(
         payload["parent_group"] = parent_group
     if parent_path is not None:
         payload["parent_path"] = parent_path
-    return exchange("place_component", 45, **payload)
+    return exchange("place_component", 45, request_id=request_id, **payload)
 
 
 @mcp.tool()
@@ -790,6 +872,7 @@ def create_section(
     hide_tags: list[str] | None = None,
     faces: bool = True,
     fill: Literal["hatch", "material", "white", "black"] | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Create a named section plane and a scene for it in one undoable step: kind "plan" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind "section" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene. fill: "hatch" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; "material" uses the flat material colour; "white" or "black" fill every cut. The fill is remembered on the section plane."""
     payload: dict = {"model_token": model_token, "name": name, "kind": kind, "faces": faces}
@@ -804,7 +887,7 @@ def create_section(
         payload["hide_tags"] = hide_tags[:64]
     if fill is not None:
         payload["fill"] = fill
-    return exchange("create_section", 120, **payload)
+    return exchange("create_section", 120, request_id=request_id, **payload)
 
 
 @mcp.tool()
@@ -814,6 +897,7 @@ def update_section(
     section_id: str | None = None,
     fill: Literal["hatch", "material", "white", "black"] | None = None,
     hatch_overrides: dict[str, dict] | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: "hatch" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; "material" uses the flat material colour; "white" or "black" fill every cut. The fill is remembered on the section plane. hatch_overrides: per-material settings saved in the model and used by every section, keyed like the materials list update_section returns: an m_* tag (m_brick…), or for a part without one its tag and material joined by · (A-WALL · Concrete): pattern (ansi31, ansi32, ansi33, ansi37, concrete, plaster, insulation, wood, earth, stone, glass, membrane, solid), scale_mm, background and line (#rrggbb), fill; an empty object {} resets a material to the automatic hatch. The user can set the same in Extensions > AI Sketch Bridge > Section Hatch."""
     if name is None and section_id is None:
@@ -829,7 +913,7 @@ def update_section(
         if len(hatch_overrides) > 64:
             raise ValueError("hatch_overrides takes at most 64 materials.")
         payload["hatch_overrides"] = hatch_overrides
-    return exchange("update_section", 120, **payload)
+    return exchange("update_section", 120, request_id=request_id, **payload)
 
 
 @mcp.tool()
@@ -839,6 +923,7 @@ def create_key_board(
     swatch_mm: tuple[float, float] | None = None,
     text_height_mm: float | None = Field(default=None, ge=20, le=1000),
     origin_mm: tuple[float, float, float] | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Build or rebuild the KEY board: one swatch and label per m_* / face_* / edge_* tag used in the model, with the tag's material, placed beside the model (or at origin_mm) for LayOut. Rebuilding replaces the old board in place."""
     payload: dict = {"model_token": model_token}
@@ -850,7 +935,7 @@ def create_key_board(
         payload["text_height_mm"] = text_height_mm
     if origin_mm is not None:
         payload["origin_mm"] = list(origin_mm)
-    return exchange("create_key_board", 45, **payload)
+    return exchange("create_key_board", 45, request_id=request_id, **payload)
 
 
 class EntouragePlacement(BaseModel):
@@ -863,12 +948,12 @@ class EntouragePlacement(BaseModel):
 
 
 @mcp.tool()
-def place_entourage(model_token: str, placements: list[EntouragePlacement]) -> dict:
+def place_entourage(model_token: str, placements: list[EntouragePlacement], request_id: str | None = Field(default=None, description=REQUEST_ID_HELP)) -> dict:
     """Place trees, plants, people and cars from ~/.ai_sketch_bridge/components/: a .png/.jpg (cut-out with transparency) becomes a face-me image standing on origin_mm, scaled to height_mm; a .skp is scaled uniformly to height_mm. Use it for every tree and plant instead of modelling them from boxes."""
     items = [p.model_dump(exclude_none=True) for p in placements[:24]]
     for item in items:
         item["origin_mm"] = list(item["origin_mm"])
-    return exchange("place_entourage", 45, model_token=model_token, placements=items)
+    return exchange("place_entourage", 45, request_id=request_id, model_token=model_token, placements=items)
 
 
 @mcp.tool()
@@ -876,12 +961,13 @@ def run_ruby(
     model_token: str,
     code: str = Field(min_length=1, max_length=30000),
     purpose: str | None = Field(default=None, max_length=200),
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Run a Ruby script in SketchUp for geometry the other tools cannot build well: arrays of fins or slats, panel cladding, patterned screens, textured materials, many similar parts in one go. Off until the user turns on Extensions > AI Sketch Bridge > Allow AI to run Ruby code; the user sees the whole script and approves each run unless their 30-minute auto-approve is on, and it is one Undo step (undone on error). The script sees model and entities (active entities); use .mm for lengths, put new geometry in named, tagged groups, and do not touch files, network or other models. Prefer plan_* planners for doors, windows, stairs, roofs and mouldings. Returns the script's value, printed output and how many entities it added."""
     payload: dict = {"model_token": model_token, "code": code}
     if purpose is not None:
         payload["purpose"] = purpose
-    return exchange("run_ruby", 120, **payload)
+    return exchange("run_ruby", 120, request_id=request_id, **payload)
 
 
 class SvgPath(BaseModel):
@@ -904,6 +990,7 @@ def extrude_svg(
     rotate_z_deg: float | None = None,
     baseline_y: float | None = None,
     group: str | None = Field(default=None, min_length=1, max_length=64),
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
     """Build parts from a 2D vector trace instead of boxes. Send SVG path data (d), one closed path per part (M L H V C S Q T A Z, absolute or relative; inner closed subpaths become holes), traced at mm_per_unit scale (default 1 = mm). view elevation: drawn as seen from the front (x right, y down); each path is pushed back into +Y by depth_mm, starting offset_mm from origin_mm y (negative offset = projects in front of the wall line). view plan: drawn from above (x right, y down = toward the street); each path is pushed up by height_mm from origin_mm z + offset_mm. The drawing's lowest point (or baseline_y) sits on origin_mm. Use it for every part that is not a plain box: folded or angled fins and frames (trace their plan), frames with openings, arches, stepped or sloped parapets, curved canopies. When building from a photo, first show the user the SVG trace and a table of parts (name, plan shape, depth or projection, material) and get approval."""
     payload: dict = {"model_token": model_token, "paths": [p.model_dump(exclude_none=True) for p in paths[:40]]}
@@ -912,7 +999,7 @@ def extrude_svg(
             payload[key] = value
     if origin_mm is not None:
         payload["origin_mm"] = list(origin_mm)
-    return exchange("extrude_svg", 45, **payload)
+    return exchange("extrude_svg", 45, request_id=request_id, **payload)
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):

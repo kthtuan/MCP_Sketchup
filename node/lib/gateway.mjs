@@ -183,9 +183,9 @@ export const READ_DRAWING_SCHEMA = {
 };
 const READ_DRAWING_KEYS = ['path', 'mode', 'region', 'origin_mm', 'layers', 'types', 'expand_blocks', 'limit'];
 export const READ_PROJECT_DESCRIPTION =
-  'Read the project record kept in this .skp by save_project: record (the JSON object as saved, or null when there is none), revision, saved_at and the reference images with exists and hash_matches (false when the file was moved or changed). Read-only. Call it at the start of every new chat about a model, before building, so work goes on from the saved record instead of starting over.';
+  'Read the project record kept in this .skp by save_project: record (the JSON object as saved, or null when there is none), revision, saved_at, the reference images with exists and hash_matches (false when the file was moved or changed), and locked_sizes with size_checks: each approved size measured again on the model as pass, fail or unverified. Read-only. Call it at the start of every new chat about a model, before building, so work goes on from the saved record instead of starting over.';
 export const SAVE_PROJECT_DESCRIPTION =
-  'Keep a project record inside the .skp so any later chat, with any AI client, can go on from it: record is a JSON object of your own (dimensions read from drawings, levels, checklist, assumptions, answers, build progress), at most 64 KB, stored as is without being checked. Send base_revision = the revision read_project returned (0 or none for a model without a record); a stale revision is refused so two chats do not overwrite each other. image_paths: up to 8 reference images on this computer the user chose (png, jpg, jpeg, webp, pdf); in a saved model they are copied to a folder next to the .skp named <model>_AI_Sketch_Bridge, never overwriting another file, and each is kept with its name, path and sha256. One undo step; asks the user like other edits. Nothing is sent to the remote planner.';
+  'Keep a project record inside the .skp so any later chat, with any AI client, can go on from it: record is a JSON object of your own (dimensions read from drawings, levels, checklist, assumptions, answers, build progress), at most 64 KB, stored as is without being checked. Send base_revision = the revision read_project returned (0 or none for a model without a record); a stale revision is refused so two chats do not overwrite each other. image_paths: up to 8 reference images on this computer the user chose (png, jpg, jpeg, webp, pdf); in a saved model they are copied to a folder next to the .skp named <model>_AI_Sketch_Bridge, never overwriting another file, and each is kept with its name, path and sha256. One undo step; asks the user like other edits. Nothing is sent to the remote planner. locked_sizes: sizes the user approved (up to 64): target (a part name or persistent id), axis x, y or z along the part\'s own axes, value_mm, tolerance_mm and source (where the size came from: drawing, dimension text, user). Leave locked_sizes out to keep the saved list, send [] to clear it. read_project and check_model measure them again and answer pass, fail or unverified for each.';
 export const SAVE_PROJECT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -195,8 +195,44 @@ export const SAVE_PROJECT_SCHEMA = {
     record: { type: 'object' },
     base_revision: { type: 'integer', minimum: 0 },
     image_paths: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', minLength: 1, maxLength: 1024 } },
+    locked_sizes: {
+      type: 'array',
+      maxItems: 64,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['target', 'axis', 'value_mm', 'tolerance_mm', 'source'],
+        properties: {
+          target: { type: 'string', minLength: 1, maxLength: 128 },
+          axis: { type: 'string', enum: ['x', 'y', 'z'] },
+          value_mm: { type: 'number', minimum: 0.001, maximum: 1000000 },
+          tolerance_mm: { type: 'number', minimum: 0, maximum: 1000 },
+          source: { type: 'string', minLength: 1, maxLength: 300 },
+        },
+      },
+    },
   },
 };
+export const SAVE_PROJECT_KEYS = ['model_token', 'record', 'base_revision', 'image_paths', 'locked_sizes', 'request_id'];
+export const MAX_LOCKED_SIZES = 64;
+// Shape of locked_sizes, checked by every bridge before SketchUp sees it. Returns an error message or null.
+export function lockedSizesError(list) {
+  if (!Array.isArray(list) || list.length > MAX_LOCKED_SIZES) return `locked_sizes must be a list of at most ${MAX_LOCKED_SIZES} sizes.`;
+  const seen = new Set();
+  for (const t of list) {
+    if (!t || typeof t !== 'object' || Array.isArray(t)) return 'Each locked size must be an object.';
+    for (const k of Object.keys(t)) if (!['target', 'axis', 'value_mm', 'tolerance_mm', 'source'].includes(k)) return `Unknown locked size field: ${k}`;
+    if (typeof t.target !== 'string' || !t.target.trim() || t.target.length > 128 || /[\x00-\x1f]/.test(t.target)) return 'target must be a part name or persistent id of up to 128 characters.';
+    if (!['x', 'y', 'z'].includes(t.axis)) return 'axis must be x, y or z.';
+    if (typeof t.value_mm !== 'number' || !Number.isFinite(t.value_mm) || t.value_mm <= 0 || t.value_mm > 1000000) return 'value_mm must be a size above 0 and up to 1000000 mm.';
+    if (typeof t.tolerance_mm !== 'number' || !Number.isFinite(t.tolerance_mm) || t.tolerance_mm < 0 || t.tolerance_mm > 1000) return 'tolerance_mm must be from 0 to 1000 mm.';
+    if (typeof t.source !== 'string' || !t.source.trim() || t.source.length > 300) return 'source must say where the size came from (up to 300 characters).';
+    const key = `${t.target.trim()}:${t.axis}`;
+    if (seen.has(key)) return `${key} is listed twice.`;
+    seen.add(key);
+  }
+  return null;
+}
 export const CROP_IMAGE_DESCRIPTION =
   'Cut a region out of an image file on this computer (png, jpg, jpeg, bmp, tif, webp) at its original resolution, to read small dimension text, levels and labels on a drawing or photo that you only see scaled down. region is [left, top, right, bottom] as shares 0 to 1 of the width and height, from the top left (default: the whole image). The longest side of the result is at most 2000 px; a larger region is scaled down, so crop smaller pieces to read fine text. Read-only: writes a PNG to ~/.ai_sketch_bridge/captures/ and returns its path, the source size and the crop in pixels.';
 export const CROP_IMAGE_SCHEMA = {
@@ -228,6 +264,19 @@ const READ_ONLY_TOOLS = new Set([
   'crop_image',
 ]);
 const EDIT_TOOLS = new Set(KNOWN_TOOLS.filter((t) => !READ_ONLY_TOOLS.has(t)));
+export const REQUEST_ID_PATTERN = /^[0-9a-f]{32}$/;
+export const RECEIPT_ID_DESCRIPTION =
+  'receipt_id: the request id named in a timeout error; the answer\'s receipt says whether that edit was committed (with created_ids), rolled_back, still started, or not_found (it never reached SketchUp and built nothing).';
+export const REQUEST_ID_DESCRIPTION =
+  'Optional. Only to send again a request that timed out: pass the request id named in the error. SketchUp then returns the old receipt instead of building it a second time.';
+export function editTimeoutMessage(requestId, seconds) {
+  return (
+    `SketchUp did not answer within ${seconds} s. Request id: ${requestId}. Do not send this command again. ` +
+    `Call model_info with receipt_id "${requestId}": committed means it was built (continue from created_ids), ` +
+    'rolled_back means nothing was built, started means it is still running (wait and look again), ' +
+    `not_found means it never reached SketchUp. To resend anyway, pass request_id "${requestId}" so it cannot be built twice.`
+  );
+}
 const FORBIDDEN_REMOTE_KEYS = new Set([
   'model_token',
   'session',
@@ -661,11 +710,11 @@ export function buildCatalog() {
   const wr = { readOnlyHint: false, destructiveHint: false, openWorldHint: false, idempotentHint: false };
   const de = { readOnlyHint: false, destructiveHint: true, openWorldHint: false, idempotentHint: false };
 
-  return [
+  const catalog = [
     {
       name: 'model_info',
-      description: 'Read active SketchUp model title, version, entity count, installed_extensions (loaded plugins), tags_summary (existing tags/folders and detected naming scheme: none, ifc_bim, discipline_codes or custom), materials_dir, captures_dir, components_dir and model_token.',
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      description: 'Read active SketchUp model title, version, entity count, installed_extensions (loaded plugins), tags_summary (existing tags/folders and detected naming scheme: none, ifc_bim, discipline_codes or custom), materials_dir, captures_dir, components_dir and model_token. ' + RECEIPT_ID_DESCRIPTION,
+      inputSchema: { type: 'object', properties: { receipt_id: { type: 'string', pattern: '^[0-9a-f]{32}$' } }, additionalProperties: false },
       annotations: ro,
     },
     {
@@ -1164,6 +1213,11 @@ export function buildCatalog() {
       annotations: wr,
     },
   ];
+  // Every editing tool takes an optional request_id, so a request can be sent again without being built twice.
+  for (const t of catalog) {
+    if (EDIT_TOOLS.has(t.name)) t.inputSchema.properties.request_id = { type: 'string', pattern: '^[0-9a-f]{32}$', description: REQUEST_ID_DESCRIPTION };
+  }
+  return catalog;
 }
 
 // --- Local SketchUp File-IPC ---
@@ -1257,8 +1311,15 @@ export async function callLocalTool(tool, args) {
   const edit = EDIT_TOOLS.has(tool);
   requireCond(readOnly || edit, 'Unknown tool.');
   requireCond(args && typeof args === 'object' && !Array.isArray(args), 'Invalid tool arguments.');
-  if (tool === 'model_info' || tool === 'list_materials' || tool === 'list_extensions') {
+  if (tool === 'list_materials' || tool === 'list_extensions') {
     requireCond(Object.keys(args).length === 0, 'Invalid tool arguments.');
+  }
+  if (tool === 'model_info') {
+    for (const k of Object.keys(args)) requireCond(k === 'receipt_id', `Unknown model_info argument: ${k}`);
+    if ('receipt_id' in args) requireCond(typeof args.receipt_id === 'string' && REQUEST_ID_PATTERN.test(args.receipt_id), 'receipt_id must be 32 lowercase hex characters.');
+  }
+  if (edit && 'request_id' in args) {
+    requireCond(typeof args.request_id === 'string' && REQUEST_ID_PATTERN.test(args.request_id), 'request_id must be 32 lowercase hex characters, as named in the timeout error.');
   }
 
   if (tool === 'read_project') {
@@ -1277,11 +1338,15 @@ export async function callLocalTool(tool, args) {
   }
 
   if (tool === 'save_project') {
-    for (const k of Object.keys(args)) requireCond(['model_token', 'record', 'base_revision', 'image_paths'].includes(k), `Unknown save_project argument: ${k}`);
+    for (const k of Object.keys(args)) requireCond(SAVE_PROJECT_KEYS.includes(k), `Unknown save_project argument: ${k}`);
     requireCond(args.record && typeof args.record === 'object' && !Array.isArray(args.record), 'record must be a JSON object.');
     const recordBytes = Buffer.byteLength(JSON.stringify(args.record), 'utf8');
     requireCond(recordBytes <= MAX_PROJECT_RECORD_BYTES, `record is ${recordBytes} bytes; the limit is ${MAX_PROJECT_RECORD_BYTES} bytes.`);
     if ('base_revision' in args) requireCond(Number.isInteger(args.base_revision) && args.base_revision >= 0, 'base_revision must be a whole number of 0 or more.');
+    if ('locked_sizes' in args) {
+      const problem = lockedSizesError(args.locked_sizes);
+      requireCond(problem === null, problem);
+    }
     if ('image_paths' in args) {
       requireCond(Array.isArray(args.image_paths) && args.image_paths.length >= 1 && args.image_paths.length <= 8, 'image_paths must list 1 to 8 files.');
       for (const p of args.image_paths) {
@@ -1330,6 +1395,8 @@ export async function callLocalTool(tool, args) {
       for (const k of ['path', 'region']) if (k in args) payload[k] = args[k];
     } else if (tool === 'read_drawing') {
       for (const k of READ_DRAWING_KEYS) if (k in args) payload[k] = args[k];
+    } else if (tool === 'model_info') {
+      if ('receipt_id' in args) payload.receipt_id = args.receipt_id;
     } else if (tool === 'select_entities') {
       if ('clear' in args) payload.clear = args.clear;
       if ('target_ids' in args) payload.target_ids = args.target_ids;
@@ -1337,9 +1404,12 @@ export async function callLocalTool(tool, args) {
     }
   }
 
+  let requestId = null;
   if (edit) {
     validateModelToken(args, session);
     payload.model_token = args.model_token;
+    requestId = args.request_id || crypto.randomBytes(16).toString('hex');
+    payload.request_id = requestId;
     if ('parent_group' in args) payload.parent_group = args.parent_group;
     if ('parent_path' in args) payload.parent_path = args.parent_path;
 
@@ -1419,7 +1489,7 @@ export async function callLocalTool(tool, args) {
       requireCond(Array.isArray(args.paths), 'Provide model_token and paths.');
       for (const k of ['view', 'mm_per_unit', 'origin_mm', 'rotate_z_deg', 'baseline_y', 'group', 'paths']) if (k in args) payload[k] = args[k];
     } else if (tool === 'save_project') {
-      for (const k of ['record', 'base_revision', 'image_paths']) if (k in args) payload[k] = args[k];
+      for (const k of ['record', 'base_revision', 'image_paths', 'locked_sizes']) if (k in args) payload[k] = args[k];
     } else if (tool === 'run_ruby') {
       requireCond(typeof args.code === 'string' && args.code.length > 0, 'Provide model_token and code.');
       payload.code = args.code;
@@ -1431,7 +1501,7 @@ export async function callLocalTool(tool, args) {
   const data = Buffer.from(JSON.stringify(payload), 'utf8');
   requireCond(data.length <= MAX_REQUEST_BYTES, 'Request exceeds 128 KiB.');
 
-  const prefix = path.join(session, crypto.randomBytes(16).toString('hex'));
+  const prefix = path.join(session, requestId && !('request_id' in args) ? requestId : crypto.randomBytes(16).toString('hex'));
   const tmp = `${prefix}.sending`;
   const req = `${prefix}.request`;
   const res = `${prefix}.response`;
@@ -1462,7 +1532,7 @@ export async function callLocalTool(tool, args) {
     }
     throw new Error(
       edit
-        ? 'SketchUp timed out. Inspect the model before any retry.'
+        ? editTimeoutMessage(requestId, seconds)
         : 'No reply in 8 seconds. Close dialogs in SketchUp and check Start bridge.'
     );
   } finally {

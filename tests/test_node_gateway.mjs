@@ -530,3 +530,97 @@ test('remote planner schemas are rewritten into the subset ChatGPT and Gemini ac
   walk(out);
   assert.deepEqual(portableSchema(null), { type: 'object', properties: {} });
 });
+
+test('write receipts: request ids, timeout wording and the read-only lookup', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  const id = '0123456789abcdef0123456789abcdef';
+  const msg = mod.editTimeoutMessage(id, 45);
+  assert.match(msg, new RegExp(`Request id: ${id}`));
+  assert.match(msg, /Do not send this command again/);
+  assert.match(msg, /model_info with receipt_id/);
+  const catalog = mod.buildCatalog();
+  const info = catalog.find((t) => t.name === 'model_info');
+  assert.equal(info.inputSchema.properties.receipt_id.pattern, '^[0-9a-f]{32}$');
+  assert.equal(info.annotations.readOnlyHint, true);
+  for (const t of catalog) {
+    const edit = t.annotations.readOnlyHint === false;
+    assert.equal(Boolean(t.inputSchema.properties.request_id), edit, `${t.name} request_id`);
+  }
+  await assert.rejects(() => mod.callLocalTool('model_info', { receipt_id: 'ABC' }), /32 lowercase hex/);
+  await assert.rejects(() => mod.callLocalTool('model_info', { other: 1 }), /Unknown model_info argument/);
+  await assert.rejects(() => mod.callLocalTool('create_boxes', { model_token: 'a'.repeat(32) + ':1', request_id: '../x', boxes: [] }), /request_id must be 32/);
+
+  // A stand-in SketchUp: every edit carries its request id; a resent one keeps the id it was given.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'asb-receipt-'));
+  const session = path.join(home, '.ai_sketch_bridge', 'c'.repeat(32));
+  fs.mkdirSync(session, { recursive: true });
+  fs.writeFileSync(path.join(session, 'alive'), '');
+  const seen = [];
+  const timer = setInterval(() => {
+    for (const f of fs.readdirSync(session)) {
+      if (!f.endsWith('.request')) continue;
+      const req = JSON.parse(fs.readFileSync(path.join(session, f), 'utf8'));
+      fs.unlinkSync(path.join(session, f));
+      seen.push({ file: f.slice(0, 32), req });
+      const result = req.tool === 'model_info' ? { title: 't', selected_count: 0, receipt: { id: req.receipt_id, state: 'committed' } } : { created: ['1'] };
+      fs.writeFileSync(path.join(session, f.replace('.request', '.response')), JSON.stringify({ ok: true, result }));
+    }
+  }, 20);
+  const prev = process.env.AI_SKETCH_HOME;
+  process.env.AI_SKETCH_HOME = home;
+  try {
+    const token = 'c'.repeat(32) + ':1';
+    const box = { name: 'A', origin_mm: [0, 0, 0], size_mm: [10, 10, 10] };
+    await mod.callLocalTool('create_boxes', { model_token: token, boxes: [box] });
+    assert.equal(seen[0].req.request_id, seen[0].file, 'a new edit uses its request file name as id');
+    await mod.callLocalTool('create_boxes', { model_token: token, boxes: [box], request_id: id });
+    assert.equal(seen[1].req.request_id, id);
+    assert.notEqual(seen[1].file, id, 'a resent request gets a fresh file name');
+    const looked = await mod.callLocalTool('model_info', { receipt_id: id });
+    assert.equal(seen[2].req.receipt_id, id);
+    assert.equal(seen[2].req.request_id, undefined, 'reads carry no request id');
+    assert.equal(JSON.stringify(looked).includes('committed'), true);
+  } finally {
+    clearInterval(timer);
+    if (prev === undefined) delete process.env.AI_SKETCH_HOME;
+    else process.env.AI_SKETCH_HOME = prev;
+  }
+
+  const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const rb = read('ai_sketch_bridge/main.rb');
+  const py = read('sketchup_mcp_bridge.py');
+  const cs = read('windows/Bridge.cs');
+  assert.match(rb, /Sketchup\.require\('ai_sketch_bridge\/receipts'\)/);
+  assert.match(rb, /File\.expand_path\('receipts\.rb', EXTENSION_ROOT\)/);
+  assert.match(rb, /journal\.run\(request\['request_id'\]/);
+  assert.match(py, /def edit_timeout_message\(/);
+  assert.match(py, /def model_info\(receipt_id/);
+  assert.match(cs, /static string EditTimeoutMessage\(/);
+  assert.match(cs, /payload\["request_id"\] = requestId/);
+  // Every Ruby edit tool is journalled.
+  const rubyEdits = read('ai_sketch_bridge/receipts.rb').match(/EDIT_TOOLS = %w\[([^\]]+)\]/)[1].split(/\s+/).filter(Boolean).sort();
+  const gatewayEdits = catalog.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name);
+  for (const t of gatewayEdits) assert.ok(rubyEdits.includes(t), `${t} is journalled`);
+});
+
+test('locked sizes are checked the same way before SketchUp sees them', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  const good = { target: 'Stair_Tread_01', axis: 'x', value_mm: 1200, tolerance_mm: 2, source: 'A-201' };
+  assert.equal(mod.lockedSizesError([good]), null);
+  assert.equal(mod.lockedSizesError([]), null);
+  assert.match(mod.lockedSizesError('x'), /at most 64/);
+  assert.match(mod.lockedSizesError([{ ...good, axis: 'w' }]), /axis/);
+  assert.match(mod.lockedSizesError([{ ...good, value_mm: 0 }]), /value_mm/);
+  assert.match(mod.lockedSizesError([{ ...good, tolerance_mm: -1 }]), /tolerance_mm/);
+  assert.match(mod.lockedSizesError([{ ...good, unit: 'mm' }]), /Unknown locked size field/);
+  assert.match(mod.lockedSizesError([good, { ...good, value_mm: 1100 }]), /listed twice/);
+  assert.match(mod.lockedSizesError([{ ...good, source: '' }]), /source/);
+  const call = (args) => mod.callLocalTool('save_project', { model_token: 'a'.repeat(32) + ':1', record: {}, ...args });
+  await assert.rejects(() => call({ locked_sizes: [{ ...good, axis: 'q' }] }), /axis must be x, y or z/);
+  assert.equal(mod.SAVE_PROJECT_SCHEMA.properties.locked_sizes.maxItems, 64);
+  const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(read('sketchup_mcp_bridge.py'), /def locked_sizes_error\(/);
+  assert.match(read('windows/Bridge.cs'), /static string LockedSizesError\(/);
+  assert.match(read('ai_sketch_bridge/sections.rb'), /'size_checks' => size_checks/);
+  assert.match(read('ai_sketch_bridge/project.rb'), /'size_checks' => size_checks\(model\)/);
+});

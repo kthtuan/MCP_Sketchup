@@ -501,7 +501,44 @@ static partial class Bridge
         "delete_entities", "place_component", "create_section", "update_section", "create_key_board",
         "place_entourage", "extrude_svg", "run_ruby", "save_project", "read_project", "crop_image"
     };
-    static readonly string[] SaveProjectKeys = { "model_token", "record", "base_revision", "image_paths" };
+    static readonly string[] SaveProjectKeys = { "model_token", "record", "base_revision", "image_paths", "locked_sizes", "request_id" };
+    const int MaxLockedSizes = 64;
+    static readonly Regex RequestIdPattern = new Regex(@"\A[0-9a-f]{32}\z");
+    const string RequestIdHelp = "Optional. Only to send again a request that timed out: pass the request id named in the error. SketchUp then returns the old receipt instead of building it a second time.";
+    const string ReceiptIdHelp = "receipt_id: the request id named in a timeout error; the answer's receipt says whether that edit was committed (with created_ids), rolled_back, still started, or not_found (it never reached SketchUp and built nothing).";
+    static string EditTimeoutMessage(string requestId, int seconds) {
+        return "SketchUp did not answer within " + seconds + " s. Request id: " + requestId + ". Do not send this command again. " +
+            "Call model_info with receipt_id \"" + requestId + "\": committed means it was built (continue from created_ids), " +
+            "rolled_back means nothing was built, started means it is still running (wait and look again), " +
+            "not_found means it never reached SketchUp. To resend anyway, pass request_id \"" + requestId + "\" so it cannot be built twice.";
+    }
+    static bool IsNumber(object v) { return v is int || v is long || v is decimal || v is double; }
+    // Shape of locked_sizes, the same rules as the other bridges. Returns an error message or null.
+    static string LockedSizesError(object value) {
+        var list = value as System.Collections.IList;
+        if (list == null || list.Count > MaxLockedSizes) return "locked_sizes must be a list of at most " + MaxLockedSizes + " sizes.";
+        var seen = new HashSet<string>();
+        foreach (object item in list) {
+            var t = item as Map;
+            if (t == null) return "Each locked size must be an object.";
+            foreach (string k in t.Keys) if (Array.IndexOf(new[]{"target","axis","value_mm","tolerance_mm","source"}, k) < 0) return "Unknown locked size field: " + k;
+            string target = Read(t, "target") as string;
+            if (string.IsNullOrWhiteSpace(target) || target.Length > 128 || target.Any(c => c < ' ')) return "target must be a part name or persistent id of up to 128 characters.";
+            string axis = Read(t, "axis") as string;
+            if (axis != "x" && axis != "y" && axis != "z") return "axis must be x, y or z.";
+            object v = Read(t, "value_mm");
+            double vd = IsNumber(v) ? Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture) : double.NaN;
+            if (!(vd > 0 && vd <= 1000000)) return "value_mm must be a size above 0 and up to 1000000 mm.";
+            object tol = Read(t, "tolerance_mm");
+            double td = IsNumber(tol) ? Convert.ToDouble(tol, System.Globalization.CultureInfo.InvariantCulture) : double.NaN;
+            if (!(td >= 0 && td <= 1000)) return "tolerance_mm must be from 0 to 1000 mm.";
+            string source = Read(t, "source") as string;
+            if (string.IsNullOrWhiteSpace(source) || source.Length > 300) return "source must say where the size came from (up to 300 characters).";
+            string key = target.Trim() + ":" + axis;
+            if (!seen.Add(key)) return key + " is listed twice.";
+        }
+        return null;
+    }
     const int MaxProjectRecordBytes = 65536;
     static readonly System.Text.RegularExpressions.Regex CropImagePattern = new System.Text.RegularExpressions.Regex(@"\.(png|jpe?g|bmp|tiff?|webp)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     static readonly System.Text.RegularExpressions.Regex ProjectImagePattern = new System.Text.RegularExpressions.Regex(@"\.(png|jpe?g|webp|pdf)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -518,7 +555,12 @@ static partial class Bridge
             || tool == "place_entourage" || tool == "run_ruby" || tool == "extrude_svg" || tool == "save_project";
         Require(readOnly || edit, "Unknown tool.");
         Require(args != null, "Invalid tool arguments.");
-        if (tool == "model_info" || tool == "list_materials" || tool == "list_extensions" || tool == "read_project") Require(args.Count == 0, "Invalid tool arguments.");
+        if (tool == "list_materials" || tool == "list_extensions" || tool == "read_project") Require(args.Count == 0, "Invalid tool arguments.");
+        if (tool == "model_info") {
+            foreach (string key in args.Keys) Require(key == "receipt_id", "Unknown model_info argument: " + key);
+            if (args.ContainsKey("receipt_id")) Require(Read(args, "receipt_id") is string && RequestIdPattern.IsMatch((string)args["receipt_id"]), "receipt_id must be 32 lowercase hex characters.");
+        }
+        if (edit && args.ContainsKey("request_id")) Require(Read(args, "request_id") is string && RequestIdPattern.IsMatch((string)args["request_id"]), "request_id must be 32 lowercase hex characters, as named in the timeout error.");
         string session = LiveSession();
         Map meta = SessionMeta(session);
         var supported = Read(meta, "tools") as object[];
@@ -528,7 +570,9 @@ static partial class Bridge
         int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : tool == "save_project" ? 90 : tool == "read_project" ? 30 : tool == "crop_image" ? 60 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
-            if (tool == "list_entities") {
+            if (tool == "model_info") {
+                if (args.ContainsKey("receipt_id")) payload["receipt_id"] = args["receipt_id"];
+            } else if (tool == "list_entities") {
                 if (args.ContainsKey("limit")) payload["limit"] = args["limit"];
                 if (args.ContainsKey("name_contains")) payload["name_contains"] = args["name_contains"];
                 if (args.ContainsKey("only_selected")) payload["only_selected"] = args["only_selected"];
@@ -556,7 +600,7 @@ static partial class Bridge
                 Require(CropImagePattern.IsMatch(p.Trim()), "Only png, jpg, jpeg, bmp, tif and webp images can be cropped.");
                 payload["path"] = p;
                 if (args.ContainsKey("region")) {
-                    var r = Read(args, "region") as System.Collections.ArrayList;
+                    var r = Read(args, "region") as System.Collections.IList;
                     Require(r != null && r.Count == 4, "region must be [left, top, right, bottom], each a share from 0 to 1.");
                     var v = new double[4];
                     for (int i = 0; i < 4; i++) {
@@ -574,9 +618,13 @@ static partial class Bridge
                 if (args.ContainsKey("target_names")) payload["target_names"] = args["target_names"];
             }
         }
+        string fileId = Guid.NewGuid().ToString("N");
+        string requestId = null;
         if(edit) {
             ValidateToken(args, session);
             payload["model_token"] = args["model_token"];
+            requestId = args.ContainsKey("request_id") ? (string)args["request_id"] : fileId;
+            payload["request_id"] = requestId;
             if(args.ContainsKey("parent_group")) payload["parent_group"] = args["parent_group"];
             if(args.ContainsKey("parent_path")) payload["parent_path"] = args["parent_path"];
             if(tool == "create_boxes") {
@@ -632,10 +680,10 @@ static partial class Bridge
             } else if(tool == "create_key_board") {
                 foreach (var k in new[]{"prefixes","swatch_mm","text_height_mm","origin_mm"}) if(args.ContainsKey(k)) payload[k] = args[k];
             } else if(tool == "place_entourage") {
-                Require(Read(args, "placements") is System.Collections.ArrayList, "Provide model_token and placements.");
+                Require(Read(args, "placements") is System.Collections.IList, "Provide model_token and placements.");
                 payload["placements"] = args["placements"];
             } else if(tool == "extrude_svg") {
-                Require(Read(args, "paths") is System.Collections.ArrayList, "Provide model_token and paths.");
+                Require(Read(args, "paths") is System.Collections.IList, "Provide model_token and paths.");
                 foreach (var k in new[]{"view","mm_per_unit","origin_mm","rotate_z_deg","baseline_y","group","paths"}) if(args.ContainsKey(k)) payload[k] = args[k];
             } else if(tool == "save_project") {
                 foreach (string key in args.Keys) Require(Array.IndexOf(SaveProjectKeys, key) >= 0, "Unknown save_project argument: " + key);
@@ -650,7 +698,7 @@ static partial class Bridge
                     payload["base_revision"] = rev;
                 }
                 if (args.ContainsKey("image_paths")) {
-                    var list = Read(args, "image_paths") as System.Collections.ArrayList;
+                    var list = Read(args, "image_paths") as System.Collections.IList;
                     Require(list != null && list.Count >= 1 && list.Count <= 8, "image_paths must list 1 to 8 files.");
                     foreach (object item in list) {
                         string p = item as string;
@@ -659,6 +707,11 @@ static partial class Bridge
                     }
                     payload["image_paths"] = list;
                 }
+                if (args.ContainsKey("locked_sizes")) {
+                    string problem = LockedSizesError(args["locked_sizes"]);
+                    Require(problem == null, problem);
+                    payload["locked_sizes"] = args["locked_sizes"];
+                }
             } else if(tool == "run_ruby") {
                 string code = Read(args, "code") as string;
                 Require(!string.IsNullOrEmpty(code) && code.Length <= 30000, "Provide model_token and code (up to 30000 characters).");
@@ -666,7 +719,7 @@ static partial class Bridge
                 if(Read(args, "purpose") is string) payload["purpose"] = args["purpose"];
             }
         }
-        string prefix = Path.Combine(session, Guid.NewGuid().ToString("N"));
+        string prefix = Path.Combine(session, fileId);
         string tmp = prefix+".sending", req = prefix+".request", res = prefix+".response";
         var clock = Stopwatch.StartNew();
         payload["deadline"] = (DateTime.UtcNow - new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc)).TotalSeconds + seconds;
@@ -693,7 +746,7 @@ static partial class Bridge
                 }
                 Thread.Sleep(75);
             }
-            throw new TimeoutException(edit ? "SketchUp timed out. Inspect the model before any retry." :
+            throw new TimeoutException(edit ? EditTimeoutMessage(requestId, seconds) :
                 "No reply in 8 seconds. Close dialogs in SketchUp and check Start bridge.");
         } catch(UnauthorizedAccessException) {
             throw new IOException("Cannot access the bridge session. Run under the same Windows account as SketchUp with access to .ai_sketch_bridge.");
@@ -701,7 +754,40 @@ static partial class Bridge
             RemoveOwnFile(tmp); RemoveOwnFile(req); RemoveOwnFile(res);
         }
     }
+    // Every editing tool takes an optional request_id; model_info takes receipt_id.
     static object[] Catalog() {
+        var tools = new List<object>();
+        foreach (object t in BaseCatalog()) {
+            var m = Parse(Json.Serialize(t));
+            string name = Read(m, "name") as string;
+            var schema = Read(m, "inputSchema") as Map;
+            var props = Read(schema, "properties") as Map;
+            if (props == null && schema != null) { props = new Map(); schema["properties"] = props; }
+            if (name == "model_info") {
+                m["description"] = (string)m["description"] + " " + ReceiptIdHelp;
+                props["receipt_id"] = new Map { {"type","string"}, {"pattern","^[0-9a-f]{32}$"} };
+            } else if (props != null && props.ContainsKey("model_token")) {
+                if (name == "save_project") {
+                    var item = new Map {
+                        {"type","object"}, {"additionalProperties",false},
+                        {"required", new object[]{"target","axis","value_mm","tolerance_mm","source"}},
+                        {"properties", new Map {
+                            {"target", new Map {{"type","string"},{"minLength",1},{"maxLength",128}}},
+                            {"axis", new Map {{"type","string"},{"enum", new object[]{"x","y","z"}}}},
+                            {"value_mm", new Map {{"type","number"},{"minimum",0.001},{"maximum",1000000}}},
+                            {"tolerance_mm", new Map {{"type","number"},{"minimum",0},{"maximum",1000}}},
+                            {"source", new Map {{"type","string"},{"minLength",1},{"maxLength",300}}}
+                        }}
+                    };
+                    props["locked_sizes"] = new Map {{"type","array"},{"maxItems",MaxLockedSizes},{"items",item}};
+                }
+                props["request_id"] = new Map { {"type","string"}, {"pattern","^[0-9a-f]{32}$"}, {"description", RequestIdHelp} };
+            }
+            tools.Add(m);
+        }
+        return tools.ToArray();
+    }
+    static object[] BaseCatalog() {
         var xyz = new { type = "array", items = new {type = "number", minimum = -1000000, maximum = 1000000}, minItems = 3, maxItems = 3 };
         var dims = new { type = "array", items = new {type = "number", minimum = 1, maximum = 1000000}, minItems = 3, maxItems = 3 };
         var scaleSchema = new { type = "array", items = new {type = "number", minimum = 0.01, maximum = 100}, minItems = 3, maxItems = 3 };
@@ -980,10 +1066,10 @@ static partial class Bridge
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"path"},
                       properties = new { path = new {type="string", minLength=1, maxLength=1024}, region = new {type="array", minItems=4, maxItems=4, items=new {type="number", minimum=0, maximum=1}} } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=false} },
-            new { name = "read_project", description = "Read the project record kept in this .skp by save_project: record (the JSON object as saved, or null when there is none), revision, saved_at and the reference images with exists and hash_matches (false when the file was moved or changed). Read-only. Call it at the start of every new chat about a model, before building, so work goes on from the saved record instead of starting over.",
+            new { name = "read_project", description = "Read the project record kept in this .skp by save_project: record (the JSON object as saved, or null when there is none), revision, saved_at, the reference images with exists and hash_matches (false when the file was moved or changed), and locked_sizes with size_checks: each approved size measured again on the model as pass, fail or unverified. Read-only. Call it at the start of every new chat about a model, before building, so work goes on from the saved record instead of starting over.",
                   inputSchema = new {type="object", additionalProperties=false, properties=new Map()},
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
-            new { name = "save_project", description = "Keep a project record inside the .skp so any later chat, with any AI client, can go on from it: record is a JSON object of your own (dimensions read from drawings, levels, checklist, assumptions, answers, build progress), at most 64 KB, stored as is without being checked. Send base_revision = the revision read_project returned (0 or none for a model without a record); a stale revision is refused so two chats do not overwrite each other. image_paths: up to 8 reference images on this computer the user chose (png, jpg, jpeg, webp, pdf); in a saved model they are copied to a folder next to the .skp named <model>_AI_Sketch_Bridge, never overwriting another file, and each is kept with its name, path and sha256. One undo step; asks the user like other edits. Nothing is sent to the remote planner.",
+            new { name = "save_project", description = "Keep a project record inside the .skp so any later chat, with any AI client, can go on from it: record is a JSON object of your own (dimensions read from drawings, levels, checklist, assumptions, answers, build progress), at most 64 KB, stored as is without being checked. Send base_revision = the revision read_project returned (0 or none for a model without a record); a stale revision is refused so two chats do not overwrite each other. image_paths: up to 8 reference images on this computer the user chose (png, jpg, jpeg, webp, pdf); in a saved model they are copied to a folder next to the .skp named <model>_AI_Sketch_Bridge, never overwriting another file, and each is kept with its name, path and sha256. One undo step; asks the user like other edits. Nothing is sent to the remote planner. locked_sizes: sizes the user approved (up to 64): target (a part name or persistent id), axis x, y or z along the part's own axes, value_mm, tolerance_mm and source (where the size came from: drawing, dimension text, user). Leave locked_sizes out to keep the saved list, send [] to clear it. read_project and check_model measure them again and answer pass, fail or unverified for each.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","record"},
                       properties = new { model_token = new {type="string"}, record = new {type="object"}, base_revision = new {type="integer", minimum=0},
                           image_paths = new {type="array", minItems=1, maxItems=8, items=new {type="string", minLength=1, maxLength=1024}} } },
