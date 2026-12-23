@@ -19,6 +19,7 @@ Sketchup.require('ai_sketch_bridge/power_tools')
 Sketchup.require('ai_sketch_bridge/svg_extrude')
 Sketchup.require('ai_sketch_bridge/updates')
 Sketchup.require('ai_sketch_bridge/chat_dialog')
+Sketchup.require('ai_sketch_bridge/project')
 
 module AISketchBridge
   EXTENSION_ROOT = File.expand_path(File.dirname(__FILE__)) unless defined?(EXTENSION_ROOT)
@@ -48,6 +49,7 @@ module AISketchBridge
       File.expand_path('svg_extrude.rb', EXTENSION_ROOT),
       File.expand_path('updates.rb', EXTENSION_ROOT),
       File.expand_path('chat_dialog.rb', EXTENSION_ROOT),
+      File.expand_path('project.rb', EXTENSION_ROOT),
       File.expand_path('main.rb', EXTENSION_ROOT)
     ].freeze
   end
@@ -69,6 +71,7 @@ module AISketchBridge
       delete_entities place_component setup_tags
       create_section update_section create_key_board
       place_entourage run_ruby extrude_svg
+      save_project read_project
     ]
   end
 
@@ -288,9 +291,9 @@ module AISketchBridge
   end
 
   def self.process(request_path, response_path)
-    raw = File.binread(request_path, 65_537)
+    raw = File.binread(request_path, 131_073)
     File.delete(request_path)
-    raise ArgumentError, 'Request is too large.' if raw.bytesize > 65_536
+    raise ArgumentError, 'Request is too large.' if raw.bytesize > 131_072
 
     request = JSON.parse(raw)
     answer = { 'ok' => true, 'result' => dispatch(request) }
@@ -490,6 +493,11 @@ module AISketchBridge
       run_ruby(model, request)
     when 'extrude_svg'
       extrude_svg(model, request)
+    when 'read_project'
+      Project.read(model)
+    when 'save_project'
+      raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
+      Project.save(model, request)
     else
       raise ArgumentError, 'Unknown tool.'
     end

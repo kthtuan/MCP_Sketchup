@@ -30,7 +30,7 @@ LOCAL_TOOLS = frozenset({
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
     "delete_entities", "place_component", "read_drawing", "check_clashes",
     "check_model", "create_section", "update_section", "create_key_board",
-    "place_entourage", "run_ruby", "extrude_svg",
+    "place_entourage", "run_ruby", "extrude_svg", "save_project", "read_project",
 })
 ALLOWED_REMOTE_TOOLS = frozenset({
     "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
@@ -349,6 +349,44 @@ def read_drawing(
         if value is not None:
             payload[key] = value
     return exchange("read_drawing", 60, **payload)
+
+
+MAX_PROJECT_RECORD_BYTES = 65536
+PROJECT_IMAGE_PATTERN = re.compile(r"\.(png|jpe?g|webp|pdf)$", re.IGNORECASE)
+
+
+@mcp.tool()
+def read_project() -> dict:
+    """Read the project record kept in this .skp by save_project: record (the JSON object as saved, or null when there is none), revision, saved_at and the reference images with exists and hash_matches (false when the file was moved or changed). Read-only. Call it at the start of every new chat about a model, before building, so work goes on from the saved record instead of starting over."""
+    return exchange("read_project", 30)
+
+
+@mcp.tool()
+def save_project(
+    model_token: str,
+    record: dict,
+    base_revision: int | None = Field(default=None, ge=0),
+    image_paths: list[str] | None = None,
+) -> dict:
+    """Keep a project record inside the .skp so any later chat, with any AI client, can go on from it: record is a JSON object of your own (dimensions read from drawings, levels, checklist, assumptions, answers, build progress), at most 64 KB, stored as is without being checked. Send base_revision = the revision read_project returned (0 or none for a model without a record); a stale revision is refused so two chats do not overwrite each other. image_paths: up to 8 reference images on this computer the user chose (png, jpg, jpeg, webp, pdf); in a saved model they are copied to a folder next to the .skp named <model>_AI_Sketch_Bridge, never overwriting another file, and each is kept with its name, path and sha256. One undo step; asks the user like other edits. Nothing is sent to the remote planner."""
+    if not isinstance(record, dict):
+        raise ValueError("record must be a JSON object.")
+    size = len(json.dumps(record, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"))
+    if size > MAX_PROJECT_RECORD_BYTES:
+        raise ValueError(f"record is {size} bytes; the limit is {MAX_PROJECT_RECORD_BYTES} bytes.")
+    payload: dict = {"model_token": model_token, "record": record}
+    if base_revision is not None:
+        payload["base_revision"] = base_revision
+    if image_paths is not None:
+        if not 1 <= len(image_paths) <= 8:
+            raise ValueError("image_paths must list 1 to 8 files.")
+        for item in image_paths:
+            if not isinstance(item, str) or not item.strip() or len(item) > 1024 or re.search(r"[\x00-\x1f]", item):
+                raise ValueError("Each image path must be a file path of up to 1024 characters.")
+            if not PROJECT_IMAGE_PATTERN.search(item.strip()):
+                raise ValueError(f"Only png, jpg, jpeg, webp and pdf files can be kept: {Path(item).name}")
+        payload["image_paths"] = image_paths
+    return exchange("save_project", 90, **payload)
 
 
 @mcp.tool()

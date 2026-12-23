@@ -147,6 +147,8 @@ export const KNOWN_TOOLS = [
   'place_entourage',
   'run_ruby',
   'extrude_svg',
+  'save_project',
+  'read_project',
 ];
 
 
@@ -179,6 +181,24 @@ export const READ_DRAWING_SCHEMA = {
   },
 };
 const READ_DRAWING_KEYS = ['path', 'mode', 'region', 'origin_mm', 'layers', 'types', 'expand_blocks', 'limit'];
+export const READ_PROJECT_DESCRIPTION =
+  'Read the project record kept in this .skp by save_project: record (the JSON object as saved, or null when there is none), revision, saved_at and the reference images with exists and hash_matches (false when the file was moved or changed). Read-only. Call it at the start of every new chat about a model, before building, so work goes on from the saved record instead of starting over.';
+export const SAVE_PROJECT_DESCRIPTION =
+  'Keep a project record inside the .skp so any later chat, with any AI client, can go on from it: record is a JSON object of your own (dimensions read from drawings, levels, checklist, assumptions, answers, build progress), at most 64 KB, stored as is without being checked. Send base_revision = the revision read_project returned (0 or none for a model without a record); a stale revision is refused so two chats do not overwrite each other. image_paths: up to 8 reference images on this computer the user chose (png, jpg, jpeg, webp, pdf); in a saved model they are copied to a folder next to the .skp named <model>_AI_Sketch_Bridge, never overwriting another file, and each is kept with its name, path and sha256. One undo step; asks the user like other edits. Nothing is sent to the remote planner.';
+export const SAVE_PROJECT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['model_token', 'record'],
+  properties: {
+    model_token: { type: 'string' },
+    record: { type: 'object' },
+    base_revision: { type: 'integer', minimum: 0 },
+    image_paths: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', minLength: 1, maxLength: 1024 } },
+  },
+};
+export const MAX_PROJECT_RECORD_BYTES = 65536;
+export const MAX_REQUEST_BYTES = 131072;
+const PROJECT_IMAGE_PATTERN = /\.(png|jpe?g|webp|pdf)$/i;
 
 const READ_ONLY_TOOLS = new Set([
   'model_info',
@@ -191,6 +211,7 @@ const READ_ONLY_TOOLS = new Set([
   'read_drawing',
   'check_clashes',
   'check_model',
+  'read_project',
 ]);
 const EDIT_TOOLS = new Set(KNOWN_TOOLS.filter((t) => !READ_ONLY_TOOLS.has(t)));
 const FORBIDDEN_REMOTE_KEYS = new Set([
@@ -889,6 +910,18 @@ export function buildCatalog() {
       annotations: wr,
     },
     {
+      name: 'read_project',
+      description: READ_PROJECT_DESCRIPTION,
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations: ro,
+    },
+    {
+      name: 'save_project',
+      description: SAVE_PROJECT_DESCRIPTION,
+      inputSchema: SAVE_PROJECT_SCHEMA,
+      annotations: wr,
+    },
+    {
       name: 'extrude_svg',
       description: "Build parts from a 2D vector trace instead of boxes. Send SVG path data (d), one closed path per part (M L H V C S Q T A Z, absolute or relative; inner closed subpaths become holes), traced at mm_per_unit scale (default 1 = mm). view elevation: drawn as seen from the front (x right, y down); each path is pushed back into +Y by depth_mm, starting offset_mm from origin_mm y (negative offset = projects in front of the wall line). view plan: drawn from above (x right, y down = toward the street); each path is pushed up by height_mm from origin_mm z + offset_mm. The drawing's lowest point (or baseline_y) sits on origin_mm. Use it for every part that is not a plain box: folded or angled fins and frames (trace their plan), frames with openings, arches, stepped or sloped parapets, curved canopies. When building from a photo, first show the user the SVG trace and a table of parts (name, plan shape, depth or projection, material) and get approval.",
       inputSchema: {
@@ -1208,6 +1241,25 @@ export async function callLocalTool(tool, args) {
     requireCond(Object.keys(args).length === 0, 'Invalid tool arguments.');
   }
 
+  if (tool === 'read_project') {
+    requireCond(Object.keys(args).length === 0, 'Invalid tool arguments.');
+  }
+
+  if (tool === 'save_project') {
+    for (const k of Object.keys(args)) requireCond(['model_token', 'record', 'base_revision', 'image_paths'].includes(k), `Unknown save_project argument: ${k}`);
+    requireCond(args.record && typeof args.record === 'object' && !Array.isArray(args.record), 'record must be a JSON object.');
+    const recordBytes = Buffer.byteLength(JSON.stringify(args.record), 'utf8');
+    requireCond(recordBytes <= MAX_PROJECT_RECORD_BYTES, `record is ${recordBytes} bytes; the limit is ${MAX_PROJECT_RECORD_BYTES} bytes.`);
+    if ('base_revision' in args) requireCond(Number.isInteger(args.base_revision) && args.base_revision >= 0, 'base_revision must be a whole number of 0 or more.');
+    if ('image_paths' in args) {
+      requireCond(Array.isArray(args.image_paths) && args.image_paths.length >= 1 && args.image_paths.length <= 8, 'image_paths must list 1 to 8 files.');
+      for (const p of args.image_paths) {
+        requireCond(typeof p === 'string' && p.trim().length > 0 && p.length <= 1024 && !/[\x00-\x1f]/.test(p), 'Each image path must be a file path of up to 1024 characters.');
+        requireCond(PROJECT_IMAGE_PATTERN.test(p.trim()), `Only png, jpg, jpeg, webp and pdf files can be kept: ${path.basename(p)}`);
+      }
+    }
+  }
+
   if (tool === 'read_drawing') {
     requireCond(typeof args.path === 'string' && args.path.trim().length > 0 && args.path.length <= 1024, 'Provide path: the full path of a .dxf file.');
     requireCond(/\.dxf$/i.test(args.path.trim()), 'Only .dxf files can be read. Save DWG files as DXF first.');
@@ -1224,7 +1276,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' ? 90 : tool === 'read_project' ? 30 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -1333,6 +1385,8 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'extrude_svg') {
       requireCond(Array.isArray(args.paths), 'Provide model_token and paths.');
       for (const k of ['view', 'mm_per_unit', 'origin_mm', 'rotate_z_deg', 'baseline_y', 'group', 'paths']) if (k in args) payload[k] = args[k];
+    } else if (tool === 'save_project') {
+      for (const k of ['record', 'base_revision', 'image_paths']) if (k in args) payload[k] = args[k];
     } else if (tool === 'run_ruby') {
       requireCond(typeof args.code === 'string' && args.code.length > 0, 'Provide model_token and code.');
       payload.code = args.code;
@@ -1342,7 +1396,7 @@ export async function callLocalTool(tool, args) {
 
   payload.deadline = Date.now() / 1000 + seconds;
   const data = Buffer.from(JSON.stringify(payload), 'utf8');
-  requireCond(data.length <= 65536, 'Request exceeds 64 KiB.');
+  requireCond(data.length <= MAX_REQUEST_BYTES, 'Request exceeds 128 KiB.');
 
   const prefix = path.join(session, crypto.randomBytes(16).toString('hex'));
   const tmp = `${prefix}.sending`;

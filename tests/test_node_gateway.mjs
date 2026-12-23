@@ -362,10 +362,10 @@ test('check_clashes is read-only and listed in every bridge', async () => {
   const cs = read('windows/Bridge.cs');
   assert.match(rb, /read_drawing check_clashes/);
   assert.match(rb, /when 'check_clashes'\s+check_clashes\(model, request\)/);
-  assert.match(gw, /'read_drawing',\n  'check_clashes',\n  'check_model',\n\]\);/);
+  assert.match(gw, /'read_drawing',\n  'check_clashes',\n  'check_model',\n  'read_project',\n\]\);/);
   assert.match(py, /def check_clashes\(/);
   assert.match(cs, /name = "check_clashes"/);
-  assert.match(cs, /tool == "read_drawing" \|\| tool == "check_clashes" \|\| tool == "check_model";/);
+  assert.match(cs, /tool == "read_drawing" \|\| tool == "check_clashes" \|\| tool == "check_model" \|\| tool == "read_project";/);
 });
 
 test('section tools are wired in every bridge', async () => {
@@ -384,6 +384,57 @@ test('section tools are wired in every bridge', async () => {
   assert.match(rb, /Sketchup\.require\('ai_sketch_bridge\/sections'\)/);
   assert.match(rb, /File\.expand_path\('sections\.rb', EXTENSION_ROOT\)/);
   assert.ok(fs.existsSync(new URL('../ai_sketch_bridge/sections.rb', import.meta.url)));
+});
+
+test('save_project and read_project are local tools wired in every bridge', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  assert.ok(mod.KNOWN_TOOLS.includes('save_project'));
+  assert.ok(mod.KNOWN_TOOLS.includes('read_project'));
+  assert.deepEqual(mod.SAVE_PROJECT_SCHEMA.required, ['model_token', 'record']);
+  assert.equal(mod.SAVE_PROJECT_SCHEMA.additionalProperties, false);
+  assert.equal(mod.SAVE_PROJECT_SCHEMA.properties.image_paths.maxItems, 8);
+  assert.ok(!mod.isAllowedRemoteTool('save_project', { allowPattern: true }));
+  assert.ok(!mod.isAllowedRemoteTool('read_project', { allowPattern: true }));
+  await assert.rejects(() => mod.callLocalTool('read_project', { anything: 1 }), /Invalid tool arguments/);
+  const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const rb = read('ai_sketch_bridge/main.rb');
+  const py = read('sketchup_mcp_bridge.py');
+  const cs = read('windows/Bridge.cs');
+  const project = read('ai_sketch_bridge/project.rb');
+  assert.match(rb, /save_project read_project/);
+  assert.match(rb, /when 'read_project'\s+Project\.read\(model\)/);
+  assert.match(rb, /when 'save_project'\s+raise 'The active model changed\. Call model_info again\.' unless request\['model_token'\] == model_token\(model\)\s+Project\.save\(model, request\)/);
+  assert.match(rb, /Sketchup\.require\('ai_sketch_bridge\/project'\)/);
+  assert.match(rb, /File\.expand_path\('project\.rb', EXTENSION_ROOT\)/);
+  assert.match(py, /def save_project\(/);
+  assert.match(py, /def read_project\(/);
+  assert.match(cs, /name = "save_project"/);
+  assert.match(cs, /name = "read_project"/);
+  assert.match(project, /AISketchBridge\.confirm_edit\(/);
+  assert.match(project, /start_operation\('AI Sketch Bridge: save project record', true\)/);
+  assert.match(project, /_AI_Sketch_Bridge/);
+  // Every bridge accepts a full 64 KB record plus the request envelope.
+  assert.match(rb, /raw\.bytesize > 131_072/);
+  assert.equal(mod.MAX_REQUEST_BYTES, 131072);
+  assert.match(cs, /data\.Length <= 131072/);
+});
+
+test('save_project arguments are checked before SketchUp sees them', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'asb-project-'));
+  const prev = process.env.AI_SKETCH_HOME;
+  process.env.AI_SKETCH_HOME = home;
+  try {
+    const big = { notes: 'x'.repeat(70000) };
+    const call = (args) => mod.callLocalTool('save_project', { model_token: 'a'.repeat(32) + ':1', ...args });
+    await assert.rejects(() => call({ record: [1, 2] }), /record must be a JSON object/);
+    await assert.rejects(() => call({ record: big }), /limit is 65536 bytes/);
+    await assert.rejects(() => call({ record: {}, image_paths: ['C:/a/plan.dwg'] }), /png, jpg/);
+    await assert.rejects(() => call({ record: {}, other: 1 }), /Unknown save_project argument/);
+  } finally {
+    if (prev === undefined) delete process.env.AI_SKETCH_HOME;
+    else process.env.AI_SKETCH_HOME = prev;
+  }
 });
 
 test('model_info warns when the AI app runs an older gateway than the plugin', () => {

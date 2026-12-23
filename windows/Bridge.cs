@@ -499,29 +499,32 @@ static partial class Bridge
         "create_boxes", "create_extrusions", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component", "create_section", "update_section", "create_key_board",
-        "place_entourage", "extrude_svg", "run_ruby"
+        "place_entourage", "extrude_svg", "run_ruby", "save_project", "read_project"
     };
+    static readonly string[] SaveProjectKeys = { "model_token", "record", "base_revision", "image_paths" };
+    const int MaxProjectRecordBytes = 65536;
+    static readonly System.Text.RegularExpressions.Regex ProjectImagePattern = new System.Text.RegularExpressions.Regex(@"\.(png|jpe?g|webp|pdf)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     static readonly string[] ReadDrawingKeys = { "path", "mode", "region", "origin_mm", "layers", "types", "expand_blocks", "limit" };
     static Map Call(string tool, Map args) {
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view"
-            || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model";
+            || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model" || tool == "read_project";
         bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_mesh"
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
             || tool == "delete_entities" || tool == "place_component"
             || tool == "create_section" || tool == "update_section" || tool == "create_key_board"
-            || tool == "place_entourage" || tool == "run_ruby" || tool == "extrude_svg";
+            || tool == "place_entourage" || tool == "run_ruby" || tool == "extrude_svg" || tool == "save_project";
         Require(readOnly || edit, "Unknown tool.");
         Require(args != null, "Invalid tool arguments.");
-        if (tool == "model_info" || tool == "list_materials" || tool == "list_extensions") Require(args.Count == 0, "Invalid tool arguments.");
+        if (tool == "model_info" || tool == "list_materials" || tool == "list_extensions" || tool == "read_project") Require(args.Count == 0, "Invalid tool arguments.");
         string session = LiveSession();
         Map meta = SessionMeta(session);
         var supported = Read(meta, "tools") as object[];
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
+        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : tool == "save_project" ? 90 : tool == "read_project" ? 30 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
             if (tool == "list_entities") {
@@ -614,6 +617,28 @@ static partial class Bridge
             } else if(tool == "extrude_svg") {
                 Require(Read(args, "paths") is System.Collections.ArrayList, "Provide model_token and paths.");
                 foreach (var k in new[]{"view","mm_per_unit","origin_mm","rotate_z_deg","baseline_y","group","paths"}) if(args.ContainsKey(k)) payload[k] = args[k];
+            } else if(tool == "save_project") {
+                foreach (string key in args.Keys) Require(Array.IndexOf(SaveProjectKeys, key) >= 0, "Unknown save_project argument: " + key);
+                var record = Read(args, "record") as Map;
+                Require(record != null, "record must be a JSON object.");
+                int recordBytes = Utf8.GetByteCount(Json.Serialize(record));
+                Require(recordBytes <= MaxProjectRecordBytes, "record is " + recordBytes + " bytes; the limit is " + MaxProjectRecordBytes + " bytes.");
+                payload["record"] = record;
+                if (args.ContainsKey("base_revision")) {
+                    object rev = args["base_revision"];
+                    Require((rev is int && (int)rev >= 0) || (rev is long && (long)rev >= 0), "base_revision must be a whole number of 0 or more.");
+                    payload["base_revision"] = rev;
+                }
+                if (args.ContainsKey("image_paths")) {
+                    var list = Read(args, "image_paths") as System.Collections.ArrayList;
+                    Require(list != null && list.Count >= 1 && list.Count <= 8, "image_paths must list 1 to 8 files.");
+                    foreach (object item in list) {
+                        string p = item as string;
+                        Require(!string.IsNullOrWhiteSpace(p) && p.Length <= 1024 && !p.Any(c => c < ' '), "Each image path must be a file path of up to 1024 characters.");
+                        Require(ProjectImagePattern.IsMatch(p.Trim()), "Only png, jpg, jpeg, webp and pdf files can be kept: " + Path.GetFileName(p.Trim()));
+                    }
+                    payload["image_paths"] = list;
+                }
             } else if(tool == "run_ruby") {
                 string code = Read(args, "code") as string;
                 Require(!string.IsNullOrEmpty(code) && code.Length <= 30000, "Provide model_token and code (up to 30000 characters).");
@@ -626,7 +651,7 @@ static partial class Bridge
         var clock = Stopwatch.StartNew();
         payload["deadline"] = (DateTime.UtcNow - new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc)).TotalSeconds + seconds;
         byte[] data = Utf8.GetBytes(Json.Serialize(payload));
-        Require(data.Length <= 65536, "Request exceeds 64 KiB.");
+        Require(data.Length <= 131072, "Request exceeds 128 KiB.");
         try {
             using(var f = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 f.Write(data,0,data.Length);
@@ -930,6 +955,14 @@ static partial class Bridge
                               properties = new { name = tagSchema, d = new {type="string", minLength=1, maxLength=60000},
                                   depth_mm = new {type="number", minimum=1, maximum=100000}, height_mm = new {type="number", minimum=1, maximum=100000},
                                   offset_mm = new {type="number", minimum=-100000, maximum=100000}, tag = tagSchema, material = tagSchema } } } } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "read_project", description = "Read the project record kept in this .skp by save_project: record (the JSON object as saved, or null when there is none), revision, saved_at and the reference images with exists and hash_matches (false when the file was moved or changed). Read-only. Call it at the start of every new chat about a model, before building, so work goes on from the saved record instead of starting over.",
+                  inputSchema = new {type="object", additionalProperties=false, properties=new Map()},
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
+            new { name = "save_project", description = "Keep a project record inside the .skp so any later chat, with any AI client, can go on from it: record is a JSON object of your own (dimensions read from drawings, levels, checklist, assumptions, answers, build progress), at most 64 KB, stored as is without being checked. Send base_revision = the revision read_project returned (0 or none for a model without a record); a stale revision is refused so two chats do not overwrite each other. image_paths: up to 8 reference images on this computer the user chose (png, jpg, jpeg, webp, pdf); in a saved model they are copied to a folder next to the .skp named <model>_AI_Sketch_Bridge, never overwriting another file, and each is kept with its name, path and sha256. One undo step; asks the user like other edits. Nothing is sent to the remote planner.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","record"},
+                      properties = new { model_token = new {type="string"}, record = new {type="object"}, base_revision = new {type="integer", minimum=0},
+                          image_paths = new {type="array", minItems=1, maxItems=8, items=new {type="string", minLength=1, maxLength=1024}} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
             new { name = "run_ruby", description = "Run a Ruby script in SketchUp for geometry the other tools cannot build well: arrays of fins or slats, panel cladding, patterned screens, textured materials, many similar parts in one go. Off until the user turns on Extensions > AI Sketch Bridge > Allow AI to run Ruby code; the user sees the whole script and approves each run unless their 30-minute auto-approve is on, and it is one Undo step (undone on error). The script sees model and entities (active entities); use .mm for lengths, put new geometry in named, tagged groups, and do not touch files, network or other models. Prefer plan_* planners for doors, windows, stairs, roofs and mouldings. Returns the script's value, printed output and how many entities it added.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","code"},
