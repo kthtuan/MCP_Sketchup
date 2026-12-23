@@ -10,10 +10,12 @@ module AISketchBridge
   # AI apps on this computer. The AI work itself happens in ChatGPT, Antigravity, Claude or
   # another MCP client, not inside SketchUp.
   module ConnectionDialog
-    DIALOG_TITLE = 'AI Sketch Bridge — Kết nối AI' unless defined?(DIALOG_TITLE)
-    PREF_KEY = 'ai_sketch_bridge_connection_v1' unless defined?(PREF_KEY)
-    POLL_INTERVAL = 0.15 unless defined?(POLL_INTERVAL)
-    MAX_TOKEN_LENGTH = 4096 unless defined?(MAX_TOKEN_LENGTH)
+    # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+    %i[DIALOG_TITLE PREF_KEY POLL_INTERVAL MAX_TOKEN_LENGTH].each { |c| remove_const(c) if const_defined?(c, false) }
+    DIALOG_TITLE = 'AI Sketch Bridge — Kết nối AI'
+    PREF_KEY = 'ai_sketch_bridge_connection_v1'
+    POLL_INTERVAL = 0.15
+    MAX_TOKEN_LENGTH = 4096
 
     def self.open
       if @dialog && @dialog.visible?

@@ -9,6 +9,8 @@
 # mapping layers to walls, doors and so on is left to the caller.
 module AISketchBridge
   module Drawing
+    # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+    %i[MAX_FILE_BYTES MAX_ENTITIES DEFAULT_LIMIT MAX_POLY_POINTS MAX_TEXTS MAX_BLOCK_DEPTH ENTITY_TYPES UNIT_SCALE CODEPAGES CP1258_HIGH CP1258_HIGH_CHARS].each { |c| remove_const(c) if const_defined?(c, false) }
     MAX_FILE_BYTES = 64 * 1024 * 1024
     MAX_ENTITIES = 2000
     DEFAULT_LIMIT = 500

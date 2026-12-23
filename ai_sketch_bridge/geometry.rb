@@ -2,7 +2,9 @@ require 'fileutils'
 
 module AISketchBridge
   ROOT = File.join(Dir.home, '.ai_sketch_bridge') unless defined?(ROOT)
-  COMPONENTS_DIR = File.join(ROOT, 'components') unless defined?(COMPONENTS_DIR)
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[COMPONENTS_DIR].each { |c| remove_const(c) if const_defined?(c, false) }
+  COMPONENTS_DIR = File.join(ROOT, 'components')
 
   def self.validate_parent_path(parent_group, parent_path)
     if parent_path

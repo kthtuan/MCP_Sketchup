@@ -8,15 +8,17 @@ require 'time'
 # user chose; read_project gives it back in a later chat, with any AI client.
 module AISketchBridge
   module Project
-    DICT = 'ai_sketch_bridge_project' unless defined?(DICT)
-    MAX_RECORD_BYTES = 64 * 1024 unless defined?(MAX_RECORD_BYTES)
-    MAX_IMAGES = 8 unless defined?(MAX_IMAGES)
-    MAX_IMAGE_BYTES = 50 * 1024 * 1024 unless defined?(MAX_IMAGE_BYTES)
-    IMAGE_EXTS = %w[.png .jpg .jpeg .webp .pdf].freeze unless defined?(IMAGE_EXTS)
-    FOLDER_SUFFIX = '_AI_Sketch_Bridge' unless defined?(FOLDER_SUFFIX)
-    MAX_LOCKED_SIZES = 64 unless defined?(MAX_LOCKED_SIZES)
-    LOCKED_KEYS = %w[target axis value_mm tolerance_mm source].freeze unless defined?(LOCKED_KEYS)
-    MAX_WALK = 20_000 unless defined?(MAX_WALK)
+    # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+    %i[DICT MAX_RECORD_BYTES MAX_IMAGES MAX_IMAGE_BYTES IMAGE_EXTS FOLDER_SUFFIX MAX_LOCKED_SIZES LOCKED_KEYS MAX_WALK].each { |c| remove_const(c) if const_defined?(c, false) }
+    DICT = 'ai_sketch_bridge_project'
+    MAX_RECORD_BYTES = 64 * 1024
+    MAX_IMAGES = 8
+    MAX_IMAGE_BYTES = 50 * 1024 * 1024
+    IMAGE_EXTS = %w[.png .jpg .jpeg .webp .pdf].freeze
+    FOLDER_SUFFIX = '_AI_Sketch_Bridge'
+    MAX_LOCKED_SIZES = 64
+    LOCKED_KEYS = %w[target axis value_mm tolerance_mm source].freeze
+    MAX_WALK = 20_000
 
     class << self
       def read(model)

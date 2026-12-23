@@ -2,12 +2,14 @@ require 'stringio'
 require 'fileutils'
 
 module AISketchBridge
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[RUN_RUBY_PREF RUN_RUBY_DIR RUN_RUBY_MAX_CHARS ENTOURAGE_EXT].each { |c| remove_const(c) if const_defined?(c, false) }
   # run_ruby: AI-written Ruby, run only when the user has switched it on, shown in full before
   # it runs (or run straight away while the user's 30-minute auto-approve is on) and wrapped in one
   # Undo step. Ruby inside SketchUp cannot be sandboxed: the script can do anything this user can.
-  RUN_RUBY_PREF = 'allow_run_ruby' unless defined?(RUN_RUBY_PREF)
-  RUN_RUBY_DIR = File.join(ROOT, 'run_ruby') unless defined?(RUN_RUBY_DIR)
-  RUN_RUBY_MAX_CHARS = 30_000 unless defined?(RUN_RUBY_MAX_CHARS)
+  RUN_RUBY_PREF = 'allow_run_ruby'
+  RUN_RUBY_DIR = File.join(ROOT, 'run_ruby')
+  RUN_RUBY_MAX_CHARS = 30_000
 
   def self.run_ruby_allowed?
     Sketchup.read_default('AISketchBridge', RUN_RUBY_PREF, false) == true
@@ -87,7 +89,7 @@ module AISketchBridge
 
   # place_entourage: trees, people and cars from ~/.ai_sketch_bridge/components/. A .png/.jpg
   # becomes a face-me cut-out standing on origin_mm; a .skp is scaled to height_mm.
-  ENTOURAGE_EXT = %w[.png .jpg .jpeg .skp].freeze unless defined?(ENTOURAGE_EXT)
+  ENTOURAGE_EXT = %w[.png .jpg .jpeg .skp].freeze
 
   def self.entourage_path(filename)
     unless filename.is_a?(String) && (1..128).cover?(filename.size) && !filename.match?(/[[:cntrl:]]/) &&

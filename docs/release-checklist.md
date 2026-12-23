@@ -14,6 +14,7 @@ ruby tests/test_curves.rb
 ruby tests/test_toolbar.rb
 ruby tests/test_updates.rb
 ruby tests/test_joint_checks.rb
+ruby tests/test_reload.rb
 ruby tests/test_receipts.rb
 ruby tests/test_locked_sizes.rb
 ```

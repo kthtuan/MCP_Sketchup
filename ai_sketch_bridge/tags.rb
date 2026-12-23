@@ -5,6 +5,8 @@ require 'rexml/document'
 require 'zlib'
 
 module AISketchBridge
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[TAG_DICTIONARY IFC_BIM_FOLDERS COMPACT_FOLDER_NAMES TAG_PRESETS LEGACY_PRESET_ALIASES NAME_HEADERS FOLDER_HEADERS COLOR_HEADERS DASH_HEADERS IFC_HEADERS SKIPPED_TAG_NAMES MATERIAL_TILE_MM BUILTIN_TEXTURES].each { |c| remove_const(c) if const_defined?(c, false) }
   # Built-in tag presets authored for AI Sketch Bridge.
   # Structure follows the open IFC4 spatial hierarchy (ISO 16739-1): Site > Building > Storey > Element.
   # Element tags use a neutral DISCIPLINE-ELEMENT[-DETAIL] scheme; material, line and surface tags use the
@@ -610,7 +612,7 @@ module AISketchBridge
   MATERIAL_TILE_MM = {
     'brick' => 800, 'block' => 1200, 'concrete' => 2000, 'stone' => 1200, 'ceramic' => 600, 'flooring' => 1200,
     'wood' => 1000, 'board' => 1200, 'roofing' => 1000, 'cladding' => 1200, 'earth' => 2000, 'sand' => 2000
-  }.freeze unless defined?(MATERIAL_TILE_MM)
+  }.freeze
 
   def self.material_file(tag_name, extensions)
     stems = [tag_name, tag_name.tr('#', '_')].uniq
@@ -636,7 +638,7 @@ module AISketchBridge
     [/gravel|sand/, 'Ground/Gravel_01_1K.skm'],
     [/earth|soil/, 'Ground/Soil_03_1K.skm'],
     [/grass|lawn/, 'Ground/Forest_Floor_01_1K.skm']
-  ].freeze unless defined?(BUILTIN_TEXTURES)
+  ].freeze
 
   def self.builtin_materials_dirs
     year = "SketchUp 20#{Sketchup.version.to_i}"

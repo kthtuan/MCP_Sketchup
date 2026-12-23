@@ -94,6 +94,15 @@ check('gap of 80 mm is not a slip', rows(J.run([slab, box(1, 'Wall', 'A-WALL', [
 check('gap of 3 mm is within tolerance', rows(J.run([slab, box(1, 'Wall', 'A-WALL', [0, 0, 153], [200, 2000, 3000])]), 'parts_gap').empty?)
 door = J.run([slab, box(1, 'Door leaf', 'A-DOOR', [0, 0, 170], [900, 40, 2100])])
 check('doors are left out of the joint checks', rows(door, 'parts_gap').empty?)
+# A stair body, a 30 mm tread on it and a post standing on the tread: body and post face each
+# other 30 mm apart, but the tread fills that space, so it is no gap (plan_stair_lines output).
+stair_body = box(0, 'STAIR_Body', 'A-STAIR', [0, 0, 0], [1000, 300, 145])
+tread = box(1, 'STAIR_Tread_01', 'A-STAIR', [0, 0, 145], [1000, 300, 175])
+post_block = box(2, 'STAIR_Guard', 'A-RAILING', [900, 0, 175], [1000, 300, 1100])
+filled = J.run([stair_body, tread, post_block])
+check('no gap reported when a tread fills the space between body and guard', rows(filled, 'parts_gap').empty?)
+lifted = J.run([stair_body, box(1, 'STAIR_Tread_01', 'A-STAIR', [0, 0, 165], [1000, 300, 195])])
+check('a tread lifted 20 mm off the body is still a gap', rows(lifted, 'parts_gap').size == 1)
 
 # ---------------------------------------------------------------- 2b. hanging parts
 resting = J.run([slab, box(1, 'Bench', 'I-FURNITURE', [500, 500, 150], [1500, 900, 600])])
@@ -103,6 +112,15 @@ check('part 500 mm over everything is hanging', rows(floating, 'hanging_part').m
 beside = J.run([slab, box(1, 'Wall', 'A-WALL', [0, 0, 150], [200, 2000, 3000]),
                 box(2, 'Shelf', 'I-CABINET', [200, 500, 1500], [500, 900, 1540])])
 check('part fixed beside a wall is not hanging', rows(beside, 'hanging_part').empty?)
+stacked = J.run([slab, box(1, 'Box A', 'A-SLAB', [500, 500, 1500], [1000, 1000, 1700]),
+                 box(2, 'Box B', 'A-SLAB', [500, 500, 1700], [1000, 1000, 1900])])
+check('two parts resting only on each other in mid-air both hang', rows(stacked, 'hanging_part').map { |r| r[:i] }.sort == [1, 2])
+twins = J.run([slab, box(1, 'Box A', 'A-SLAB', [500, 500, 1500], [1000, 1000, 1700]),
+               box(2, 'Box A copy', 'A-SLAB', [500, 500, 1500], [1000, 1000, 1700])])
+check('two copies on top of each other in mid-air both hang', rows(twins, 'hanging_part').size == 2)
+tower = J.run([slab, box(1, 'Wall F1', 'A-WALL', [0, 0, 150], [200, 2000, 3000]),
+               box(2, 'Wall F2', 'A-WALL', [0, 0, 3170], [200, 2000, 6000])])
+check('a wall standing on a wall that stands on the slab does not hang', rows(tower, 'hanging_part').empty?)
 
 # ---------------------------------------------------------------- 3. soil in a planter
 def planter(gap_right)

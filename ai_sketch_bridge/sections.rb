@@ -1,11 +1,13 @@
 module AISketchBridge
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[SECTION_DICT SECTION_TAG_PREFIX SECTION_FACE_OFFSET_MM KEY_PREFIXES KEY_SEPARATOR].each { |c| remove_const(c) if const_defined?(c, false) }
   # Drawings for LayOut: model checks, section planes with scenes, cut faces that carry the
   # material of each m_* tag, and a KEY board of the material tags in use.
-  SECTION_DICT = 'ai_sketch_bridge' unless defined?(SECTION_DICT)
-  SECTION_TAG_PREFIX = 'SF-' unless defined?(SECTION_TAG_PREFIX)
-  SECTION_FACE_OFFSET_MM = 0.5 unless defined?(SECTION_FACE_OFFSET_MM)
-  KEY_PREFIXES = %w[m_ face_ edge_].freeze unless defined?(KEY_PREFIXES)
-  KEY_SEPARATOR = ' · ' unless defined?(KEY_SEPARATOR)
+  SECTION_DICT = 'ai_sketch_bridge'
+  SECTION_TAG_PREFIX = 'SF-'
+  SECTION_FACE_OFFSET_MM = 0.5
+  KEY_PREFIXES = %w[m_ face_ edge_].freeze
+  KEY_SEPARATOR = ' · '
 
   # Leaf parts with faces, their world transformation and the instances above them.
   def self.document_parts(model, budget: 6000)

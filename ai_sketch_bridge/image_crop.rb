@@ -5,10 +5,12 @@ require 'fileutils'
 # the source is never changed; the crop is written to ~/.ai_sketch_bridge/captures/ like capture_view.
 module AISketchBridge
   module ImageCrop
-    MAX_SIDE = 2000 unless defined?(MAX_SIDE)
-    MAX_SOURCE_BYTES = 50 * 1024 * 1024 unless defined?(MAX_SOURCE_BYTES)
-    MAX_SOURCE_PIXELS = 60_000_000 unless defined?(MAX_SOURCE_PIXELS)
-    EXTS = %w[.png .jpg .jpeg .bmp .tif .tiff .webp].freeze unless defined?(EXTS)
+    # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+    %i[MAX_SIDE MAX_SOURCE_BYTES MAX_SOURCE_PIXELS EXTS].each { |c| remove_const(c) if const_defined?(c, false) }
+    MAX_SIDE = 2000
+    MAX_SOURCE_BYTES = 50 * 1024 * 1024
+    MAX_SOURCE_PIXELS = 60_000_000
+    EXTS = %w[.png .jpg .jpeg .bmp .tif .tiff .webp].freeze
 
     class << self
       def crop(request)

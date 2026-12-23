@@ -1,12 +1,14 @@
 module AISketchBridge
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[SVG_MAX_PATHS SVG_MAX_POINTS SVG_CURVE_STEPS].each { |c| remove_const(c) if const_defined?(c, false) }
   # extrude_svg: the AI traces an elevation or a plan as SVG path data (one closed path per part,
   # at a known scale), the user checks the trace against the reference, and each path becomes a
   # solid: elevation paths are pushed into the building by depth_mm, plan paths are pushed up by
   # height_mm. Lines, arcs and curves keep their shape, so folded, angled and curved parts come
   # out as drawn instead of as boxes.
-  SVG_MAX_PATHS = 40 unless defined?(SVG_MAX_PATHS)
-  SVG_MAX_POINTS = 4000 unless defined?(SVG_MAX_POINTS)
-  SVG_CURVE_STEPS = 12 unless defined?(SVG_CURVE_STEPS)
+  SVG_MAX_PATHS = 40
+  SVG_MAX_POINTS = 4000
+  SVG_CURVE_STEPS = 12
 
   # Path data -> list of closed loops of [x, y] in SVG units (y down).
   def self.svg_loops(d)

@@ -3,17 +3,19 @@ require 'json'
 require 'fileutils'
 
 module AISketchBridge
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[HATCH_DIR HATCH_PX HATCH_TILE_MM SECTION_FILLS HATCH_PATTERNS HATCH_SETTINGS_DICT HATCH_RULES].each { |c| remove_const(c) if const_defined?(c, false) }
   # CAD-style hatch fills for section cut faces. Each material key gets a tiling PNG drawn here
   # (no image library needed) and a HATCH_<key> material that uses it, so the model's own
   # materials keep their 3D look. Patterns follow the usual drafting conventions: ANSI31 for
   # brick, concrete with aggregate dots, cross-hatch for blockwork, dots for plaster, zigzag for
   # insulation, grain for timber, dense pairs for steel, earth, stone and glass.
-  HATCH_DIR = File.join(ROOT, 'hatches') unless defined?(HATCH_DIR)
-  HATCH_PX = 96 unless defined?(HATCH_PX)
-  HATCH_TILE_MM = 300.0 unless defined?(HATCH_TILE_MM)
-  SECTION_FILLS = %w[hatch material white black].freeze unless defined?(SECTION_FILLS)
-  HATCH_PATTERNS = %w[ansi31 ansi32 ansi33 ansi37 concrete plaster insulation wood earth stone glass membrane solid].freeze unless defined?(HATCH_PATTERNS)
-  HATCH_SETTINGS_DICT = 'ai_sketch_bridge_hatch' unless defined?(HATCH_SETTINGS_DICT)
+  HATCH_DIR = File.join(ROOT, 'hatches')
+  HATCH_PX = 96
+  HATCH_TILE_MM = 300.0
+  SECTION_FILLS = %w[hatch material white black].freeze
+  HATCH_PATTERNS = %w[ansi31 ansi32 ansi33 ansi37 concrete plaster insulation wood earth stone glass membrane solid].freeze
+  HATCH_SETTINGS_DICT = 'ai_sketch_bridge_hatch'
 
   HATCH_RULES = [
     [/glass|kinh/i, 'glass'],
@@ -27,7 +29,7 @@ module AISketchBridge
     [/concrete|be_?tong|slab|beam|column|rc\b/i, 'concrete'],
     [/plaster|vua|screed|gypsum|render|trat|ceiling/i, 'plaster'],
     [/stone|da\b|granite|marble|ceramic|tile/i, 'ansi33']
-  ].freeze unless defined?(HATCH_RULES)
+  ].freeze
 
   # Automatic pattern for a key. A key made of a tag and a material (A-WALL · Concrete) is matched
   # on the material first, then on the whole key.

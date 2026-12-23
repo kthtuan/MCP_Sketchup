@@ -11,6 +11,8 @@ require 'time'
 # Plain Ruby, no SketchUp calls: tests/test_receipts.rb runs without SketchUp.
 module AISketchBridge
   module Receipts
+    # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+    %i[ID_RE MAX_ENTRIES MAX_IDS MAX_ERROR FILE_NAME EDIT_TOOLS ID_KEYS].each { |c| remove_const(c) if const_defined?(c, false) }
     ID_RE = /\A[0-9a-f]{32}\z/.freeze
     MAX_ENTRIES = 200
     MAX_IDS = 500

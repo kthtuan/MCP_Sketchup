@@ -8,7 +8,9 @@ module AISketchBridge
   # pattern, scale, background and line colour, fill and own image. Apply saves the settings in
   # the .skp and rebuilds the cut faces of every section made by this extension.
   module HatchDialog
-    TITLE = 'Section Hatch' unless defined?(TITLE)
+    # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+    %i[TITLE].each { |c| remove_const(c) if const_defined?(c, false) }
+    TITLE = 'Section Hatch'
 
     def self.open
       if @dialog && @dialog.visible?

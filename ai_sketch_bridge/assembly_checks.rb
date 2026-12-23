@@ -1,19 +1,21 @@
 module AISketchBridge
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[OPENING_TAG_RE FRAME_NAME_RE BAR_NAME_RE GLASS_NAME_RE MOLDING_NAME_RE HOST_TAG_RE LEAF_NAME_RE DEFAULT_DEF_RE ASSEMBLY_TOL_MM ASSEMBLY_ISSUES].each { |c| remove_const(c) if const_defined?(c, false) }
   # Construction checks for doors and windows, and the structure of the model, used by check_model.
   # Both work from names and tags, so they are hints for the AI: each row says what to look at.
-  OPENING_TAG_RE = /\A(A-DOOR|A-WINDOW|A-GLAZ|A-CURTWALL)/i unless defined?(OPENING_TAG_RE)
-  FRAME_NAME_RE = /frame|khung/i unless defined?(FRAME_NAME_RE)
-  BAR_NAME_RE = /mullion|transom|muntin|glazing ?bar|\bbar\b|stile|rail|đố|\bdo\b/i unless defined?(BAR_NAME_RE)
-  GLASS_NAME_RE = /glass|glazing|kính|kinh/i unless defined?(GLASS_NAME_RE)
-  MOLDING_NAME_RE = /molding|moulding|casing|trim|cornice|phào|phao|nẹp|nep|chỉ tường/i unless defined?(MOLDING_NAME_RE)
-  HOST_TAG_RE = /\A(A-WALL|A-DOOR|A-WINDOW)/i unless defined?(HOST_TAG_RE)
-  LEAF_NAME_RE = /leaf|cánh|canh/i unless defined?(LEAF_NAME_RE)
-  DEFAULT_DEF_RE = /\A(Group|Component|Nhóm)\d*(#\d+)*\z/i unless defined?(DEFAULT_DEF_RE)
-  ASSEMBLY_TOL_MM = 1.0 unless defined?(ASSEMBLY_TOL_MM)
+  OPENING_TAG_RE = /\A(A-DOOR|A-WINDOW|A-GLAZ|A-CURTWALL)/i
+  FRAME_NAME_RE = /frame|khung/i
+  BAR_NAME_RE = /mullion|transom|muntin|glazing ?bar|\bbar\b|stile|rail|đố|\bdo\b/i
+  GLASS_NAME_RE = /glass|glazing|kính|kinh/i
+  MOLDING_NAME_RE = /molding|moulding|casing|trim|cornice|phào|phao|nẹp|nep|chỉ tường/i
+  HOST_TAG_RE = /\A(A-WALL|A-DOOR|A-WINDOW)/i
+  LEAF_NAME_RE = /leaf|cánh|canh/i
+  DEFAULT_DEF_RE = /\A(Group|Component|Nhóm)\d*(#\d+)*\z/i
+  ASSEMBLY_TOL_MM = 1.0
   ASSEMBLY_ISSUES = %w[bar_outside_frame_depth glass_outside_frame_depth bar_past_frame opening_part_without_frame
                        molding_inside_wall_or_opening unnamed_top_level gap_below gap_above
                        baluster_top_off_rail baluster_foot_off_floor parts_gap hanging_part fill_not_touching_container
-                       railing_without_floor].freeze unless defined?(ASSEMBLY_ISSUES)
+                       railing_without_floor].freeze
 
   def self.part_names(part)
     part[:chain].map { |e| [e.name, e.definition.name] }.flatten.compact.join(' ')
@@ -125,12 +127,14 @@ module AISketchBridge
 end
 
 module AISketchBridge
-  CONTACT_TAG_RE = /COLUMN|COL\b|A-WALL|RAILING|S-BEAM/i unless defined?(CONTACT_TAG_RE)
-  CONTACT_NAME_RE = /column|pillar|\bpost\b|cột|\bcot\b|wall|tường|railing|lan can/i unless defined?(CONTACT_NAME_RE)
-  CONTACT_GAP_MAX_MM = 300.0 unless defined?(CONTACT_GAP_MAX_MM)
-  JOINT_TRI_BUDGET = 300_000 unless defined?(JOINT_TRI_BUDGET)
-  JOINT_PART_FACES = 4000 unless defined?(JOINT_PART_FACES)
-  JOINT_SECONDS = 12.0 unless defined?(JOINT_SECONDS)
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[CONTACT_TAG_RE CONTACT_NAME_RE CONTACT_GAP_MAX_MM JOINT_TRI_BUDGET JOINT_PART_FACES JOINT_SECONDS].each { |c| remove_const(c) if const_defined?(c, false) }
+  CONTACT_TAG_RE = /COLUMN|COL\b|A-WALL|RAILING|S-BEAM/i
+  CONTACT_NAME_RE = /column|pillar|\bpost\b|cột|\bcot\b|wall|tường|railing|lan can/i
+  CONTACT_GAP_MAX_MM = 300.0
+  JOINT_TRI_BUDGET = 300_000
+  JOINT_PART_FACES = 4000
+  JOINT_SECONDS = 12.0
 
   # Columns, walls and railings should meet what is above and below them: a small gap
   # (1–300 mm) to the nearest part over the same footprint is almost always a modelling slip.

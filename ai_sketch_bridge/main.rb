@@ -27,38 +27,36 @@ Sketchup.require('ai_sketch_bridge/image_crop')
 module AISketchBridge
   EXTENSION_ROOT = File.expand_path(File.dirname(__FILE__)) unless defined?(EXTENSION_ROOT)
   ROOT = File.join(Dir.home, '.ai_sketch_bridge') unless defined?(ROOT)
-  unless defined?(BROWSER_PAGES)
-    BROWSER_PAGES = {
-      'Claude Code' => 'https://code.claude.com/docs/en/authentication',
-      'Codex / ChatGPT' => 'https://developers.openai.com/codex/auth',
-      'Google Antigravity' => 'https://antigravity.google/docs/getting-started/'
-    }.freeze
-  end
-  unless defined?(PLUGIN_FILES)
-    PLUGIN_FILES = [
-      File.expand_path('materials.rb', EXTENSION_ROOT),
-      File.expand_path('scene.rb', EXTENSION_ROOT),
-      File.expand_path('curves.rb', EXTENSION_ROOT),
-      File.expand_path('geometry.rb', EXTENSION_ROOT),
-      File.expand_path('extrusions.rb', EXTENSION_ROOT),
-      File.expand_path('tags.rb', EXTENSION_ROOT),
-      File.expand_path('drawing.rb', EXTENSION_ROOT),
-      File.expand_path('clashes.rb', EXTENSION_ROOT),
-      File.expand_path('hatch.rb', EXTENSION_ROOT),
-      File.expand_path('sections.rb', EXTENSION_ROOT),
-      File.expand_path('hatch_dialog.rb', EXTENSION_ROOT),
-      File.expand_path('assembly_checks.rb', EXTENSION_ROOT),
-      File.expand_path('joint_checks.rb', EXTENSION_ROOT),
-      File.expand_path('receipts.rb', EXTENSION_ROOT),
-      File.expand_path('power_tools.rb', EXTENSION_ROOT),
-      File.expand_path('svg_extrude.rb', EXTENSION_ROOT),
-      File.expand_path('updates.rb', EXTENSION_ROOT),
-      File.expand_path('connection_dialog.rb', EXTENSION_ROOT),
-      File.expand_path('project.rb', EXTENSION_ROOT),
-      File.expand_path('image_crop.rb', EXTENSION_ROOT),
-      File.expand_path('main.rb', EXTENSION_ROOT)
-    ].freeze
-  end
+  # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+  %i[BROWSER_PAGES PLUGIN_FILES AUTO_APPROVE_SECONDS].each { |c| remove_const(c) if const_defined?(c, false) }
+  BROWSER_PAGES = {
+    'Claude Code' => 'https://code.claude.com/docs/en/authentication',
+    'Codex / ChatGPT' => 'https://developers.openai.com/codex/auth',
+    'Google Antigravity' => 'https://antigravity.google/docs/getting-started/'
+  }.freeze
+  PLUGIN_FILES = [
+    File.expand_path('materials.rb', EXTENSION_ROOT),
+    File.expand_path('scene.rb', EXTENSION_ROOT),
+    File.expand_path('curves.rb', EXTENSION_ROOT),
+    File.expand_path('geometry.rb', EXTENSION_ROOT),
+    File.expand_path('extrusions.rb', EXTENSION_ROOT),
+    File.expand_path('tags.rb', EXTENSION_ROOT),
+    File.expand_path('drawing.rb', EXTENSION_ROOT),
+    File.expand_path('clashes.rb', EXTENSION_ROOT),
+    File.expand_path('hatch.rb', EXTENSION_ROOT),
+    File.expand_path('sections.rb', EXTENSION_ROOT),
+    File.expand_path('hatch_dialog.rb', EXTENSION_ROOT),
+    File.expand_path('assembly_checks.rb', EXTENSION_ROOT),
+    File.expand_path('joint_checks.rb', EXTENSION_ROOT),
+    File.expand_path('receipts.rb', EXTENSION_ROOT),
+    File.expand_path('power_tools.rb', EXTENSION_ROOT),
+    File.expand_path('svg_extrude.rb', EXTENSION_ROOT),
+    File.expand_path('updates.rb', EXTENSION_ROOT),
+    File.expand_path('connection_dialog.rb', EXTENSION_ROOT),
+    File.expand_path('project.rb', EXTENSION_ROOT),
+    File.expand_path('image_crop.rb', EXTENSION_ROOT),
+    File.expand_path('main.rb', EXTENSION_ROOT)
+  ].freeze
 
   def self.extension_version
     '1.8.5'
@@ -758,7 +756,7 @@ module AISketchBridge
   # AI edit. It lasts AUTO_APPROVE_SECONDS and turns off on file switch, on
   # Stop bridge and when SketchUp closes. Delete and Solid Boolean always ask,
   # and every edit stays one Undo step. Only the user can turn it on.
-  AUTO_APPROVE_SECONDS = 30 * 60 unless defined?(AUTO_APPROVE_SECONDS)
+  AUTO_APPROVE_SECONDS = 30 * 60
 
   def self.auto_approve?
     !@auto_approve_until.nil? && Time.now < @auto_approve_until

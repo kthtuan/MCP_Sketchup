@@ -13,6 +13,8 @@
 # Joints.run returns { 'key' => [{ i:, distance_mm:, detail:, other: }], ... } and a :meta Hash.
 module AISketchBridge
   module Joints
+    # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+    %i[TOL_MM GAP_MAX_MM HANG_MM RAIL_FLOOR_MAX_MM MIN_FACING_AREA_MM2 MAX_ROWS POST_MIN_HEIGHT_MM POST_MAX_WIDTH_MM CELL_MM KEYS RAILING_TAG_RE RAILING_NAME_RE POST_NAME_RE HANDRAIL_NAME_RE FILL_RE SKIP_TAG_RE SKIP_NAME_RE].each { |c| remove_const(c) if const_defined?(c, false) }
     TOL_MM = 5.0
     GAP_MAX_MM = 50.0
     HANG_MM = 300.0
@@ -262,13 +264,7 @@ module AISketchBridge
 
         check_fill(s, solids, grid, add)
       end
-      ground = solids.map { |s| s[:lo][2] }.min
-      solids.each do |s|
-        break if over.call('hanging_part')
-        next if post?(s) || ground.nil? || s[:lo][2] <= ground + TOL_MM
-
-        check_hanging(s, solids, grid, add)
-      end
+      check_hanging_all(solids, grid, add, over)
       gap_part = ->(s) { !(post?(s) || fill?(s) || s[:approx]) }
       solids.each_with_index do |a, ia|
         break if over.call('parts_gap')
@@ -277,7 +273,7 @@ module AISketchBridge
         grid.near(a, GAP_MAX_MM).each do |j|
           next if j <= ia || !gap_part.call(solids[j])
 
-          check_gap(a, solids[j], add)
+          check_gap(a, solids[j], add, solids, grid)
         end
       end
       found[:meta] = meta
@@ -413,22 +409,48 @@ module AISketchBridge
 
     # ---------------------------------------------------------------- rule 2b: hanging parts
     # Nothing under or beside the part within 300 mm (parts wholly above it do not count).
-    def self.check_hanging(s, solids, grid, add)
-      cands = grid.near(s, HANG_MM).map { |j| solids[j] }.reject { |o| o[:lo][2] >= s[:hi][2] - TOL_MM }
-      cands.sort_by! { |o| box_distance(s, o) }
-      best = Float::INFINITY
-      cands.each do |o|
-        d = solid_distance(s, o, HANG_MM)
-        best = d if d < best
-        return if best <= HANG_MM
+    # A part hangs when no chain of supports leads from it down to the lowest level: each link is a
+    # part under or beside it within 300 mm. Parts touching only each other in mid-air (two boxes
+    # stacked over nothing) hang together, so one support between them is not enough.
+    def self.check_hanging_all(solids, grid, add, over)
+      ground = solids.map { |s| s[:lo][2] }.min
+      return if ground.nil?
+
+      supported = {}
+      solids.each { |s| supported[s[:i]] = true if post?(s) || s[:lo][2] <= ground + TOL_MM }
+      supporters = {}
+      solids.each do |s|
+        return if over.call('hanging_part')
+        next if supported[s[:i]]
+
+        supporters[s[:i]] = grid.near(s, HANG_MM).map { |j| solids[j] }
+                                .reject { |o| o[:lo][2] >= s[:hi][2] - TOL_MM }
+                                .select { |o| solid_distance(s, o, HANG_MM) <= HANG_MM }
+                                .map { |o| o[:i] }
       end
-      add.call('hanging_part', { i: s[:i], distance_mm: nil, detail: 'nothing under or beside it within 300 mm' })
+      loop do
+        grown = false
+        supporters.each do |i, list|
+          next if supported[i] || list.none? { |j| supported[j] }
+
+          supported[i] = true
+          grown = true
+        end
+        break unless grown
+      end
+      solids.each do |s|
+        next if supported[s[:i]]
+
+        detail = supporters[s[:i]].to_a.empty? ? 'nothing under or beside it within 300 mm' : 'only touches other parts that hang too'
+        add.call('hanging_part', { i: s[:i], distance_mm: nil, detail: detail })
+      end
     end
 
-    # ---------------------------------------------------------------- rule 2a: small gaps
-    # Two neighbouring parts with faces that face each other 5–50 mm apart over a real area.
-    def self.check_gap(a, b, add)
+    # Two faces facing each other 5–50 mm apart, unless a third part fills the space between them
+    # (a tread between a stair body and a baluster standing on it).
+    def self.check_gap(a, b, add, solids = [], grid = nil)
       best = nil
+      fillers = grid ? (grid.near(a, GAP_MAX_MM) & grid.near(b, GAP_MAX_MM)).map { |j| solids[j] } : []
       a[:faces].each do |fa|
         na = fa[:n]
         pa = fa[:tris][0][0]
@@ -442,6 +464,7 @@ module AISketchBridge
 
           area = facing_area(fa, fb, na)
           next if area < MIN_FACING_AREA_MM2
+          next if gap_filled?(fa, fb, na, d, fillers)
 
           best = [d, area] if best.nil? || area > best[1]
         end
@@ -453,6 +476,23 @@ module AISketchBridge
     end
 
     # Area where two parallel faces overlap when seen along normal n.
+    # True when the middle of the gap in front of each triangle of the smaller face lies inside a
+    # third part, so the two faces are not really facing an empty gap.
+    def self.gap_filled?(fa, fb, na, d, fillers)
+      return false if fillers.empty?
+
+      small, toward = tri_area(fa) <= tri_area(fb) ? [fa, na] : [fb, fa[:n].map { |c| -c }]
+      small[:tris].all? do |t|
+        c = (0..2).map { |k| (t[0][k] + t[1][k] + t[2][k]) / 3.0 }
+        mid = add(c, mul(toward, d / 2.0))
+        fillers.any? { |o| box_contains?(o, mid, 0.0) && (o[:approx] || inside?(mid, o)) }
+      end
+    end
+
+    def self.tri_area(face)
+      face[:tris].sum { |a, b, c| len(cross(sub(b, a), sub(c, a))) / 2.0 }
+    end
+
     def self.facing_area(fa, fb, n)
       u = len(cross(n, [0, 0, 1])) > 0.1 ? cross(n, [0, 0, 1]) : cross(n, [1, 0, 0])
       u = mul(u, 1.0 / len(u))
