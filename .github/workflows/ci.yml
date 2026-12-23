@@ -60,6 +60,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_joint_checks.rb
           ruby tests/test_reload.rb
+          ruby tests/test_image_crop.rb
           ruby tests/test_receipts.rb
           ruby tests/test_locked_sizes.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

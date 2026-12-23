@@ -33,10 +33,8 @@ module AISketchBridge
         stride = width * bytes + rep.row_padding
         data = rep.data
 
-        x0 = (left * width).floor.clamp(0, width - 1)
-        x1 = (right * width).ceil.clamp(x0 + 1, width)
-        y0 = (top * height).floor.clamp(0, height - 1)
-        y1 = (bottom * height).ceil.clamp(y0 + 1, height)
+        x0, x1 = pixel_range(left, right, width)
+        y0, y1 = pixel_range(top, bottom, height)
         cw = x1 - x0
         ch = y1 - y0
         scale = [MAX_SIDE.to_f / [cw, ch].max, 1.0].min
@@ -44,10 +42,10 @@ module AISketchBridge
         oh = [(ch * scale).round, 1].max
 
         xs = ow == cw ? nil : Array.new(ow) { |i| (i * cw / ow) }
-        # ImageRep rows run from the bottom of the picture up; region shares are measured from the top.
+        # ImageRep rows run from the top of the picture down, in data and in set_data (measured in SketchUp 2025).
         rows = Array.new(oh) do |j|
           src_y = y0 + (oh == ch ? j : (j * ch / oh))
-          base = (height - 1 - src_y) * stride + x0 * bytes
+          base = src_y * stride + x0 * bytes
           line = data.byteslice(base, cw * bytes)
           if xs
             px = line.unpack("a#{bytes}" * cw)
@@ -56,14 +54,16 @@ module AISketchBridge
             line
           end
         end
-        out = rows.reverse.join
+        out = rows.join
 
         result = Sketchup::ImageRep.new
         result.set_data(ow, oh, bytes * 8, 0, out)
         FileUtils.mkdir_p(CAPTURES_DIR, :mode => 0o700)
         stem = File.basename(path, '.*').gsub(/[^0-9A-Za-z_-]+/, '_')[0, 40]
         out_path = File.join(CAPTURES_DIR, "crop_#{stem}_#{Time.now.strftime('%Y%m%d_%H%M%S_%L')}.png")
-        raise 'SketchUp could not write the cropped image.' unless result.save_file(out_path)
+        # save_file returns nil in SketchUp 2025 even when it wrote the file, so look at the file itself.
+        result.save_file(out_path)
+        raise 'SketchUp could not write the cropped image.' unless File.size?(out_path)
 
         {
           'path' => out_path,
@@ -73,6 +73,12 @@ module AISketchBridge
           'scale' => (ow.to_f / cw).round(4),
           'note' => scale < 1 ? "The region was larger than #{MAX_SIDE} px, so it was scaled down; crop a smaller region to read it at full resolution." : nil
         }.compact
+      end
+
+      # First pixel and the one after the last. A share such as 0.55 is not exact in binary, hence the margin.
+      def pixel_range(from, to, size)
+        first = (from * size + 1e-6).floor.clamp(0, size - 1)
+        [first, (to * size - 1e-6).ceil.clamp(first + 1, size)]
       end
 
       def validate_path(path)
