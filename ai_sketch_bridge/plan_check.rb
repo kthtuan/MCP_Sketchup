@@ -51,8 +51,9 @@ module AISketchBridge
         write(model, list)
       end
 
-      # measured: [house, id] => { box:, openings: (nil when it cannot be read), entity: } for the parts that were found.
-      def report(plan, measured)
+      # measured: [house, id] => { box:, openings: (nil when it cannot be read), entity: } for the parts that were found,
+      # in the axes of their house. places: house => { 'mm' => [x, y, z], 'rotated_deg' => } for a house group that was moved or turned.
+      def report(plan, measured, places = {})
         fail = []
         missing = []
         unread = []
@@ -67,7 +68,11 @@ module AISketchBridge
 
           missing.concat((entries - found).map { |e| within.any? ? "#{house} / #{e['id']}" : e['id'] })
           off, move = best_place(found, measured)
-          moved << within.merge('mm' => move.map { |v| v.round(1) }) if move.any? { |v| v.abs > TOL }
+          move = move.map { |v| v.abs > TOL ? v : 0.0 }
+          stands = places[house] || {}
+          if stands.any? || move.any? { |v| v != 0 }
+            moved << within.merge(stands, 'mm' => (stands['mm'] || [0.0, 0.0, 0.0]).zip(move).map { |a, b| (a + b).round(1) })
+          end
           fail.concat(off.map { |f| f.merge(within) })
           unread.concat(found.select { |e| e['openings'].any? && measured[e.values_at('house', 'id')][:openings].nil? }.map { |e| e['id'] })
         end
@@ -160,6 +165,7 @@ module AISketchBridge
       plan = stored(model)
       return nil if plan.empty?
 
+      axes = Hash.new { |h, house| h[house] = AISketchBridge.path_transform(model, house ? [house] : []) }
       pairs = AISketchBridge.collect_instances_with_tr(model.entities)
       by_id = pairs.to_h { |e, tr| [e.persistent_id.to_s, [e, tr]] }
       by_name = pairs.group_by { |e, _| e.name.to_s }
@@ -171,11 +177,24 @@ module AISketchBridge
         entity, tr = by_id[entry['entity']] || (named.size == 1 ? named.first : nil)
         next unless entity
 
+        tr = axes[entry['house']].inverse * tr
         box = AISketchBridge.world_bounds_mm(entity, tr)
         wall = AISketchBridge.read_wall(entity, tr)
         measured[entry.values_at('house', 'id')] = { box: box['min'] + box['max'], entity: entity.persistent_id.to_s, openings: wall && openings(WallOpenings.rows(wall[:state][:openings])) }
       end
-      report(plan, measured)
+      report(plan, measured, axes.reject { |_, tr| tr.identity? }.transform_values { |tr| place(tr) })
+    end
+
+    def self.place(tr)
+      turned = AISketchBridge.entity_rotation_z_deg(tr)
+      { 'mm' => tr.origin.to_a.map { |v| v.to_mm.round(1) } }.merge(turned.zero? ? {} : { 'rotated_deg' => turned })
+    end
+
+    # The openings of a changed wall as its house sees them: from the start of the wall, also in a house turned round.
+    def self.rows_in_house(model, entity, tr)
+      entry = stored(model).find { |e| e['entity'] == entity.persistent_id.to_s }
+      wall = entry && AISketchBridge.read_wall(entity, AISketchBridge.path_transform(model, entry['house'] ? [entry['house']] : []).inverse * tr)
+      wall && WallOpenings.rows(wall[:state][:openings])
     end
   end
 end

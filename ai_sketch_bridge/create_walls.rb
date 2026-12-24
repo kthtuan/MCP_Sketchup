@@ -202,10 +202,13 @@ module AISketchBridge
     raise ArgumentError, "Nothing was drawn. Correct these first: #{problems.first(20).join(' ')}" if problems.any?
 
     # Two versions of one wall in one place are never wanted: say so instead of drawing over it.
+    # Everything is measured in the axes of the parent group, so a house that was moved or turned stays its own frame.
+    frame = path_transform(model, parent)
+    back = frame.inverse
     boxes = specs.to_h { |b, s, _| [b[:id], spec_box(s)] }
     again = collect_instances_with_tr(model.entities).select do |e, tr|
       box = boxes[e.name]
-      box && (now = world_bounds_mm(e, tr)) && (0..2).all? { |k| [now['max'][k], box[1][k]].min - [now['min'][k], box[0][k]].max > 1 }
+      box && (now = world_bounds_mm(e, back * tr)) && (0..2).all? { |k| [now['max'][k], box[1][k]].min - [now['min'][k], box[0][k]].max > 1 }
     end
     if again.any?
       names = again.map { |e, _| e.name }.uniq
@@ -223,6 +226,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     made = []
+    in_house = path_transform(model, parent.first(1)).inverse * frame
     model.start_operation('Create Walls', true)
     begin
       specs.group_by { |_, _, path| path }.each do |path, list|
@@ -230,7 +234,7 @@ module AISketchBridge
         list.each { |b, spec, _| made << [b, extrude_group(model, target, spec, []), spec] }
       end
       PlanCheck.remember(model, made.map do |b, group, spec|
-        { 'id' => b[:id], 'entity' => group.persistent_id.to_s, 'house' => parent.first, 'origin' => origin, 'box' => spec_box(spec).flatten.map { |v| v.round(1) }, 'openings' => PlanCheck.openings(b[:rows]) }
+        { 'id' => b[:id], 'entity' => group.persistent_id.to_s, 'house' => parent.first, 'origin' => origin, 'box' => spec_box(spec, in_house).flatten.map { |v| v.round(1) }, 'openings' => PlanCheck.openings(b[:rows]) }
       end)
       model.commit_operation
     rescue StandardError
@@ -243,19 +247,21 @@ module AISketchBridge
     places = collect_instances_with_tr(model.entities).select { |e, _| ids[e.persistent_id] }.to_h { |e, tr| [e.persistent_id, tr] }
     off = []
     built = made.map do |b, group, spec|
-      now = world_bounds_mm(group, places[group.persistent_id] || IDENTITY)
+      now = world_bounds_mm(group, back * (places[group.persistent_id] || frame))
       low, high = now.values_at('min', 'max')
       off << b[:id] if spec_box(spec).flatten.zip(low + high).any? { |x, y| (x - y).abs > 0.5 }
       { 'id' => b[:id], 'x_from' => low[0].round, 'x_to' => high[0].round, 'y_from' => low[1].round, 'y_to' => high[1].round, 'z_from' => low[2].round, 'z_to' => high[2].round }
     end
+    moved = frame.identity? ? {} : { 'parent_moved' => 'The parent group was moved or turned after it was made. The walls are drawn in its own axes and follow it: keep using the origin_mm the rest of that house was built with. Sizes in built are in those axes too.' }
     { 'created' => made.map { |_, g, _| g.persistent_id.to_s }, 'walls' => walls.size, 'openings' => count, 'columns' => columns.size, 'built' => built,
       'not_solid' => made.reject { |_, g, _| g.manifold? }.map { |b, _, _| b[:id] }, 'off_size' => off, 'not_built' => plan[:skipped],
-      'next_step' => 'created lists the entity ids in the order of built. Show the user a picture, run check_clashes, then build the units inside the openings. edit_openings changes a single opening later. The plan is kept in the model: check_model compares every wall and opening with it again.' }
+      'next_step' => 'created lists the entity ids in the order of built. Show the user a picture, run check_clashes, then build the units inside the openings. edit_openings changes a single opening later. The plan is kept in the model: check_model compares every wall and opening with it again.' }.merge(moved)
   end
 
   # Corners of what a spec will draw; walls and columns are never rotated.
-  def self.spec_box(spec)
-    points = spec[:vertices].map { |v| v.map(&:to_mm) }
+  def self.spec_box(spec, frame = nil)
+    corners = frame && !frame.identity? ? spec[:vertices].map { |v| Geom::Point3d.new(*v).transform(frame).to_a } : spec[:vertices]
+    points = corners.map { |v| v.map(&:to_mm) }
     low = (0..2).map { |k| points.map { |p| p[k] }.min }
     high = (0..2).map { |k| points.map { |p| p[k] }.max }
     high[spec[:direction]] += spec[:depth]

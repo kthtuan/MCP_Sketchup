@@ -89,6 +89,8 @@ a = at(PLAN, 'A', [0, 0])
 b = at(PLAN.first(2), 'B', [30_000, 0])
 r = C.report(a + b, shift(model(a), [500, 0, 0]).merge(model(b)))
 check('moving one house says nothing about the other') { r['pass'] == 6 && r['moved_as_a_whole'] == [{ 'in' => 'A', 'mm' => [500, 0, 0] }] }
+r = C.report(a + b, model(a).merge(model(b)), 'B' => { 'mm' => [0, 900, 0], 'rotated_deg' => 30.0 })
+check('a house group that was turned is told and still fits') { r['pass'] == 6 && r['moved_as_a_whole'] == [{ 'in' => 'B', 'mm' => [0, 900, 0], 'rotated_deg' => 30.0 }] }
 r = C.report(a + b, model(a).merge(model(b, except: 'W2')))
 check('a missing wall says of which house') { r['missing'] == ['B / W2'] && r['pass'] == 5 }
 r = C.report(a + b, model(a))
