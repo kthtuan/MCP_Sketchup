@@ -201,7 +201,7 @@ REQUEST_ID_HELP = (
 
 def edit_timeout_message(request_id: str, seconds: float) -> str:
     return (
-        f"SketchUp did not answer within {int(seconds)} s. Request id: {request_id}. Do not send this command again. "
+        f"SketchUp did not answer within {int(seconds)} s. Request id: {request_id}. Usually this is not a failure: a Yes/No box is open in SketchUp and still works, so ask the user to answer it. Do not send this command again. "
         f'Call model_info with receipt_id "{request_id}": committed means it was built (continue from created_ids), '
         "rolled_back means nothing was built, started means it is still running (wait and look again), waiting_for_user means a Yes/No box is open in SketchUp (ask the user to answer it; it does not expire), "
         f'not_found means it never reached SketchUp. To resend anyway, pass request_id "{request_id}" so it cannot be built twice.'

@@ -277,7 +277,7 @@ export const REQUEST_ID_DESCRIPTION =
   'Optional. Only to send again a request that timed out: pass the request id named in the error. SketchUp then returns the old receipt instead of building it a second time.';
 export function editTimeoutMessage(requestId, seconds) {
   return (
-    `SketchUp did not answer within ${seconds} s. Request id: ${requestId}. Do not send this command again. ` +
+    `SketchUp did not answer within ${seconds} s. Request id: ${requestId}. Usually this is not a failure: a Yes/No box is open in SketchUp and still works, so ask the user to answer it. Do not send this command again. ` +
     `Call model_info with receipt_id "${requestId}": committed means it was built (continue from created_ids), ` +
     'rolled_back means nothing was built, started means it is still running (wait and look again), waiting_for_user means a Yes/No box is open in SketchUp (ask the user to answer it; it does not expire), ' +
     `not_found means it never reached SketchUp. To resend anyway, pass request_id "${requestId}" so it cannot be built twice.`
