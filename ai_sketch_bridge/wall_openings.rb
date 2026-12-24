@@ -4,9 +4,10 @@ module AISketchBridge
   # wall whatever tool drew it. Plain Ruby, no SketchUp calls: tests/test_wall_openings.rb.
   module WallOpenings
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TOL MIN_SIZE MAX_CHANGES CHANGE_KEYS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TOL MIN_SIZE MIN_WALL_HEIGHT MAX_CHANGES CHANGE_KEYS].each { |c| remove_const(c) if const_defined?(c, false) }
     TOL = 0.5
     MIN_SIZE = 50.0
+    MIN_WALL_HEIGHT = 300.0
     MAX_CHANGES = 24
     CHANGE_KEYS = %w[id remove from_mm to_mm sill_mm head_mm].freeze
 
@@ -95,6 +96,19 @@ module AISketchBridge
           { 'id' => o[:id], 'kind' => o[:kind], 'from_mm' => round(o[:from]), 'to_mm' => round(o[:to]),
             'sill_mm' => round(o[:sill]), 'head_mm' => round(o[:head]) }.merge(o[:rect] ? {} : { 'shape' => 'not_rectangular' })
         end
+      end
+
+      # A tread, a kerb or a filler strip is also a slab with two equal upright faces, but no wall.
+      def wall_size?(state, thickness)
+        height = state[:contour].map(&:last).max - state[:base]
+        height >= MIN_WALL_HEIGHT && height >= thickness
+      end
+
+      # Corners of a wall that is not a plain rectangle (stepped or sloped top), or nil.
+      def outline(state)
+        us, vs = state[:contour].transpose
+        plain = state[:contour].size == 4 && state[:contour].all? { |u, v| [us.min, us.max].any? { |x| (x - u).abs <= TOL } && [vs.min, vs.max].any? { |y| (y - v).abs <= TOL } }
+        plain ? nil : state[:contour].map { |p| p.map { |c| round(c) } }
       end
 
       def label(opening)
@@ -200,6 +214,8 @@ module AISketchBridge
     origin.z = bottom
     flat = ->(loop) { loop.vertices.map { |v| d = place.call(v) - origin; [d.dot(along).to_mm, d.z.to_mm] } }
     state = WallOpenings.read(flat.call(front.outer_loop), (front.loops - [front.outer_loop]).map(&flat))
+    return nil unless WallOpenings.wall_size?(state, thickness.to_mm)
+
     us, vs = state[:contour].transpose
     { world: world, origin: origin, along: along, normal: normal, thickness: thickness, state: state,
       length: us.max, height: vs.max, front_material: front.material, back_material: back.material,
@@ -209,9 +225,12 @@ module AISketchBridge
 
   def self.wall_summary(wall)
     finish = wall[:origin].offset(wall[:along], wall[:length].mm)
-    { 'start_mm' => round_pt_mm(wall[:origin]), 'end_mm' => round_pt_mm(finish), 'length_mm' => wall[:length].round(1),
-      'height_mm' => wall[:height].round(1), 'thickness_mm' => wall[:thickness].to_mm.round(1),
-      'openings' => WallOpenings.rows(wall[:state][:openings]) }
+    summary = { 'start_mm' => round_pt_mm(wall[:origin]), 'end_mm' => round_pt_mm(finish), 'length_mm' => wall[:length].round(1),
+                'height_mm' => wall[:height].round(1), 'thickness_mm' => wall[:thickness].to_mm.round(1),
+                'openings' => WallOpenings.rows(wall[:state][:openings]) }
+    # height_mm is only the highest point when the top steps or slopes: give the corners [along, up] too.
+    outline = WallOpenings.outline(wall[:state])
+    outline ? summary.merge('outline_mm' => outline) : summary
   end
 
   def self.edit_openings(model, request)

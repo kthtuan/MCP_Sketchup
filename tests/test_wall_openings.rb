@@ -62,6 +62,11 @@ refused('door at the very end of the wall', /both ends/) { W.rings(wall, W.chang
 # Wall under a terrace step: top drops at 4000. The step is not an opening.
 step = W.read([[0, 0], [6000, 0], [6000, 2900], [4000, 2900], [4000, 3000], [0, 3000]], [])
 check('a stepped top is not an opening') { step[:openings].empty? && step[:contour].size == 6 }
+check('a stepped top is reported by its corners') { W.outline(step).include?([4000, 2900]) && W.outline(step).include?([4000, 3000]) }
+check('a plain wall needs no corners') { W.outline(wall).nil? }
+check('a real wall has wall size') { W.wall_size?(wall, 200.0) }
+check('a stair tread is not a wall') { !W.wall_size?(W.read(rect(0.0, 1000.0, 0.0, 30.0), []), 300.0) }
+check('a low kerb is not a wall') { !W.wall_size?(W.read(rect(0.0, 4000.0, 0.0, 150.0), []), 100.0) }
 
 # Arched door: found with its size, but only removable.
 arch = (0..8).map { |i| a = Math::PI * (1 - i / 8.0); [1500 + 400 * Math.cos(a), 2000 + 400 * Math.sin(a)] }
