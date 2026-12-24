@@ -41,6 +41,8 @@ module AISketchBridge
   end
 
   def self.opening_role(model, part)
+    # A framed glass railing has frames and panes too, but stands in no opening.
+    return nil if part_tag_name(model, part) =~ /RAILING/i
     return nil unless part_tag_name(model, part) =~ OPENING_TAG_RE || part_names(part) =~ /door|window|cửa|opening/i
 
     name = part_own_name(part)

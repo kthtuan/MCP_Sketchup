@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Thư viện cửa</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font: 13px "Segoe UI", sans-serif; margin: 0; color: #1f2a33; background: #f6f7f8; display: flex; flex-direction: column; height: 100vh; }
+  header { padding: 10px 14px 0; background: #243B4A; color: #fff; }
+  header h1 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { font: inherit; border: 0; padding: 7px 14px; background: transparent; color: #cfd8de; cursor: pointer; border-radius: 4px 4px 0 0; }
+  .tabs button[aria-selected=true] { background: #f6f7f8; color: #1f2a33; font-weight: 600; }
+  main { flex: 1; overflow: auto; padding: 12px 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 8px; }
+  .slot { position: relative; display: grid; }
+  .card { font: inherit; text-align: center; padding: 6px 6px 8px; background: #fff; border: 1px solid #d3d9dd; border-radius: 6px; cursor: pointer; color: inherit; }
+  .card:hover { border-color: #8fa0ab; }
+  .card[aria-pressed=true] { border-color: #C7861F; box-shadow: 0 0 0 2px #E8A33D; }
+  .card img, .card .noimg { display: block; width: 100%; height: 108px; object-fit: contain; }
+  .card .noimg { display: flex; align-items: center; justify-content: center; color: #5d6a73; background: #eef1f3; border-radius: 4px; }
+  .card b { display: block; font-weight: 600; line-height: 1.25; margin-top: 4px; }
+  .card small { color: #5d6a73; }
+  .drop { position: absolute; top: 2px; right: 2px; border: 0; background: transparent; color: #5d6a73; font-size: 15px; cursor: pointer; padding: 2px 6px; }
+  fieldset { border: 1px solid #d3d9dd; border-radius: 6px; background: #fff; margin: 12px 0 0; padding: 8px 12px 12px; }
+  legend { font-weight: 600; padding: 0 4px; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; }
+  label { display: flex; flex-direction: column; gap: 3px; color: #44515a; }
+  label.check { flex-direction: row; align-items: center; gap: 6px; align-self: end; padding-bottom: 5px; }
+  select, input[type=number] { font: inherit; padding: 4px 6px; width: 100%; border: 1px solid #aab4bb; border-radius: 4px; background: #fff; }
+  details { margin-top: 12px; }
+  details .fields { margin-top: 8px; }
+  summary { cursor: pointer; font-weight: 600; }
+  footer { background: #fff; border-top: 1px solid #cfd5da; padding: 10px 14px; }
+  #sel { color: #44515a; margin-bottom: 8px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  button.act { font: inherit; padding: 7px 12px; cursor: pointer; border: 1px solid #aab4bb; border-radius: 4px; background: #fff; }
+  button.act:disabled { opacity: .5; cursor: default; }
+  button.primary { background: #E8A33D; border-color: #C7861F; font-weight: 600; }
+  #msg { margin-top: 8px; color: #2d6a3e; }
+  #msg.err { color: #b3261e; }
+  #msg:empty { display: none; }
+  #server { padding: 8px 12px; margin-bottom: 10px; background: #fdecea; border: 1px solid #f1b9b4; border-radius: 6px; }
+  #server button { margin-left: 8px; }
+  .empty { padding: 24px; text-align: center; color: #5d6a73; grid-column: 1 / -1; }
+  button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #1b6ca8; outline-offset: 1px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Thư viện cửa</h1>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="door">Cửa đi</button>
+    <button role="tab" data-tab="window">Cửa sổ, vách kính</button>
+    <button role="tab" data-tab="mine">Mẫu của tôi</button>
+  </div>
+</header>
+<main>
+  <div id="server" hidden></div>
+  <div id="grid" class="grid"></div>
+  <fieldset>
+    <legend>Thông số</legend>
+    <div class="fields">
+      <label>Bản lề (nhìn từ ngoài)<select id="hinge"><option value="">Theo mẫu</option><option value="left">Bên trái</option><option value="right">Bên phải</option><option value="both">Hai bên</option></select></label>
+      <label>Hướng mở<select id="swing"><option value="">Theo mẫu</option><option value="in">Vào trong</option><option value="out">Ra ngoài</option></select></label>
+      <label>Góc mở cánh (độ)<input type="number" id="open_deg" min="0" max="90" step="5" placeholder="0"></label>
+      <label>Số cánh<input type="number" id="leaves" min="1" max="8" placeholder="Tự tính"></label>
+      <label>Màu, vật liệu<select id="color"></select></label>
+      <label>Bề rộng khung (mm)<input type="number" id="frame_mm" min="20" max="200" placeholder="Theo mẫu"></label>
+      <label>Độ sâu khung (mm)<input type="number" id="frame_depth_mm" min="40" max="300" placeholder="Theo mẫu"></label>
+      <label>Độ dày kính (mm)<input type="number" id="glass_mm" min="4" max="40" placeholder="Theo mẫu"></label>
+      <label class="check"><input type="checkbox" id="flip">Đổi mặt ngoài với mặt trong</label>
+    </div>
+  </fieldset>
+  <details id="tagbox">
+    <summary>Tag theo template của công ty</summary>
+    <div class="fields" id="tags"></div>
+  </details>
+</main>
+<footer>
+  <div id="sel">Chưa chọn gì trong mô hình.</div>
+  <div class="actions">
+    <button class="act primary" id="pick">Bấm ô cửa trên mô hình</button>
+    <button class="act" id="apply">Áp cho phần đang chọn</button>
+    <button class="act" id="same">Áp cho mọi ô cùng kích thước</button>
+    <button class="act" id="save">Lưu mẫu</button>
+  </div>
+  <div id="msg" role="status"></div>
+</footer>
+<script>
+var TYPES = [], FILE = { tags: [], tag_map: {}, suggested: {}, pictures: [], materials: [], presets: [] };
+var tab = 'door', type = null, preset = null, selection = null, shownCode = null, extra = {};
+var COLORS = {
+  wood: [['Óc chó', 'KTS_Wood_Walnut', [122, 86, 58]], ['Sồi', 'KTS_Wood_Oak', [184, 146, 100]], ['Gỗ đỏ', 'KTS_Wood_Red', [118, 58, 42]],
+    ['Sơn trắng', 'KTS_Paint_White', [240, 238, 233]], ['Sơn xám', 'KTS_Paint_Grey', [150, 152, 154]]],
+  aluminum_glass: [['Xám than', 'KTS_Alu_Graphite', [58, 60, 63]], ['Đen', 'KTS_Alu_Black', [28, 28, 30]], ['Trắng', 'KTS_Alu_White', [236, 236, 234]],
+    ['Nâu cà phê', 'KTS_Alu_Brown', [78, 58, 47]], ['Vàng đồng', 'KTS_Alu_Bronze', [150, 116, 74]]]
+};
+var TAG_NAMES = { 'A-DOOR': 'Cửa đi', 'A-WINDOW': 'Cửa sổ', 'A-FINISH-WALL': 'Nẹp quanh cửa' };
+var SIZES = ['frame_mm', 'frame_depth_mm', 'glass_mm'];
+function $(id) { return document.getElementById(id); }
+function copy(v) { return JSON.parse(JSON.stringify(v)); }
+function el(tag, attrs, kids) {
+  var e = document.createElement(tag);
+  for (var k in attrs || {}) { if (k === 'text') e.textContent = attrs[k]; else e.setAttribute(k, attrs[k]); }
+  (kids || []).forEach(function (c) { e.appendChild(c); });
+  return e;
+}
+function typeOf(id) { return TYPES.find(function (t) { return t.id === id; }); }
+function widths(t) { return 'rộng ' + t.width_mm[0] + '–' + t.width_mm[1]; }
+
+function card(id, title, note, on, pick, drop) {
+  var pic = FILE.pictures.indexOf(id) >= 0 ? el('img', { src: 'doors/' + id + '.png', alt: '' }) : el('span', { 'class': 'noimg', text: 'Chưa có hình' });
+  var b = el('button', { 'class': 'card', type: 'button', 'aria-pressed': on ? 'true' : 'false' }, [pic, el('b', { text: title }), el('small', { text: note })]);
+  b.onclick = pick;
+  if (!drop) return b;
+  var x = el('button', { 'class': 'drop', type: 'button', title: 'Xóa mẫu này', 'aria-label': 'Xóa mẫu ' + title, text: '×' });
+  x.onclick = drop;
+  return el('div', { 'class': 'slot' }, [b, x]);
+}
+function render() {
+  document.querySelectorAll('[role=tab]').forEach(function (b) { b.setAttribute('aria-selected', b.dataset.tab === tab ? 'true' : 'false'); });
+  var g = $('grid'), empty = '';
+  g.innerHTML = '';
+  if (tab === 'mine') {
+    FILE.presets.forEach(function (p) {
+      var t = typeOf(p.type);
+      g.appendChild(card(p.type, p.name, t ? t.vi : p.type, preset === p.name,
+        function () { preset = p.name; type = p.type; fill(p); render(); changed(); }, function () { sketchup.drop_preset(p.name); }));
+    });
+    empty = 'Chưa có mẫu nào. Chọn một loại cửa, chỉnh thông số rồi bấm "Lưu mẫu".';
+  } else {
+    TYPES.filter(function (t) { return t.kind === tab; }).forEach(function (t) {
+      g.appendChild(card(t.id, t.vi, widths(t), !preset && type === t.id,
+        function () { if (preset || type !== t.id) extra = {}; preset = null; type = t.id; colors(); render(); changed(); }));
+    });
+    empty = $('server').hidden ? 'Đang tải danh mục…' : 'Chưa có danh mục.';
+  }
+  if (!g.children.length) g.appendChild(el('div', { 'class': 'empty', text: empty }));
+}
+// The colours that suit the type, then every material of the file.
+function colors(keep) {
+  var t = typeOf(type), sel = $('color'), old = keep === undefined ? sel.value : keep;
+  var known = COLORS[t ? t.system : 'wood'] || COLORS.wood;
+  sel.innerHTML = '';
+  sel.appendChild(el('option', { value: '', text: 'Theo mẫu' }));
+  known.forEach(function (c) { sel.appendChild(el('option', { value: JSON.stringify({ name: c[1], rgb: c[2] }), text: c[0] })); });
+  var own = FILE.materials.filter(function (m) { return !known.some(function (c) { return c[1] === m; }); });
+  if (own.length) {
+    sel.appendChild(el('optgroup', { label: 'Vật liệu trong file' }, own.map(function (m) { return el('option', { value: JSON.stringify({ name: m }), text: m }); })));
+  }
+  sel.value = old;
+  if (sel.selectedIndex < 0) sel.value = '';
+}
+// Shows the settings of a saved type or of the selected door.
+function fill(s) {
+  var o = s.options || {}, p = o.profile || {}, m = o.materials || {};
+  $('hinge').value = s.hinge || '';
+  $('swing').value = s.swing || '';
+  $('open_deg').value = s.open_deg === undefined ? '' : s.open_deg;
+  $('leaves').value = o.leaves || '';
+  SIZES.forEach(function (k) { $(k).value = p[k] === undefined ? '' : p[k]; });
+  colors(m.leaf ? JSON.stringify(m.leaf) : '');
+  // What this window has no field for stays with the door.
+  extra = copy(o);
+}
+function number(id) { var v = $(id).value; return v === '' ? undefined : Number(v); }
+function put(o, k, v) { if (v === undefined || v === '') delete o[k]; else o[k] = v; }
+function keep(o, k, part) { if (Object.keys(part).length) o[k] = part; else delete o[k]; }
+function choice() {
+  var o = copy(extra), p = o.profile || {}, m = o.materials || {}, t = typeOf(type), map = {};
+  var color = $('color').value ? JSON.parse($('color').value) : undefined;
+  var painted = type === 'hidden' ? ['leaf'] : t && t.system === 'wood' ? ['frame', 'leaf', 'casing'] : ['frame', 'leaf'];
+  put(o, 'leaves', number('leaves'));
+  SIZES.forEach(function (k) { put(p, k, number(k)); });
+  painted.forEach(function (k) { put(m, k, color); });
+  keep(o, 'profile', p);
+  keep(o, 'materials', m);
+  var out = { type: type, kind: t ? t.kind : null, options: o };
+  put(out, 'hinge', $('hinge').value);
+  put(out, 'swing', $('swing').value);
+  put(out, 'open_deg', number('open_deg'));
+  if ($('flip').checked) out.flip = true;
+  document.querySelectorAll('#tags select').forEach(function (s) { if (s.value !== s.dataset.tag || FILE.tag_map[s.dataset.tag]) map[s.dataset.tag] = s.value; });
+  keep(out, 'tag_map', map);
+  return out;
+}
+function changed() { buttons(); sketchup.choose(JSON.stringify(choice())); }
+function buttons() {
+  var n = selection ? selection.doors + selection.windows + selection.filled : 0;
+  $('pick').disabled = $('save').disabled = !type;
+  $('apply').disabled = $('same').disabled = !type || !n;
+}
+function msg(text, bad) { $('msg').textContent = text; $('msg').className = bad ? 'err' : ''; }
+function send(name, how) { var c = choice(); if (how) c.how = how; msg(''); sketchup[name](JSON.stringify(c)); }
+
+// Called from Ruby.
+function setFile(f) {
+  FILE = f;
+  colors();
+  var box = $('tags');
+  box.innerHTML = '';
+  Object.keys(TAG_NAMES).forEach(function (t) {
+    var names = [t].concat(f.tags.filter(function (n) { return n !== t; }));
+    var s = el('select', { 'data-tag': t }, names.map(function (n) { return el('option', { value: n, text: n === t && f.tags.indexOf(t) < 0 ? t + ' (tạo mới)' : n }); }));
+    s.value = f.tag_map[t] || f.suggested[t] || t;
+    s.onchange = changed;
+    var l = el('label', { text: TAG_NAMES[t] });
+    l.appendChild(s);
+    box.appendChild(l);
+  });
+  if (Object.keys(f.suggested).length) $('tagbox').open = true;
+  render();
+  buttons();
+}
+function setTypes(list) { TYPES = list; $('server').hidden = true; colors(); render(); buttons(); }
+function setPresets(list) { FILE.presets = list; render(); }
+function serverError(text) {
+  var s = $('server'), b = el('button', { 'class': 'act', type: 'button', text: 'Mở AI Connection' });
+  s.hidden = false;
+  s.textContent = 'Không lấy được danh mục từ máy chủ: ' + text;
+  b.onclick = function () { sketchup.connection(); };
+  s.appendChild(b);
+  render();
+}
+function setSelection(s) {
+  var parts = [], text = 'Chưa chọn gì trong mô hình.';
+  selection = s;
+  if (s.walls) parts.push(s.walls + ' tường có ' + s.doors + ' ô cửa đi, ' + s.windows + ' ô cửa sổ');
+  if (s.filled) parts.push(s.filled + ' cửa đã dựng');
+  if (parts.length) text = 'Đang chọn: ' + parts.join('; ') + '.';
+  if (s.code) text = 'Đang chọn cửa ' + s.code + ', ' + Math.round(s.spec.width_mm) + ' × ' + Math.round(s.spec.height_mm) + ' mm. Chọn loại khác rồi bấm Áp để đổi.';
+  $('sel').textContent = text;
+  if (s.code && s.code !== shownCode && typeOf(s.spec.type)) {
+    preset = null;
+    type = s.spec.type;
+    tab = typeOf(type).kind;
+    fill(s.spec);
+    render();
+    changed();
+  }
+  shownCode = s.code || null;
+  buttons();
+}
+function busy(on) {
+  document.querySelectorAll('.actions button').forEach(function (b) { b.disabled = on; });
+  msg(on ? 'Đang tính cửa…' : '');
+  if (!on) buttons();
+}
+function toast(t) { msg(t.message, !t.ok); }
+function flipDone() { $('flip').checked = false; }
+
+document.querySelectorAll('[role=tab]').forEach(function (b) { b.onclick = function () { tab = b.dataset.tab; render(); }; });
+['hinge', 'swing', 'open_deg', 'leaves', 'color', 'flip'].concat(SIZES).forEach(function (id) { $(id).onchange = changed; });
+$('pick').onclick = function () { send('pick'); };
+$('apply').onclick = function () { send('apply', 'selection'); };
+$('same').onclick = function () { send('apply', 'same'); };
+$('save').onclick = function () { send('save_preset'); };
+colors();
+render();
+buttons();
+sketchup.ready();
+</script>
+</body>
+</html>

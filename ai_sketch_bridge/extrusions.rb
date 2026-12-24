@@ -145,14 +145,10 @@ module AISketchBridge
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
     quality = []
-    model.start_operation('Extrude Profiles', true)
-    begin
+    created = []
+    edit_operation(model, 'Extrude Profiles') do
       target_entities = resolve_parent_path_entities(model, path_segments)
       created = specs.map { |spec| extrude_group(model, target_entities, spec, quality).persistent_id.to_s }
-      model.commit_operation
-    rescue StandardError
-      model.abort_operation
-      raise
     end
     { 'created' => created, 'parent_path' => path_segments, 'quality' => quality }
   end

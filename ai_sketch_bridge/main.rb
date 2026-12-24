@@ -10,6 +10,8 @@ Sketchup.require('ai_sketch_bridge/geometry')
 Sketchup.require('ai_sketch_bridge/extrusions')
 Sketchup.require('ai_sketch_bridge/wall_openings')
 Sketchup.require('ai_sketch_bridge/fit_parts')
+Sketchup.require('ai_sketch_bridge/door_library')
+Sketchup.require('ai_sketch_bridge/door_units')
 Sketchup.require('ai_sketch_bridge/create_walls')
 Sketchup.require('ai_sketch_bridge/plan_check')
 Sketchup.require('ai_sketch_bridge/views')
@@ -28,6 +30,7 @@ Sketchup.require('ai_sketch_bridge/power_tools')
 Sketchup.require('ai_sketch_bridge/svg_extrude')
 Sketchup.require('ai_sketch_bridge/updates')
 Sketchup.require('ai_sketch_bridge/connection_dialog')
+Sketchup.require('ai_sketch_bridge/door_dialog')
 Sketchup.require('ai_sketch_bridge/project')
 Sketchup.require('ai_sketch_bridge/image_crop')
 
@@ -49,6 +52,8 @@ module AISketchBridge
     File.expand_path('extrusions.rb', EXTENSION_ROOT),
     File.expand_path('wall_openings.rb', EXTENSION_ROOT),
     File.expand_path('fit_parts.rb', EXTENSION_ROOT),
+    File.expand_path('door_library.rb', EXTENSION_ROOT),
+    File.expand_path('door_units.rb', EXTENSION_ROOT),
     File.expand_path('create_walls.rb', EXTENSION_ROOT),
     File.expand_path('plan_check.rb', EXTENSION_ROOT),
     File.expand_path('views.rb', EXTENSION_ROOT),
@@ -67,6 +72,7 @@ module AISketchBridge
     File.expand_path('svg_extrude.rb', EXTENSION_ROOT),
     File.expand_path('updates.rb', EXTENSION_ROOT),
     File.expand_path('connection_dialog.rb', EXTENSION_ROOT),
+    File.expand_path('door_dialog.rb', EXTENSION_ROOT),
     File.expand_path('project.rb', EXTENSION_ROOT),
     File.expand_path('image_crop.rb', EXTENSION_ROOT),
     File.expand_path('main.rb', EXTENSION_ROOT)
@@ -84,7 +90,7 @@ module AISketchBridge
     %w[
       model_info list_materials list_entities inspect_entities capture_view
       list_extensions select_entities read_drawing check_clashes check_model
-      create_boxes create_extrusions create_walls edit_openings fit_to_part create_mesh create_curves follow_me boolean_solid
+      create_boxes create_extrusions create_walls edit_openings fit_to_part place_doors create_mesh create_curves follow_me boolean_solid
       apply_materials group_entities transform_entities clone_entities
       delete_entities place_component setup_tags
       create_section update_section create_key_board
@@ -576,6 +582,8 @@ module AISketchBridge
       edit_openings(model, request)
     when 'fit_to_part'
       fit_to_part(model, request)
+    when 'place_doors'
+      place_doors(model, request)
     when 'create_mesh'
       create_mesh(model, request)
     when 'create_curves'
@@ -823,6 +831,7 @@ module AISketchBridge
     menu.add_item('AI Connection...') { ConnectionDialog.open }
     menu.add_item('Load Tag Template...') { load_tag_template_dialog }
     menu.add_item('Section Hatch...') { open_section_hatch }
+    menu.add_item('Doors and Windows...') { DoorDialog.open }
     menu.add_separator
     menu.add_item('Start bridge') { start }
     menu.add_item('Stop bridge') { stop }
@@ -843,6 +852,7 @@ module AISketchBridge
     connect_cmd = toolbar_command('AI Connection', 'connect', 'Server token, bridge status and MCP setup for ChatGPT, Antigravity and Claude.') { ConnectionDialog.open }
     tags_cmd = toolbar_command('Load Tag Template', 'tags', 'Load the IFC4 tag set or your office template, and create missing m_* materials.') { load_tag_template_dialog }
     hatch_cmd = toolbar_command('Section Hatch', 'hatch', 'Choose the hatch pattern, scale and colours of each m_* material in section cuts, then rebuild all sections.') { open_section_hatch }
+    doors_cmd = toolbar_command('Doors and Windows', 'doors', 'Pick a door or window type and click the wall openings; change the type of doors already there.') { DoorDialog.open }
     start_cmd = toolbar_command('Start bridge', 'start', 'Let AI clients on this computer reach this SketchUp window.') { start_from_toolbar }
     start_cmd.set_validation_proc { running? ? MF_GRAYED : MF_ENABLED }
     stop_cmd = toolbar_command('Stop bridge', 'stop', 'Disconnect AI clients and turn auto-approve off.') { stop_from_toolbar }
@@ -854,6 +864,7 @@ module AISketchBridge
     toolbar.add_item(connect_cmd)
     toolbar.add_item(tags_cmd)
     toolbar.add_item(hatch_cmd)
+    toolbar.add_item(doors_cmd)
     toolbar.add_separator
     [start_cmd, stop_cmd, reload_cmd].each { |cmd| toolbar.add_item(cmd) }
     toolbar.add_separator

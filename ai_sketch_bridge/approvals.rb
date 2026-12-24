@@ -154,6 +154,8 @@ module AISketchBridge
 
   def self.confirm_edit(message, always_ask: false)
     return true if auto_approve? && !always_ask
+    # The parts of a library door, drawn into its own new component: the user has said yes to the door.
+    return true if @unit_entities && !always_ask
 
     ask_user(message)
   end

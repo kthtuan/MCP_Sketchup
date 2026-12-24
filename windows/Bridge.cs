@@ -26,7 +26,7 @@ static partial class Bridge
     const string Name = "ai-sketch-bridge";
     const string Version = "2.1.0";
     const string DefaultRemoteUrl = "https://mcp.ktsdata.com/mcp";
-    const string LocalModelingGuide = "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. End of a bar, beam, truss member or wall that meets a curved or sloped part: build it a little long, then fit_to_part. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: plan_opening. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group.";
+    const string LocalModelingGuide = "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. End of a bar, beam, truss member or wall that meets a curved or sloped part: build it a little long, then fit_to_part. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: place_doors fills the openings of walls with a type from plan_doors; plan_door_window or plan_arch_opening for one read from a detail. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group.";
     const string StaticRemoteFallbackInstructions =
         "AI Sketch Bridge provides 22 local SketchUp tools and optional read-only remote planning tools. " +
         "Always start with model_info; tag every created Group/Component, reusing existing tags or calling setup_tags with preset \"ifc_bim\" first if none exist. " +
@@ -496,7 +496,7 @@ static partial class Bridge
     static readonly string[] KnownTools = {
         "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
         "list_extensions", "select_entities", "read_drawing", "check_clashes", "check_model",
-        "create_boxes", "create_extrusions", "create_walls", "edit_openings", "fit_to_part", "create_mesh", "create_curves", "follow_me", "boolean_solid",
+        "create_boxes", "create_extrusions", "create_walls", "edit_openings", "fit_to_part", "place_doors", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component", "create_section", "update_section", "create_key_board",
         "place_entourage", "extrude_svg", "crop_image", "read_project", "save_project", "run_ruby"
@@ -547,7 +547,7 @@ static partial class Bridge
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view"
             || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model" || tool == "read_project" || tool == "crop_image";
-        bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_walls" || tool == "edit_openings" || tool == "fit_to_part" || tool == "create_mesh"
+        bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_walls" || tool == "edit_openings" || tool == "fit_to_part" || tool == "place_doors" || tool == "create_mesh"
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
             || tool == "delete_entities" || tool == "place_component"
@@ -567,7 +567,7 @@ static partial class Bridge
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : tool == "save_project" ? 90 : tool == "read_project" ? 30 : tool == "crop_image" ? 60 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" && args.ContainsKey("views") ? 60 : tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
+        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : (tool == "save_project" || tool == "place_doors") ? 90 : tool == "read_project" ? 30 : tool == "crop_image" ? 60 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" && args.ContainsKey("views") ? 60 : tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
             if (tool == "model_info") {
@@ -676,6 +676,11 @@ static partial class Bridge
                 object[] fits = Read(args, "fits") as object[];
                 Require(fits != null && fits.Length >= 1 && fits.Length <= 64, "Provide model_token and fits (1 to 64).");
                 payload["fits"] = fits;
+            } else if(tool == "place_doors") {
+                Require(Read(args, "wall_ids") is object[] || Read(args, "door_ids") is object[] || Read(args, "openings") is object[] || Object.Equals(Read(args, "selection"), true) || Object.Equals(Read(args, "all"), true),
+                    "Say which openings: wall_ids, openings, door_ids, selection: true or all: true.");
+                foreach (string key in new[] { "wall_ids", "door_ids", "openings", "selection", "all", "door_type", "window_type", "type", "hinge", "swing", "open_deg", "flip", "options", "tag_map", "dry_run" })
+                    if (args.ContainsKey(key)) payload[key] = args[key];
             } else if(tool == "delete_entities") {
                 Require(Read(args, "target_ids") is object[] || Read(args, "target_names") is object[],
                     "Provide target_ids or target_names.");
@@ -821,6 +826,7 @@ static partial class Bridge
         };
         var layerNames = new { type = "array", maxItems = 64, items = new { type = "string", minLength = 1, maxLength = 255 } };
         var tagSchema = new { type = "string", minLength = 1, maxLength = 64 };
+        var doorType = new { type = "string", pattern = "^[a-z][a-z0-9_]{1,40}$" };
         var parentPathSchema = new { type = "array", minItems = 1, maxItems = 6, items = tagSchema };
         var idList12 = new { type = "array", minItems = 1, maxItems = 12, items = new { type = "string", minLength = 1, maxLength = 64 } };
         var idList128 = new { type = "array", minItems = 1, maxItems = 128, items = new { type = "string", minLength = 1, maxLength = 64 } };
@@ -1033,6 +1039,19 @@ static partial class Bridge
                           fits = new {type="array", minItems=1, maxItems=64, items=new {type="object", additionalProperties=false, required=new[]{"part_id","to_ids"},
                               properties = new { part_id = tagSchema, to_ids = new {type="array", minItems=1, maxItems=16, items=tagSchema},
                                   direction = new {type="array", minItems=3, maxItems=3, items=new {type="number"}}, gap_mm = new {type="number", minimum=0, maximum=100} } } } } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "place_doors", description = "Put doors and windows of the type library into the openings of walls, and change them in place later: another type, size, hinge side or options is a rebuild, never a stretch. plan_doors without openings lists the types with their size limits (needs the planning server, like every type). Choose the openings with wall_ids (every opening of these walls), openings (single ones: wall_id and opening_id as inspect_entities lists them), door_ids (units placed before), selection: true (what the user selected in SketchUp) or all: true. Give door_type and window_type for all of them, or type for one kind or one opening. The size comes from the opening itself, so openings of different sizes go in one call; equal ones share a component and a code (D1, W1). options takes the fields of plan_door_window: profile, materials, casing, leaves, handle, leaf_design... flip: true swaps outside and inside. A unit already in the opening is replaced where it stands; anything else in it is reported and left alone. After moving or resizing an opening call it again with door_ids and no type. tag_map puts parts on the tags of the company template, such as {\"A-DOOR\": \"Doors\"}; the file remembers it. dry_run: true lists the openings, their sizes and what stands in them without building. One question to the user, one Undo.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token"},
+                      properties = new { model_token = new {type="string"},
+                          wall_ids = new {type="array", minItems=1, maxItems=200, items=tagSchema}, door_ids = new {type="array", minItems=1, maxItems=200, items=tagSchema},
+                          openings = new {type="array", minItems=1, maxItems=200, items=new {type="object", additionalProperties=false, required=new[]{"wall_id","opening_id"},
+                              properties = new { wall_id = tagSchema, opening_id = new {type="string", pattern="^o[0-9]{1,3}$"},
+                                  type = doorType, hinge = new {type="string", @enum=new[]{"left","right","both"}}, swing = new {type="string", @enum=new[]{"in","out"}},
+                                  open_deg = new {type="number", minimum=0, maximum=90}, flip = new {type="boolean"}, options = new {type="object", additionalProperties=true} } } },
+                          selection = new {type="boolean"}, all = new {type="boolean"}, door_type = doorType, window_type = doorType,
+                          type = doorType, hinge = new {type="string", @enum=new[]{"left","right","both"}}, swing = new {type="string", @enum=new[]{"in","out"}},
+                          open_deg = new {type="number", minimum=0, maximum=90}, flip = new {type="boolean"}, options = new {type="object", additionalProperties=true},
+                          tag_map = new {type="object", additionalProperties=new {type="string"}}, dry_run = new {type="boolean"} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
             new { name = "create_mesh", description = "Create 1–8 true 3D polygon meshes/solids from 3D vertices_mm and face index lists (ideal for sloped hip/L-shaped roofs, gables, chamfers, stairs and angled planes).",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","meshes"},

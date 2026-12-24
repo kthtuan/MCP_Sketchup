@@ -27,7 +27,7 @@ SESSION_NAME = re.compile(r"[0-9a-f]{32}")
 DEFAULT_REMOTE_URL = "https://mcp.ktsdata.com/mcp"
 LOCAL_TOOLS = frozenset({
     "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
-    "create_boxes", "create_extrusions", "create_walls", "edit_openings", "fit_to_part", "create_mesh", "follow_me", "boolean_solid",
+    "create_boxes", "create_extrusions", "create_walls", "edit_openings", "fit_to_part", "place_doors", "create_mesh", "follow_me", "boolean_solid",
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
     "delete_entities", "place_component", "read_drawing", "check_clashes",
     "check_model", "create_section", "update_section", "create_key_board",
@@ -129,7 +129,7 @@ _STATIC_REMOTE_INSTRUCTIONS = (
     "Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation."
 )
 LOCAL_MODELING_GUIDE = (
-    "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. End of a bar, beam, truss member or wall that meets a curved or sloped part: build it a little long, then fit_to_part. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: plan_opening. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group."
+    "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. End of a bar, beam, truss member or wall that meets a curved or sloped part: build it a little long, then fit_to_part. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: place_doors fills the openings of walls with a type from plan_doors; plan_door_window or plan_arch_opening for one read from a detail. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group."
 )
 mcp = FastMCP("AI Sketch Bridge", instructions=LOCAL_MODELING_GUIDE)
 
@@ -422,6 +422,52 @@ def fit_to_part(
         "fit_to_part", 45, request_id=request_id, model_token=model_token,
         fits=[f.model_dump(mode="json", exclude_none=True) for f in fits],
     )
+
+
+DoorType = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,40}$")]
+
+
+class DoorOpening(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    wall_id: str = Field(min_length=1, max_length=64)
+    opening_id: str = Field(pattern=r"^o[0-9]{1,3}$")
+    type: DoorType | None = None
+    hinge: Literal["left", "right", "both"] | None = None
+    swing: Literal["in", "out"] | None = None
+    open_deg: float | None = Field(default=None, ge=0, le=90)
+    flip: bool | None = None
+    options: dict | None = None
+
+
+@mcp.tool()
+def place_doors(
+    model_token: str,
+    wall_ids: list[str] | None = Field(default=None, min_length=1, max_length=200),
+    door_ids: list[str] | None = Field(default=None, min_length=1, max_length=200),
+    openings: list[DoorOpening] | None = Field(default=None, min_length=1, max_length=200),
+    selection: bool | None = None,
+    all: bool | None = None,
+    door_type: DoorType | None = None,
+    window_type: DoorType | None = None,
+    type: DoorType | None = None,
+    hinge: Literal["left", "right", "both"] | None = None,
+    swing: Literal["in", "out"] | None = None,
+    open_deg: float | None = Field(default=None, ge=0, le=90),
+    flip: bool | None = None,
+    options: dict | None = None,
+    tag_map: dict[str, str] | None = None,
+    dry_run: bool | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
+) -> dict:
+    """Put doors and windows of the type library into the openings of walls, and change them in place later: another type, size, hinge side or options is a rebuild, never a stretch. plan_doors without openings lists the types with their size limits (needs the planning server, like every type). Choose the openings with wall_ids (every opening of these walls), openings (single ones: wall_id and opening_id as inspect_entities lists them), door_ids (units placed before), selection: true (what the user selected in SketchUp) or all: true. Give door_type and window_type for all of them, or type for one kind or one opening. The size comes from the opening itself, so openings of different sizes go in one call; equal ones share a component and a code (D1, W1). options takes the fields of plan_door_window: profile, materials, casing, leaves, handle, leaf_design... flip: true swaps outside and inside. A unit already in the opening is replaced where it stands; anything else in it is reported and left alone. After moving or resizing an opening call it again with door_ids and no type. tag_map puts parts on the tags of the company template, such as {"A-DOOR": "Doors"}; the file remembers it. dry_run: true lists the openings, their sizes and what stands in them without building. One question to the user, one Undo."""
+    if not (wall_ids or door_ids or openings or selection or all):
+        raise ValueError("Say which openings: wall_ids, openings, door_ids, selection: true or all: true.")
+    given = {
+        "wall_ids": wall_ids, "door_ids": door_ids, "selection": selection, "all": all, "door_type": door_type, "window_type": window_type,
+        "type": type, "hinge": hinge, "swing": swing, "open_deg": open_deg, "flip": flip, "options": options, "tag_map": tag_map, "dry_run": dry_run,
+        "openings": [o.model_dump(mode="json", exclude_none=True) for o in openings] if openings else None,
+    }
+    return exchange("place_doors", 90, request_id=request_id, model_token=model_token, **{k: v for k, v in given.items() if v is not None})
 
 
 @mcp.tool()

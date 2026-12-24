@@ -322,6 +322,13 @@ test('Every SketchUp edit prompt goes through confirm_edit; boolean always asks,
   assert.match(promptLine('Run Solid Boolean'), /confirm_edit\(.*always_ask: true\)/);
   assert.match(promptLine('Delete #{matched.size}'), /confirm_edit\(.*always_ask: !run_made_all\?\(matched\)\)/);
   assert.match(src['approvals.rb'], /def self\.confirm_edit\(message, always_ask: false\)\n\s+return true if auto_approve\? && !always_ask/);
+  // The parts of a library door are not asked for one by one. Only build_door opens that way and it always
+  // closes it; an AI command reaches it only after its own question, the window only from a click.
+  assert.match(src['approvals.rb'], /return true if @unit_entities && !always_ask/);
+  assert.equal((all.match(/@unit_entities = (?!nil)/g) || []).length, 1);
+  assert.match(src['door_units.rb'], /def self\.build_door\([\s\S]*?@unit_entities = definition\.entities[\s\S]*?\n  ensure\n    @unit_entities = nil\n  end/);
+  assert.match(src['door_units.rb'], /unless confirm_edit\("Place [\s\S]*?\n    door_commit\(model, targets/);
+  assert.equal((all.match(/(?<!def self\.)door_commit\(/g) || []).length, 2);
   // The one place that turns it on sits right after the user's Yes.
   assert.match(src['approvals.rb'], /return unless UI\.messagebox\(msg, MB_YESNO\) == IDYES\n\n\s+end_auto_approve\n[^\n]*\n[^\n]*\n\s+@auto_approve_until = @auto_approve_since \+ seconds/);
   assert.equal((all.match(/@auto_approve_until = (?!nil)/g) || []).length, 1, 'only the user prompt may turn it on');
@@ -664,6 +671,11 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
     await mod.callLocalTool('fit_to_part', { model_token: 'd'.repeat(32) + ':1', fits });
     assert.deepEqual(seen[3].fits, fits);
     await assert.rejects(() => mod.callLocalTool('fit_to_part', { model_token: 'd'.repeat(32) + ':1', fits: [] }), /fits/);
+    const doors = { openings: [{ wall_id: '42', opening_id: 'o1', type: 'alu_door', flip: true }], all: true, door_type: 'wood_flat', options: { profile: { frame_mm: 60 } }, tag_map: { 'A-DOOR': 'Cửa đi' } };
+    await mod.callLocalTool('place_doors', { model_token: 'd'.repeat(32) + ':1', ...doors });
+    for (const k of Object.keys(doors)) assert.deepEqual(seen[4][k], doors[k]);
+    assert.ok(seen[4].deadline - Date.now() / 1000 > 80, 'planning and building get more time');
+    await assert.rejects(() => mod.callLocalTool('place_doors', { model_token: 'd'.repeat(32) + ':1', door_type: 'wood_flat' }), /which openings/);
   } finally {
     clearInterval(timer);
     if (prev === undefined) delete process.env.AI_SKETCH_HOME;
@@ -671,10 +683,28 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
   }
   const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
   for (const rel of ['sketchup_mcp_bridge.py', 'windows/Bridge.cs']) assert.ok(read(rel).includes(catalog.fit_to_part.description), rel);
+  assert.ok(read('sketchup_mcp_bridge.py').includes(catalog.place_doors.description));
+  assert.ok(read('windows/Bridge.cs').includes(catalog.place_doors.description.replaceAll('"', '\\"')));
   const description = catalog.edit_openings.description;
   assert.ok(read('sketchup_mcp_bridge.py').includes(description));
   assert.ok(read('windows/Bridge.cs').includes(description));
   for (const rel of ['sketchup_mcp_bridge.py', 'windows/Bridge.cs']) assert.ok(read(rel).includes(catalog.create_walls.description), rel);
   assert.ok(read('sketchup_mcp_bridge.py').includes(catalog.capture_view.description));
   assert.ok(read('windows/Bridge.cs').includes(catalog.capture_view.description));
+});
+
+test('--plan answers the plugin with one JSON object and never throws', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  const cfg = { endpoint: 'https://example.test/mcp', token: 't' };
+  const client = (reply) => ({ calls: [], async rpc(c, method, params) { this.calls.push([c, method, params]); if (reply instanceof Error) throw reply; return reply; } });
+  const good = client({ content: [{ type: 'text', text: '{"kind":"doors"}' }] });
+  assert.deepEqual(await mod.planOnce('plan_doors', '{"project":"P"}', { client: good, cfg }), { ok: true, result: { kind: 'doors' } });
+  assert.deepEqual(good.calls[0].slice(1), ['tools/call', { name: 'plan_doors', arguments: { project: 'P' } }]);
+  const refused = await mod.planOnce('plan_doors', '{}', { client: client({ isError: true, content: [{ type: 'text', text: 'U1: too wide' }] }), cfg });
+  assert.deepEqual(refused, { ok: false, error: 'U1: too wide' });
+  const old = await mod.planOnce('plan_doors', '{}', { client: client(new Error('Remote MCP error: Unknown tool: plan_doors')), cfg });
+  assert.match(old.error, /has to be updated/);
+  assert.match((await mod.planOnce('plan_doors', '{}', { client: good, cfg: null })).error, /No API token/);
+  assert.match((await mod.planOnce('plan_doors', '{"a":"' + 'd'.repeat(32) + ':1"}', { client: good, cfg })).error, /model_token/);
+  assert.equal(good.calls.length, 1, 'a local token never leaves the computer');
 });
