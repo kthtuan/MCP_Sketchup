@@ -56,6 +56,7 @@ refused('nothing to change', /at least one new size/) { W.change(wall, [{ 'id' =
 refused('unknown key', /Unknown key.*width/) { W.change(wall, [{ 'id' => 'o1', 'width' => 5 }]) }
 refused('new opening without a head', /head_mm/) { W.change(wall, [{ 'from_mm' => 100, 'to_mm' => 900 }]) }
 refused('sizes the wrong way round', /past from_mm/) { W.change(wall, [{ 'id' => 'o1', 'from_mm' => 1880 }]) }
+refused('an overlap names the opening that was changed', /\Ao1 \(1000-2300 mm\) and New opening/) { W.change(wall, [{ 'id' => 'o1', 'to_mm' => 2300 }, { 'from_mm' => 2200, 'to_mm' => 2800, 'head_mm' => 2200 }]) }
 refused('overlapping doors', /overlap/) { W.change(wall, [{ 'from_mm' => 1800, 'to_mm' => 2600, 'head_mm' => 2200 }]) }
 refused('door at the very end of the wall', /both ends/) { W.rings(wall, W.change(wall, [{ 'from_mm' => 5200, 'to_mm' => 6000, 'head_mm' => 2200 }])) }
 

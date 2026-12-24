@@ -138,7 +138,7 @@ module AISketchBridge
         raise ArgumentError, "#{label(old)} is not rectangular: remove it and add a new opening instead." unless old[:rect]
         raise ArgumentError, "Give #{label(old)} at least one new size, or remove: true." if (change.keys - %w[id remove]).empty?
 
-        rectangle(change, old, old[:id], base)
+        rectangle(change, old, old[:id], base).merge(id: old[:id])
       end
 
       def rectangle(change, from, name, base)

@@ -208,7 +208,8 @@ module AISketchBridge
       box && (now = world_bounds_mm(e, tr)) && (0..2).all? { |k| [now['max'][k], box[1][k]].min - [now['min'][k], box[0][k]].max > 1 }
     end
     if again.any?
-      raise ArgumentError, "Already in the model at the same place: #{again.map { |e, _| e.name }.uniq.first(20).join(', ')}. " \
+      names = again.map { |e, _| e.name }.uniq
+      raise ArgumentError, "Already in the model at the same place (#{names.size}): #{names.first(20).join(', ')}#{names.size > 20 ? ', ...' : ''}. " \
                            'Leave them out, or ask the user and delete the old ones first.'
     end
 
