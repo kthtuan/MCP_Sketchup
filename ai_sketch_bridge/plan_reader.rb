@@ -794,7 +794,7 @@ module AISketchBridge
         if given && (ox < box[0] - FAR || ox > box[2] + FAR || oy < box[1] - FAR || oy > box[3] + FAR)
           notes << "origin_mm #{origin} is far from this plan, whose own corner is #{unturn(box[0, 2], turn).map { |v| v.round(1) }}. Every plan of a sheet has its own origin_mm: give the point of this plan that lies above the origin of storey 1."
         elsif storey > 1 && !given
-          notes << "x and y start at the front-left corner of the walls of this storey, #{origin} in the drawing. If storey 1 starts at another corner of the house (a storey that is set back or smaller), call again with origin_mm: the point of this plan that lies above the origin of storey 1. Otherwise the storeys do not line up."
+          notes << "x and y start at the front-left corner of the walls of this storey, #{origin} in the drawing. If storey 1 starts at another corner of the house (a storey that is set back or smaller), call again with origin_mm: the point of this plan that lies above the origin of storey 1. Find it from a wall, stair or grid axis that both plans share. Otherwise the storeys do not line up."
         end
         notes << 'Heights, sills and head heights are not in a floor plan. Take them from a section, an elevation or the user.'
 
@@ -807,7 +807,7 @@ module AISketchBridge
                               'no_dimension_rows' => true, 'counts' => %w[door window column].map { |t| { 'storey' => storey, 'type' => t, 'count' => parts.count { |p| p['type'] == t } } } },
           'parts' => parts.first(MAX_PARTS), 'openings' => details, 'rooms' => rooms(flat, box, ox, oy),
           'layers' => layer_report(raw, wall_layers), 'check' => notes,
-          'next_step' => 'Show the user the counts, sizes and every line of check, and correct the draft with the answers. x runs from the left, y from the bottom of the drawing. If remote tool plan_project is available call it with the fields of plan_project plus parts, wall_mm and the levels the user gives; build only after the user agrees, then pass all walls, doors, windows and columns to create_walls in one call.'
+          'next_step' => 'Show the user the counts, sizes and every line of check, and correct the draft with the answers. x runs from the left, y from the bottom of the drawing, both from origin_mm. If remote tool plan_project is available call it with the fields of plan_project plus parts, wall_mm and the levels the user gives; build only after the user agrees, then pass all walls, doors, windows and columns to create_walls in one call.'
         }
       end
 
