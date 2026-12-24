@@ -182,6 +182,10 @@ draw(s)
 r = R.recognise(s.doc)
 compare('turned 17 degrees', r)
 check('turn is reported', (r['turned_deg'] - 17).abs < 0.01, r['turned_deg'])
+o = r['origin_mm']
+t = 17 * Math::PI / 180
+back = R.recognise(s.doc, 'origin_mm' => [o[0] - 2000 * Math.cos(t), o[1] - 2000 * Math.sin(t)])
+check('origin_mm on a turned plan', r['parts'].zip(back['parts']).all? { |a, b| (b['x_from'] - a['x_from'] - 2000).abs <= 1 && (b['y_from'] - a['y_from']).abs <= 1 }, back['parts'].first(2).inspect)
 
 s = Sheet.new
 draw(s, finish: 15)
@@ -207,11 +211,33 @@ s.text('CHU', 3000, -2500, 400, 'MẶT BẰNG TẦNG 1')
 s.move([20_000, 0])
 draw(s)
 s.text('CHU', 3000, -2500, 400, 'MẶT BẰNG TẦNG 2')
+s.text('CHU', 1500, 3000, 200, 'PHÒNG NGỦ')
 r = R.recognise(s.doc)
 check('two plans on one sheet: both listed with titles', r['status'] == 'choose_region' && r['plans'].map { |p| p['title'] } == ['MẶT BẰNG TẦNG 1', 'MẶT BẰNG TẦNG 2'], JSON.generate(r)[0, 500])
 r = R.recognise(s.doc, 'region' => r['plans'][1]['region_mm'], 'storey' => 2)
 compare('second plan by its region', r)
 check('ids carry the storey', r['parts'].all? { |p| p['id'].start_with?('F2_') && p['storey'] == 2 })
+
+check('a storey says where its x and y start', r['check'].any? { |c| c.include?('call again with origin_mm') }, r['check'].inspect)
+
+# A smaller storey is measured from the house corner the user or the AI names, not from its own walls.
+own = r
+corner = [own['origin_mm'][0] - 1500, own['origin_mm'][1] - 6400]
+region = R.recognise(s.doc)['plans'][1]['region_mm']
+r = R.recognise(s.doc, 'region' => region, 'storey' => 2, 'origin_mm' => corner)
+moved = own['parts'].zip(r['parts']).all? { |a, b| a['id'] == b['id'] && b['x_from'] - a['x_from'] == 1500 && b['x_to'] - a['x_to'] == 1500 && b['y_from'] - a['y_from'] == 6400 && b['y_to'] - a['y_to'] == 6400 }
+check('origin_mm moves walls, openings and columns', moved, r['parts'].first(3).inspect)
+check('origin_mm moves the rooms', own['rooms'].any? && own['rooms'].zip(r['rooms']).all? { |a, b| b['at_mm'] == [a['at_mm'][0] + 1500, a['at_mm'][1] + 6400] }, r['rooms'].inspect)
+check('origin_mm is returned, sizes stay', r['origin_mm'] == corner && r['front_mm'] == own['front_mm'] && r['depth_mm'] == own['depth_mm'], r['origin_mm'].inspect)
+check('no hint once origin_mm is given', r['check'].none? { |c| c.include?('origin_mm') }, r['check'].inspect)
+far = R.recognise(s.doc, 'region' => region, 'storey' => 2, 'origin_mm' => [own['origin_mm'][0] - 200_000, 0])
+check('an origin of another plan is reported', far['check'].any? { |c| c.include?('far from this plan') }, far['check'].inspect)
+begin
+  R.recognise(s.doc, 'region' => region, 'origin_mm' => [1])
+  check('a bad origin_mm is refused', false)
+rescue ArgumentError => e
+  check('a bad origin_mm is refused', e.message.include?('origin_mm'))
+end
 
 r = R.recognise(s.doc(units: 1))
 r = R.recognise(s.doc(units: 1), 'region' => r['plans'][1]['region_mm'])
