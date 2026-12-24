@@ -54,35 +54,23 @@ def prism(outline, y0, y1, holes = [])
   wall[pts] + holes.flat_map { |h| wall[h.reverse] } + caps
 end
 
-# Volume and open edges of a built part. Every edge is split at the points that lie on it first, as SketchUp does.
+# Every edge must be shared by two faces that have the same corners there: SketchUp does not split an edge at a
+# corner of the face beside it. Side faces must stay flat.
 def closed?(faces)
-  pts = faces.flat_map { |f| f[:loops].flatten(1) }
-  uniq = []
-  id = lambda do |p|
-    i = uniq.index { |q| (0..2).all? { |k| (q[k] - p[k]).abs < 0.05 } }
-    i || (uniq << p; uniq.size - 1)
-  end
-  pts.each { |p| id[p] }
+  points = []
+  id = ->(p) { points.index { |q| (0..2).all? { |k| (q[k] - p[k]).abs < 0.012 } } || (points << p; points.size - 1) }
   count = Hash.new(0)
   faces.each do |f|
     f[:loops].each do |l|
-      l.each_with_index do |a, i|
-        b = l[(i + 1) % l.size]
-        d = (0..2).map { |k| b[k] - a[k] }
-        long = Math.sqrt(d.sum { |x| x * x })
-        next if long < 0.05
-
-        on = uniq.each_index.filter_map do |j|
-          v = (0..2).map { |k| uniq[j][k] - a[k] }
-          s = (0..2).sum { |k| v[k] * d[k] } / long
-          off = Math.sqrt([(0..2).sum { |k| v[k]**2 } - s * s, 0].max)
-          [s, j] if s > -0.05 && s < long + 0.05 && off < 0.05
-        end.sort.map(&:last)
-        on.each_cons(2) { |x, y| count[[x, y].sort] += 1 }
-      end
+      ring = l.map(&id)
+      ring.each_with_index { |a, i| b = ring[(i + 1) % ring.size]; count[[a, b].sort] += 1 unless a == b }
     end
   end
-  count.values.all?(&:even?)
+  flat = faces.reject { |f| f[:end] }.all? do |f|
+    low, high = f[:loops][0].map { |p| F.dot(p, f[:n]) }.minmax
+    high - low < 0.02
+  end
+  flat && count.values.all?(&:even?)
 end
 
 def tops(faces, dir = 2)
@@ -146,6 +134,23 @@ steps = (0..3).flat_map { |k| prism([[k * 300, 1000 + k * 170], [(k + 1) * 300, 
 got = F.fit(prism([[50, 0], [1150, 0], [1150, 900], [50, 900]], 400, 500), UP, steps)
 check('a wall under loose treads follows every step', closed?(got[:faces]) && tops(got[:faces]).map { |v| v.round(2) }.uniq.sort == [1000.0, 1170.0, 1340.0, 1510.0])
 check('  and the upright faces look to the lower side', (up = got[:faces].select { |f| f[:end] && f[:from].nil? }).size >= 3 && up.all? { |f| f[:n].map { |v| v.round(6) } == [-1.0, 0.0, 0.0] })
+
+# 7b. Corners within a hair of each other: the new end must still close (seen in SketchUp at an arched frame).
+dice = Random.new(7)
+round_arch = lambda do |r, n, y0, y1|
+  bow = (0..n).map { |i| t = Math::PI * i / n; [r - r * Math.cos(t), 1000 + r * Math.sin(t)] }
+  [prism([[-100, 1000], *bow, [2 * r + 100, 1000], [2 * r + 100, 1200 + r], [-100, 1200 + r]], y0, y1), bow]
+end
+all = (0...60).all? do |k|
+  r = 500 + dice.rand(900.0)
+  frame, bow = round_arch[r, 8 + dice.rand(30), 28 + (k.odd? ? dice.rand * 0.08 : -dice.rand(8.0)), 110]
+  top = [bow[1 + dice.rand(bow.size / 2 - 2)][1] + (dice.rand - 0.5) * 0.4, 1050.0].max
+  half = [Math.sqrt([r * r - (top - 1000)**2, 0].max) - 40, 100].max
+  next true if (top - 1000)**2 + (half + 5)**2 > r * r
+
+  closed?(F.fit(prism([[r - half, top - 45], [r + half, top - 45], [r + half, top], [r - half, top]], 28, 52), k % 3 == 0 ? [-1.0, 0.0, 0.0] : RIGHT, frame)[:faces])
+end
+check('ends close when corners nearly meet and when a hair of the end is bare', all)
 
 # 8. A part turned in space gives the same answer.
 turn = lambda do |p|

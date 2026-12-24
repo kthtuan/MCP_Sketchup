@@ -14,7 +14,7 @@
 module AISketchBridge
   module Joints
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TOL_MM GAP_MAX_MM HANG_MM RAIL_FLOOR_MAX_MM MIN_FACING_AREA_MM2 MAX_ROWS POST_MIN_HEIGHT_MM POST_MAX_WIDTH_MM CELL_MM END_TOUCH_MM END_OPEN_MM END_REACH_MM END_SHORT_MM BAR_MIN_MM BAR_MAX_WIDTH_MM BAR_SLENDER WALL_TAG_RE WALL_NAME_RE GLASS_RE MOVING_RE KEYS RAILING_TAG_RE RAILING_NAME_RE POST_NAME_RE HANDRAIL_NAME_RE FILL_RE SKIP_TAG_RE GREEN_TAG_RE SKIP_NAME_RE].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TOL_MM GAP_MAX_MM HANG_MM RAIL_FLOOR_MAX_MM MIN_FACING_AREA_MM2 MAX_ROWS POST_MIN_HEIGHT_MM POST_MAX_WIDTH_MM CELL_MM END_TOUCH_MM END_OPEN_MM END_REACH_MM END_SHORT_MM BAR_MIN_MM BAR_MAX_WIDTH_MM BAR_SLENDER WALL_TAG_RE WALL_NAME_RE GLASS_RE MOLDING_RE MOVING_RE KEYS RAILING_TAG_RE RAILING_NAME_RE POST_NAME_RE HANDRAIL_NAME_RE FILL_RE SKIP_TAG_RE GREEN_TAG_RE SKIP_NAME_RE].each { |c| remove_const(c) if const_defined?(c, false) }
     TOL_MM = 5.0
     GAP_MAX_MM = 50.0
     HANG_MM = 300.0
@@ -35,6 +35,7 @@ module AISketchBridge
     WALL_NAME_RE = /wall|tường/i
     GLASS_RE = /glass|kính|kinh/i
     # Parts that run free on purpose: leaves, sashes, louvres, roller shutters.
+    MOLDING_RE = /molding|moulding|casing|trim|cornice|phào|phao|nẹp|nep/i
     MOVING_RE = /leaf|sash|cánh|canh|louv|chớp|chop|slat|shutter|cuốn|curtain/i
     KEYS = %w[baluster_top_off_rail baluster_foot_off_floor parts_gap hanging_part fill_not_touching_container
               railing_without_floor bar_end_open wall_top_open].freeze
@@ -315,7 +316,7 @@ module AISketchBridge
     def self.ends_of(s)
       if (axis = bar_axis(s))
         return [axis, mul(axis, -1.0)].filter_map do |dir|
-          tris = s[:faces].select { |f| dot(f[:n], dir) > 0.2 }.flat_map { |f| f[:tris] }
+          tris = s[:faces].select { |f| dot(f[:n], dir) > 0.2 && !flank?(s, f, dir) }.flat_map { |f| f[:tris] }
           [tris, dir, 'bar_end_open'] unless tris.empty?
         end
       end
@@ -323,6 +324,19 @@ module AISketchBridge
 
       up = [0.0, 0.0, 1.0]
       s[:faces].select { |f| f[:n][2] > 0.3 }.map { |f| [f[:tris], up, 'wall_top_open'] }
+    end
+
+    # A bar that narrows to a cone or a point: the slanted sides of the taper are not its cut end.
+    # They lie off the axis on the side they look to; a slanted cut lies across the axis.
+    def self.flank?(s, face, dir)
+      along = dot(face[:n], dir)
+      return false if along > 0.5
+
+      side = sub(face[:n], mul(dir, along))
+      side = mul(side, 1.0 / len(side))
+      low, high = vertices(s).map { |p| dot(p, side) }.minmax
+      points = face[:tris].flatten(1)
+      points.sum { |p| dot(p, side) } / points.size > (low + high) / 2 + (high - low) * 0.15
     end
 
     # Direction of a straight bar: the edge direction most of its surface runs along. nil when it is no bar.
@@ -363,14 +377,18 @@ module AISketchBridge
 
     def self.check_end(s, tris, dir, key, near, add)
       samples = end_samples(tris)
-      hits = near.reject { |o| o[:approx] || !ahead?(tris, dir, o) }
-                 .to_h { |o| [o, samples.map { |p| inside?(p, o) ? 0.0 : ray_distance(p, dir, o) }] }.compare_by_identity
+      hits = near.reject { |o| o[:approx] || !ahead?(tris, dir, o) }.to_h do |o|
+        faces = o[:faces].select { |f| dot(f[:n], dir) < -1e-6 && box_ahead?(tris, dir, *face_box(f)) }
+        [o, samples.map { |p| inside?(p, o) ? 0.0 : ray_distance(p, dir, faces) }]
+      end.compare_by_identity
       first = hits.values.flatten.compact.min
       rows = hits.filter_map do |o, list|
         seen = list.compact
         next if seen.empty?
 
         # Points already covered by another part (a mullion beside a frame) are closed.
+        next if beside_molding?(s, o)
+
         left = list.each_with_index.filter_map { |d, k| d if d && hits.none? { |q, other| !q.equal?(o) && other[k] && other[k] <= END_TOUCH_MM } }
         next if left.empty?
 
@@ -391,28 +409,42 @@ module AISketchBridge
     # Leaves clear the floor and the frame, shutters clear their guides: such a gap is meant to be there.
     def self.free_running?(s, o)
       return true if [s, o].any? { |x| x[:name].to_s =~ MOVING_RE }
+      return true if beside_molding?(s, o)
 
       [s, o].count { |x| x[:tag].to_s =~ SKIP_TAG_RE } == 1
     end
 
+    # The end of a sill or bar beside a moulded casing: the profile falls away from it by design.
+    def self.beside_molding?(s, o)
+      o[:own_name].to_s =~ MOLDING_RE && s[:own_name].to_s !~ MOLDING_RE ? true : false
+    end
+
+    def self.face_box(f)
+      f[:box] ||= (0..2).map { |k| f[:tris].flat_map { |t| t.map { |p| p[k] } }.minmax }.transpose
+    end
+
     # Is any of the solid's box in front of the end, sideways within the end's own box?
     def self.ahead?(tris, dir, o)
+      box_ahead?(tris, dir, o[:lo], o[:hi])
+    end
+
+    def self.box_ahead?(tris, dir, low, high)
       pts = tris.flatten(1)
       reach = HANG_MM * 5
       (0..2).all? do |k|
         lo, hi = pts.map { |p| p[k] }.minmax
         lo += [dir[k] * reach, 0].min
         hi += [dir[k] * reach, 0].max
-        o[:lo][k] <= hi + 1 && o[:hi][k] >= lo - 1
+        low[k] <= hi + 1 && high[k] >= lo - 1
       end
     end
 
-    # Distance from p along unit vector dir to the first face of a solid that looks back at p, nil when missed.
-    def self.ray_distance(p, dir, solid)
+    # Distance from p along unit vector dir to the first of these faces that looks back at p, nil when missed.
+    def self.ray_distance(p, dir, faces)
       back = 1.0
       o = sub(p, mul(dir, back))
       best = nil
-      solid[:faces].each do |f|
+      faces.each do |f|
         next if dot(f[:n], dir) > -1e-6
 
         f[:tris].each do |a, b, c|
@@ -605,30 +637,50 @@ module AISketchBridge
     # Two faces facing each other 5–50 mm apart, unless a third part fills the space between them
     # (a tread between a stair body and a baluster standing on it).
     def self.check_gap(a, b, add, solids = [], grid = nil)
-      best = nil
-      fillers = grid ? (grid.near(a, GAP_MAX_MM) & grid.near(b, GAP_MAX_MM)).map { |j| solids[j] } : []
-      a[:faces].each do |fa|
-        na = fa[:n]
-        pa = fa[:tris][0][0]
-        b[:faces].each do |fb|
-          nb = fb[:n]
-          next unless dot(na, nb) < -0.996
-
-          pb = fb[:tris][0][0]
-          d = dot(na, sub(pb, pa))
-          next unless d > TOL_MM && d <= GAP_MAX_MM
-
-          area = facing_area(fa, fb, na)
-          next if area < MIN_FACING_AREA_MM2
-          next if gap_filled?(fa, fb, na, d, fillers)
-
-          best = [d, area] if best.nil? || area > best[1]
-        end
+      fillers = nil
+      best = facing_faces(a, b, GAP_MAX_MM) do |fa, fb, na, d|
+        fillers ||= grid ? (grid.near(a, GAP_MAX_MM) & grid.near(b, GAP_MAX_MM)).map { |j| solids[j] } : []
+        !gap_filled?(fa, fb, na, d, fillers)
       end
       return unless best
 
       add.call('parts_gap', { i: a[:i], other: b[:i], distance_mm: best[0].round(1),
                               detail: format('%.0f mm gap to the next part over %.2f m² of facing faces', best[0], best[1] / 1e6) })
+    end
+
+    # [distance, area] of the largest pair of parallel faces of a and b that look at each other over at most
+    # max mm; the block may refuse a pair. Faces that are too small or too far to count are dropped first.
+    def self.facing_faces(a, b, max)
+      best = nil
+      theirs = large_faces_near(b, a, max)
+      return nil if theirs.empty?
+
+      large_faces_near(a, b, max).each do |fa|
+        na = fa[:n]
+        pa = fa[:tris][0][0]
+        theirs.each do |fb|
+          nb = fb[:n]
+          next unless dot(na, nb) < -0.996
+
+          pb = fb[:tris][0][0]
+          d = dot(na, sub(pb, pa))
+          next unless d > TOL_MM && d <= max
+
+          area = facing_area(fa, fb, na)
+          next if area < MIN_FACING_AREA_MM2
+          next if block_given? && !yield(fa, fb, na, d)
+
+          best = [d, area] if best.nil? || area > best[1]
+        end
+      end
+      best
+    end
+
+    def self.large_faces_near(s, other, max)
+      (s[:large_faces] ||= s[:faces].select { |f| tri_area(f) >= MIN_FACING_AREA_MM2 }).select do |f|
+        lo, hi = face_box(f)
+        (0..2).all? { |k| lo[k] <= other[:hi][k] + max && hi[k] >= other[:lo][k] - max }
+      end
     end
 
     # Area where two parallel faces overlap when seen along normal n.

@@ -6,12 +6,15 @@ module AISketchBridge
   # numbers in mm, no SketchUp calls: tests/test_fit_parts.rb.
   module FitParts
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[SNAP_MM MIN_AREA_MM2 MIN_LEFT_MM MAX_PIECES COVER_TOL].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[SNAP_MM MIN_AREA_MM2 MIN_LEFT_MM MAX_PIECES COVER_TOL SHIFTS_MM].each { |c| remove_const(c) if const_defined?(c, false) }
     SNAP_MM = 0.03          # SketchUp merges points closer than about 0.025 mm
-    MIN_AREA_MM2 = 0.01
+    MIN_AREA_MM2 = 1e-6     # only rounding noise: a dropped sliver would leave the new end open
     MIN_LEFT_MM = 1.0       # what must be left of the part, along the direction of the cut
     MAX_PIECES = 6000
     COVER_TOL = 0.005
+    # When corners of both parts fall within a hair of each other the new end may not close. The neighbour is then
+    # read a tenth of a millimetre to the side, which is far below what can be seen or built.
+    SHIFTS_MM = [[0.0, 0.0], [0.11, 0.07], [-0.07, 0.11], [-0.11, -0.07], [0.07, -0.11], [0.17, 0.05], [-0.05, 0.17]].freeze
 
     class << self
       # faces:   [{ n: unit outward normal, loops: [outer, hole, ...], tris: [[a, b, c], ...] }, ...] of one closed part.
@@ -20,8 +23,19 @@ module AISketchBridge
       # partial: true keeps the old end where no target lies ahead (a wall longer than the stair above it).
       # Returns { faces: [{ loops:, n: a vector on its outer side, from: index of the old face, end: true for the new end }], cut_mm:, added_mm:, covered: }.
       def fit(faces, dir, targets, gap: 0.0, start: MIN_LEFT_MM, partial: false)
+        SHIFTS_MM.each_with_index do |shift, i|
+          got = attempt(faces, dir, targets, gap, start, partial, shift)
+          return got if got
+        rescue ArgumentError
+          raise if i.zero?
+        end
+        raise ArgumentError, 'The new end could not be closed. Move the part by a millimetre, or fit to a simpler part.'
+      end
+
+      def attempt(faces, dir, targets, gap, start, partial, shift)
         u, v = axes(dir)
         flat = ->(p) { [dot(p, u), dot(p, v), dot(p, dir)] }
+        seen = ->(p) { [dot(p, u) + shift[0], dot(p, v) + shift[1], dot(p, dir)] }
         faces = faces.map { |f| { n: f[:n], loops: f[:loops].map { |l| l.map(&flat) }, tris: f[:tris].map { |t| t.map(&flat) } } }
         levels = faces.flat_map { |f| f[:loops].flatten(1).map(&:last) }
         foot = levels.min
@@ -30,7 +44,7 @@ module AISketchBridge
 
         section = ends.flat_map { |i| faces[i][:tris].map { |t| ccw(t) } }.select { |t| area(t) > MIN_AREA_MM2 }
         whole = section.sum { |t| area(t) }
-        facing = ->(&test) { targets.select { |f| test.call(dot(f[:n], dir)) }.flat_map { |f| f[:tris].filter_map { |t| plane(t.map(&flat)) } } }
+        facing = ->(&test) { targets.select { |f| test.call(dot(f[:n], dir)) }.flat_map { |f| f[:tris].filter_map { |t| plane(t.map(&seen)) } } }
         ahead = facing.call { |slope| slope < -1e-3 }
         pieces = section.flat_map { |t| first_hits(t, ahead, foot + start, gap) }
         if inside_at_start?(section, facing.call { |slope| slope > 1e-3 }, pieces, foot + start, gap)
@@ -45,17 +59,22 @@ module AISketchBridge
           end
 
           old = ends.flat_map { |i| faces[i][:tris].filter_map { |t| plane(t) } }
-          pieces += rest_of(section, pieces, old)
+          pieces += rest_of(section, pieces) { |mid| old.find { |q| within?(mid, q[:ring]) } }
+        else
+          # A hair left bare along the side: the surface beside it is carried on.
+          pieces += rest_of(section, pieces) { |mid| pieces.min_by { |q| away(mid, q[:ring]) } }
         end
         raise ArgumentError, 'The other part has too many faces here. Fit to a simpler part.' if pieces.size > MAX_PIECES
 
-        surface = conform(pieces)
+        surface = conform(pieces, ends.flat_map { |i| faces[i][:loops] })
         low = surface.flat_map { |p| p.map(&:last) }.min
         if low < foot + MIN_LEFT_MM
           raise ArgumentError, 'The other part reaches down past the far end of this one, so nothing would be left there. Shorten the part first.'
         end
 
-        built = rebuild(faces, ends, surface)
+        built = stitch(rebuild(faces, ends, surface))
+        return nil unless built
+
         back = ->(p) { add(add(mul(u, p[0]), mul(v, p[1])), mul(dir, p[2])) }
         built.each do |f|
           f[:loops] = f[:loops].map { |l| l.map(&back) }
@@ -245,33 +264,109 @@ module AISketchBridge
         end
       end
 
-      def rest_of(section, pieces, old)
+      # What the pieces leave bare of the old end; the block picks the piece whose plane it lies on.
+      def rest_of(section, pieces)
         section.flat_map do |tri|
           rings = [tri.map { |p| p[0, 2] }]
           pieces.each { |p| rings = rings.flat_map { |r| (o = inside_of(r, p[:ring])).size < 3 || area(o) <= MIN_AREA_MM2 ? [r] : outside_of(r, p[:ring]) } }
-          mid = (0..1).map { |k| tri.sum { |p| p[k] } / 3.0 }
-          eq = old.find { |q| within?(mid, q[:ring]) }[:eq]
-          rings.map { |r| { ring: r, eq: eq } }
+          rings.map { |r| { ring: r, eq: yield((0..1).map { |k| r.sum { |p| p[k] } / r.size })[:eq] } }
         end
       end
 
+      def away(p, ring)
+        return 0.0 if within?(p, ring)
+
+        ring.each_with_index.map { |a, i| off_segment(p, a, ring[(i + 1) % ring.size]) }.min
+      end
+
+      # SketchUp joins two faces only along edges with the same corners. Every corner of the new end that lies on an
+      # edge of a neighbour becomes a corner there too, and corners in one place become one point.
+      # Returns nil when an edge of the new end is still not shared by two faces.
+      def stitch(built)
+        points = []
+        id = ->(p) { points.index { |q| gap3(p, q) < SNAP_MM / 2 } }
+        built.each { |f| f[:loops].each { |l| l.each { |p| points << p unless id.call(p) } } if f[:end] }
+        count = Hash.new(0)
+        out = built.map do |f|
+          next f if !f[:end] && f[:loops].none? { |l| l.any? { |p| id.call(p) } }
+
+          loops = f[:loops].map do |l|
+            ring = l.each_with_index.flat_map do |a, i|
+              b = l[(i + 1) % l.size]
+              [id.call(a) || a, *on_edge(a, b, points)]
+            end
+            ring = ring.each_with_index.reject { |p, i| p == ring[i - 1] }.map(&:first)
+            ring.each_with_index do |x, i|
+              y = ring[(i + 1) % ring.size]
+              count[[x, y].sort] += 1 if x.is_a?(Integer) && y.is_a?(Integer)
+            end
+            ring.map { |x| x.is_a?(Integer) ? points[x] : x }
+          end
+          f.merge(loops: loops)
+        end
+        count.values.all?(&:even?) ? out : nil
+      end
+
+      # Numbers of the points that lie on the edge a-b between its ends, in order.
+      def on_edge(a, b, points)
+        long = gap3(a, b)
+        return [] if long < SNAP_MM / 2
+
+        points.each_index.filter_map do |k|
+          p = points[k]
+          s = (0..2).sum { |x| (p[x] - a[x]) * (b[x] - a[x]) } / long
+          next if s < SNAP_MM / 2 || s > long - SNAP_MM / 2 || gap3(p, a) < SNAP_MM / 2 || gap3(p, b) < SNAP_MM / 2
+
+          foot = (0..2).map { |x| a[x] + (b[x] - a[x]) * s / long }
+          [s, k] if gap3(p, foot) < 0.02
+        end.sort.map(&:last)
+      end
+
       # Rings that share every point on their common edges, lifted onto their planes.
-      def conform(pieces)
+      # Points on the outline of the old end stay exactly on it, so that the side faces stay flat.
+      def conform(pieces, outline)
         spots = {}
+        outline.each { |l| l.each { |p| spots[[(p[0] / SNAP_MM).round, (p[1] / SNAP_MM).round]] ||= p[0, 2] } }
+        sides = outline.flat_map { |l| l.each_with_index.map { |a, i| [a, l[(i + 1) % l.size]] } }
+                       .select { |a, b| Math.hypot(b[0] - a[0], b[1] - a[1]) > SNAP_MM }
+        onto = lambda do |p|
+          a, b = sides.min_by { |x, y| off_segment(p, x, y) }
+          next p[0, 2] if a.nil? || off_segment(p, a, b) > SNAP_MM
+
+          k = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / ((b[0] - a[0])**2 + (b[1] - a[1])**2)
+          [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]
+        end
         snap = lambda do |p|
           key = [(p[0] / SNAP_MM).round, (p[1] / SNAP_MM).round]
           near = [0, -1, 1].product([0, -1, 1]).map { |i, j| spots[[key[0] + i, key[1] + j]] }.compact
-          near.find { |q| Math.hypot(q[0] - p[0], q[1] - p[1]) < SNAP_MM } || (spots[key] = p[0, 2])
+          near.find { |q| Math.hypot(q[0] - p[0], q[1] - p[1]) < SNAP_MM } || (spots[key] = onto.call(p))
         end
         rings = pieces.filter_map do |p|
           ring = p[:ring].map(&snap)
           ring = ring.each_with_index.reject { |q, i| q.equal?(ring[i - 1]) }.map(&:first)
-          { ring: ring, eq: p[:eq] } if ring.uniq.size > 2 && area(ring) > MIN_AREA_MM2
+          { ring: ring, eq: p[:eq] } if ring.uniq.size > 2 && !thin?(ring)
         end
         points = rings.flat_map { |r| r[:ring] }.uniq
         rings.map do |r|
           full = r[:ring].each_with_index.flat_map { |a, i| [a] + between(a, r[:ring][(i + 1) % r[:ring].size], points) }
           full.map { |p| [p[0], p[1], level(r[:eq], p)] }
+        end
+      end
+
+      # Distance from p to the segment a-b, seen along the direction.
+      def off_segment(p, a, b)
+        dx = b[0] - a[0]
+        dy = b[1] - a[1]
+        k = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / [dx * dx + dy * dy, 1e-12].max).clamp(0.0, 1.0)
+        Math.hypot(a[0] + dx * k - p[0], a[1] + dy * k - p[1])
+      end
+
+      # A sliver whose other corners all lie on one of its edges: the neighbour along that edge takes them over
+      # (see between), so it can go without leaving a hole. Any other sliver has to stay.
+      def thin?(ring)
+        ring.each_with_index.any? do |a, i|
+          b = ring[(i + 1) % ring.size]
+          between(a, b, ring).size == ring.size - 2
         end
       end
 

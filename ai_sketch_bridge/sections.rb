@@ -102,7 +102,7 @@ module AISketchBridge
     check_opening_units(model, parts).each { |k, rows| found[k] = rows }
     check_structure(model, parts).each { |k, rows| found[k] = rows }
     solids = joint_solids(model, parts)
-    check_contacts(model, parts, solids).each { |k, rows| found[k] = rows }
+    check_contacts(parts, solids).each { |k, rows| found[k] = rows }
     joint_rows, joint_meta = check_joints(parts, solids)
     joint_rows.each { |k, rows| found[k] = rows }
 
