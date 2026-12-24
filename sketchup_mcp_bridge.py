@@ -482,7 +482,7 @@ def read_drawing(
     mode "recognize" is the first step for a floor plan: it finds walls, doors, windows, columns and
     room names by itself and returns them as a draft in mm, with a list of everything to check with the
     user (layer_roles {"wall": [layer, ...], "door", "window", "column", "ignore"} names the layers when
-    they are unclear, region picks one plan of a sheet, storey numbers the floor).
+    they are unclear, region picks one plan of a sheet, storey numbers the floor, origin_mm is the point of this plan that lies above the origin of storey 1, so that the storeys line up).
     mode "summary" lists units, extents, layers with entity counts, blocks with sizes and
     title/attribute texts with positions. mode "extract" returns lines, polylines, circles, arcs,
     texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside

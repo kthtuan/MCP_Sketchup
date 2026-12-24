@@ -1,6 +1,6 @@
 module AISketchBridge
   # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-  %i[OPENING_TAG_RE FRAME_NAME_RE BAR_NAME_RE GLASS_NAME_RE MOLDING_NAME_RE HOST_TAG_RE LEAF_NAME_RE DEFAULT_DEF_RE ASSEMBLY_TOL_MM ASSEMBLY_ISSUES].each { |c| remove_const(c) if const_defined?(c, false) }
+  %i[OPENING_TAG_RE FRAME_NAME_RE BAR_NAME_RE GLASS_NAME_RE MOLDING_NAME_RE HOST_TAG_RE LEAF_NAME_RE DEFAULT_DEF_RE ASSEMBLY_TOL_MM FRAME_REACH_MM ASSEMBLY_ISSUES].each { |c| remove_const(c) if const_defined?(c, false) }
   # Construction checks for doors and windows, and the structure of the model, used by check_model.
   # Both work from names and tags, so they are hints for the AI: each row says what to look at.
   OPENING_TAG_RE = /\A(A-DOOR|A-WINDOW|A-GLAZ|A-CURTWALL)/i
@@ -12,6 +12,7 @@ module AISketchBridge
   LEAF_NAME_RE = /leaf|cánh|canh/i
   DEFAULT_DEF_RE = /\A(Group|Component|Nhóm)\d*(#\d+)*\z/i
   ASSEMBLY_TOL_MM = 1.0
+  FRAME_REACH_MM = 500.0 # a frame further off in depth belongs to another opening
   ASSEMBLY_ISSUES = %w[bar_outside_frame_depth glass_outside_frame_depth bar_past_frame opening_part_without_frame
                        molding_inside_wall_or_opening unnamed_top_level gap_below gap_above
                        baluster_top_off_rail baluster_foot_off_floor parts_gap hanging_part fill_not_touching_container
@@ -61,6 +62,29 @@ module AISketchBridge
     a_lo >= b_lo - tol && a_hi <= b_hi + tol
   end
 
+  # The frame a bar or pane belongs to. Several frames can lie in line with a part (windows behind each other,
+  # a window in a side wall), so the frame of its own door or window comes first, then the nearest in depth.
+  def self.frame_of(part, frames, box)
+    lo, hi = box
+    centre = (0..2).map { |i| (lo[i] + hi[i]) / 2.0 }
+    around = part[:chain][0..-2]
+    unit = around.last && around.last.layer && around.last.layer.name =~ OPENING_TAG_RE
+    hits = frames.each_with_index.filter_map do |(frame, (flo, fhi)), n|
+      d = depth_axis([flo, fhi])
+      side = 1 - d
+      next unless centre[side].between?(flo[side], fhi[side]) && centre[2].between?(flo[2], fhi[2])
+
+      other = frame[:chain][0..-2]
+      shared = around.zip(other).take_while { |a, b| a == b }.size
+      off = [flo[d] - hi[d], lo[d] - fhi[d], 0.0].max
+      next if off > FRAME_REACH_MM && !(unit && shared == around.size)
+
+      [[-shared, off, n], [frame, [flo, fhi]]]
+    end
+    hit = hits.min_by(&:first)
+    hit && hit[1]
+  end
+
   # Doors and windows: bars and glass must sit inside the depth of their frame and stay within it.
   def self.check_opening_units(model, parts)
     found = Hash.new { |h, k| h[k] = [] }
@@ -72,11 +96,7 @@ module AISketchBridge
       next if part[:chain][0..-2].any? { |e| "#{e.name} #{e.definition.name}" =~ LEAF_NAME_RE }
 
       lo, hi = world_box_mm(part)
-      centre = (0..2).map { |i| (lo[i] + hi[i]) / 2.0 }
-      host = frames.find do |_, (flo, fhi)|
-        side = 1 - depth_axis([flo, fhi])
-        centre[side].between?(flo[side], fhi[side]) && centre[2].between?(flo[2], fhi[2])
-      end
+      host = frame_of(part, frames, [lo, hi])
       unless host
         found['opening_part_without_frame'] << part if role == :bar
         next
