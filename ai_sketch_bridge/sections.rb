@@ -121,12 +121,15 @@ module AISketchBridge
     end
     size_checks = Project.size_checks(model)
     size_fails = size_checks.count { |c| c['status'] == 'fail' }
+    plan = PlanCheck.check(model)
+    off_plan = plan ? plan['fail_count'] + plan['missing_count'] : 0
     {
       'parts_checked' => parts.size,
       'loose_geometry_at_root' => loose,
       'issues' => report,
-      'clean' => report.values.all? { |r| r['count'].zero? } && loose.zero? && size_fails.zero?,
+      'clean' => report.values.all? { |r| r['count'].zero? } && loose.zero? && size_fails.zero? && off_plan.zero?,
       'size_checks' => size_checks,
+      'plan_check' => plan,
       'shapes' => shape_mix(parts.count { |p| !p[:nested] }, boxes),
       'joints' => joint_meta,
       'note' => 'not_solid: open or non-manifold parts (cut faces skip them). inside_out: a closed part whose faces point inwards. ' \
@@ -139,6 +142,7 @@ module AISketchBridge
                 'molding_inside_wall_or_opening: a moulding or casing grouped inside a wall, door or window; keep it a group of its own. ' \
                 'unnamed_top_level: a top-level group with no name. ' \
                 'size_checks: the approved sizes kept by save_project locked_sizes, measured again (pass, fail, unverified with a reason). ' \
+                'plan_check: every wall, column and opening built with create_walls, compared with the plan it was built from (null when there is none); a change the user wants goes through edit_openings or create_walls, which update the plan. ' \
                 'gap_below and gap_above: a column or wall that stops 1–300 mm short of the part below or above it, measured on its faces. ' \
                 'Joints, measured on real faces with a 5 mm tolerance (distance_mm is the measured gap; other is the part it was measured to): ' \
                 'baluster_top_off_rail and baluster_foot_off_floor: a tall thin railing post whose top does not touch a handrail or whose foot does not stand on a tread or slab; ' \

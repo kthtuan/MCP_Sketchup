@@ -112,7 +112,7 @@ module AISketchBridge
         common = { id: p['id'], type: p['type'], level: floor[:name], origin: at }
         if column
           ring = [[0.0, 0.0], [sx, 0.0], [sx, sy], [0.0, sy]]
-          return common.merge(plane: 'XY', outer: ring, holes: [], depth: height, openings: [])
+          return common.merge(plane: 'XY', outer: ring, holes: [], depth: height, openings: [], rows: [])
         end
 
         x = along_x?(p, sx, sy, openings)
@@ -124,7 +124,7 @@ module AISketchBridge
         rows = openings.map { |o| opening(o, p, x, base, floor[:base], defaults, problems) }.compact
         list = rows.empty? ? [] : rows.each_slice(WallOpenings::MAX_CHANGES).reduce([]) { |all, some| WallOpenings.change(state.merge(openings: all), some) }
         outer, holes = WallOpenings.rings(state, list)
-        common.merge(plane: x ? 'XZ' : 'YZ', outer: outer, holes: holes, depth: thick, openings: openings.map { |o| o['id'] })
+        common.merge(plane: x ? 'XZ' : 'YZ', outer: outer, holes: holes, depth: thick, openings: openings.map { |o| o['id'] }, rows: WallOpenings.rows(list))
       rescue ArgumentError => e
         problems << "#{p['id']}: #{e.message}"
         nil
@@ -229,6 +229,9 @@ module AISketchBridge
         target = resolve_parent_path_entities(model, path)
         list.each { |b, spec, _| made << [b, extrude_group(model, target, spec, []), spec] }
       end
+      PlanCheck.remember(model, made.map do |b, group, spec|
+        { 'id' => b[:id], 'entity' => group.persistent_id.to_s, 'box' => spec_box(spec).flatten.map { |v| v.round(1) }, 'openings' => PlanCheck.openings(b[:rows]) }
+      end)
       model.commit_operation
     rescue StandardError
       model.abort_operation
@@ -247,7 +250,7 @@ module AISketchBridge
     end
     { 'created' => made.map { |_, g, _| g.persistent_id.to_s }, 'walls' => walls.size, 'openings' => count, 'columns' => columns.size, 'built' => built,
       'not_solid' => made.reject { |_, g, _| g.manifold? }.map { |b, _, _| b[:id] }, 'off_size' => off, 'not_built' => plan[:skipped],
-      'next_step' => 'created lists the entity ids in the order of built. Show the user a picture, run check_clashes, then build the units inside the openings. edit_openings changes a single opening later.' }
+      'next_step' => 'created lists the entity ids in the order of built. Show the user a picture, run check_clashes, then build the units inside the openings. edit_openings changes a single opening later. The plan is kept in the model: check_model compares every wall and opening with it again.' }
   end
 
   # Corners of what a spec will draw; walls and columns are never rotated.

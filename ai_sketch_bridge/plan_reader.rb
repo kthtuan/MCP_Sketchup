@@ -800,7 +800,7 @@ module AISketchBridge
                               'no_dimension_rows' => true, 'counts' => %w[door window column].map { |t| { 'storey' => storey, 'type' => t, 'count' => parts.count { |p| p['type'] == t } } } },
           'parts' => parts.first(MAX_PARTS), 'openings' => details, 'rooms' => rooms(flat, box),
           'layers' => layer_report(raw, wall_layers), 'check' => notes,
-          'next_step' => 'Show the user the counts, sizes and every line of check, and correct the draft with the answers. x runs from the left, y from the bottom of the drawing. If remote tool plan_project is available call it with the fields of plan_project plus parts, wall_mm and the levels the user gives; build only after the user agrees.'
+          'next_step' => 'Show the user the counts, sizes and every line of check, and correct the draft with the answers. x runs from the left, y from the bottom of the drawing. If remote tool plan_project is available call it with the fields of plan_project plus parts, wall_mm and the levels the user gives; build only after the user agrees, then pass all walls, doors, windows and columns to create_walls in one call.'
         }
       end
 

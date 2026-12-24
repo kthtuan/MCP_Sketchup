@@ -275,6 +275,8 @@ module AISketchBridge
       redraw_wall(entity, wall, outer, holes)
       raise "Could not rebuild '#{entity.name}' as a closed solid." unless entity.manifold?
 
+      PlanCheck.change_openings(model, id, WallOpenings.rows(fresh))
+
       model.commit_operation
     rescue StandardError
       model.abort_operation
