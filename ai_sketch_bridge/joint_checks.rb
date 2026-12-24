@@ -14,7 +14,7 @@
 module AISketchBridge
   module Joints
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TOL_MM GAP_MAX_MM HANG_MM RAIL_FLOOR_MAX_MM MIN_FACING_AREA_MM2 MAX_ROWS POST_MIN_HEIGHT_MM POST_MAX_WIDTH_MM CELL_MM KEYS RAILING_TAG_RE RAILING_NAME_RE POST_NAME_RE HANDRAIL_NAME_RE FILL_RE SKIP_TAG_RE SKIP_NAME_RE].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TOL_MM GAP_MAX_MM HANG_MM RAIL_FLOOR_MAX_MM MIN_FACING_AREA_MM2 MAX_ROWS POST_MIN_HEIGHT_MM POST_MAX_WIDTH_MM CELL_MM END_TOUCH_MM END_OPEN_MM END_REACH_MM END_SHORT_MM BAR_MIN_MM BAR_MAX_WIDTH_MM BAR_SLENDER WALL_TAG_RE WALL_NAME_RE GLASS_RE MOVING_RE KEYS RAILING_TAG_RE RAILING_NAME_RE POST_NAME_RE HANDRAIL_NAME_RE FILL_RE SKIP_TAG_RE GREEN_TAG_RE SKIP_NAME_RE].each { |c| remove_const(c) if const_defined?(c, false) }
     TOL_MM = 5.0
     GAP_MAX_MM = 50.0
     HANG_MM = 300.0
@@ -24,8 +24,20 @@ module AISketchBridge
     POST_MIN_HEIGHT_MM = 250.0
     POST_MAX_WIDTH_MM = 150.0
     CELL_MM = 1000.0
+    END_TOUCH_MM = 1.5      # an end this close meets its neighbour
+    END_OPEN_MM = 2.0       # part of an end further off than this stands open
+    END_REACH_MM = 150.0    # further off it is another part, not a bad cut
+    END_SHORT_MM = 30.0     # a whole end this close was meant to touch
+    BAR_MIN_MM = 100.0
+    BAR_MAX_WIDTH_MM = 500.0
+    BAR_SLENDER = 3.0
+    WALL_TAG_RE = /\AA-WALL/i
+    WALL_NAME_RE = /wall|tường/i
+    GLASS_RE = /glass|kính|kinh/i
+    # Parts that run free on purpose: leaves, sashes, louvres, roller shutters.
+    MOVING_RE = /leaf|sash|cánh|canh|louv|chớp|chop|slat|shutter|cuốn|curtain/i
     KEYS = %w[baluster_top_off_rail baluster_foot_off_floor parts_gap hanging_part fill_not_touching_container
-              railing_without_floor].freeze
+              railing_without_floor bar_end_open wall_top_open].freeze
 
     RAILING_TAG_RE = /RAILING|BALUST|LAN.?CAN/i
     RAILING_NAME_RE = /railing|balustrade|baluster|handrail|lan can|tay vịn|tay vin|con tiện|con tien|spindle|newel/i
@@ -33,6 +45,7 @@ module AISketchBridge
     HANDRAIL_NAME_RE = /handrail|hand rail|top rail|tay vịn|tay vin/i
     FILL_RE = /soil|đất|(?<![a-z])dat(?![a-z])|water|nước|(?<![a-z])nuoc(?![a-z])|m_earth|m_fill|m_sand|m_water/i
     SKIP_TAG_RE = /\A(A-DOOR|A-WINDOW|A-GLAZ|A-CURTWALL)|DECOR|ENTOURAGE|PLANT(?!ER)|VEG|TREE|PEOPLE|\bCARS?\b|ANNO/i
+    GREEN_TAG_RE = /DECOR|ENTOURAGE|PLANT(?!ER)|VEG|TREE|PEOPLE|\bCARS?\b|ANNO/i
     SKIP_NAME_RE = /tree|plant(?!er)|palm|monstera|shrub|bush|grass|(?<![a-zà-ỹ])cây|person|people|\bcar\b|entourage/i
 
     # ---------------------------------------------------------------- vector maths
@@ -232,6 +245,7 @@ module AISketchBridge
       deadline = Time.now.to_f + seconds
       found = Hash.new { |h, k| h[k] = [] }
       meta = { 'stopped_early' => false, 'approx_parts' => solids.count { |s| s[:approx] } }
+      every = solids.reject { |s| s[:own_name].to_s =~ SKIP_NAME_RE || s[:tag].to_s =~ GREEN_TAG_RE }
       solids = solids.reject { |s| skipped?(s) }
       grid = Grid.new(solids, CELL_MM)
       over = lambda do |rule|
@@ -277,8 +291,149 @@ module AISketchBridge
           check_gap(a, solids[j], add, solids, grid)
         end
       end
+      # Bars of doors and windows count here too: a cut end is a cut end everywhere.
+      all_grid = Grid.new(every, CELL_MM)
+      every.each do |s|
+        break if over.call('bar_end_open')
+        next if s[:approx] || post?(s) || fill?(s) || s[:own_name].to_s =~ GLASS_RE
+
+        near = nil
+        ends_of(s).each do |tris, dir, key|
+          near ||= all_grid.near(s, END_REACH_MM).map { |j| every[j] }
+          check_end(s, tris, dir, key, near, add)
+        end
+      end
       found[:meta] = meta
       found
+    end
+
+    # ---------------------------------------------------------------- rule 5: ends of bars, tops of walls
+    # A bar (mullion, rail, beam, truss member) that meets a curved or slanted face with a square cut
+    # touches it at one corner and leaves a wedge open; the same happens to a level wall top under a
+    # stair or a sloped roof. Rays from the cut end along the bar measure what is left open.
+    # Returns [[triangles of the end, outward direction, key], ...].
+    def self.ends_of(s)
+      if (axis = bar_axis(s))
+        return [axis, mul(axis, -1.0)].filter_map do |dir|
+          tris = s[:faces].select { |f| dot(f[:n], dir) > 0.2 }.flat_map { |f| f[:tris] }
+          [tris, dir, 'bar_end_open'] unless tris.empty?
+        end
+      end
+      return [] unless s[:tag].to_s =~ WALL_TAG_RE || s[:own_name].to_s =~ WALL_NAME_RE
+
+      up = [0.0, 0.0, 1.0]
+      s[:faces].select { |f| f[:n][2] > 0.3 }.map { |f| [f[:tris], up, 'wall_top_open'] }
+    end
+
+    # Direction of a straight bar: the edge direction most of its surface runs along. nil when it is no bar.
+    def self.bar_axis(s)
+      edges = all_tris(s).flat_map { |a, b, c| [sub(b, a), sub(c, b), sub(a, c)] }
+      longest = edges.map { |e| len(e) }.max.to_f
+      return nil if longest < BAR_MIN_MM
+
+      total = s[:faces].sum { |f| tri_area(f) }
+      seen = []
+      edges.sort_by { |e| -len(e) }.each do |e|
+        break if len(e) < longest * 0.3 || seen.size >= 8
+
+        d = mul(e, 1.0 / len(e))
+        seen << d unless seen.any? { |k| dot(k, d).abs > 0.99999 }
+      end
+      best = seen.map { |d| [s[:faces].sum { |f| dot(f[:n], d).abs < 0.01 ? tri_area(f) : 0.0 }, d] }.max_by(&:first)
+      return nil if best.nil? || best[0] < total * 0.8
+
+      d = best[1]
+      u = len(cross(d, [0, 0, 1])) > 0.1 ? cross(d, [0, 0, 1]) : cross(d, [1, 0, 0])
+      u = mul(u, 1.0 / len(u))
+      size = [d, u, cross(d, u)].map { |k| vertices(s).map { |p| dot(p, k) }.minmax.reduce { |a, b| b - a } }
+      wide = size[1, 2].max
+      size[0] >= BAR_MIN_MM && size[0] >= BAR_SLENDER * wide && wide <= BAR_MAX_WIDTH_MM ? d : nil
+    end
+
+    # Points on a cut end: half a millimetre inside the corners, the middles of the edges and the middle of each triangle.
+    def self.end_samples(tris)
+      tris.first(60).flat_map do |a, b, c|
+        mid = mul(add(add(a, b), c), 1.0 / 3.0)
+        [a, b, c, mul(add(a, b), 0.5), mul(add(b, c), 0.5), mul(add(c, a), 0.5)].map do |p|
+          to_mid = sub(mid, p)
+          add(p, mul(to_mid, [0.5 / [len(to_mid), 1e-6].max, 1.0].min))
+        end << mid
+      end.uniq { |p| p.map { |v| v.round } }
+    end
+
+    def self.check_end(s, tris, dir, key, near, add)
+      samples = end_samples(tris)
+      hits = near.reject { |o| o[:approx] || !ahead?(tris, dir, o) }
+                 .to_h { |o| [o, samples.map { |p| inside?(p, o) ? 0.0 : ray_distance(p, dir, o) }] }.compare_by_identity
+      first = hits.values.flatten.compact.min
+      rows = hits.filter_map do |o, list|
+        seen = list.compact
+        next if seen.empty?
+
+        # Points already covered by another part (a mullion beside a frame) are closed.
+        left = list.each_with_index.filter_map { |d, k| d if d && hits.none? { |q, other| !q.equal?(o) && other[k] && other[k] <= END_TOUCH_MM } }
+        next if left.empty?
+
+        low, high = seen.min, left.max
+        if low <= END_TOUCH_MM
+          next unless high > END_OPEN_MM && high <= (key == 'wall_top_open' ? HANG_MM * 5 : END_REACH_MM)
+
+          [high, o, format('touches the next part in one place but stands open up to %.0f mm: cut it along that face', high)]
+        elsif key == 'bar_end_open' && low == first && low > TOL_MM && low <= END_SHORT_MM && left.size * 2 > samples.size &&
+              !free_running?(s, o)
+          [low, o, format('stops %.0f mm short of the next part', low)]
+        end
+      end
+      worst = rows.max_by(&:first)
+      add.call(key, { i: s[:i], other: worst[1][:i], distance_mm: worst[0].round(1), detail: worst[2] }) if worst
+    end
+
+    # Leaves clear the floor and the frame, shutters clear their guides: such a gap is meant to be there.
+    def self.free_running?(s, o)
+      return true if [s, o].any? { |x| x[:name].to_s =~ MOVING_RE }
+
+      [s, o].count { |x| x[:tag].to_s =~ SKIP_TAG_RE } == 1
+    end
+
+    # Is any of the solid's box in front of the end, sideways within the end's own box?
+    def self.ahead?(tris, dir, o)
+      pts = tris.flatten(1)
+      reach = HANG_MM * 5
+      (0..2).all? do |k|
+        lo, hi = pts.map { |p| p[k] }.minmax
+        lo += [dir[k] * reach, 0].min
+        hi += [dir[k] * reach, 0].max
+        o[:lo][k] <= hi + 1 && o[:hi][k] >= lo - 1
+      end
+    end
+
+    # Distance from p along unit vector dir to the first face of a solid that looks back at p, nil when missed.
+    def self.ray_distance(p, dir, solid)
+      back = 1.0
+      o = sub(p, mul(dir, back))
+      best = nil
+      solid[:faces].each do |f|
+        next if dot(f[:n], dir) > -1e-6
+
+        f[:tris].each do |a, b, c|
+          e1 = sub(b, a); e2 = sub(c, a)
+          h = cross(dir, e2)
+          det = dot(e1, h)
+          next if det.abs < 1e-9
+
+          t0 = sub(o, a)
+          u = dot(t0, h) / det
+          next if u < -1e-6 || u > 1 + 1e-6
+
+          q = cross(t0, e1)
+          v = dot(dir, q) / det
+          next if v < -1e-6 || u + v > 1 + 1e-6
+
+          t = dot(e2, q) / det - back
+          best = [t, 0.0].max if t >= -back && (best.nil? || t < best)
+        end
+      end
+      best
     end
 
     # ---------------------------------------------------------------- rule 1: balusters

@@ -156,4 +156,74 @@ check('time limit stops the checks and says so', late[:meta]['stopped_early'] &&
 many = J.run([slab] + (1..30).map { |k| box(k, "Block #{k}", 'A-WALL', [k * 1000, 0, 1000], [k * 1000 + 20, 20, 1020]) }, max_rows: 5)
 check('rows per check are capped', rows(many, 'hanging_part').size == 5)
 
+
+# ---------------------------------------------------------------- 5. ends of bars, tops of walls
+# A solid from an outline [x, z] extruded from y0 to y1.
+def prism(i, name, tag, outline, y0, y1)
+  area = outline.each_with_index.sum { |a, k| b = outline[(k + 1) % outline.size]; a[0] * b[1] - b[0] * a[1] }
+  pts = area.negative? ? outline.reverse : outline
+  at = ->(p, y) { [p[0].to_f, y.to_f, p[1].to_f] }
+  sides = pts.each_with_index.map do |a, k|
+    b = pts[(k + 1) % pts.size]
+    l = Math.hypot(b[0] - a[0], b[1] - a[1])
+    { n: [(b[1] - a[1]) / l, 0.0, -(b[0] - a[0]) / l], tris: [[at[a, y0], at[b, y0], at[b, y1]], [at[a, y0], at[b, y1], at[a, y1]]] }
+  end
+  # Fan triangles are enough for the convex shapes used here.
+  caps = [[y0, -1.0], [y1, 1.0]].map { |y, n| { n: [0.0, n, 0.0], tris: (1..pts.size - 2).map { |k| [at[pts[0], y], at[pts[k], y], at[pts[k + 1], y]] } } }
+  xs, zs = pts.map(&:first), pts.map(&:last)
+  { i: i, name: name, own_name: name, tag: tag, material: '', lo: [xs.min, y0, zs.min].map(&:to_f), hi: [xs.max, y1, zs.max].map(&:to_f), faces: sides + caps, approx: false }
+end
+
+# The right half of an arched frame: inner edge on a circle of 800 mm round (0, 0), from 20 to 70 degrees.
+def arch_frame(i)
+  steps = (0..25).map { |k| (20 + 2 * k) * Math::PI / 180 }
+  quads = steps.each_cons(2).map { |a, b| [[800, a], [860, a], [860, b], [800, b]].map { |r, t| [r * Math.cos(t), r * Math.sin(t)] } }
+  parts = quads.map { |q| prism(i, 'W1_Frame', 'A-WINDOW', q, 0, 80) }
+  # The radial faces between the pieces are inside the frame.
+  faces = parts.flat_map { |p| p[:faces].reject { |f| f[:n][1].abs < 0.5 && (f[:n][0] * f[:tris][0][0][0] + f[:n][2] * f[:tris][0][0][2]).abs < 100 } }
+  { i: i, name: 'W1_Frame', own_name: 'W1_Frame', tag: 'A-WINDOW', material: '', lo: (0..2).map { |k| parts.map { |p| p[:lo][k] }.min }, hi: (0..2).map { |k| parts.map { |p| p[:hi][k] }.max }, faces: faces, approx: false }
+end
+edge = ->(z) { Math.sqrt(800.0**2 - z**2) }
+square = J.run([arch_frame(0), prism(1, 'W1_Transom_1', 'A-WINDOW', [[0, 577], [edge[623], 577], [edge[623], 623], [0, 623]], 10, 40)])
+row = rows(square, 'bar_end_open').first
+check('a transom cut square under an arch is reported with the open wedge', row && row[:i] == 1 && row[:other].zero? && (row[:distance_mm] - (edge[577] - edge[623])).abs < 3)
+follow = (0..6).map { |k| z = 577 + 46.0 * k / 6; [edge[z], z] }
+fitted = J.run([arch_frame(0), prism(1, 'W1_Transom_1', 'A-WINDOW', [[0, 577]] + follow + [[0, 623]], 10, 40)])
+check('a transom cut along the arch is clean', rows(fitted, 'bar_end_open').empty?)
+
+# A truss: the web member runs up to a sloped chord (1 in 2), in the plane y 0..50.
+chord = prism(0, 'Chord', 'S-ROOF', [[0, 1000], [2000, 2000], [2000, 2100], [0, 1100]], 0, 50)
+post_sq = prism(1, 'Web_1', 'S-ROOF', [[980, 0], [1030, 0], [1030, 1490], [980, 1490]], 0, 50)
+row = rows(J.run([chord, post_sq]), 'bar_end_open').first
+check('a truss member with a square end under a sloped chord is reported', row && row[:i] == 1 && (row[:distance_mm] - 25).abs < 2)
+post_cut = prism(1, 'Web_1', 'S-ROOF', [[980, 0], [1030, 0], [1030, 1515], [980, 1490]], 0, 50)
+check('a truss member cut along the chord is clean', rows(J.run([chord, post_cut]), 'bar_end_open').empty?)
+post_short = prism(1, 'Web_1', 'S-ROOF', [[980, 0], [1030, 0], [1030, 1503], [980, 1478]], 0, 50)
+row = rows(J.run([chord, post_short]), 'bar_end_open').first
+check('a member that stops 12 mm short is reported', row && (row[:distance_mm] - 12).abs < 1)
+free = prism(1, 'Web_1', 'S-ROOF', [[980, 0], [1030, 0], [1030, 900], [980, 900]], 0, 50)
+check('a free end is not a fault', rows(J.run([chord, free]), 'bar_end_open').empty?)
+deep = prism(1, 'Web_1', 'S-ROOF', [[980, 0], [1030, 0], [1030, 1530], [980, 1530]], 0, 50)
+check('an end let into the next part is closed', rows(J.run([chord, deep]), 'bar_end_open').empty?)
+
+flight = prism(0, 'Stair_Body', 'A-STAIR', [[0, 1000], [2000, 2000], [2000, 2200], [0, 1200]], 0, 1000)
+level = prism(1, 'W9', 'A-WALL', [[0, 0], [2000, 0], [2000, 1000], [0, 1000]], 400, 500)
+row = rows(J.run([flight, level]), 'wall_top_open').first
+check('a level wall top under a sloping flight is reported', row && row[:i] == 1 && row[:distance_mm] > 950)
+raked = prism(1, 'W9', 'A-WALL', [[0, 0], [2000, 0], [2000, 2000], [0, 1000]], 400, 500)
+check('a wall top that follows the flight is clean', rows(J.run([flight, raked]), 'wall_top_open').empty?)
+low = prism(1, 'W9', 'A-WALL', [[0, 0], [2000, 0], [2000, 600], [0, 600]], 400, 500)
+check('a low wall well under the flight is left alone', rows(J.run([flight, low]), 'wall_top_open').empty?)
+
+# A door leaf 23 mm over the floor and 3 mm over its threshold is right; a frame leg 12 mm short of the head is not.
+floor = box(0, 'S1', 'S-SLAB', [-500, -500, -100], [1500, 500, 0])
+stile = box(1, 'D1_Leaf_Stile', 'A-DOOR', [0, 0, 23], [80, 40, 2200])
+sill = box(2, 'D1_Threshold', 'A-DOOR', [-50, -20, 0], [950, 60, 20])
+check('a leaf that clears the floor is not a fault', rows(J.run([floor, stile]), 'bar_end_open').empty?)
+check('a leaf that clears its threshold is not a fault', rows(J.run([floor, stile, sill]), 'bar_end_open').empty?)
+leg = box(1, 'D1_Frame_Leg', 'A-DOOR', [0, 0, 0], [50, 80, 2188])
+head = box(2, 'D1_Frame_Head', 'A-DOOR', [0, 0, 2200], [900, 80, 2250])
+row = rows(J.run([floor, leg, head]), 'bar_end_open')
+check('a frame leg that stops short of the head is reported once', row.size == 1 && row[0][:i] == 1 && (row[0][:distance_mm] - 12).abs < 0.1)
+
 puts 'joint checks: OK'

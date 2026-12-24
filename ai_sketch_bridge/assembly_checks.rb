@@ -15,7 +15,7 @@ module AISketchBridge
   ASSEMBLY_ISSUES = %w[bar_outside_frame_depth glass_outside_frame_depth bar_past_frame opening_part_without_frame
                        molding_inside_wall_or_opening unnamed_top_level gap_below gap_above
                        baluster_top_off_rail baluster_foot_off_floor parts_gap hanging_part fill_not_touching_container
-                       railing_without_floor].freeze
+                       railing_without_floor bar_end_open wall_top_open].freeze
 
   def self.part_names(part)
     part[:chain].map { |e| [e.name, e.definition.name] }.flatten.compact.join(' ')
