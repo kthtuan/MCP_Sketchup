@@ -302,32 +302,32 @@ test('Ruby helper calls (validate_/parse_/resolve_/apply_/check_/tag_) are all d
   assert.deepEqual(missing, []);
 });
 
-test('Every SketchUp edit prompt goes through confirm_edit; delete and boolean always ask', () => {
+test('Every SketchUp edit prompt goes through confirm_edit; boolean always asks, delete asks unless the run made the parts', () => {
   const dir = new URL('../ai_sketch_bridge/', import.meta.url);
   const files = fs.readdirSync(dir).filter(f => f.endsWith('.rb'));
   const src = Object.fromEntries(files.map(f => [f, fs.readFileSync(new URL(f, dir), 'utf8').replace(/\r\n/g, '\n')]));
   const all = Object.values(src).join('\n');
-  // Only the two toggles (auto-approve, run_ruby) and confirm_edit may show a raw Yes/No box.
+  // Only the two toggles (auto-approve, run_ruby) and ask_user may show a raw Yes/No box.
   const modelSrc = Object.entries(src).filter(([f]) => f !== 'updates.rb').map(([, s]) => s).join('\n');
   assert.equal((modelSrc.match(/UI\.messagebox\([^\n]*MB_YESNO/g) || []).length, 3);
   // run_ruby follows auto-approve like other edits, and only runs once the user has switched it on.
-  assert.match(src['power_tools.rb'], /confirm_edit\(ask\)/);
+  assert.match(src['power_tools.rb'], /confirm_edit\(ask, always_ask: !auto_approve_ruby\?\)/);
   assert.match(src['power_tools.rb'], /unless run_ruby_allowed\?/);
   assert.match(src['power_tools.rb'], /return unless|Sketchup\.write_default\('AISketchBridge', RUN_RUBY_PREF, true\) if UI\.messagebox/);
   // The update prompt only opens the release page; it never touches the model.
   const updateAsks = src['updates.rb'].split('\n').filter(l => /UI\.messagebox\([^\n]*MB_YESNO/.test(l));
   assert.equal(updateAsks.length, 1);
   assert.match(updateAsks[0], /UI\.openURL\(page\) if UI\.messagebox/);
-  for (const prompt of ['Delete #{matched.size}', 'Run Solid Boolean']) {
-    const line = all.split('\n').find(l => l.includes(prompt));
-    assert.match(line, /confirm_edit\(.*always_ask: true\)/, prompt);
-  }
-  assert.match(src['main.rb'], /def self\.confirm_edit\(message, always_ask: false\)\n\s+return true if auto_approve\? && !always_ask/);
-  assert.equal((src['main.rb'].match(/@auto_approve_until = UI\.messagebox/g) || []).length, 1, 'only the user prompt may turn it on');
-  assert.equal((all.match(/@auto_approve_until = (?!nil|UI\.messagebox)/g) || []).length, 0);
+  const promptLine = (text) => all.split('\n').find(l => l.includes(text));
+  assert.match(promptLine('Run Solid Boolean'), /confirm_edit\(.*always_ask: true\)/);
+  assert.match(promptLine('Delete #{matched.size}'), /confirm_edit\(.*always_ask: !run_made_all\?\(matched\)\)/);
+  assert.match(src['approvals.rb'], /def self\.confirm_edit\(message, always_ask: false\)\n\s+return true if auto_approve\? && !always_ask/);
+  // The one place that turns it on sits right after the user's Yes.
+  assert.match(src['approvals.rb'], /return unless UI\.messagebox\(msg, MB_YESNO\) == IDYES\n\n\s+end_auto_approve\n[^\n]*\n[^\n]*\n\s+@auto_approve_until = @auto_approve_since \+ seconds/);
+  assert.equal((all.match(/@auto_approve_until = (?!nil)/g) || []).length, 1, 'only the user prompt may turn it on');
   // Switching files and stopping the bridge turn it off.
-  assert.match(src['main.rb'], /def self\.bump_model_epoch\n[^\n]*\n\s+@auto_approve_until = nil/);
-  assert.match(src['main.rb'], /def self\.stop\n\s+@auto_approve_until = nil/);
+  assert.match(src['main.rb'], /def self\.bump_model_epoch\n[^\n]*\n\s+end_auto_approve/);
+  assert.match(src['main.rb'], /def self\.stop\n\s+end_auto_approve/);
 });
 
 test('read_drawing is a local read-only tool with a strict schema', async () => {

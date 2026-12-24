@@ -203,7 +203,7 @@ def edit_timeout_message(request_id: str, seconds: float) -> str:
     return (
         f"SketchUp did not answer within {int(seconds)} s. Request id: {request_id}. Do not send this command again. "
         f'Call model_info with receipt_id "{request_id}": committed means it was built (continue from created_ids), '
-        "rolled_back means nothing was built, started means it is still running (wait and look again), "
+        "rolled_back means nothing was built, started means it is still running (wait and look again), waiting_for_user means a Yes/No box is open in SketchUp (ask the user to answer it; it does not expire), "
         f'not_found means it never reached SketchUp. To resend anyway, pass request_id "{request_id}" so it cannot be built twice.'
     )
 
@@ -252,7 +252,7 @@ def exchange(tool: str, timeout: float, request_id: str | None = None, **argumen
 
 @mcp.tool()
 def model_info(receipt_id: str | None = None) -> dict:
-    """Read the active model and get the model_token required for editing. receipt_id: the request id named in a timeout error; the answer's receipt says whether that edit was committed (with created_ids), rolled_back, still started, or not_found (it never reached SketchUp and built nothing)."""
+    """Read the active model and get the model_token required for editing. receipt_id: the request id named in a timeout error; the answer's receipt says whether that edit was committed (with created_ids), rolled_back, still started, waiting_for_user (a Yes/No box is open in SketchUp), or not_found (it never reached SketchUp and built nothing)."""
     if receipt_id is None:
         return exchange("model_info", 8)
     if not isinstance(receipt_id, str) or not REQUEST_ID_PATTERN.fullmatch(receipt_id):
@@ -492,9 +492,9 @@ def create_boxes(
     parent_path: list[str] | None = None,
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Create 1–12 named solid box groups at world coordinates after local confirmation. Only for plain rectangular blocks: for folded, angled, L/U-shaped, chamfered or curved parts use create_extrusions or extrude_svg."""
-    if not 1 <= len(boxes) <= 12:
-        raise ValueError("Send between 1 and 12 boxes.")
+    """Create 1–64 named solid box groups at world coordinates after local confirmation. Only for plain rectangular blocks: for folded, angled, L/U-shaped, chamfered or curved parts use create_extrusions or extrude_svg."""
+    if not 1 <= len(boxes) <= 64:
+        raise ValueError("Send between 1 and 64 boxes.")
     payload: dict = {
         "model_token": model_token,
         "boxes": [box.model_dump(mode="json", exclude_none=True) for box in boxes],
@@ -823,7 +823,7 @@ def delete_entities(
     target_names: list[str] | None = None,
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Delete 1–128 Groups/ComponentInstances matched by target_ids or target_names (undoable)."""
+    """Delete 1–128 Groups/ComponentInstances matched by target_ids or target_names (undoable). SketchUp asks the user first, except for parts made during the current auto-approved run that nobody has changed since."""
     if not target_ids and not target_names:
         raise ValueError("Provide target_ids or target_names.")
     payload: dict = {"model_token": model_token}

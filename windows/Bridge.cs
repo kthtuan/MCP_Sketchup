@@ -465,7 +465,7 @@ static partial class Bridge
     static void ValidateBoxes(Map args, string session) {
         ValidateToken(args, session);
         var boxes = Read(args, "boxes") as object[];
-        Require(boxes != null && boxes.Length >= 1 && boxes.Length <= 12, "Provide 1 to 12 boxes and the current model_token.");
+        Require(boxes != null && boxes.Length >= 1 && boxes.Length <= 64, "Provide 1 to 64 boxes and the current model_token.");
         foreach (var item in boxes) {
             var b = item as Map;
             string label = Read(b, "name") as string;
@@ -505,11 +505,11 @@ static partial class Bridge
     const int MaxLockedSizes = 64;
     static readonly Regex RequestIdPattern = new Regex(@"\A[0-9a-f]{32}\z");
     const string RequestIdHelp = "Optional. Only to send again a request that timed out: pass the request id named in the error. SketchUp then returns the old receipt instead of building it a second time.";
-    const string ReceiptIdHelp = "receipt_id: the request id named in a timeout error; the answer's receipt says whether that edit was committed (with created_ids), rolled_back, still started, or not_found (it never reached SketchUp and built nothing).";
+    const string ReceiptIdHelp = "receipt_id: the request id named in a timeout error; the answer's receipt says whether that edit was committed (with created_ids), rolled_back, still started, waiting_for_user (a Yes/No box is open in SketchUp), or not_found (it never reached SketchUp and built nothing).";
     static string EditTimeoutMessage(string requestId, int seconds) {
         return "SketchUp did not answer within " + seconds + " s. Request id: " + requestId + ". Do not send this command again. " +
             "Call model_info with receipt_id \"" + requestId + "\": committed means it was built (continue from created_ids), " +
-            "rolled_back means nothing was built, started means it is still running (wait and look again), " +
+            "rolled_back means nothing was built, started means it is still running (wait and look again), waiting_for_user means a Yes/No box is open in SketchUp (ask the user to answer it; it does not expire), " +
             "not_found means it never reached SketchUp. To resend anyway, pass request_id \"" + requestId + "\" so it cannot be built twice.";
     }
     static bool IsNumber(object v) { return v is int || v is long || v is decimal || v is double; }
@@ -966,10 +966,10 @@ static partial class Bridge
             new { name = "check_model", description = "Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag. It also checks doors and windows (A-DOOR/A-WINDOW tags, Frame/Mullion/Transom/Glass names): bars or glass outside the depth of their frame, bars running past their frame and bars with no frame; then rebuild that opening with plan_arch_opening or plan_opening. It lists mouldings grouped inside a wall, door or window (keep each one a group of its own) and top-level groups with no name. It also checks joints on the real faces (5 mm tolerance, each row with the measured distance_mm): railing balusters whose top misses the handrail or whose foot misses the tread or slab, neighbouring parts 5-50 mm apart, parts hanging with nothing under or beside them within 300 mm, soil or water not touching its container on every side, and railings with no floor under them.",
                   inputSchema = new {type="object", additionalProperties=false, properties = new { limit = new {type="integer", minimum=1, maximum=200} } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
-            new { name = "create_boxes", description = "Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags. Only for plain rectangular blocks: for folded, angled, L/U-shaped, chamfered or curved parts use create_extrusions or extrude_svg.",
+            new { name = "create_boxes", description = "Create 1–64 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags. Only for plain rectangular blocks: for folded, angled, L/U-shaped, chamfered or curved parts use create_extrusions or extrude_svg.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","boxes"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
-                          boxes = new {type="array", minItems=1, maxItems=12, items=box} } },
+                          boxes = new {type="array", minItems=1, maxItems=64, items=box} } },
                   annotations = new {readOnlyHint=false, destructiveHint=false, openWorldHint=false, idempotentHint=false} },
             new { name = "create_extrusions", description = "Extrude 1–12 closed 2D profiles as solid groups with real holes (holes_mm) and true arcs: a point [x, y, bulge] bends the segment that starts there, bulge = 2*rise/chord, positive = left turn. Curved facets are smoothed automatically. Optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","profiles"},
@@ -1018,12 +1018,12 @@ static partial class Bridge
                       properties = new { model_token = new {type="string"},
                           operations = new {type="array", minItems=1, maxItems=32, items=transformOpSchema} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "clone_entities", description = "Clone up to 32 existing Groups/Components (including nested modules) with 3D rotation, mirror, scale, parent_path and optional linear_array (up to 64 copies per item).",
+            new { name = "clone_entities", description = "Clone up to 32 existing Groups/Components (including nested modules) with 3D rotation, mirror, scale, parent_path and optional linear_array (up to 64 copies per item, 500 per call).",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","clones"},
                       properties = new { model_token = new {type="string"}, parent_group = tagSchema, parent_path = parentPathSchema,
                           clones = new {type="array", minItems=1, maxItems=32, items=cloneSchema} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
-            new { name = "delete_entities", description = "Delete 1–128 Groups or ComponentInstances matched by target_ids or target_names after SketchUp confirmation (undoable).",
+            new { name = "delete_entities", description = "Delete 1–128 Groups or ComponentInstances matched by target_ids or target_names (undoable). SketchUp asks the user first, except for parts made during the current auto-approved run that nobody has changed since.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token"},
                       properties = new { model_token = new {type="string"}, target_ids = idList128, target_names = idList128 } },
                   annotations=new {readOnlyHint=false,destructiveHint=true,openWorldHint=false,idempotentHint=false} },

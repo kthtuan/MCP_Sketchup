@@ -85,6 +85,13 @@ module AISketchBridge
     entity.transform!(Geom::Transformation.scaling(pivot_pt, sx, sy, sz))
   end
 
+  # SketchUp may join the flat triangles of a cap into one face and leave a cut line behind that
+  # bounds no face; that one edge makes a closed part count as open. A mesh never asks for such edges.
+  def self.drop_loose_edges(entities)
+    loose = entities.grep(Sketchup::Edge).select { |e| e.faces.empty? }
+    entities.erase_entities(loose) unless loose.empty?
+  end
+
   def self.create_mesh(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
     ensure_root_editing_context(model)
@@ -159,10 +166,13 @@ module AISketchBridge
           built_faces += 1 if f
         end
         raise "Could not build any faces for mesh #{s[:name]}." if built_faces == 0
+
+        drop_loose_edges(group.entities)
         raise "Mesh #{s[:name]} is not a watertight solid." if s[:require_solid] && !group.manifold?
 
         finish_surface(group.entities, s[:smooth_deg] ? s[:smooth_deg].degrees : nil)
         smooth_listed_edges(group.entities, s[:smooth_edges].map { |a, b| [pt3ds[a], pt3ds[b]] }) if s[:smooth_edges]
+        drop_loose_edges(group.entities)
         orient_outwards(group)
         raise "Mesh #{s[:name]} is not a watertight solid." if s[:require_solid] && !group.manifold?
 
@@ -433,7 +443,7 @@ module AISketchBridge
     preview = matched.first(15).map { |e| "#{e.name.empty? ? e.definition.name : e.name} (id=#{e.persistent_id})" }
     preview << "... (+#{matched.size - 15} more)" if matched.size > 15
     model_name = model.title.empty? ? 'Untitled' : model.title
-    raise 'User declined in SketchUp.' unless confirm_edit("Delete #{matched.size} entities in #{model_name}?\n\n#{preview.join("\n")}", always_ask: true)
+    raise 'User declined in SketchUp.' unless confirm_edit("Delete #{matched.size} entities in #{model_name}?\n\n#{preview.join("\n")}", always_ask: !run_made_all?(matched))
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
@@ -451,6 +461,7 @@ module AISketchBridge
       model.abort_operation
       raise
     end
+    @run_parts&.forget(deleted_ids)
     { 'deleted_count' => deleted_ids.size, 'deleted_ids' => deleted_ids }
   end
 

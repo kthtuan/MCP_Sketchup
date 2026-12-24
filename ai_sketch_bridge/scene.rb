@@ -490,7 +490,7 @@ module AISketchBridge
       else
         total_instances += 1
       end
-      raise ArgumentError, 'Total cloned instances per call cannot exceed 128.' if total_instances > 128
+      raise ArgumentError, 'Total cloned instances per call cannot exceed 500.' if total_instances > 500
 
       {
         source: pair[0], parent_tr: pair[1], name: new_name,
