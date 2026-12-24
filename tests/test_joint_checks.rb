@@ -156,4 +156,166 @@ check('time limit stops the checks and says so', late[:meta]['stopped_early'] &&
 many = J.run([slab] + (1..30).map { |k| box(k, "Block #{k}", 'A-WALL', [k * 1000, 0, 1000], [k * 1000 + 20, 20, 1020]) }, max_rows: 5)
 check('rows per check are capped', rows(many, 'hanging_part').size == 5)
 
+
+# ---------------------------------------------------------------- 5. ends of bars, tops of walls
+# A solid from an outline [x, z] extruded from y0 to y1.
+def prism(i, name, tag, outline, y0, y1)
+  area = outline.each_with_index.sum { |a, k| b = outline[(k + 1) % outline.size]; a[0] * b[1] - b[0] * a[1] }
+  pts = area.negative? ? outline.reverse : outline
+  at = ->(p, y) { [p[0].to_f, y.to_f, p[1].to_f] }
+  sides = pts.each_with_index.map do |a, k|
+    b = pts[(k + 1) % pts.size]
+    l = Math.hypot(b[0] - a[0], b[1] - a[1])
+    { n: [(b[1] - a[1]) / l, 0.0, -(b[0] - a[0]) / l], tris: [[at[a, y0], at[b, y0], at[b, y1]], [at[a, y0], at[b, y1], at[a, y1]]] }
+  end
+  # Fan triangles are enough for the convex shapes used here.
+  caps = [[y0, -1.0], [y1, 1.0]].map { |y, n| { n: [0.0, n, 0.0], tris: (1..pts.size - 2).map { |k| [at[pts[0], y], at[pts[k], y], at[pts[k + 1], y]] } } }
+  xs, zs = pts.map(&:first), pts.map(&:last)
+  { i: i, name: name, own_name: name, tag: tag, material: '', lo: [xs.min, y0, zs.min].map(&:to_f), hi: [xs.max, y1, zs.max].map(&:to_f), faces: sides + caps, approx: false }
+end
+
+# The right half of an arched frame: inner edge on a circle of 800 mm round (0, 0), from 20 to 70 degrees.
+def arch_frame(i)
+  steps = (0..25).map { |k| (20 + 2 * k) * Math::PI / 180 }
+  quads = steps.each_cons(2).map { |a, b| [[800, a], [860, a], [860, b], [800, b]].map { |r, t| [r * Math.cos(t), r * Math.sin(t)] } }
+  parts = quads.map { |q| prism(i, 'W1_Frame', 'A-WINDOW', q, 0, 80) }
+  # The radial faces between the pieces are inside the frame.
+  faces = parts.flat_map { |p| p[:faces].reject { |f| f[:n][1].abs < 0.5 && (f[:n][0] * f[:tris][0][0][0] + f[:n][2] * f[:tris][0][0][2]).abs < 100 } }
+  { i: i, name: 'W1_Frame', own_name: 'W1_Frame', tag: 'A-WINDOW', material: '', lo: (0..2).map { |k| parts.map { |p| p[:lo][k] }.min }, hi: (0..2).map { |k| parts.map { |p| p[:hi][k] }.max }, faces: faces, approx: false }
+end
+edge = ->(z) { Math.sqrt(800.0**2 - z**2) }
+square = J.run([arch_frame(0), prism(1, 'W1_Transom_1', 'A-WINDOW', [[0, 577], [edge[623], 577], [edge[623], 623], [0, 623]], 10, 40)])
+row = rows(square, 'bar_end_open').first
+check('a transom cut square under an arch is reported with the open wedge', row && row[:i] == 1 && row[:other].zero? && (row[:distance_mm] - (edge[577] - edge[623])).abs < 3)
+follow = (0..6).map { |k| z = 577 + 46.0 * k / 6; [edge[z], z] }
+fitted = J.run([arch_frame(0), prism(1, 'W1_Transom_1', 'A-WINDOW', [[0, 577]] + follow + [[0, 623]], 10, 40)])
+check('a transom cut along the arch is clean', rows(fitted, 'bar_end_open').empty?)
+
+# A truss: the web member runs up to a sloped chord (1 in 2), in the plane y 0..50.
+chord = prism(0, 'Chord', 'S-ROOF', [[0, 1000], [2000, 2000], [2000, 2100], [0, 1100]], 0, 50)
+post_sq = prism(1, 'Web_1', 'S-ROOF', [[980, 0], [1030, 0], [1030, 1490], [980, 1490]], 0, 50)
+row = rows(J.run([chord, post_sq]), 'bar_end_open').first
+check('a truss member with a square end under a sloped chord is reported', row && row[:i] == 1 && (row[:distance_mm] - 25).abs < 2)
+post_cut = prism(1, 'Web_1', 'S-ROOF', [[980, 0], [1030, 0], [1030, 1515], [980, 1490]], 0, 50)
+check('a truss member cut along the chord is clean', rows(J.run([chord, post_cut]), 'bar_end_open').empty?)
+post_short = prism(1, 'Web_1', 'S-ROOF', [[980, 0], [1030, 0], [1030, 1503], [980, 1478]], 0, 50)
+row = rows(J.run([chord, post_short]), 'bar_end_open').first
+check('a member that stops 12 mm short is reported', row && (row[:distance_mm] - 12).abs < 1)
+free = prism(1, 'Web_1', 'S-ROOF', [[980, 0], [1030, 0], [1030, 900], [980, 900]], 0, 50)
+check('a free end is not a fault', rows(J.run([chord, free]), 'bar_end_open').empty?)
+deep = prism(1, 'Web_1', 'S-ROOF', [[980, 0], [1030, 0], [1030, 1530], [980, 1530]], 0, 50)
+check('an end let into the next part is closed', rows(J.run([chord, deep]), 'bar_end_open').empty?)
+
+flight = prism(0, 'Stair_Body', 'A-STAIR', [[0, 1000], [2000, 2000], [2000, 2200], [0, 1200]], 0, 1000)
+level = prism(1, 'W9', 'A-WALL', [[0, 0], [2000, 0], [2000, 1000], [0, 1000]], 400, 500)
+row = rows(J.run([flight, level]), 'wall_top_open').first
+check('a level wall top under a sloping flight is reported', row && row[:i] == 1 && row[:distance_mm] > 950)
+raked = prism(1, 'W9', 'A-WALL', [[0, 0], [2000, 0], [2000, 2000], [0, 1000]], 400, 500)
+check('a wall top that follows the flight is clean', rows(J.run([flight, raked]), 'wall_top_open').empty?)
+low = prism(1, 'W9', 'A-WALL', [[0, 0], [2000, 0], [2000, 600], [0, 600]], 400, 500)
+check('a low wall well under the flight is left alone', rows(J.run([flight, low]), 'wall_top_open').empty?)
+
+# A door leaf 23 mm over the floor and 3 mm over its threshold is right; a frame leg 12 mm short of the head is not.
+floor = box(0, 'S1', 'S-SLAB', [-500, -500, -100], [1500, 500, 0])
+stile = box(1, 'D1_Leaf_Stile', 'A-DOOR', [0, 0, 23], [80, 40, 2200])
+sill = box(2, 'D1_Threshold', 'A-DOOR', [-50, -20, 0], [950, 60, 20])
+check('a leaf that clears the floor is not a fault', rows(J.run([floor, stile]), 'bar_end_open').empty?)
+check('a leaf that clears its threshold is not a fault', rows(J.run([floor, stile, sill]), 'bar_end_open').empty?)
+leg = box(1, 'D1_Frame_Leg', 'A-DOOR', [0, 0, 0], [50, 80, 2188])
+head = box(2, 'D1_Frame_Head', 'A-DOOR', [0, 0, 2200], [900, 80, 2250])
+row = rows(J.run([floor, leg, head]), 'bar_end_open')
+check('a frame leg that stops short of the head is reported once', row.size == 1 && row[0][:i] == 1 && (row[0][:distance_mm] - 12).abs < 0.1)
+
+# A space frame: ball nodes and tubes that narrow to a cone. Rings [distance along dir, radius] around a line.
+turned = lambda do |i, name, from, dir, rings, sides|
+  u = J.cross(dir[2].abs < 0.9 ? [0, 0, 1] : [1, 0, 0], dir)
+  u = J.mul(u, 1.0 / J.len(u))
+  v = J.cross(dir, u)
+  loops = rings.map { |d, r| (0...sides).map { |k| t = 2 * Math::PI * k / sides; J.add(from, J.add(J.mul(dir, d), J.add(J.mul(u, r * Math.cos(t)), J.mul(v, r * Math.sin(t))))) } }
+  faces = loops.each_cons(2).flat_map { |a, b| (0...sides).map { |k| j = (k + 1) % sides; [a[k], a[j], b[j], b[k]] } }
+  faces = faces.map { |q| q.each_with_index.reject { |p, k| J.len(J.sub(p, q[k - 1])) < 1e-6 }.map(&:first) }.map do |q|
+    n = J.cross(J.sub(q[1], q[0]), J.sub(q[2], q[0]))
+    { n: J.mul(n, 1.0 / J.len(n)), tris: (1..q.size - 2).map { |k| [q[0], q[k], q[k + 1]] } }
+  end
+  pts = loops.flatten(1)
+  { i: i, name: name, own_name: name, tag: 'S-BEAM', material: '', faces: faces, approx: false,
+    lo: (0..2).map { |k| pts.map { |q| q[k] }.min }, hi: (0..2).map { |k| pts.map { |q| q[k] }.max } }
+end
+ball = ->(i, at) { turned[i, "Node_#{i}", at, [0.0, 0.0, 1.0], (0..12).map { |k| [-72 * Math.cos(Math::PI * k / 12), 72 * Math.sin(Math::PI * k / 12)] }, 24] }
+tube = lambda do |i, a, b, short = 0|
+  long = J.len(J.sub(b, a))
+  turned[i, "Tube_#{i}", a, J.mul(J.sub(b, a), 1.0 / long), [[72, 0], [70.1, 16.5], [126, 30], [long - 126 - short, 30], [long - 70.1 - short, 16.5], [long - 72 - short, 0]], 20]
+end
+p0 = [0.0, 0.0, 4000.0]; p1 = [2000.0, 0.0, 4000.0]; p2 = [1000.0, 1000.0, 2600.0]
+frame = [ball[0, p0], ball[1, p1], ball[2, p2], tube[3, p0, p1], tube[4, p2, p0], tube[5, p2, p1]]
+found = J.run(frame)
+check('tubes that narrow to a cone at a ball are clean', J::KEYS.all? { |k| k == 'hanging_part' || rows(found, k).empty? })
+check('  and no gap is seen between tubes that part at a node', AISketchBridge.contact_rows(frame).empty?)
+found = rows(J.run([ball[0, p0], ball[1, p1], tube[2, p0, p1, 14]]), 'bar_end_open')
+check('a tube that stops short of its ball is reported', found.size == 1 && found[0][:distance_mm].between?(8, 16))
+beam = box(0, 'B1', 'S-BEAM', [0, 0, 2700], [4000, 200, 3000])
+over = box(1, 'S2', 'S-SLAB', [0, -1000, 3020], [4000, 1000, 3140])
+check('a slab floating over a beam is still reported', AISketchBridge.contact_rows([beam, over]).map { |r| [r[0], r[1], r[3].round] } == [['gap_above', 0, 20]])
+
+# A sill runs past a moulded casing, whose section falls away from it: no fault.
+stool = box(0, 'D1_Sill', 'A-WINDOW', [0, -40, 0], [1000, 60, 30])
+nosing = prism(1, 'D1_Casing', 'A-FINISH-WALL', [[1000, -200], [1090, -200], [1090, 200], [1000, 200]], -25, 0)
+nosing[:faces] = solid(1, 'x', 'y', [[[1000, -40, -200], [1000, -40, 200], [1000, 0, 200], [1000, 0, -200]], [[1000, -40, -200], [1090, 0, -200], [1090, 0, 200], [1000, -40, 200]], [[1000, 0, -200], [1000, 0, 200], [1090, 0, 200], [1090, 0, -200]]])[:faces]
+check('a sill beside a casing is not a fault', rows(J.run([stool, nosing]), 'bar_end_open').empty?)
+
+# Two gusset plates on both faces of a chord that does not reach their corners.
+plates = [box(0, 'Plate_A', 'S-BEAM', [0, 0, 0], [300, 6, 300]), box(1, 'Plate_B', 'S-BEAM', [0, 56, 0], [300, 62, 300]), box(2, 'Chord', 'S-BEAM', [-900, 6, 40], [900, 56, 240])]
+check('plates on both faces of a chord are no gap', rows(J.run(plates), 'parts_gap').empty?)
+check('  but two plates with nothing between them are', rows(J.run(plates[0, 2]), 'parts_gap').size == 1)
+
+# The name of the door says 'casing'; its frame is no casing.
+Thing = Struct.new(:name, :definition)
+Def = Struct.new(:name)
+unit = Thing.new('D1_NEP', Def.new('D1_NEP'))
+named = ->(n) { { entity: (e = Thing.new(n, Def.new(n))), chain: [unit, e] } }
+check('a part is judged by its own name, not by that of the door', AISketchBridge.name_of_its_own(named['D1_NEP_Frame']) !~ AISketchBridge::MOLDING_NAME_RE)
+check('  and a real casing is still found', AISketchBridge.name_of_its_own(named['D1_NEP_Casing']) =~ AISketchBridge::MOLDING_NAME_RE)
+
+posts = [box(0, 'T1_Post', 'S-BEAM', [0, 0, 160], [50, 50, 900]), box(1, 'T1_Chord_Bottom', 'S-BEAM', [-900, 0, 0], [900, 50, 150])]
+check('the post of a truss is judged as a member, not as a column', AISketchBridge.contact_rows(posts).none? { |r| r[1].zero? && r[3] > 100 })
+
+winder = prism(1, 'ST1_Tread_14', 'A-STAIR', [[0, 0], [30, 0], [30, 900], [0, 900]], 0, 100)
+tip = [[0, 0], [900, 0], [900, 250]]
+winder[:faces] = [[0, -1], [30, 1]].map { |z, n| { n: [0.0, 0.0, n.to_f], tris: [tip.map { |x, y| [x.to_f, y.to_f, z.to_f] }] } } +
+                 tip.each_with_index.map do |a, k|
+                   b = tip[(k + 1) % 3]
+                   long = Math.hypot(b[0] - a[0], b[1] - a[1])
+                   q = [[*a, 0], [*b, 0], [*b, 30], [*a, 30]].map { |v| v.map(&:to_f) }
+                   { n: [(b[1] - a[1]) / long, (a[0] - b[0]) / long, 0.0], tris: [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] }
+                 end
+check('a long triangular tread is no bar', J.bar_axis(winder).nil?)
+check('  but a flat strip of the same length is', !J.bar_axis(box(0, 'x', 'y', [0, 0, 0], [900, 250, 30])).nil?)
+
+# A gap is as wide as the way straight across it, and it is told against the part that comes first.
+k = Math.sqrt(3) / 2
+leaning = [{ n: [k, 0.0, -0.5], tris: [[[-100.0, -100.0, -100 / Math.tan(Math::PI / 6)], [100.0, -100.0, 100 / Math.tan(Math::PI / 6)], [0.0, 300.0, 0.0]]] }]
+ray = J.caster([0.0, 0.0, 1.0], leaning)
+check('3.5 mm along the bar to a steep face is 1.75 mm across: it meets', ray.call([0.0, 0.0, -3.5]) == 0.0)
+check('  but 4.5 mm is 2.25 mm across: open', (ray.call([0.0, 0.0, -4.5]) - 4.5).abs < 1e-6)
+strut = box(0, 'Strut', 'S-BEAM', [0, 0, 0], [50, 50, 1000])
+stepped = lambda do |n, name, low, high|
+  a, b = [low, high].map { |lo, hi| box(n, name, 'S-BEAM', lo, hi) }
+  a.merge(lo: a[:lo].zip(b[:lo]).map(&:min), hi: a[:hi].zip(b[:hi]).map(&:max), faces: a[:faces] + b[:faces])
+end
+over = [stepped[1, 'Near', [[-200, -10, 1000], [10, 60, 1030]], [[10, -10, 1010], [40, 60, 1030]]],
+        stepped[2, 'Behind', [[40, -10, 1000], [200, 60, 1090]], [[-200, -10, 1040], [40, 60, 1090]]]]
+row = rows(J.run([strut, *over]), 'bar_end_open').find { |r| r[:i].zero? }
+check('an open end names the nearest part ahead, not the one behind it', row && row[:other] == 1 && (row[:distance_mm] - 10).abs < 0.01)
+
+# Pairs that a plane parts are not sent to the solid test.
+load File.expand_path('../ai_sketch_bridge/clashes.rb', __dir__)
+shape = lambda do |s|
+  { points: J.vertices(s), normals: s[:faces].map { |f| f[:n] } }
+end
+slope = prism(1, 'x', 'y', [[0, 0], [1000, 1000], [0, 1000]], 0, 100)
+under = prism(0, 'x', 'y', [[0, 0], [1000, 0], [1000, 1000]], 0, 100)
+check('two wedges that share a slope are parted', AISketchBridge.parted?(shape[slope], shape[under], 1.0))
+deeper = prism(0, 'x', 'y', [[0, 20], [1000, 0], [1000, 1020]], 0, 100)
+check('two wedges that run into each other are not', !AISketchBridge.parted?(shape[slope], shape[deeper], 1.0))
+
 puts 'joint checks: OK'

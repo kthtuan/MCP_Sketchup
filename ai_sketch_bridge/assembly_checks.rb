@@ -16,7 +16,7 @@ module AISketchBridge
   ASSEMBLY_ISSUES = %w[bar_outside_frame_depth glass_outside_frame_depth bar_past_frame opening_part_without_frame
                        molding_inside_wall_or_opening unnamed_top_level gap_below gap_above
                        baluster_top_off_rail baluster_foot_off_floor parts_gap hanging_part fill_not_touching_container
-                       railing_without_floor].freeze
+                       railing_without_floor bar_end_open wall_top_open].freeze
 
   def self.part_names(part)
     part[:chain].map { |e| [e.name, e.definition.name] }.flatten.compact.join(' ')
@@ -116,11 +116,18 @@ module AISketchBridge
     found
   end
 
+  # The part's names without the names of the groups around it: the frame of a door called
+  # 'D1 with casing' is no casing.
+  def self.name_of_its_own(part)
+    around = part[:chain][0..-2].flat_map { |e| [e.name, e.definition.name] }.map(&:to_s).reject(&:empty?).uniq.sort_by { |n| -n.size }
+    around.reduce(part_own_name(part)) { |own, n| own.gsub(n, ' ') }
+  end
+
   # Structure: mouldings kept apart from walls and openings, and parts carrying real names.
   def self.check_structure(model, parts)
     found = Hash.new { |h, k| h[k] = [] }
     parts.each do |part|
-      own = part_own_name(part)
+      own = name_of_its_own(part)
       own_tag = part[:entity].layer ? part[:entity].layer.name : ''
       next unless own =~ MOLDING_NAME_RE || own_tag =~ /MOLD|TRIM/i
 
@@ -160,18 +167,30 @@ module AISketchBridge
   # (1–300 mm) to the nearest part over the same footprint is almost always a modelling slip.
   # Boxes find the part above or below; the gap is then measured on the real faces, so a sloped
   # part whose box only looks apart is not reported. Railings are left to the joint checks.
-  def self.check_contacts(model, parts, solids = nil)
+  def self.check_contacts(parts, solids)
     found = Hash.new { |h, k| h[k] = [] }
-    boxes = parts.map { |p| world_box_mm(p) }
-    parts.each_with_index do |part, i|
-      next unless part_tag_name(model, part) =~ CONTACT_TAG_RE || part_own_name(part) =~ CONTACT_NAME_RE
-      next if solids && Joints.railing?(solids[i])
+    contact_rows(solids).each do |key, i, j, gap, where|
+      found[key] << parts[i].merge(detail: format('%.0f mm gap %s', gap, where), distance_mm: gap.round(1), other: parts[j])
+    end
+    found
+  end
 
-      lo, hi = boxes[i]
+  def self.contact_rows(solids)
+    solids.each_with_index.flat_map do |s, i|
+      # The posts of a truss are members too: their ends are checked by bar_end_open.
+      standing = s[:tag] =~ /COLUMN|COL\b|A-WALL/i || (s[:own_name] =~ CONTACT_NAME_RE && s[:tag] !~ /S-BEAM/i)
+      next [] unless standing || s[:tag] =~ CONTACT_TAG_RE
+      next [] if Joints.railing?(s)
+
+      lo = s[:lo]
+      hi = s[:hi]
       below = nil
       above = nil
-      boxes.each_with_index do |(olo, ohi), j|
+      solids.each_with_index do |o, j|
         next if j == i
+
+        olo = o[:lo]
+        ohi = o[:hi]
         next unless olo[0] < hi[0] - ASSEMBLY_TOL_MM && ohi[0] > lo[0] + ASSEMBLY_TOL_MM &&
                     olo[1] < hi[1] - ASSEMBLY_TOL_MM && ohi[1] > lo[1] + ASSEMBLY_TOL_MM
 
@@ -179,17 +198,20 @@ module AISketchBridge
         above = [olo[2], j] if olo[2] >= hi[2] - ASSEMBLY_TOL_MM && (above.nil? || olo[2] < above[0])
       end
       [['gap_below', below, lo[2] - (below ? below[0] : 0), 'above the part below'],
-       ['gap_above', above, (above ? above[0] : 0) - hi[2], 'under the part above']].each do |key, hit, gap, where|
+       ['gap_above', above, (above ? above[0] : 0) - hi[2], 'under the part above']].filter_map do |key, hit, gap, where|
         next unless hit && gap > ASSEMBLY_TOL_MM && gap <= CONTACT_GAP_MAX_MM
 
-        if solids
-          gap = Joints.solid_distance(solids[i], solids[hit[1]], ASSEMBLY_TOL_MM)
-          next if gap <= ASSEMBLY_TOL_MM
+        o = solids[hit[1]]
+        # A beam, truss member or tube is carried at its ends. What passes over or under it counts only when flat
+        # faces look at each other, such as a slab floating over a beam; members that part at a node do not.
+        next unless standing || Joints.facing_faces(s, o, CONTACT_GAP_MAX_MM) do |fa, fb, n, d|
+          n[2].abs > 0.3 && !Joints.gap_filled?(fa, fb, n, d, solids - [s, o])
         end
-        found[key] << part.merge(detail: format('%.0f mm gap %s', gap, where), distance_mm: gap.round(1), other: parts[hit[1]])
+
+        gap = Joints.solid_distance(s, o, ASSEMBLY_TOL_MM)
+        [key, i, hit[1], gap, where] if gap > ASSEMBLY_TOL_MM
       end
     end
-    found
   end
 
   # Parts as plain data for Joints: names, tag, material, box and faces as triangles in world mm.
