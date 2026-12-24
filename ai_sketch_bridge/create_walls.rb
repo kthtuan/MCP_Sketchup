@@ -1,0 +1,261 @@
+module AISketchBridge
+  # Walls and columns of a whole house from one list of parts, the same list read_drawing (recognize)
+  # returns and plan_project keeps: plan boxes in mm, doors and windows named by the wall they sit in.
+  # Everything is worked out and checked before anything is drawn. Plain Ruby: tests/test_create_walls.rb.
+  module WallPlan
+    # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+    %i[MAX_PARTS OPENINGS PART_KEYS STOREY_KEYS DEFAULT_KEYS MAX_PROBLEMS].each { |c| remove_const(c) if const_defined?(c, false) }
+    MAX_PARTS = 400
+    OPENINGS = %w[door window opening].freeze
+    PART_KEYS = %w[id type storey x_from x_to y_from y_to in base_mm height_mm top_points_mm from note].freeze
+    STOREY_KEYS = %w[storey name base_mm top_mm].freeze
+    DEFAULT_KEYS = %w[door_height_mm window_base_mm window_height_mm].freeze
+    MAX_PROBLEMS = 20
+
+    class << self
+      # Returns { bodies: [...], skipped: [...] }. Each body is one wall or column ready to extrude.
+      def read(parts, storeys, defaults, origin)
+        raise ArgumentError, "Provide 1-#{MAX_PARTS} parts." unless parts.is_a?(Array) && (1..MAX_PARTS).cover?(parts.size)
+
+        floors = floors(storeys)
+        defaults = sizes(defaults || {}, DEFAULT_KEYS, 'defaults')
+        problems = []
+        list = parts.map { |p| part(p, problems) }.compact
+        twice = list.group_by { |p| p['id'] }.select { |_, l| l.size > 1 }.keys
+        problems << "These ids are used twice: #{twice.first(10).join(', ')}." if twice.any?
+        lost = (list.map { |p| p['storey'] }.uniq - floors.keys).sort
+        problems << "No heights for storey #{lost.join(', ')}: add them to storeys." if lost.any?
+        stop(problems)
+
+        openings, others = list.partition { |p| OPENINGS.include?(p['type']) }
+        solids, skipped = others.partition { |p| %w[wall column].include?(p['type']) }
+        raise ArgumentError, 'There is no wall or column in parts.' if solids.empty?
+
+        walls = solids.select { |p| p['type'] == 'wall' }.map { |p| p['id'] }
+        openings.each { |o| problems << "#{o['id']}: \"in\" must name a wall of this list." unless walls.include?(o['in']) }
+        held = openings.group_by { |o| o['in'] }
+        bodies = solids.map { |p| body(p, held[p['id']] || [], floors[p['storey']], defaults, origin, problems) }
+        stop(problems)
+        { bodies: bodies, skipped: skipped.map { |p| p['id'] } }
+      end
+
+      private
+
+      def stop(problems)
+        return if problems.empty?
+
+        more = problems.size > MAX_PROBLEMS ? " (and #{problems.size - MAX_PROBLEMS} more)" : ''
+        raise ArgumentError, "Nothing was drawn. Correct these first: #{problems.first(MAX_PROBLEMS).join(' ')}#{more}"
+      end
+
+      def number?(v)
+        v.is_a?(Numeric) && v.finite? && v.abs <= 1_000_000
+      end
+
+      def sizes(hash, keys, name)
+        raise ArgumentError, "#{name} must be an object." unless hash.is_a?(Hash)
+
+        extra = hash.keys - keys
+        raise ArgumentError, "Unknown key in #{name}: #{extra.first}" if extra.any?
+        raise ArgumentError, "#{name} must be numbers in mm." unless hash.values.all? { |v| number?(v) }
+
+        hash
+      end
+
+      def floors(storeys)
+        raise ArgumentError, 'Provide 1-60 storeys with base_mm and top_mm.' unless storeys.is_a?(Array) && (1..60).cover?(storeys.size)
+
+        storeys.each_with_object({}) do |s, out|
+          raise ArgumentError, 'Each storey must be an object.' unless s.is_a?(Hash)
+
+          extra = s.keys - STOREY_KEYS
+          raise ArgumentError, "Unknown key in storeys: #{extra.first}" if extra.any?
+          n = s['storey']
+          raise ArgumentError, 'storey must be 1 to 60, each given once.' unless n.is_a?(Integer) && n.between?(1, 60) && !out[n]
+          unless number?(s['base_mm']) && number?(s['top_mm']) && s['top_mm'] - s['base_mm'] >= 300
+            raise ArgumentError, "Storey #{n} needs base_mm (where its walls start) and top_mm (underside of the slab or beam above), at least 300 mm apart."
+          end
+          out[n] = { base: s['base_mm'].to_f, top: s['top_mm'].to_f, name: s['name'] || format('LVL-%02d', n) }
+        end
+      end
+
+      def part(raw, problems)
+        unless raw.is_a?(Hash) && raw['id'].is_a?(String) && raw['type'].is_a?(String)
+          problems << 'Every part needs an id and a type.'
+          return nil
+        end
+        extra = raw.keys - PART_KEYS
+        problems << "#{raw['id']}: unknown key #{extra.first}." if extra.any?
+        p = raw.merge('storey' => raw['storey'] || 1)
+        return p unless OPENINGS.include?(p['type']) || %w[wall column].include?(p['type'])
+
+        unless %w[x_from x_to y_from y_to].all? { |k| number?(p[k]) } && p['x_to'] - p['x_from'] >= 1 && p['y_to'] - p['y_from'] >= 1
+          problems << "#{p['id']}: needs x_from < x_to and y_from < y_to in mm."
+          return nil
+        end
+        bad = %w[base_mm height_mm].find { |k| !p[k].nil? && !number?(p[k]) }
+        problems << "#{p['id']}: #{bad} must be a number in mm." if bad
+        bad ? nil : p
+      end
+
+      def body(p, openings, floor, defaults, origin, problems)
+        column = p['type'] == 'column'
+        sx = p['x_to'] - p['x_from']
+        sy = p['y_to'] - p['y_from']
+        base = floor[:base] + (p['base_mm'] || 0)
+        height = p['height_mm'] || floor[:top] - base
+        if height < 50
+          problems << "#{p['id']}: is only #{height.round} mm high."
+          return nil
+        end
+        at = [p['x_from'] + origin[0], p['y_from'] + origin[1], base]
+        common = { id: p['id'], type: p['type'], level: floor[:name], origin: at }
+        if column
+          ring = [[0.0, 0.0], [sx, 0.0], [sx, sy], [0.0, sy]]
+          return common.merge(plane: 'XY', outer: ring, holes: [], depth: height, openings: [])
+        end
+
+        x = along_x?(p, sx, sy, openings)
+        length, thick = x ? [sx, sy] : [sy, sx]
+        contour = top(p, length.to_f, height.to_f, problems)
+        return nil unless contour
+
+        state = { contour: contour, openings: [], base: 0.0 }
+        rows = openings.map { |o| opening(o, p, x, base, floor[:base], defaults, problems) }.compact
+        list = rows.empty? ? [] : rows.each_slice(WallOpenings::MAX_CHANGES).reduce([]) { |all, some| WallOpenings.change(state.merge(openings: all), some) }
+        outer, holes = WallOpenings.rings(state, list)
+        common.merge(plane: x ? 'XZ' : 'YZ', outer: outer, holes: holes, depth: thick, openings: openings.map { |o| o['id'] })
+      rescue ArgumentError => e
+        problems << "#{p['id']}: #{e.message}"
+        nil
+      end
+
+      # The long side is the length. A short pier is read from its openings, which run right through it.
+      def along_x?(p, sx, sy, openings)
+        through = openings.find { |o| (o['x_to'] - o['x_from'] - sx).abs > 1 || (o['y_to'] - o['y_from'] - sy).abs > 1 }
+        if through && (sx - sy).abs < [sx, sy].max * 0.5
+          return true if (through['y_from'] - p['y_from']).abs <= 1 && (through['y_to'] - p['y_to']).abs <= 1
+          return false if (through['x_from'] - p['x_from']).abs <= 1 && (through['x_to'] - p['x_to']).abs <= 1
+        end
+        sx >= sy
+      end
+
+      # Outline without openings. top_points_mm: [distance from the start, height] from one end to the other.
+      def top(p, length, height, problems)
+        points = p['top_points_mm']
+        return [[0.0, 0.0], [length, 0.0], [length, height], [0.0, height]] unless points
+
+        fine = points.is_a?(Array) && (2..40).cover?(points.size) && points.all? { |q| q.is_a?(Array) && q.size == 2 && q.all? { |v| number?(v) } && q[1] >= 50 } &&
+               points.each_cons(2).all? { |a, b| b[0] >= a[0] } && points[0][0].abs <= 1 && (points[-1][0] - length).abs <= 1
+        unless fine
+          problems << "#{p['id']}: top_points_mm must run from [0, height] to [#{length.round}, height] in order, heights from the bottom of the wall."
+          return nil
+        end
+        line = points.map { |q| q.map(&:to_f) }
+        line[0][0] = 0.0
+        line[-1][0] = length
+        [[0.0, 0.0], [length, 0.0], *line.reverse]
+      end
+
+      def opening(o, wall, x, wall_base, floor_base, defaults, problems)
+        lo, hi, low, high = x ? %w[x_from x_to y_from y_to] : %w[y_from y_to x_from x_to]
+        if o[high] <= wall[low] || o[low] >= wall[high]
+          problems << "#{o['id']}: does not lie in wall #{wall['id']}."
+          return nil
+        end
+        window = o['type'] == 'window'
+        sill = o['base_mm'] || (window ? defaults['window_base_mm'] : 0)
+        tall = o['height_mm'] || defaults[window ? 'window_height_mm' : 'door_height_mm']
+        unless sill && tall
+          problems << "#{o['id']}: #{window ? 'no sill or height (base_mm, height_mm, or window_base_mm and window_height_mm in defaults)' : 'no height (height_mm, or door_height_mm in defaults)'}. Ask the user, do not guess."
+          return nil
+        end
+        # Sizes count from the finished floor of the storey, also when the wall starts lower or higher.
+        up = floor_base + sill - wall_base
+        up = 0.0 if up.negative? && sill.zero?
+        { 'from_mm' => o[lo] - wall[lo], 'to_mm' => o[hi] - wall[lo], 'sill_mm' => up, 'head_mm' => floor_base + sill + tall - wall_base }
+      end
+    end
+  end
+
+  def self.create_walls(model, request)
+    raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
+    ensure_root_editing_context(model)
+
+    parent = validate_parent_path(request['parent_group'], request['parent_path']) || []
+    origin = request['origin_mm'] || [0, 0]
+    unless origin.is_a?(Array) && origin.size == 2 && origin.all? { |v| v.is_a?(Numeric) && v.finite? && v.abs <= 1_000_000 }
+      raise ArgumentError, 'origin_mm must be [x, y] in mm.'
+    end
+    plan = WallPlan.read(request['parts'], request['storeys'], request['defaults'], origin)
+    tags = { 'wall' => request['wall_tag'] || 'A-WALL', 'column' => request['column_tag'] || 'S-COLUMN' }
+    problems = []
+    specs = plan[:bodies].map do |b|
+      profile = { 'name' => b[:id], 'plane' => b[:plane], 'origin_mm' => b[:origin], 'points_mm' => b[:outer], 'holes_mm' => b[:holes], 'depth_mm' => b[:depth], 'tag' => tags[b[:type]] }
+      profile['material'] = request["#{b[:type]}_material"] if request["#{b[:type]}_material"]
+      path = validate_parent_path(nil, parent + [b[:level], tags[b[:type]]])
+      [b, extrusion_spec(profile), path]
+    rescue StandardError => e
+      problems << "#{b[:id]}: #{b[:openings].any? ? "openings #{b[:openings].join(', ')} overlap or leave the wall. " : ''}#{e.message}"
+      nil
+    end
+    raise ArgumentError, "Nothing was drawn. Correct these first: #{problems.first(20).join(' ')}" if problems.any?
+
+    # Two versions of one wall in one place are never wanted: say so instead of drawing over it.
+    boxes = specs.to_h { |b, s, _| [b[:id], spec_box(s)] }
+    again = collect_instances_with_tr(model.entities).select do |e, tr|
+      box = boxes[e.name]
+      box && (now = world_bounds_mm(e, tr)) && (0..2).all? { |k| [now['max'][k], box[1][k]].min - [now['min'][k], box[0][k]].max > 1 }
+    end
+    if again.any?
+      names = again.map { |e, _| e.name }.uniq
+      raise ArgumentError, "Already in the model at the same place (#{names.size}): #{names.first(20).join(', ')}#{names.size > 20 ? ', ...' : ''}. " \
+                           'Leave them out, or ask the user and delete the old ones first.'
+    end
+
+    walls, columns = plan[:bodies].partition { |b| b[:type] == 'wall' }
+    count = walls.sum { |b| b[:openings].size }
+    levels = plan[:bodies].group_by { |b| b[:level] }.map { |name, l| "#{name}: #{l.size} parts from #{l.map { |b| b[:origin][2] }.min.round} mm" }
+    model_name = model.title.empty? ? 'Untitled' : model.title
+    raise 'User declined in SketchUp.' unless confirm_edit("Draw #{walls.size} walls with #{count} openings and #{columns.size} columns in #{model_name}?\n\n#{levels.join("\n")}")
+
+    check_deadline(request)
+    raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
+
+    made = []
+    model.start_operation('Create Walls', true)
+    begin
+      specs.group_by { |_, _, path| path }.each do |path, list|
+        target = resolve_parent_path_entities(model, path)
+        list.each { |b, spec, _| made << [b, extrude_group(model, target, spec, []), spec] }
+      end
+      model.commit_operation
+    rescue StandardError
+      model.abort_operation
+      raise
+    end
+
+    # Measured on what was drawn, in the form plan_project takes as built. A storey group that was moved shows up as off_size.
+    ids = made.to_h { |_, g, _| [g.persistent_id, true] }
+    places = collect_instances_with_tr(model.entities).select { |e, _| ids[e.persistent_id] }.to_h { |e, tr| [e.persistent_id, tr] }
+    off = []
+    built = made.map do |b, group, spec|
+      now = world_bounds_mm(group, places[group.persistent_id] || IDENTITY)
+      low, high = now.values_at('min', 'max')
+      off << b[:id] if spec_box(spec).flatten.zip(low + high).any? { |x, y| (x - y).abs > 0.5 }
+      { 'id' => b[:id], 'x_from' => low[0].round, 'x_to' => high[0].round, 'y_from' => low[1].round, 'y_to' => high[1].round, 'z_from' => low[2].round, 'z_to' => high[2].round }
+    end
+    { 'created' => made.map { |_, g, _| g.persistent_id.to_s }, 'walls' => walls.size, 'openings' => count, 'columns' => columns.size, 'built' => built,
+      'not_solid' => made.reject { |_, g, _| g.manifold? }.map { |b, _, _| b[:id] }, 'off_size' => off, 'not_built' => plan[:skipped],
+      'next_step' => 'created lists the entity ids in the order of built. Show the user a picture, run check_clashes, then build the units inside the openings. edit_openings changes a single opening later.' }
+  end
+
+  # Corners of what a spec will draw; walls and columns are never rotated.
+  def self.spec_box(spec)
+    points = spec[:vertices].map { |v| v.map(&:to_mm) }
+    low = (0..2).map { |k| points.map { |p| p[k] }.min }
+    high = (0..2).map { |k| points.map { |p| p[k] }.max }
+    high[spec[:direction]] += spec[:depth]
+    [low, high]
+  end
+end

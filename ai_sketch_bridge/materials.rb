@@ -151,14 +151,6 @@ module AISketchBridge
     }
   end
 
-  def self.collect_groups(entities, out = [])
-    entities.grep(Sketchup::Group).each do |g|
-      out << g
-      collect_groups(g.entities, out)
-    end
-    out
-  end
-
   def self.apply_materials(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
     ensure_root_editing_context(model)
@@ -168,10 +160,10 @@ module AISketchBridge
       raise ArgumentError, 'Provide 1–64 material assignments.'
     end
 
-    all_groups = collect_groups(model.entities)
+    parts = collect_instances_with_tr(model.entities).map(&:first).uniq
     by_id = {}
     by_name = Hash.new { |h, k| h[k] = [] }
-    all_groups.each do |g|
+    parts.each do |g|
       by_id[g.persistent_id.to_s] = g
       by_name[g.name] << g unless g.name.empty?
     end

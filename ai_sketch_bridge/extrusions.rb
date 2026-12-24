@@ -95,6 +95,40 @@ module AISketchBridge
     { name: name, plane: plane, origin: origin, vertices: vertices, holes: holes.map(&to_model), smooth: turn, arc_keys: arc_keys, axes: axes, depth: depth, direction: direction, material: mat_spec, tag: tag_name, rot3: rot3 }
   end
 
+  # Draws one profile as a closed solid group. Runs inside the operation of the caller.
+  def self.extrude_group(model, target_entities, spec, quality)
+    group = target_entities.add_group
+    group.name = spec[:name]
+    face = group.entities.add_face(spec[:vertices])
+    raise "Could not build profile #{spec[:name]}." unless face
+    spec[:holes].each do |ring|
+      inner = group.entities.add_face(ring)
+      raise "Could not cut a hole in #{spec[:name]}." unless inner && inner != face
+      inner.erase!
+    end
+    axis = [0, 0, 0]
+    axis[spec[:direction]] = 1
+    face.reverse! if face.normal.dot(Geom::Vector3d.new(*axis)) < 0
+    face.pushpull(spec[:depth].mm)
+    # Side edges of the extrusion run through one outline point; smooth only those on an arc.
+    plane_key = lambda do |pt|
+      spec[:axes].map { |k| (pt.to_a[k].to_mm - spec[:origin][k]).round(2) + 0.0 }
+    end
+    finish_surface(group.entities, spec[:smooth]) do |edge|
+      a, b = edge.vertices.map { |v| plane_key.call(v.position) }
+      a == b && spec[:arc_keys][a]
+    end
+    raise "Extrusion is not a solid: #{spec[:name]}." unless group.manifold?
+    quality << { 'name' => spec[:name] }.merge(quality_report(group))
+    if spec[:rot3]
+      origin_pt = Geom::Point3d.new(*spec[:origin].map(&:mm))
+      apply_3d_rotations(group, origin_pt, spec[:rot3])
+    end
+    apply_material_spec(model, group, spec[:material]) if spec[:material]
+    apply_tag(model, group, spec[:tag]) if spec[:tag]
+    group
+  end
+
   def self.create_extrusions(model, request)
     raise 'The active model changed. Call model_info again.' if request['model_token'] != model_token(model)
     ensure_root_editing_context(model)
@@ -114,38 +148,7 @@ module AISketchBridge
     model.start_operation('Extrude Profiles', true)
     begin
       target_entities = resolve_parent_path_entities(model, path_segments)
-      created = specs.map do |spec|
-        group = target_entities.add_group
-        group.name = spec[:name]
-        face = group.entities.add_face(spec[:vertices])
-        raise "Could not build profile #{spec[:name]}." unless face
-        spec[:holes].each do |ring|
-          inner = group.entities.add_face(ring)
-          raise "Could not cut a hole in #{spec[:name]}." unless inner && inner != face
-          inner.erase!
-        end
-        axis = [0, 0, 0]
-        axis[spec[:direction]] = 1
-        face.reverse! if face.normal.dot(Geom::Vector3d.new(*axis)) < 0
-        face.pushpull(spec[:depth].mm)
-        # Side edges of the extrusion run through one outline point; smooth only those on an arc.
-        plane_key = lambda do |pt|
-          spec[:axes].map { |k| (pt.to_a[k].to_mm - spec[:origin][k]).round(2) + 0.0 }
-        end
-        finish_surface(group.entities, spec[:smooth]) do |edge|
-          a, b = edge.vertices.map { |v| plane_key.call(v.position) }
-          a == b && spec[:arc_keys][a]
-        end
-        raise "Extrusion is not a solid: #{spec[:name]}." unless group.manifold?
-        quality << { 'name' => spec[:name] }.merge(quality_report(group))
-        if spec[:rot3]
-          origin_pt = Geom::Point3d.new(*spec[:origin].map(&:mm))
-          apply_3d_rotations(group, origin_pt, spec[:rot3])
-        end
-        apply_material_spec(model, group, spec[:material]) if spec[:material]
-        apply_tag(model, group, spec[:tag]) if spec[:tag]
-        group.persistent_id.to_s
-      end
+      created = specs.map { |spec| extrude_group(model, target_entities, spec, quality).persistent_id.to_s }
       model.commit_operation
     rescue StandardError
       model.abort_operation

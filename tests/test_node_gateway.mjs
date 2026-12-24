@@ -624,3 +624,52 @@ test('locked sizes are checked the same way before SketchUp sees them', async ()
   assert.match(read('ai_sketch_bridge/sections.rb'), /'size_checks' => size_checks/);
   assert.match(read('ai_sketch_bridge/project.rb'), /'size_checks' => size_checks\(model\)/);
 });
+
+test('edit_openings and capture views reach SketchUp as sent, in all three gateways', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  const catalog = Object.fromEntries(mod.buildCatalog().map((t) => [t.name, t]));
+  assert.equal(catalog.edit_openings.annotations.readOnlyHint, false);
+  assert.deepEqual(catalog.edit_openings.inputSchema.required, ['model_token', 'wall_id', 'changes']);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'asb-openings-'));
+  const session = path.join(home, '.ai_sketch_bridge', 'd'.repeat(32));
+  fs.mkdirSync(session, { recursive: true });
+  fs.writeFileSync(path.join(session, 'alive'), '');
+  const seen = [];
+  const timer = setInterval(() => {
+    for (const f of fs.readdirSync(session).filter((n) => n.endsWith('.request'))) {
+      seen.push(JSON.parse(fs.readFileSync(path.join(session, f), 'utf8')));
+      fs.unlinkSync(path.join(session, f));
+      fs.writeFileSync(path.join(session, f.replace('.request', '.response')), JSON.stringify({ ok: true, result: { done: true } }));
+    }
+  }, 20);
+  const prev = process.env.AI_SKETCH_HOME;
+  process.env.AI_SKETCH_HOME = home;
+  try {
+    const changes = [{ id: 'o1', sill_mm: 900 }, { id: 'o2', remove: true }];
+    await mod.callLocalTool('edit_openings', { model_token: 'd'.repeat(32) + ':1', wall_id: '42', changes });
+    assert.equal(seen[0].wall_id, '42');
+    assert.deepEqual(seen[0].changes, changes);
+    assert.match(seen[0].request_id, /^[0-9a-f]{32}$/);
+    const views = [{ preset: 'front' }, { name: 'stair', eye_mm: [0, 0, 0], target_mm: [1, 1, 1], hide_tags: ['A-WALL'] }];
+    await mod.callLocalTool('capture_view', { views });
+    assert.deepEqual(seen[1].views, views);
+    assert.ok(seen[1].deadline - Date.now() / 1000 > 50, 'several pictures get more time');
+    await assert.rejects(() => mod.callLocalTool('edit_openings', { model_token: 'd'.repeat(32) + ':1', wall_id: '42' }), /changes/);
+    const parts = [{ id: 'W1', type: 'wall', storey: 1, x_from: 0, x_to: 6000, y_from: 0, y_to: 200, from: 'measured' }, { id: 'D1', type: 'door', x_from: 900, x_to: 1800, y_from: 0, y_to: 200, in: 'W1' }];
+    const storeys = [{ storey: 1, base_mm: 0, top_mm: 3300 }];
+    await mod.callLocalTool('create_walls', { model_token: 'd'.repeat(32) + ':1', parts, storeys, defaults: { door_height_mm: 2200 }, origin_mm: [100, 0] });
+    assert.deepEqual([seen[2].parts, seen[2].storeys, seen[2].defaults, seen[2].origin_mm], [parts, storeys, { door_height_mm: 2200 }, [100, 0]]);
+    await assert.rejects(() => mod.callLocalTool('create_walls', { model_token: 'd'.repeat(32) + ':1', parts }), /storeys/);
+  } finally {
+    clearInterval(timer);
+    if (prev === undefined) delete process.env.AI_SKETCH_HOME;
+    else process.env.AI_SKETCH_HOME = prev;
+  }
+  const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+  const description = catalog.edit_openings.description;
+  assert.ok(read('sketchup_mcp_bridge.py').includes(description));
+  assert.ok(read('windows/Bridge.cs').includes(description));
+  for (const rel of ['sketchup_mcp_bridge.py', 'windows/Bridge.cs']) assert.ok(read(rel).includes(catalog.create_walls.description), rel);
+  assert.ok(read('sketchup_mcp_bridge.py').includes(catalog.capture_view.description));
+  assert.ok(read('windows/Bridge.cs').includes(catalog.capture_view.description));
+});

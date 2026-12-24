@@ -87,7 +87,7 @@ Section Fill gốc của SketchUp chỉ tô một màu. Bộ công cụ này d�
 
 ## Công cụ MCP
 
-Bản 1.8.5 có **32 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
+Plugin có **34 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
 
 | Công việc | Công cụ |
 | --- | --- |
@@ -95,8 +95,8 @@ Bản 1.8.5 có **32 công cụ cục bộ** trong [máy chủ Node.js](node/lib
 | Tìm, chọn, đo và chụp góc nhìn | `list_entities`, `select_entities`, `inspect_entities`, `capture_view` |
 | Đọc bản vẽ và kiểm tra mô hình | `read_drawing`, `check_clashes`, `check_model` |
 | Mặt cắt và hồ sơ LayOut | `create_section`, `update_section`, `create_key_board` |
-| Dựng hình | `create_boxes`, `create_extrusions`, `extrude_svg`, `create_curves`, `create_mesh`, `follow_me` |
-| Chỉnh sửa | `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
+| Dựng hình | `create_walls`, `create_boxes`, `create_extrusions`, `extrude_svg`, `create_curves`, `create_mesh`, `follow_me` |
+| Chỉnh sửa | `edit_openings`, `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Tổ chức mô hình và thư viện | `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
 | Hồ sơ dự án và đọc ảnh | `save_project`, `read_project`, `crop_image` |
 | Script Ruby (tắt sẵn) | `run_ruby` |
@@ -113,7 +113,15 @@ Bản 1.8.5 có **32 công cụ cục bộ** trong [máy chủ Node.js](node/lib
 
 `place_entourage` đặt cây, người, xe từ `~/.ai_sketch_bridge/components/`: ảnh `.png` nền trong suốt thành hình face-me (luôn quay về camera) theo chiều cao `height_mm`, file `.skp` được co giãn đều theo chiều cao. Chép các cây hay dùng từ thư viện vào thư mục này.
 
-`run_ruby` cho AI chạy một đoạn Ruby khi các công cụ khác dựng không tốt (lam, ốp tấm, mảng lặp, vật liệu texture). Mặc định tắt; bật ở **Extensions → AI Sketch Bridge → Allow AI to run Ruby code**. Mỗi lần chạy, SketchUp hiện toàn bộ đoạn code để bạn duyệt; khi đang bật **Auto-approve AI edits (30 phút)** thì script chạy luôn không hỏi, cả đoạn là một lần Undo và tự hoàn tác nếu lỗi; code được lưu ở `~/.ai_sketch_bridge/run_ruby/`. Ruby trong SketchUp không thể cô lập: đoạn code chạy với quyền của bạn, nên chỉ duyệt code bạn hiểu.
+`run_ruby` cho AI chạy một đoạn Ruby khi các công cụ khác dựng không tốt (lam, ốp tấm, mảng lặp, vật liệu texture). Mặc định tắt; bật ở **Extensions → AI Sketch Bridge → Allow AI to run Ruby code**. Mỗi lần chạy, SketchUp hiện toàn bộ đoạn code để bạn duyệt; trong 30 phút đầu sau khi bật **Auto-approve AI edits** thì script chạy luôn không hỏi, cả đoạn là một lần Undo và tự hoàn tác nếu lỗi; code được lưu ở `~/.ai_sketch_bridge/run_ruby/`. Ruby trong SketchUp không thể cô lập: đoạn code chạy với quyền của bạn, nên chỉ duyệt code bạn hiểu.
+
+`create_walls` dựng **toàn bộ tường và cột của nhà trong một lệnh**, lỗ cửa khoét sẵn, các tầng chồng đúng cao độ: AI đưa thẳng danh sách bộ phận mà `read_drawing` (chế độ `recognize`) đọc được từ bản vẽ, kèm cao độ từng tầng và chiều cao cửa đã được bạn duyệt. Tường nhận được đỉnh giật cấp hoặc dốc. Mọi thứ được kiểm trước khi vẽ: sai ở đâu thì báo hết một lượt và chưa vẽ gì. Cả lệnh là một lần hỏi, một lần Ctrl+Z.
+
+`edit_openings` sửa, thêm, bỏ cửa đi và cửa sổ trên **tường đã dựng**, không phải dựng lại tường: giữ nguyên id, tên, tag và vật liệu. AI gọi `inspect_entities` trước để lấy danh sách lỗ (vị trí dọc tường, bậu, đỉnh, tính từ chân tường), rồi chỉ gửi số cần đổi. Dùng được cho mọi tường thẳng đứng, kể cả tường bạn tự vẽ thành một group. Bộ cửa đang đứng trong lỗ không tự dời theo.
+
+`capture_view` chụp được tối đa 8 góc trong một lệnh (`views`): góc có sẵn như mặt trước, mặt bên, từ trên, bốn góc phối cảnh, hoặc camera tự đặt; mỗi góc có thể ẩn vài tag, ví dụ ẩn tường để thấy cầu thang. Camera và tag của bạn được trả lại như cũ.
+
+`clone_entities` chép một cấu kiện từ 4 bản trở lên (con tiện, lam) thì các bản sao dùng chung một component, nên file nhẹ hơn nhiều; sửa một bản là sửa tất cả. Cụm có nhiều phần bên trong, như cả một tầng, vẫn chép thành group riêng.
 
 `extrude_svg` dựng cấu kiện từ nét vector: AI vẽ lại mặt đứng (hoặc mặt bằng của khối gấp, khối đua) dưới dạng path SVG theo tỉ lệ thật, mỗi path kín là một cấu kiện, rồi đùn vào trong theo `depth_mm` (mặt đứng) hoặc đùn lên theo `height_mm` (mặt bằng). Cạnh vát, cung, chữ L/U giữ đúng như nét vẽ, path con bên trong thành lỗ. Khi dựng từ ảnh, AI nên cho bạn xem bản SVG và bảng cấu kiện (hình dạng mặt bằng, độ đua, vật liệu) để duyệt trước khi dựng. `check_model` có thêm mục `shapes`: nếu gần như toàn bộ cấu kiện là hộp chữ nhật, nó nhắc AI so lại với ảnh và dựng lại các khối gấp, vát, cong.
 

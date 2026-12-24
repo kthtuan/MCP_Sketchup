@@ -130,6 +130,8 @@ export const KNOWN_TOOLS = [
   'check_model',
   'create_boxes',
   'create_extrusions',
+  'create_walls',
+  'edit_openings',
   'create_mesh',
   'create_curves',
   'follow_me',
@@ -771,7 +773,7 @@ export function buildCatalog() {
     },
     {
       name: 'capture_view',
-      description: 'Export the current SketchUp viewport (optionally framing zoom_to_ids temporarily and restoring camera) to ~/.ai_sketch_bridge/captures/.',
+      description: "Save the SketchUp view as an image in ~/.ai_sketch_bridge/captures/. Without views: the current view (zoom_to_ids frames parts first). With views: up to 8 pictures in one call, each with a preset (front, back, left, right, top, front_left, front_right, back_left, back_right; front looks from -Y) or eye_mm and target_mm, and optional hide_tags (for example hide walls to see a stair) and zoom_to_ids. The user's camera and tags are put back. After building, capture front_left, back_right and the straight views and look at them before saying it is done.",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -780,6 +782,25 @@ export function buildCatalog() {
           width: { type: 'integer', minimum: 320, maximum: 1920 },
           height: { type: 'integer', minimum: 240, maximum: 1080 },
           zoom_to_ids: { type: 'array', minItems: 1, maxItems: 64, items: tagSchema },
+          views: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 8,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                name: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,32}$' },
+                preset: { type: 'string', enum: ['front', 'back', 'left', 'right', 'top', 'front_left', 'front_right', 'back_left', 'back_right'] },
+                eye_mm: xyz,
+                target_mm: xyz,
+                perspective: { type: 'boolean' },
+                fov_deg: { type: 'number', minimum: 10, maximum: 100 },
+                hide_tags: { type: 'array', maxItems: 64, items: tagSchema },
+                zoom_to_ids: { type: 'array', minItems: 1, maxItems: 64, items: tagSchema },
+              },
+            },
+          },
         },
       },
       annotations: ro,
@@ -858,6 +879,102 @@ export function buildCatalog() {
                 rgb: rgbSchema,
                 material: matSchema,
                 tag: tagSchema,
+              },
+            },
+          },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'create_walls',
+      description: 'Build all walls and columns of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project. Other types are listed in not_built.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'parts', 'storeys'],
+        properties: {
+          model_token: { type: 'string' },
+          parent_path: parentPathSchema,
+          parts: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 400,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'type'],
+              properties: {
+                id: tagSchema,
+                type: { type: 'string', minLength: 1, maxLength: 32 },
+                storey: { type: 'integer', minimum: 1, maximum: 60 },
+                x_from: { type: 'number' },
+                x_to: { type: 'number' },
+                y_from: { type: 'number' },
+                y_to: { type: 'number' },
+                in: tagSchema,
+                base_mm: { type: 'number' },
+                height_mm: { type: 'number' },
+                top_points_mm: { type: 'array', minItems: 2, maxItems: 40, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } },
+                from: { type: 'string', maxLength: 64 },
+                note: { type: 'string', maxLength: 400 },
+              },
+            },
+          },
+          storeys: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 60,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['storey', 'base_mm', 'top_mm'],
+              properties: {
+                storey: { type: 'integer', minimum: 1, maximum: 60 },
+                name: tagSchema,
+                base_mm: { type: 'number' },
+                top_mm: { type: 'number' },
+              },
+            },
+          },
+          defaults: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { door_height_mm: { type: 'number' }, window_base_mm: { type: 'number' }, window_height_mm: { type: 'number' } },
+          },
+          origin_mm: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } },
+          wall_tag: tagSchema,
+          column_tag: tagSchema,
+          wall_material: matSchema,
+          column_material: matSchema,
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'edit_openings',
+      description: 'Move, resize, add or remove doors and windows in a wall that is already built, without rebuilding the wall: it keeps its id, name, tag and material. Call inspect_entities on the wall first: its wall.openings lists each opening with an id and sizes in mm, from_mm/to_mm measured along the wall from start_mm, sill_mm/head_mm measured up from the bottom of the wall (sill 0 = door). In changes, give the id with only the sizes that change, or the id with remove: true, or no id to add an opening (from_mm, to_mm, head_mm, and sill_mm for a window). Works on any straight upright wall part. Door and window parts standing in the opening are not moved.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'wall_id', 'changes'],
+        properties: {
+          model_token: { type: 'string' },
+          wall_id: tagSchema,
+          changes: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 24,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string', pattern: '^o[0-9]{1,3}$' },
+                remove: { type: 'boolean' },
+                from_mm: { type: 'number' },
+                to_mm: { type: 'number' },
+                sill_mm: { type: 'number' },
+                head_mm: { type: 'number' },
               },
             },
           },
@@ -1378,7 +1495,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' ? 90 : tool === 'read_project' ? 30 : tool === 'crop_image' ? 60 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' ? 90 : tool === 'read_project' ? 30 : tool === 'crop_image' ? 60 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -1393,6 +1510,7 @@ export async function callLocalTool(tool, args) {
       if ('width' in args) payload.width = args.width;
       if ('height' in args) payload.height = args.height;
       if ('zoom_to_ids' in args) payload.zoom_to_ids = args.zoom_to_ids;
+      if ('views' in args) payload.views = args.views;
     } else if (tool === 'check_clashes') {
       for (const k of ['target_ids', 'tolerance_mm', 'limit']) if (k in args) payload[k] = args[k];
     } else if (tool === 'check_model') {
@@ -1433,6 +1551,13 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'create_extrusions') {
       requireCond(Array.isArray(args.profiles), 'Provide model_token and profiles.');
       payload.profiles = args.profiles;
+    } else if (tool === 'create_walls') {
+      requireCond(Array.isArray(args.parts) && args.parts.length >= 1 && args.parts.length <= 400 && Array.isArray(args.storeys), 'Provide model_token, parts (1 to 400) and storeys.');
+      for (const k of ['parts', 'storeys', 'defaults', 'origin_mm', 'wall_tag', 'column_tag', 'wall_material', 'column_material']) if (k in args) payload[k] = args[k];
+    } else if (tool === 'edit_openings') {
+      requireCond(typeof args.wall_id === 'string' && Array.isArray(args.changes), 'Provide model_token, wall_id and changes.');
+      payload.wall_id = args.wall_id;
+      payload.changes = args.changes;
     } else if (tool === 'create_mesh') {
       requireCond(Array.isArray(args.meshes), 'Provide model_token and meshes.');
       payload.meshes = args.meshes;
