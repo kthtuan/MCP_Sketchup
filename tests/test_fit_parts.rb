@@ -145,6 +145,7 @@ check('a stepped top becomes one slope', closed?(got[:faces]) && tops(got[:faces
 steps = (0..3).flat_map { |k| prism([[k * 300, 1000 + k * 170], [(k + 1) * 300, 1000 + k * 170], [(k + 1) * 300, 1040 + k * 170], [k * 300, 1040 + k * 170]], 0, 900) }
 got = F.fit(prism([[50, 0], [1150, 0], [1150, 900], [50, 900]], 400, 500), UP, steps)
 check('a wall under loose treads follows every step', closed?(got[:faces]) && tops(got[:faces]).map { |v| v.round(2) }.uniq.sort == [1000.0, 1170.0, 1340.0, 1510.0])
+check('  and the upright faces look to the lower side', (up = got[:faces].select { |f| f[:end] && f[:from].nil? }).size >= 3 && up.all? { |f| f[:n].map { |v| v.round(6) } == [-1.0, 0.0, 0.0] })
 
 # 8. A part turned in space gives the same answer.
 turn = lambda do |p|

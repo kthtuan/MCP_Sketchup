@@ -162,7 +162,7 @@ module AISketchBridge
       'bounds_overlaps_unverified' => unverified.first(limit).map { |a, b| { 'a' => clash_label(a), 'b' => clash_label(b) } },
       'not_solid_count' => skipped.size,
       'not_solid_sample' => skipped.first(20).map { |p| clash_label(p) },
-      'note' => exact ? 'Overlaps whose mean thickness is below tolerance_mm (touching faces, curve facets) are ignored. Parts that are not solids are not checked. uncertain_pairs: the overlap could not be measured; look at them with inspect_entities or capture_view.' : 'Solid intersection needs SketchUp Pro; only bounding boxes were compared.',
+      'note' => exact ? 'Overlaps whose mean thickness is below tolerance_mm (touching faces, curve facets) are ignored. Parts that are not solids are not checked. uncertain_pairs: the overlap could not be measured; look at them with inspect_entities or capture_view. A wall that runs up into a stair or roof, or a bar that runs into the part it should end on: fit_to_part cuts it.' : 'Solid intersection needs SketchUp Pro; only bounding boxes were compared.',
       'seconds' => (Time.now.to_f - started).round(2)
     }
   end

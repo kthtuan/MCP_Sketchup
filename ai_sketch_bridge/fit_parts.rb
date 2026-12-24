@@ -18,7 +18,7 @@ module AISketchBridge
       # dir:     unit vector out of the end that is fitted. targets: [{ n:, tris: }, ...] of the parts it meets.
       # gap:     distance to leave open. start: how far from the other end the search begins.
       # partial: true keeps the old end where no target lies ahead (a wall longer than the stair above it).
-      # Returns { faces: [{ loops:, from: index of the old face, end: true for the new end }], cut_mm:, added_mm:, covered: }.
+      # Returns { faces: [{ loops:, n: a vector on its outer side, from: index of the old face, end: true for the new end }], cut_mm:, added_mm:, covered: }.
       def fit(faces, dir, targets, gap: 0.0, start: MIN_LEFT_MM, partial: false)
         u, v = axes(dir)
         flat = ->(p) { [dot(p, u), dot(p, v), dot(p, dir)] }
@@ -57,7 +57,11 @@ module AISketchBridge
 
         built = rebuild(faces, ends, surface)
         back = ->(p) { add(add(mul(u, p[0]), mul(v, p[1])), mul(dir, p[2])) }
-        built.each { |f| f[:loops] = f[:loops].map { |l| l.map(&back) } }
+        built.each do |f|
+          f[:loops] = f[:loops].map { |l| l.map(&back) }
+          # Which way is out: an old side looks where it did, the new end along the direction.
+          f[:n] = f[:end] ? (f[:n] ? back[f[:n]] : dir) : faces[f[:from]][:n]
+        end
         moves = moved(surface, ends.flat_map { |i| faces[i][:tris].filter_map { |t| plane(t) } })
         { faces: built, cut_mm: [-moves.min, 0.0].max, added_mm: [moves.max, 0.0].max, covered: [covered, 1.0].min }
       end
@@ -303,7 +307,7 @@ module AISketchBridge
 
           at_a, at_b = here[0]
           other_b, other_a = there[0]
-          riser(a, b, at_a, at_b, other_a, other_b).each { |ring| out << { loops: [ring], from: nil, end: true } }
+          riser(a, b, at_a, at_b, other_a, other_b).each { |ring, way| out << { loops: [ring], from: nil, end: true, n: way } }
         end
 
         rim = edges.reject { |(a, b), _| edges.key?([b, a]) }
@@ -343,12 +347,15 @@ module AISketchBridge
         db = b1 - b2
         return [] if da.abs < SNAP_MM && db.abs < SNAP_MM
 
+        # The first piece has its inside on the left of a-b. The face looks to the side where the part is lower.
+        long = Math.hypot(b[0] - a[0], b[1] - a[1])
+        way = ->(d) { k = (d.positive? ? 1 : -1) / long; [(b[1] - a[1]) * k, (a[0] - b[0]) * k, 0.0] }
         if da * db < 0 && da.abs > SNAP_MM && db.abs > SNAP_MM
           k = da / (da - db)
           m = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a1 + (b1 - a1) * k]
-          return [[[*a, a1], m, [*a, a2]], [[*b, b1], m, [*b, b2]]]
+          return [[[[*a, a1], m, [*a, a2]], way[da]], [[[*b, b1], m, [*b, b2]], way[db]]]
         end
-        [clean([[*a, a1], [*b, b1], [*b, b2], [*a, a2]])].select { |r| r.size > 2 }
+        [[clean([[*a, a1], [*b, b1], [*b, b2], [*a, a2]]), way[da + db]]].select { |ring, _| ring.size > 2 }
       end
 
       # One loop of a side face, with its edges along the old end replaced by the rim of the new one.
@@ -627,7 +634,7 @@ module AISketchBridge
   def self.redraw_part(part, faces, dir)
     ents = part[:entity].definition.entities
     old = ents.grep(Sketchup::Face)
-    look = old.map { |f| [f.material, f.back_material, f.normal] }
+    look = old.map { |f| [f.material, f.back_material] }
     inside_out = signed_volume(ents).negative?
     # Rounded sides stay smooth, sharp corners stay sharp.
     soft = ents.grep(Sketchup::Edge).select { |e| e.soft? && e.faces.size == 2 }.map { |e| e.faces[0].normal.angle_between(e.faces[1].normal) }.max
@@ -647,16 +654,17 @@ module AISketchBridge
       end
       [face, f]
     end
-    # An untouched side tells which way is out; the rest follow it.
-    known, row = drawn.select { |f, r| f.valid? && r[:from] && !r[:end] }.max_by { |f, _| f.area }
-    if known
-      known.reverse! if known.normal.dot(look[row[:from]][2]).negative? != inside_out
-      known.orient_connected_faces
-    end
+    rows = [X_AXIS, Y_AXIS, Z_AXIS].map { |v| v.transform(inverse) }
     drawn.each do |f, r|
-      next unless f.valid? && r[:from]
+      next unless f.valid?
 
-      f.material, f.back_material = look[r[:from]][0, 2]
+      f.reverse! if rows.each_with_index.sum { |v, k| v.dot(f.normal) * r[:n][k] }.negative?
+      next unless r[:from]
+
+      front, back = look[r[:from]]
+      front, back = back, front if inside_out
+      f.material = front
+      f.back_material = back
     end
     out = Geom::Vector3d.new(*dir).transform(inverse)
     finish_surface(ents, 25.degrees) { |edge| edge.faces.all? { |f| f.normal.dot(out) > 0.05 * out.length } }
