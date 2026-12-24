@@ -291,6 +291,22 @@ winder[:faces] = [[0, -1], [30, 1]].map { |z, n| { n: [0.0, 0.0, n.to_f], tris: 
 check('a long triangular tread is no bar', J.bar_axis(winder).nil?)
 check('  but a flat strip of the same length is', !J.bar_axis(box(0, 'x', 'y', [0, 0, 0], [900, 250, 30])).nil?)
 
+# A gap is as wide as the way straight across it, and it is told against the part that comes first.
+k = Math.sqrt(3) / 2
+leaning = [{ n: [k, 0.0, -0.5], tris: [[[-100.0, -100.0, -100 / Math.tan(Math::PI / 6)], [100.0, -100.0, 100 / Math.tan(Math::PI / 6)], [0.0, 300.0, 0.0]]] }]
+ray = J.caster([0.0, 0.0, 1.0], leaning)
+check('3.5 mm along the bar to a steep face is 1.75 mm across: it meets', ray.call([0.0, 0.0, -3.5]) == 0.0)
+check('  but 4.5 mm is 2.25 mm across: open', (ray.call([0.0, 0.0, -4.5]) - 4.5).abs < 1e-6)
+strut = box(0, 'Strut', 'S-BEAM', [0, 0, 0], [50, 50, 1000])
+stepped = lambda do |n, name, low, high|
+  a, b = [low, high].map { |lo, hi| box(n, name, 'S-BEAM', lo, hi) }
+  a.merge(lo: a[:lo].zip(b[:lo]).map(&:min), hi: a[:hi].zip(b[:hi]).map(&:max), faces: a[:faces] + b[:faces])
+end
+over = [stepped[1, 'Near', [[-200, -10, 1000], [10, 60, 1030]], [[10, -10, 1010], [40, 60, 1030]]],
+        stepped[2, 'Behind', [[40, -10, 1000], [200, 60, 1090]], [[-200, -10, 1040], [40, 60, 1090]]]]
+row = rows(J.run([strut, *over]), 'bar_end_open').find { |r| r[:i].zero? }
+check('an open end names the nearest part ahead, not the one behind it', row && row[:other] == 1 && (row[:distance_mm] - 10).abs < 0.01)
+
 # Pairs that a plane parts are not sent to the solid test.
 load File.expand_path('../ai_sketch_bridge/clashes.rb', __dir__)
 shape = lambda do |s|
