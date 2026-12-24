@@ -52,7 +52,7 @@ module AISketchBridge
       end
 
       # measured: [house, id] => { box:, openings: (nil when it cannot be read), entity: } for the parts that were found,
-      # in the axes of their house. places: house => { 'mm' => [x, y, z], 'rotated_deg' => } for a house group that was moved or turned.
+      # in the axes of their house. places: house => { 'mm' => [x, y, z], 'rotated_deg' => } (rotated_deg only when turned) for a house group that was moved or turned.
       def report(plan, measured, places = {})
         fail = []
         missing = []
@@ -71,7 +71,9 @@ module AISketchBridge
           move = move.map { |v| v.abs > TOL ? v : 0.0 }
           stands = places[house] || {}
           if stands.any? || move.any? { |v| v != 0 }
-            moved << within.merge(stands, 'mm' => (stands['mm'] || [0.0, 0.0, 0.0]).zip(move).map { |a, b| (a + b).round(1) })
+            # The axes of a turned house may stand far from it, so their distance would only mislead.
+            how = stands['rotated_deg'] ? {} : { 'mm' => (stands['mm'] || [0.0, 0.0, 0.0]).zip(move).map { |a, b| (a + b).round(1) } }
+            moved << within.merge(stands.slice('rotated_deg'), how)
           end
           fail.concat(off.map { |f| f.merge(within) })
           unread.concat(found.select { |e| e['openings'].any? && measured[e.values_at('house', 'id')][:openings].nil? }.map { |e| e['id'] })
