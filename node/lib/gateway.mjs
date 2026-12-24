@@ -272,14 +272,14 @@ const READ_ONLY_TOOLS = new Set([
 const EDIT_TOOLS = new Set(KNOWN_TOOLS.filter((t) => !READ_ONLY_TOOLS.has(t)));
 export const REQUEST_ID_PATTERN = /^[0-9a-f]{32}$/;
 export const RECEIPT_ID_DESCRIPTION =
-  'receipt_id: the request id named in a timeout error; the answer\'s receipt says whether that edit was committed (with created_ids), rolled_back, still started, or not_found (it never reached SketchUp and built nothing).';
+  'receipt_id: the request id named in a timeout error; the answer\'s receipt says whether that edit was committed (with created_ids), rolled_back, still started, waiting_for_user (a Yes/No box is open in SketchUp), or not_found (it never reached SketchUp and built nothing).';
 export const REQUEST_ID_DESCRIPTION =
   'Optional. Only to send again a request that timed out: pass the request id named in the error. SketchUp then returns the old receipt instead of building it a second time.';
 export function editTimeoutMessage(requestId, seconds) {
   return (
-    `SketchUp did not answer within ${seconds} s. Request id: ${requestId}. Do not send this command again. ` +
+    `SketchUp did not answer within ${seconds} s. Request id: ${requestId}. Usually this is not a failure: a Yes/No box is open in SketchUp and still works, so ask the user to answer it. Do not send this command again. ` +
     `Call model_info with receipt_id "${requestId}": committed means it was built (continue from created_ids), ` +
-    'rolled_back means nothing was built, started means it is still running (wait and look again), ' +
+    'rolled_back means nothing was built, started means it is still running (wait and look again), waiting_for_user means a Yes/No box is open in SketchUp (ask the user to answer it; it does not expire), ' +
     `not_found means it never reached SketchUp. To resend anyway, pass request_id "${requestId}" so it cannot be built twice.`
   );
 }
@@ -812,7 +812,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_boxes',
-      description: 'Create 1–12 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags. Only for plain rectangular blocks: for folded, angled, L/U-shaped, chamfered or curved parts use create_extrusions or extrude_svg.',
+      description: 'Create 1–64 named box groups in world mm with optional 3D rotation (rotate_deg/rotation_z_deg), nested parent_path, materials/textures and tags. Only for plain rectangular blocks: for folded, angled, L/U-shaped, chamfered or curved parts use create_extrusions or extrude_svg.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -821,7 +821,7 @@ export function buildCatalog() {
           model_token: { type: 'string' },
           parent_group: tagSchema,
           parent_path: parentPathSchema,
-          boxes: { type: 'array', minItems: 1, maxItems: 12, items: box },
+          boxes: { type: 'array', minItems: 1, maxItems: 64, items: box },
         },
       },
       annotations: wr,
@@ -1173,7 +1173,7 @@ export function buildCatalog() {
     },
     {
       name: 'clone_entities',
-      description: 'Clone up to 32 existing Groups/Components (including nested modules) with 3D rotation, mirror, scale, parent_path and optional linear_array (up to 64 copies per item).',
+      description: 'Clone up to 32 existing Groups/Components (including nested modules) with 3D rotation, mirror, scale, parent_path and optional linear_array (up to 64 copies per item, 500 per call).',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -1189,7 +1189,7 @@ export function buildCatalog() {
     },
     {
       name: 'delete_entities',
-      description: 'Delete 1–128 Groups or ComponentInstances matched by target_ids or target_names after SketchUp confirmation (undoable).',
+      description: 'Delete 1–128 Groups or ComponentInstances matched by target_ids or target_names (undoable). SketchUp asks the user first, except for parts made during the current auto-approved run that nobody has changed since.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -1420,7 +1420,7 @@ export async function callLocalTool(tool, args) {
     if ('parent_path' in args) payload.parent_path = args.parent_path;
 
     if (tool === 'create_boxes') {
-      requireCond(Array.isArray(args.boxes) && args.boxes.length >= 1 && args.boxes.length <= 12, 'Provide 1 to 12 boxes and the current model_token.');
+      requireCond(Array.isArray(args.boxes) && args.boxes.length >= 1 && args.boxes.length <= 64, 'Provide 1 to 64 boxes and the current model_token.');
       for (const b of args.boxes) {
         requireCond(
           typeof b?.name === 'string' && b.name.trim().length > 0 && b.name.length <= 64 && !/[\x00-\x1f]/.test(b.name),

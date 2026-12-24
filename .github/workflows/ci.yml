@@ -43,6 +43,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby -c ai_sketch_bridge/joint_checks.rb
           ruby -c ai_sketch_bridge/receipts.rb
+          ruby -c ai_sketch_bridge/approvals.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby -c ai_sketch_bridge/drawing.rb
           ruby -c ai_sketch_bridge/plan_reader.rb
@@ -62,6 +63,9 @@ jobs:
           ruby tests/test_reload.rb
           ruby tests/test_image_crop.rb
           ruby tests/test_receipts.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tests/test_approvals.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_locked_sizes.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

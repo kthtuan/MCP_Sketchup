@@ -66,6 +66,8 @@ module UI
     attr_accessor :boxes, :timers
     def menu(_name); Menu.new; end
 
+    def inputbox(_prompts, defaults, _lists, _title); defaults; end
+
     def messagebox(text, _type = nil)
       (self.boxes ||= []) << text
       IDYES
@@ -82,6 +84,7 @@ module Sketchup
 end
 
 load File.expand_path('../ai_sketch_bridge/updates.rb', __dir__)
+load File.expand_path('../ai_sketch_bridge/approvals.rb', __dir__)
 module AISketchBridge
   module ConnectionDialog
     class << self
@@ -105,7 +108,7 @@ module AISketchBridge
 
     def stop
       (self.log ||= []) << [:stop]
-      @auto_approve_until = nil
+      end_auto_approve
       @timer = nil
     end
 
@@ -123,7 +126,7 @@ end
 B = AISketchBridge
 items = UI::Toolbar.last.items
 buttons = items.compact
-check(buttons.map(&:name) == ['AI Connection', 'Load Tag Template', 'Section Hatch', 'Start bridge', 'Stop bridge', 'Reload bridge', 'Auto-approve AI edits (30 min)'], 'Button order')
+check(buttons.map(&:name) == ['AI Connection', 'Load Tag Template', 'Section Hatch', 'Start bridge', 'Stop bridge', 'Reload bridge', 'Auto-approve AI edits'], 'Button order')
 check(AISketchBridge::ConnectionDialog.dropped, 'The old chat API key is cleared on load')
 check(!UI::Menu.actions.key?('Open AI Chat...') && UI::Menu.actions.key?('AI Connection...'), 'Menu has AI Connection, not the chat')
 check(items.count(nil) == 2, 'Two separators')

@@ -47,7 +47,7 @@ Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở ca
 | ![Start](ai_sketch_bridge/ui/icons/start_24.png) **Start** | Kết nối ứng dụng AI với mô hình đang mở. |
 | ![Stop](ai_sketch_bridge/ui/icons/stop_24.png) **Stop** | Ngắt kết nối và tắt tự động duyệt. |
 | ![Reload](ai_sketch_bridge/ui/icons/reload_24.png) **Reload** | Khởi động lại kết nối khi AI không nhận được phản hồi. |
-| ![Auto-approve](ai_sketch_bridge/ui/icons/auto_24.png) **Auto-approve** | Tự duyệt chỉnh sửa trong 30 phút. Xóa đối tượng và phép Boolean vẫn cần xác nhận. |
+| ![Auto-approve](ai_sketch_bridge/ui/icons/auto_24.png) **Auto-approve** | Tự duyệt chỉnh sửa trong 30 phút, 2 giờ hoặc 8 giờ cho file đang mở. Khối do chính lượt đó dựng và chưa ai sửa thì xóa không hỏi; xóa khối khác và phép Boolean vẫn cần xác nhận. |
 
 **Làm việc với AI ở đâu.** Từ bản 1.8.5 plugin **không còn khung chat trong SketchUp**. Hãy trò chuyện với AI trong ChatGPT, Antigravity hoặc Claude (hay ứng dụng AI khác có MCP): các ứng dụng này nhớ cả cuộc trò chuyện, xem được ảnh và gọi đủ công cụ, còn khung chat cũ quên sau mỗi tin nhắn. Khi nâng cấp, plugin xoá API key trực tiếp mà khung chat cũ đã lưu (không còn dùng); token máy chủ giữ nguyên.
 

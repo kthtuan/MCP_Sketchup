@@ -18,6 +18,7 @@ Sketchup.require('ai_sketch_bridge/hatch_dialog')
 Sketchup.require('ai_sketch_bridge/assembly_checks')
 Sketchup.require('ai_sketch_bridge/joint_checks')
 Sketchup.require('ai_sketch_bridge/receipts')
+Sketchup.require('ai_sketch_bridge/approvals')
 Sketchup.require('ai_sketch_bridge/power_tools')
 Sketchup.require('ai_sketch_bridge/svg_extrude')
 Sketchup.require('ai_sketch_bridge/updates')
@@ -29,7 +30,7 @@ module AISketchBridge
   EXTENSION_ROOT = File.expand_path(File.dirname(__FILE__)) unless defined?(EXTENSION_ROOT)
   ROOT = File.join(Dir.home, '.ai_sketch_bridge') unless defined?(ROOT)
   # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-  %i[BROWSER_PAGES PLUGIN_FILES AUTO_APPROVE_SECONDS].each { |c| remove_const(c) if const_defined?(c, false) }
+  %i[BROWSER_PAGES PLUGIN_FILES].each { |c| remove_const(c) if const_defined?(c, false) }
   BROWSER_PAGES = {
     'Claude Code' => 'https://code.claude.com/docs/en/authentication',
     'Codex / ChatGPT' => 'https://developers.openai.com/codex/auth',
@@ -51,6 +52,7 @@ module AISketchBridge
     File.expand_path('assembly_checks.rb', EXTENSION_ROOT),
     File.expand_path('joint_checks.rb', EXTENSION_ROOT),
     File.expand_path('receipts.rb', EXTENSION_ROOT),
+    File.expand_path('approvals.rb', EXTENSION_ROOT),
     File.expand_path('power_tools.rb', EXTENSION_ROOT),
     File.expand_path('svg_extrude.rb', EXTENSION_ROOT),
     File.expand_path('updates.rb', EXTENSION_ROOT),
@@ -231,7 +233,7 @@ module AISketchBridge
   end
 
   def self.stop
-    @auto_approve_until = nil
+    end_auto_approve
     return unless @timer
 
     UI.stop_timer(@timer)
@@ -277,7 +279,32 @@ module AISketchBridge
     cmd
   end
 
+  # Windows keeps running timers while a Yes/No box is open. Without this, every AI client would see
+  # a dead bridge until the user answers.
+  def self.answer_while_waiting
+    return if @answering || !@session
+
+    @answering = true
+    begin
+      now = Time.now
+      File.utime(now, now, @heartbeat)
+      each_request { |request_path, response_path| process(request_path, response_path) }
+    rescue StandardError => e
+      warn "[AI Sketch Bridge] #{e.class}: #{e.message}"
+    ensure
+      @answering = false
+    end
+  end
+
+  def self.each_request
+    Dir.children(@session).grep(/\A[0-9a-f]{32}\.request\z/).sort.take(8).each do |name|
+      request_path = File.join(@session, name)
+      yield request_path, request_path.sub(/\.request\z/, '.response')
+    end
+  end
+
   def self.poll
+    return answer_while_waiting if @prompt
     return if @busy
 
     @busy = true
@@ -285,10 +312,7 @@ module AISketchBridge
       reload_if_updated!
       now = Time.now
       File.utime(now, now, @heartbeat)
-      Dir.children(@session).grep(/\A[0-9a-f]{32}\.request\z/).sort.take(8).each do |name|
-        request_path = File.join(@session, name)
-        process(request_path, request_path.sub(/\.request\z/, '.response'))
-      end
+      each_request { |request_path, response_path| process(request_path, response_path) }
     rescue StandardError => e
       warn "[AI Sketch Bridge] #{e.class}: #{e.message}"
     ensure
@@ -308,7 +332,7 @@ module AISketchBridge
     # request safely) takes its place.
     file_id = File.basename(request_path, '.request')
     request['request_id'] = file_id unless Receipts.valid_id?(request['request_id'])
-    answer = { 'ok' => true, 'result' => dispatch(request) }
+    answer = { 'ok' => true, 'result' => @prompt ? dispatch_while_waiting(request) : dispatch_current(request) }
   rescue StandardError => e
     answer = { 'ok' => false, 'error' => e.message }
   ensure
@@ -317,6 +341,22 @@ module AISketchBridge
       File.write(temp_path, JSON.generate(answer), :encoding => 'UTF-8')
       File.rename(temp_path, response_path)
     end
+  end
+
+  def self.dispatch_current(request)
+    @current_request = request
+    dispatch(request)
+  ensure
+    @current_request = nil
+  end
+
+  # Only model_info is answered while a Yes/No box is open; nothing else is run or kept for later.
+  def self.dispatch_while_waiting(request)
+    check_deadline(request)
+    model = Sketchup.active_model
+    raise "#{waiting_note} This request was not run: send it again after the user has answered." unless model && request['tool'] == 'model_info'
+
+    dispatch_tool(model, request).merge('waiting_for_user' => waiting_note)
   end
 
   def self.check_deadline(request)
@@ -341,7 +381,7 @@ module AISketchBridge
 
   def self.bump_model_epoch
     @model_epoch = model_epoch + 1
-    @auto_approve_until = nil # switching files always turns auto-approve off
+    end_auto_approve # switching files always turns auto-approve off
   end
 
   def self.model_epoch
@@ -444,7 +484,9 @@ module AISketchBridge
     journal = Receipts.edit_tool?(tool) ? receipts_journal : nil
     return dispatch_tool(model, request) unless journal
 
-    journal.run(request['request_id'], tool, request, model_token(model)) { dispatch_tool(model, request) }
+    result = journal.run(request['request_id'], tool, request, model_token(model)) { dispatch_tool(model, request) }
+    remember_run_parts(model, tool, result)
+    result
   end
 
   # model_info with receipt_id: what happened to an earlier editing request.
@@ -459,6 +501,11 @@ module AISketchBridge
 
     out = entry.reject { |k, _| k == 'model_token' }
     out['same_model'] = entry['model_token'] == model_token(model)
+    if @prompt && @current_request && @current_request['request_id'] == id
+      out['state'] = 'waiting_for_user'
+      out['note'] = "#{waiting_note} Do not send it again: look the receipt up after the user has answered."
+      return out
+    end
     out['note'] = case entry['state']
                   when 'committed' then 'It was built and committed. Do not send it again; continue from created_ids.'
                   when 'rolled_back' then 'It was undone: nothing from it is in the model. Fix the request and send it again.'
@@ -574,7 +621,7 @@ module AISketchBridge
 
     path_segments = validate_parent_path(request['parent_group'], request['parent_path'])
     boxes = request.fetch('boxes')
-    raise ArgumentError, 'Send 1–12 boxes per operation.' unless boxes.is_a?(Array) && (1..12).cover?(boxes.size)
+    raise ArgumentError, 'Send 1–64 boxes per operation.' unless boxes.is_a?(Array) && (1..64).cover?(boxes.size)
 
     specs = boxes.map do |box|
       name = validate_visible_name(box.fetch('name'), label: 'Box name')
@@ -584,7 +631,8 @@ module AISketchBridge
       [name, triple(box.fetch('origin_mm'), positive: false), triple(box.fetch('size_mm'), positive: true), mat_spec, tag_name, rot3]
     end
 
-    list = specs.map { |name, origin, size, _, _, _| "#{name}: #{size.join(' × ')} mm @ (#{origin.join(', ')})" }.join("\n")
+    list = specs.first(15).map { |name, origin, size, _, _, _| "#{name}: #{size.join(' × ')} mm @ (#{origin.join(', ')})" }.join("\n")
+    list += "\n... (+#{specs.size - 15} more)" if specs.size > 15
     parent_note = path_segments ? " inside '#{path_segments.join('/')}'" : ''
     choice = confirm_edit("Create these boxes#{parent_note} in #{model.title.empty? ? 'Untitled' : model.title}?\n\n#{list}") ? IDYES : IDNO
     raise 'User declined in SketchUp.' unless choice == IDYES
@@ -754,34 +802,6 @@ module AISketchBridge
     UI.messagebox("Remote MCP settings failed: #{e.message}")
   end
 
-  # Auto-approve: one opt-in so the user does not have to press Yes for every
-  # AI edit. It lasts AUTO_APPROVE_SECONDS and turns off on file switch, on
-  # Stop bridge and when SketchUp closes. Delete and Solid Boolean always ask,
-  # and every edit stays one Undo step. Only the user can turn it on.
-  AUTO_APPROVE_SECONDS = 30 * 60
-
-  def self.auto_approve?
-    !@auto_approve_until.nil? && Time.now < @auto_approve_until
-  end
-
-  def self.toggle_auto_approve
-    if auto_approve?
-      @auto_approve_until = nil
-      return
-    end
-    msg = "Auto-approve AI edits for 30 minutes?\n\n" \
-          "Create, modify, material, group, transform, clone and tag commands will run without asking.\n" \
-          "Delete and Solid Boolean will still ask. It turns off after 30 minutes, when you open or create another file, or when you stop the bridge.\n" \
-          "Every edit can still be undone with Ctrl+Z."
-    @auto_approve_until = UI.messagebox(msg, MB_YESNO) == IDYES ? Time.now + AUTO_APPROVE_SECONDS : nil
-  end
-
-  def self.confirm_edit(message, always_ask: false)
-    return true if auto_approve? && !always_ask
-
-    UI.messagebox(message, MB_YESNO) == IDYES
-  end
-
   unless file_loaded?(__FILE__)
     menu = UI.menu('Extensions').add_submenu('AI Sketch Bridge')
     menu.add_item('AI Connection...') { ConnectionDialog.open }
@@ -792,7 +812,7 @@ module AISketchBridge
     menu.add_item('Stop bridge') { stop }
     menu.add_item('Reload bridge') { reload_bridge }
     menu.add_item('Remote MCP settings...') { remote_mcp_settings }
-    auto_item = menu.add_item('Auto-approve AI edits (30 min)') { toggle_auto_approve }
+    auto_item = menu.add_item('Auto-approve AI edits...') { toggle_auto_approve }
     menu.set_validation_proc(auto_item) { auto_approve? ? MF_CHECKED : MF_UNCHECKED }
     ruby_item = menu.add_item('Allow AI to run Ruby code') { toggle_run_ruby }
     menu.set_validation_proc(ruby_item) { run_ruby_allowed? ? MF_CHECKED : MF_UNCHECKED }
@@ -812,7 +832,7 @@ module AISketchBridge
     stop_cmd = toolbar_command('Stop bridge', 'stop', 'Disconnect AI clients and turn auto-approve off.') { stop_from_toolbar }
     stop_cmd.set_validation_proc { running? ? MF_ENABLED : MF_GRAYED }
     reload_cmd = toolbar_command('Reload bridge', 'reload', 'Restart the connection, for example when AI gets no answer. Turns auto-approve off.') { reload_bridge }
-    auto_cmd = toolbar_command('Auto-approve AI edits (30 min)', 'auto', 'Run AI edits without a Yes/No prompt for 30 minutes. Delete and Solid Boolean still ask.') { toggle_auto_approve }
+    auto_cmd = toolbar_command('Auto-approve AI edits', 'auto', 'Run AI edits without a Yes/No prompt for 30 minutes, 2 hours or 8 hours. Deleting your own parts and Solid Boolean still ask.') { toggle_auto_approve }
     auto_cmd.set_validation_proc { auto_approve? ? MF_CHECKED : MF_UNCHECKED }
     toolbar = UI::Toolbar.new('AI Sketch Bridge')
     toolbar.add_item(connect_cmd)
