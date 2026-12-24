@@ -6,15 +6,19 @@ module AISketchBridge
   # numbers in mm, no SketchUp calls: tests/test_fit_parts.rb.
   module FitParts
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[SNAP_MM MIN_AREA_MM2 MIN_LEFT_MM MAX_PIECES COVER_TOL SHIFTS_MM].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[SNAP_MM MIN_AREA_MM2 MIN_LEFT_MM MAX_PIECES COVER_TOL SHIFTS_MM FINE_WIDTH_MM FINE_EDGE_MM].each { |c| remove_const(c) if const_defined?(c, false) }
     SNAP_MM = 0.03          # SketchUp merges points closer than about 0.025 mm
     MIN_AREA_MM2 = 1e-6     # only rounding noise: a dropped sliver would leave the new end open
     MIN_LEFT_MM = 1.0       # what must be left of the part, along the direction of the cut
     MAX_PIECES = 6000
     COVER_TOL = 0.005
-    # When corners of both parts fall within a hair of each other the new end may not close. The neighbour is then
-    # read a tenth of a millimetre to the side, which is far below what can be seen or built.
-    SHIFTS_MM = [[0.0, 0.0], [0.11, 0.07], [-0.07, 0.11], [-0.11, -0.07], [0.07, -0.11], [0.17, 0.05], [-0.05, 0.17]].freeze
+    # When corners of both parts fall within a hair of each other the new end may not close, or gets faces too
+    # fine for SketchUp. The neighbour is then read a fraction of a millimetre to the side, which is far below
+    # what can be seen or built.
+    SHIFTS_MM = [[0.0, 0.0], [0.11, 0.07], [-0.07, 0.11], [-0.11, -0.07], [0.07, -0.11],
+                 [0.25, 0.13], [-0.13, 0.25], [-0.25, -0.13], [0.13, -0.25]].freeze
+    FINE_WIDTH_MM = 0.06    # SketchUp refuses a sliver narrower than this ("Points are not planar")
+    FINE_EDGE_MM = 0.05
 
     class << self
       # faces:   [{ n: unit outward normal, loops: [outer, hole, ...], tris: [[a, b, c], ...] }, ...] of one closed part.
@@ -23,12 +27,18 @@ module AISketchBridge
       # partial: true keeps the old end where no target lies ahead (a wall longer than the stair above it).
       # Returns { faces: [{ loops:, n: a vector on its outer side, from: index of the old face, end: true for the new end }], cut_mm:, added_mm:, covered: }.
       def fit(faces, dir, targets, gap: 0.0, start: MIN_LEFT_MM, partial: false)
+        best = nil
         SHIFTS_MM.each_with_index do |shift, i|
           got = attempt(faces, dir, targets, gap, start, partial, shift)
-          return got if got
+          next unless got
+
+          best = got if best.nil? || got[:finest] > best[:finest]
+          break if got[:finest] >= 1
         rescue ArgumentError
           raise if i.zero?
         end
+        return best if best
+
         raise ArgumentError, 'The new end could not be closed. Move the part by a millimetre, or fit to a simpler part.'
       end
 
@@ -66,7 +76,7 @@ module AISketchBridge
         end
         raise ArgumentError, 'The other part has too many faces here. Fit to a simpler part.' if pieces.size > MAX_PIECES
 
-        surface = conform(pieces, ends.flat_map { |i| faces[i][:loops] })
+        surface = merge_flat(conform(pieces, ends.flat_map { |i| faces[i][:loops] }))
         low = surface.flat_map { |p| p.map(&:last) }.min
         if low < foot + MIN_LEFT_MM
           raise ArgumentError, 'The other part reaches down past the far end of this one, so nothing would be left there. Shorten the part first.'
@@ -75,6 +85,7 @@ module AISketchBridge
         built = stitch(rebuild(faces, ends, surface))
         return nil unless built
 
+        finest = built.map { |f| f[:near] ? fineness(f[:loops]) : Float::INFINITY }.min
         back = ->(p) { add(add(mul(u, p[0]), mul(v, p[1])), mul(dir, p[2])) }
         built.each do |f|
           f[:loops] = f[:loops].map { |l| l.map(&back) }
@@ -82,7 +93,7 @@ module AISketchBridge
           f[:n] = f[:end] ? (f[:n] ? back[f[:n]] : dir) : faces[f[:from]][:n]
         end
         moves = moved(surface, ends.flat_map { |i| faces[i][:tris].filter_map { |t| plane(t) } })
-        { faces: built, cut_mm: [-moves.min, 0.0].max, added_mm: [moves.max, 0.0].max, covered: [covered, 1.0].min }
+        { faces: built, finest: finest, cut_mm: [-moves.min, 0.0].max, added_mm: [moves.max, 0.0].max, covered: [covered, 1.0].min }
       end
 
       def dot(a, b)
@@ -302,7 +313,7 @@ module AISketchBridge
             end
             ring.map { |x| x.is_a?(Integer) ? points[x] : x }
           end
-          f.merge(loops: loops)
+          f.merge(loops: loops, near: true)
         end
         count.values.all?(&:even?) ? out : nil
       end
@@ -349,8 +360,68 @@ module AISketchBridge
         points = rings.flat_map { |r| r[:ring] }.uniq
         rings.map do |r|
           full = r[:ring].each_with_index.flat_map { |a, i| [a] + between(a, r[:ring][(i + 1) % r[:ring].size], points) }
-          full.map { |p| [p[0], p[1], level(r[:eq], p)] }
+          { ring: full, eq: r[:eq] }
         end
+      end
+
+      # Neighbouring rings on one plane become one ring: the triangles a face was read in are no real edges, and
+      # their diagonals would leave slivers. Returns the rings lifted onto their planes.
+      def merge_flat(rings)
+        lift = ->(ring, eq) { ring.map { |p| [p[0], p[1], level(eq, p)] } }
+        owner = {}
+        rings.each_with_index { |r, i| r[:ring].each_with_index { |a, k| owner[[a, r[:ring][(k + 1) % r[:ring].size]]] = i } }
+        left = rings.each_index.to_a
+        out = []
+        until left.empty?
+          group = [left.shift]
+          eq = rings[group[0]][:eq]
+          group.each do |i|
+            ring = rings[i][:ring]
+            ring.each_with_index do |a, k|
+              j = owner[[ring[(k + 1) % ring.size], a]]
+              next unless j && left.include?(j)
+              next unless rings[j][:ring].all? { |p| (level(eq, p) - level(rings[j][:eq], p)).abs < 0.005 }
+
+              left.delete(j)
+              group << j
+            end
+          end
+          one = group.size > 1 ? outline_of(group.map { |i| rings[i][:ring] }) : nil
+          if one then out << lift.call(one, eq)
+          else group.each { |i| out << lift.call(rings[i][:ring], rings[i][:eq]) }
+          end
+        end
+        out
+      end
+
+      # The single outline around rings that share edges, nil when they leave a hole or meet in a point only.
+      def outline_of(rings)
+        edges = {}
+        rings.each do |ring|
+          ring.each_with_index do |a, k|
+            b = ring[(k + 1) % ring.size]
+            edges.key?([b, a]) ? edges.delete([b, a]) : edges[[a, b]] = true
+          end
+        end
+        follow = {}
+        edges.each_key do |a, b|
+          return nil if follow.key?(a)
+
+          follow[a] = b
+        end
+        first, = follow.first
+        ring = [first]
+        ring << follow[ring.last] while follow[ring.last] && follow[ring.last] != first && ring.size <= follow.size
+        ring.size == follow.size ? ring : nil
+      end
+
+      # At least 1 when no face is too narrow and no edge too short for SketchUp.
+      def fineness(loops)
+        ring = loops[0]
+        sides = ring.each_with_index.map { |a, i| gap3(a, ring[(i + 1) % ring.size]) }
+        sum = [0.0, 0.0, 0.0]
+        ring.each_with_index { |a, i| sum = add(sum, cross(a.zip(ring[0]).map { |x, y| x - y }, ring[(i + 1) % ring.size].zip(ring[0]).map { |x, y| x - y })) }
+        [Math.sqrt(dot(sum, sum)) / sides.sum / FINE_WIDTH_MM, sides.min / FINE_EDGE_MM].min
       end
 
       # Distance from p to the segment a-b, seen along the direction.

@@ -184,6 +184,14 @@ module AISketchBridge
       best
     end
 
+    # Is there a point of one solid within reach of the other? Tries the nearest corners first and stops at the first hit.
+    def self.within_reach?(a, b, reach)
+      [[a, b], [b, a]].any? do |from, to|
+        vertices(from).map { |p| [box_distance_point(to, p), p] }.select { |d, _| d <= reach }.sort_by(&:first)
+                      .any? { |_, p| inside?(p, to) || point_distance(p, to, reach) <= reach }
+      end
+    end
+
     def self.box_distance_point(solid, p)
       len((0..2).map { |k| [solid[:lo][k] - p[k], p[k] - solid[:hi][k], 0.0].max })
     end
@@ -377,10 +385,16 @@ module AISketchBridge
 
     def self.check_end(s, tris, dir, key, near, add)
       samples = end_samples(tris)
-      hits = near.reject { |o| o[:approx] || !ahead?(tris, dir, o) }.to_h do |o|
+      open = samples.each_index.to_a
+      hits = {}.compare_by_identity
+      # Nearest first: most ends sit fully on the part they meet, and then nothing else matters.
+      near.reject { |o| o[:approx] || !ahead?(tris, dir, o) }.sort_by { |o| box_distance_point(o, samples[0]) }.each do |o|
         faces = o[:faces].select { |f| dot(f[:n], dir) < -1e-6 && box_ahead?(tris, dir, *face_box(f)) }
-        [o, samples.map { |p| inside?(p, o) ? 0.0 : ray_distance(p, dir, faces) }]
-      end.compare_by_identity
+        cast = caster(dir, faces)
+        list = hits[o] = samples.map { |p| (d = cast.call(p)) && d <= END_TOUCH_MM ? d : (inside?(p, o) ? 0.0 : d) }
+        open.reject! { |k| list[k] && list[k] <= END_TOUCH_MM }
+        return if open.empty?
+      end
       first = hits.values.flatten.compact.min
       rows = hits.filter_map do |o, list|
         seen = list.compact
@@ -439,33 +453,38 @@ module AISketchBridge
       end
     end
 
-    # Distance from p along unit vector dir to the first of these faces that looks back at p, nil when missed.
-    def self.ray_distance(p, dir, faces)
-      back = 1.0
-      o = sub(p, mul(dir, back))
-      best = nil
-      faces.each do |f|
-        next if dot(f[:n], dir) > -1e-6
+    # Answers for a point p how far it is along unit vector dir to the first of these faces that looks back at p,
+    # nil when missed. The triangles are laid out flat once, across the direction, so that many points are cheap.
+    def self.caster(dir, faces)
+      u = dir[2].abs < 0.9 ? cross([0.0, 0.0, 1.0], dir) : cross([1.0, 0.0, 0.0], dir)
+      u = mul(u, 1.0 / len(u))
+      v = cross(dir, u)
+      flat = faces.select { |f| dot(f[:n], dir) < -1e-6 }.flat_map { |f| f[:tris] }.filter_map do |t|
+        a, b, c = t.map { |p| [dot(p, u), dot(p, v), dot(p, dir)] }
+        d = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        next if d.abs < 1e-9
 
-        f[:tris].each do |a, b, c|
-          e1 = sub(b, a); e2 = sub(c, a)
-          h = cross(dir, e2)
-          det = dot(e1, h)
-          next if det.abs < 1e-9
-
-          t0 = sub(o, a)
-          u = dot(t0, h) / det
-          next if u < -1e-6 || u > 1 + 1e-6
-
-          q = cross(t0, e1)
-          v = dot(dir, q) / det
-          next if v < -1e-6 || u + v > 1 + 1e-6
-
-          t = dot(e2, q) / det - back
-          best = [t, 0.0].max if t >= -back && (best.nil? || t < best)
-        end
+        x0, x1 = [a[0], b[0], c[0]].minmax
+        y0, y1 = [a[1], b[1], c[1]].minmax
+        [x0 - 1e-6, x1 + 1e-6, y0 - 1e-6, y1 + 1e-6, a, b, c, d]
       end
-      best
+      lambda do |p|
+        x = dot(p, u)
+        y = dot(p, v)
+        z = dot(p, dir)
+        best = nil
+        flat.each do |x0, x1, y0, y1, a, b, c, d|
+          next if x < x0 || x > x1 || y < y0 || y > y1
+
+          k = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / d
+          m = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / d
+          next if k < -1e-6 || m < -1e-6 || k + m > 1 + 1e-6
+
+          t = a[2] + (b[2] - a[2]) * k + (c[2] - a[2]) * m - z
+          best = [t, 0.0].max if t >= -1.0 && (best.nil? || t < best)
+        end
+        best
+      end
     end
 
     # ---------------------------------------------------------------- rule 1: balusters
@@ -613,7 +632,7 @@ module AISketchBridge
 
         supporters[s[:i]] = grid.near(s, HANG_MM).map { |j| solids[j] }
                                 .reject { |o| o[:lo][2] >= s[:hi][2] - TOL_MM }
-                                .select { |o| solid_distance(s, o, HANG_MM) <= HANG_MM }
+                                .select { |o| within_reach?(s, o, HANG_MM) }
                                 .map { |o| o[:i] }
       end
       loop do
@@ -683,24 +702,31 @@ module AISketchBridge
       end
     end
 
-    # Area where two parallel faces overlap when seen along normal n.
-    # True when the middle of the gap in front of each triangle of the smaller face lies inside a
-    # third part, so the two faces are not really facing an empty gap.
+    # True when a third part fills most of the space between the two faces (a chord between two gusset plates,
+    # a tread between a stair body and a post), so that they do not look at an empty gap.
     def self.gap_filled?(fa, fb, na, d, fillers)
       return false if fillers.empty?
 
-      small, toward = tri_area(fa) <= tri_area(fb) ? [fa, na] : [fb, fa[:n].map { |c| -c }]
-      small[:tris].all? do |t|
-        c = (0..2).map { |k| (t[0][k] + t[1][k] + t[2][k]) / 3.0 }
-        mid = add(c, mul(toward, d / 2.0))
-        fillers.any? { |o| box_contains?(o, mid, 0.0) && (o[:approx] || inside?(mid, o)) }
+      small, toward = tri_area(fa) <= tri_area(fb) ? [fa, na] : [fb, na.map { |c| -c }]
+      total = filled = 0.0
+      small[:tris].each do |a, b, c|
+        area = len(cross(sub(b, a), sub(c, a))) / 2.0
+        # The middle of each quarter of the triangle.
+        ab, bc, ca = [[a, b], [b, c], [c, a]].map { |p, q| mul(add(p, q), 0.5) }
+        [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]].each do |x, y, z|
+          mid = add(mul(add(add(x, y), z), 1.0 / 3.0), mul(toward, d / 2.0))
+          total += area / 4
+          filled += area / 4 if fillers.any? { |o| box_contains?(o, mid, 0.0) && (o[:approx] || inside?(mid, o)) }
+        end
       end
+      filled * 2 > total
     end
 
     def self.tri_area(face)
       face[:tris].sum { |a, b, c| len(cross(sub(b, a), sub(c, a))) / 2.0 }
     end
 
+    # Area where two parallel faces overlap when seen along normal n.
     def self.facing_area(fa, fb, n)
       u = len(cross(n, [0, 0, 1])) > 0.1 ? cross(n, [0, 0, 1]) : cross(n, [1, 0, 0])
       u = mul(u, 1.0 / len(u))

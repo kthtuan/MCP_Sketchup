@@ -148,9 +148,10 @@ all = (0...60).all? do |k|
   half = [Math.sqrt([r * r - (top - 1000)**2, 0].max) - 40, 100].max
   next true if (top - 1000)**2 + (half + 5)**2 > r * r
 
-  closed?(F.fit(prism([[r - half, top - 45], [r + half, top - 45], [r + half, top], [r - half, top]], 28, 52), k % 3 == 0 ? [-1.0, 0.0, 0.0] : RIGHT, frame)[:faces])
+  got = F.fit(prism([[r - half, top - 45], [r + half, top - 45], [r + half, top], [r - half, top]], 28, 52), k % 3 == 0 ? [-1.0, 0.0, 0.0] : RIGHT, frame)
+  closed?(got[:faces]) && got[:finest] >= 1
 end
-check('ends close when corners nearly meet and when a hair of the end is bare', all)
+check('ends close when corners nearly meet and when a hair of the end is bare, with no face too fine for SketchUp', all)
 
 # 8. A part turned in space gives the same answer.
 turn = lambda do |p|

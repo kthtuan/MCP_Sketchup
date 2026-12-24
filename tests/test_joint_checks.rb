@@ -226,4 +226,54 @@ head = box(2, 'D1_Frame_Head', 'A-DOOR', [0, 0, 2200], [900, 80, 2250])
 row = rows(J.run([floor, leg, head]), 'bar_end_open')
 check('a frame leg that stops short of the head is reported once', row.size == 1 && row[0][:i] == 1 && (row[0][:distance_mm] - 12).abs < 0.1)
 
+# A space frame: ball nodes and tubes that narrow to a cone. Rings [distance along dir, radius] around a line.
+turned = lambda do |i, name, from, dir, rings, sides|
+  u = J.cross(dir[2].abs < 0.9 ? [0, 0, 1] : [1, 0, 0], dir)
+  u = J.mul(u, 1.0 / J.len(u))
+  v = J.cross(dir, u)
+  loops = rings.map { |d, r| (0...sides).map { |k| t = 2 * Math::PI * k / sides; J.add(from, J.add(J.mul(dir, d), J.add(J.mul(u, r * Math.cos(t)), J.mul(v, r * Math.sin(t))))) } }
+  faces = loops.each_cons(2).flat_map { |a, b| (0...sides).map { |k| j = (k + 1) % sides; [a[k], a[j], b[j], b[k]] } }
+  faces = faces.map { |q| q.each_with_index.reject { |p, k| J.len(J.sub(p, q[k - 1])) < 1e-6 }.map(&:first) }.map do |q|
+    n = J.cross(J.sub(q[1], q[0]), J.sub(q[2], q[0]))
+    { n: J.mul(n, 1.0 / J.len(n)), tris: (1..q.size - 2).map { |k| [q[0], q[k], q[k + 1]] } }
+  end
+  pts = loops.flatten(1)
+  { i: i, name: name, own_name: name, tag: 'S-BEAM', material: '', faces: faces, approx: false,
+    lo: (0..2).map { |k| pts.map { |q| q[k] }.min }, hi: (0..2).map { |k| pts.map { |q| q[k] }.max } }
+end
+ball = ->(i, at) { turned[i, "Node_#{i}", at, [0.0, 0.0, 1.0], (0..12).map { |k| [-72 * Math.cos(Math::PI * k / 12), 72 * Math.sin(Math::PI * k / 12)] }, 24] }
+tube = lambda do |i, a, b, short = 0|
+  long = J.len(J.sub(b, a))
+  turned[i, "Tube_#{i}", a, J.mul(J.sub(b, a), 1.0 / long), [[72, 0], [70.1, 16.5], [126, 30], [long - 126 - short, 30], [long - 70.1 - short, 16.5], [long - 72 - short, 0]], 20]
+end
+p0 = [0.0, 0.0, 4000.0]; p1 = [2000.0, 0.0, 4000.0]; p2 = [1000.0, 1000.0, 2600.0]
+frame = [ball[0, p0], ball[1, p1], ball[2, p2], tube[3, p0, p1], tube[4, p2, p0], tube[5, p2, p1]]
+found = J.run(frame)
+check('tubes that narrow to a cone at a ball are clean', J::KEYS.all? { |k| k == 'hanging_part' || rows(found, k).empty? })
+check('  and no gap is seen between tubes that part at a node', AISketchBridge.contact_rows(frame).empty?)
+found = rows(J.run([ball[0, p0], ball[1, p1], tube[2, p0, p1, 14]]), 'bar_end_open')
+check('a tube that stops short of its ball is reported', found.size == 1 && found[0][:distance_mm].between?(8, 16))
+beam = box(0, 'B1', 'S-BEAM', [0, 0, 2700], [4000, 200, 3000])
+over = box(1, 'S2', 'S-SLAB', [0, -1000, 3020], [4000, 1000, 3140])
+check('a slab floating over a beam is still reported', AISketchBridge.contact_rows([beam, over]).map { |r| [r[0], r[1], r[3].round] } == [['gap_above', 0, 20]])
+
+# A sill runs past a moulded casing, whose section falls away from it: no fault.
+stool = box(0, 'D1_Sill', 'A-WINDOW', [0, -40, 0], [1000, 60, 30])
+nosing = prism(1, 'D1_Casing', 'A-FINISH-WALL', [[1000, -200], [1090, -200], [1090, 200], [1000, 200]], -25, 0)
+nosing[:faces] = solid(1, 'x', 'y', [[[1000, -40, -200], [1000, -40, 200], [1000, 0, 200], [1000, 0, -200]], [[1000, -40, -200], [1090, 0, -200], [1090, 0, 200], [1000, -40, 200]], [[1000, 0, -200], [1000, 0, 200], [1090, 0, 200], [1090, 0, -200]]])[:faces]
+check('a sill beside a casing is not a fault', rows(J.run([stool, nosing]), 'bar_end_open').empty?)
+
+# Two gusset plates on both faces of a chord that does not reach their corners.
+plates = [box(0, 'Plate_A', 'S-BEAM', [0, 0, 0], [300, 6, 300]), box(1, 'Plate_B', 'S-BEAM', [0, 56, 0], [300, 62, 300]), box(2, 'Chord', 'S-BEAM', [-900, 6, 40], [900, 56, 240])]
+check('plates on both faces of a chord are no gap', rows(J.run(plates), 'parts_gap').empty?)
+check('  but two plates with nothing between them are', rows(J.run(plates[0, 2]), 'parts_gap').size == 1)
+
+# The name of the door says 'casing'; its frame is no casing.
+Thing = Struct.new(:name, :definition)
+Def = Struct.new(:name)
+unit = Thing.new('D1_NEP', Def.new('D1_NEP'))
+named = ->(n) { { entity: (e = Thing.new(n, Def.new(n))), chain: [unit, e] } }
+check('a part is judged by its own name, not by that of the door', AISketchBridge.name_of_its_own(named['D1_NEP_Frame']) !~ AISketchBridge::MOLDING_NAME_RE)
+check('  and a real casing is still found', AISketchBridge.name_of_its_own(named['D1_NEP_Casing']) =~ AISketchBridge::MOLDING_NAME_RE)
+
 puts 'joint checks: OK'
