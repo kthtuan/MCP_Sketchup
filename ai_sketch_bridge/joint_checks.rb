@@ -422,7 +422,7 @@ module AISketchBridge
         # Points already covered by another part (a mullion beside a frame) are closed.
         next if beside_molding?(s, o)
 
-        left = list.each_with_index.filter_map { |d, k| d if d && hits.none? { |q, other| !q.equal?(o) && other[k] && other[k] <= END_TOUCH_MM } }
+        left = list.each_with_index.filter_map { |d, k| d if d && hits.none? { |q, other| !q.equal?(o) && other[k] && other[k] <= [END_TOUCH_MM, d - 1e-6].max } }
         next if left.empty?
 
         low, high = seen.min, left.max
@@ -480,21 +480,21 @@ module AISketchBridge
       u = dir[2].abs < 0.9 ? cross([0.0, 0.0, 1.0], dir) : cross([1.0, 0.0, 0.0], dir)
       u = mul(u, 1.0 / len(u))
       v = cross(dir, u)
-      flat = faces.select { |f| dot(f[:n], dir) < -1e-6 }.flat_map { |f| f[:tris] }.filter_map do |t|
+      flat = faces.select { |f| dot(f[:n], dir) < -1e-6 }.flat_map { |f| f[:tris].map { |t| [t, -dot(f[:n], dir)] } }.filter_map do |t, slant|
         a, b, c = t.map { |p| [dot(p, u), dot(p, v), dot(p, dir)] }
         d = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
         next if d.abs < 1e-9
 
         x0, x1 = [a[0], b[0], c[0]].minmax
         y0, y1 = [a[1], b[1], c[1]].minmax
-        [x0 - 1e-6, x1 + 1e-6, y0 - 1e-6, y1 + 1e-6, a, b, c, d]
+        [x0 - 1e-6, x1 + 1e-6, y0 - 1e-6, y1 + 1e-6, a, b, c, d, slant]
       end
       lambda do |p|
         x = dot(p, u)
         y = dot(p, v)
         z = dot(p, dir)
         best = nil
-        flat.each do |x0, x1, y0, y1, a, b, c, d|
+        flat.each do |x0, x1, y0, y1, a, b, c, d, slant|
           next if x < x0 || x > x1 || y < y0 || y > y1
 
           k = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / d
@@ -502,6 +502,8 @@ module AISketchBridge
           next if k < -1e-6 || m < -1e-6 || k + m > 1 + 1e-6
 
           t = a[2] + (b[2] - a[2]) * k + (c[2] - a[2]) * m - z
+          # Along the bar a slanting face looks further off than it is: a gap is as wide as the way straight across it.
+          t = 0.0 if t <= TOL_MM && t * slant <= END_OPEN_MM && t >= -1.0
           best = [t, 0.0].max if t >= -1.0 && (best.nil? || t < best)
         end
         best
