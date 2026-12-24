@@ -87,7 +87,7 @@ Section Fill gốc của SketchUp chỉ tô một màu. Bộ công cụ này d�
 
 ## Công cụ MCP
 
-Plugin có **34 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
+Plugin có **35 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
 
 | Công việc | Công cụ |
 | --- | --- |
