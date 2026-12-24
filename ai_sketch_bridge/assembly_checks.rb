@@ -204,7 +204,9 @@ module AISketchBridge
         o = solids[hit[1]]
         # A beam, truss member or tube is carried at its ends. What passes over or under it counts only when flat
         # faces look at each other, such as a slab floating over a beam; members that part at a node do not.
-        next unless standing || Joints.facing_faces(s, o, CONTACT_GAP_MAX_MM) { |_, _, n, _| n[2].abs > 0.3 }
+        next unless standing || Joints.facing_faces(s, o, CONTACT_GAP_MAX_MM) do |fa, fb, n, d|
+          n[2].abs > 0.3 && !Joints.gap_filled?(fa, fb, n, d, solids - [s, o])
+        end
 
         gap = Joints.solid_distance(s, o, ASSEMBLY_TOL_MM)
         [key, i, hit[1], gap, where] if gap > ASSEMBLY_TOL_MM
