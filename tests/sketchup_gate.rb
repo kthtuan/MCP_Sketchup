@@ -25,7 +25,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials scene curves geometry extrusions tags clashes sections].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials scene curves geometry extrusions wall_openings create_walls plan_check tags clashes sections approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -109,7 +109,21 @@ module AISketchBridgeGate
       sec = b.create_section(model, t.merge('name' => 'Gate Section', 'kind' => 'section', 'line_mm' => [[1500, -500], [1500, 3500]], 'look' => 'left'))
       check.call('section: created', !sec.nil? && !sec.key?('error'), sec && sec.keys.first(6))
 
-      # 7. No sample runs into another.
+      # 7. Walls from a list of parts, then the model held against the plan they were built from.
+      wall = ->(id, x0, x1, y0, y1) { { 'id' => id, 'type' => 'wall', 'storey' => 1, 'x_from' => x0, 'x_to' => x1, 'y_from' => y0, 'y_to' => y1 } }
+      house = b.create_walls(model, t.merge('parent_group' => 'Gate_House', 'origin_mm' => [10_000, 0], 'storeys' => [{ 'storey' => 1, 'base_mm' => 0, 'top_mm' => 3000 }], 'parts' => [
+        wall.call('Gate_W1', 0, 5000, 0, 200), wall.call('Gate_W2', 0, 200, 200, 4000), wall.call('Gate_W3', 4800, 5000, 200, 4000),
+        { 'id' => 'Gate_D1', 'type' => 'door', 'storey' => 1, 'x_from' => 1000, 'x_to' => 1900, 'y_from' => 0, 'y_to' => 200, 'in' => 'Gate_W1', 'height_mm' => 2200 },
+        { 'id' => 'Gate_S1', 'type' => 'window', 'storey' => 1, 'x_from' => 0, 'x_to' => 200, 'y_from' => 1500, 'y_to' => 2700, 'in' => 'Gate_W2', 'base_mm' => 900, 'height_mm' => 1300 }
+      ]))
+      check.call('walls: closed solids of the right size', house['not_solid'].empty? && house['off_size'].empty?, house.slice('not_solid', 'off_size'))
+      plan = AISketchBridge::PlanCheck.check(model)
+      check.call('walls: match their plan', plan['pass'] == 3 && plan['openings'] == 2, plan)
+      group.call('Gate_House').transform!(Geom::Transformation.rotation(ORIGIN, Z_AXIS, 180.degrees) * Geom::Transformation.translation([0, 20_000.mm, 0]))
+      plan = AISketchBridge::PlanCheck.check(model)
+      check.call('walls: a house moved and turned still matches', plan['pass'] == 3 && plan['moved_as_a_whole'], plan)
+
+      # 8. No sample runs into another.
       cl = b.check_clashes(model, t)
       check.call('no clashes between samples', cl['clash_count'].zero?, cl['clashes']&.map { |c| [c['a']['path'], c['b']['path']] })
       check.call('clash check measured solids', cl['method'] == 'solid_intersection', cl['method'])
