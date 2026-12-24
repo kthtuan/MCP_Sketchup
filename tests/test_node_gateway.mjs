@@ -660,12 +660,17 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
     await mod.callLocalTool('create_walls', { model_token: 'd'.repeat(32) + ':1', parts, storeys, defaults: { door_height_mm: 2200 }, origin_mm: [100, 0] });
     assert.deepEqual([seen[2].parts, seen[2].storeys, seen[2].defaults, seen[2].origin_mm], [parts, storeys, { door_height_mm: 2200 }, [100, 0]]);
     await assert.rejects(() => mod.callLocalTool('create_walls', { model_token: 'd'.repeat(32) + ':1', parts }), /storeys/);
+    const fits = [{ part_id: '7', to_ids: ['8'] }, { part_id: '9', to_ids: ['8', '10'], direction: [0, 0, 1], gap_mm: 3 }];
+    await mod.callLocalTool('fit_to_part', { model_token: 'd'.repeat(32) + ':1', fits });
+    assert.deepEqual(seen[3].fits, fits);
+    await assert.rejects(() => mod.callLocalTool('fit_to_part', { model_token: 'd'.repeat(32) + ':1', fits: [] }), /fits/);
   } finally {
     clearInterval(timer);
     if (prev === undefined) delete process.env.AI_SKETCH_HOME;
     else process.env.AI_SKETCH_HOME = prev;
   }
   const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+  for (const rel of ['sketchup_mcp_bridge.py', 'windows/Bridge.cs']) assert.ok(read(rel).includes(catalog.fit_to_part.description), rel);
   const description = catalog.edit_openings.description;
   assert.ok(read('sketchup_mcp_bridge.py').includes(description));
   assert.ok(read('windows/Bridge.cs').includes(description));

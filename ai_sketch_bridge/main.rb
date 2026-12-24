@@ -9,6 +9,7 @@ Sketchup.require('ai_sketch_bridge/curves')
 Sketchup.require('ai_sketch_bridge/geometry')
 Sketchup.require('ai_sketch_bridge/extrusions')
 Sketchup.require('ai_sketch_bridge/wall_openings')
+Sketchup.require('ai_sketch_bridge/fit_parts')
 Sketchup.require('ai_sketch_bridge/create_walls')
 Sketchup.require('ai_sketch_bridge/plan_check')
 Sketchup.require('ai_sketch_bridge/views')
@@ -47,6 +48,7 @@ module AISketchBridge
     File.expand_path('geometry.rb', EXTENSION_ROOT),
     File.expand_path('extrusions.rb', EXTENSION_ROOT),
     File.expand_path('wall_openings.rb', EXTENSION_ROOT),
+    File.expand_path('fit_parts.rb', EXTENSION_ROOT),
     File.expand_path('create_walls.rb', EXTENSION_ROOT),
     File.expand_path('plan_check.rb', EXTENSION_ROOT),
     File.expand_path('views.rb', EXTENSION_ROOT),
@@ -82,7 +84,7 @@ module AISketchBridge
     %w[
       model_info list_materials list_entities inspect_entities capture_view
       list_extensions select_entities read_drawing check_clashes check_model
-      create_boxes create_extrusions create_walls edit_openings create_mesh create_curves follow_me boolean_solid
+      create_boxes create_extrusions create_walls edit_openings fit_to_part create_mesh create_curves follow_me boolean_solid
       apply_materials group_entities transform_entities clone_entities
       delete_entities place_component setup_tags
       create_section update_section create_key_board
@@ -572,6 +574,8 @@ module AISketchBridge
       create_walls(model, request)
     when 'edit_openings'
       edit_openings(model, request)
+    when 'fit_to_part'
+      fit_to_part(model, request)
     when 'create_mesh'
       create_mesh(model, request)
     when 'create_curves'

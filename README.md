@@ -96,7 +96,7 @@ Plugin có **34 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gate
 | Đọc bản vẽ và kiểm tra mô hình | `read_drawing`, `check_clashes`, `check_model` |
 | Mặt cắt và hồ sơ LayOut | `create_section`, `update_section`, `create_key_board` |
 | Dựng hình | `create_walls`, `create_boxes`, `create_extrusions`, `extrude_svg`, `create_curves`, `create_mesh`, `follow_me` |
-| Chỉnh sửa | `edit_openings`, `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
+| Chỉnh sửa | `edit_openings`, `fit_to_part`, `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Tổ chức mô hình và thư viện | `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
 | Hồ sơ dự án và đọc ảnh | `save_project`, `read_project`, `crop_image` |
 | Script Ruby (tắt sẵn) | `run_ruby` |
@@ -118,6 +118,8 @@ Plugin có **34 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gate
 `create_walls` dựng **toàn bộ tường và cột của nhà trong một lệnh**, lỗ cửa khoét sẵn, các tầng chồng đúng cao độ: AI đưa thẳng danh sách bộ phận mà `read_drawing` (chế độ `recognize`) đọc được từ bản vẽ, kèm cao độ từng tầng và chiều cao cửa đã được bạn duyệt. Tường nhận được đỉnh giật cấp hoặc dốc. Mọi thứ được kiểm trước khi vẽ: sai ở đâu thì báo hết một lượt và chưa vẽ gì. Cả lệnh là một lần hỏi, một lần Ctrl+Z. Phương án đã dựng được giữ trong file .skp: từ đó `check_model` và `read_project` luôn so lại từng tường, cột, lỗ cửa với phương án, báo phần nào lệch bao nhiêu, thiếu hay thừa, kể cả khi mở chat mới. Sửa bằng `edit_openings` thì phương án được cập nhật theo; dời cả nhà thì vẫn tính là khớp và báo khoảng dời.
 
 `edit_openings` sửa, thêm, bỏ cửa đi và cửa sổ trên **tường đã dựng**, không phải dựng lại tường: giữ nguyên id, tên, tag và vật liệu. AI gọi `inspect_entities` trước để lấy danh sách lỗ (vị trí dọc tường, bậu, đỉnh, tính từ chân tường), rồi chỉ gửi số cần đổi. Dùng được cho mọi tường thẳng đứng, kể cả tường bạn tự vẽ thành một group. Bộ cửa đang đứng trong lỗ không tự dời theo.
+
+`fit_to_part` cắt hoặc kéo dài **đầu cấu kiện cho khít mặt của khối nó chạm vào**, kể cả mặt cong, dốc hay giật cấp: đố ngang dưới vòm, dầm vào cột tròn, thanh giàn vào nút, tường dưới bản thang hoặc mái dốc. Giữ nguyên id, tên, tag, vật liệu; khối bên cạnh không đổi; một lần Undo trả lại tất cả. `check_model` tự tìm các đầu còn hở (`bar_end_open`, `wall_top_open`).
 
 `capture_view` chụp được tối đa 8 góc trong một lệnh (`views`): góc có sẵn như mặt trước, mặt bên, từ trên, bốn góc phối cảnh, hoặc camera tự đặt; mỗi góc có thể ẩn vài tag, ví dụ ẩn tường để thấy cầu thang. Camera và tag của bạn được trả lại như cũ.
 

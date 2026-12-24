@@ -51,6 +51,17 @@ module AISketchBridge
         write(model, list)
       end
 
+      # fit_to_part cuts a wall to the part above it on purpose: its new box is the approved one.
+      def change_box(model, entity, tr)
+        list = stored(model)
+        entry = list.find { |e| e['entity'] == entity.persistent_id.to_s }
+        return unless entry
+
+        box = AISketchBridge.world_bounds_mm(entity, AISketchBridge.path_transform(model, entry['house'] ? [entry['house']] : []).inverse * tr)
+        entry['box'] = box['min'] + box['max']
+        write(model, list)
+      end
+
       # measured: [house, id] => { box:, openings: (nil when it cannot be read), entity: } for the parts that were found,
       # in the axes of their house. places: house => { 'mm' => [x, y, z], 'rotated_deg' => } (rotated_deg only when turned) for a house group that was moved or turned.
       def report(plan, measured, places = {})

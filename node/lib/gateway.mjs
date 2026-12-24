@@ -16,7 +16,7 @@ export const NAME = 'ai-sketch-bridge';
 export const VERSION = '2.1.0';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
 export const LOCAL_MODELING_GUIDE =
-  "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: plan_opening. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group.";
+  "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. End of a bar, beam, truss member or wall that meets a curved or sloped part: build it a little long, then fit_to_part. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: plan_opening. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group.";
 
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
   'AI Sketch Bridge provides 26 local SketchUp tools and optional read-only remote planning tools. ' +
@@ -132,6 +132,7 @@ export const KNOWN_TOOLS = [
   'create_extrusions',
   'create_walls',
   'edit_openings',
+  'fit_to_part',
   'create_mesh',
   'create_curves',
   'follow_me',
@@ -983,6 +984,35 @@ export function buildCatalog() {
       annotations: wr,
     },
     {
+      name: 'fit_to_part',
+      description: 'Cut or lengthen the end of parts so that they lie exactly on the surface of the part they meet, curved, sloped, creased or stepped: a transom or mullion under an arch, a rail between posts, a beam on a round column, truss and space-frame members on a chord, tube or node, a wall under a stair flight or sloped roof. Use it for every bar_end_open and wall_top_open row of check_model, instead of leaving a square end or guessing an angle. part_id is the part itself (not the group around it); to_ids are the parts it meets, a group counts with everything in it. A bar is fitted along its length: each end that is near the other part, or only the end that direction [x, y, z] points out of. Any other part, such as a wall, is fitted upwards unless direction says otherwise, and keeps its height where nothing is above it. gap_mm leaves a joint open on purpose. Id, name, tag and materials stay; the part it meets is not changed. Up to 64 fits, one question to the user, one Undo.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'fits'],
+        properties: {
+          model_token: { type: 'string' },
+          fits: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 64,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['part_id', 'to_ids'],
+              properties: {
+                part_id: tagSchema,
+                to_ids: { type: 'array', minItems: 1, maxItems: 16, items: tagSchema },
+                direction: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'number' } },
+                gap_mm: { type: 'number', minimum: 0, maximum: 100 },
+              },
+            },
+          },
+        },
+      },
+      annotations: wr,
+    },
+    {
       name: 'create_mesh',
       description: 'Create 1–8 true 3D polygon meshes/solids from 3D vertices_mm and face index lists (ideal for sloped hip/L-shaped roofs, gables, chamfers, stairs and angled planes).',
       inputSchema: {
@@ -1558,6 +1588,9 @@ export async function callLocalTool(tool, args) {
       requireCond(typeof args.wall_id === 'string' && Array.isArray(args.changes), 'Provide model_token, wall_id and changes.');
       payload.wall_id = args.wall_id;
       payload.changes = args.changes;
+    } else if (tool === 'fit_to_part') {
+      requireCond(Array.isArray(args.fits) && args.fits.length >= 1 && args.fits.length <= 64, 'Provide model_token and fits (1 to 64).');
+      payload.fits = args.fits;
     } else if (tool === 'create_mesh') {
       requireCond(Array.isArray(args.meshes), 'Provide model_token and meshes.');
       payload.meshes = args.meshes;

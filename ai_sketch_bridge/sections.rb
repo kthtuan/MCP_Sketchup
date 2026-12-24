@@ -149,8 +149,10 @@ module AISketchBridge
                 'parts_gap: two neighbouring parts whose faces face each other 5–50 mm apart; ' \
                 'hanging_part: a part with nothing under or beside it within 300 mm (parts on the lowest level are skipped); ' \
                 'fill_not_touching_container: soil, sand or water whose sides do not all touch their container; ' \
-                'railing_without_floor: a railing or handrail with no floor, tread or slab within 1200 mm under it. ' \
-                'Doors, windows and plants are left out of the joint checks. joints.stopped_early: the time limit was reached and later checks were skipped; ' \
+                'railing_without_floor: a railing or handrail with no floor, tread or slab within 1200 mm under it; ' \
+                'bar_end_open: the end of a bar (mullion, transom, rail, beam, truss member) that touches the next part at one spot and stands open at another, or stops 5–30 mm short of it; ' \
+                'wall_top_open: a wall top that touches a stair or roof at one spot and stands open beside it. Fix both with fit_to_part, which cuts or lengthens the end along the surface it meets. ' \
+                'Plants are left out of the joint checks, and doors and windows are only checked for bar_end_open. joints.stopped_early: the time limit was reached and later checks were skipped; ' \
                 'joints.approx_parts: parts with too many faces, measured by their box. Fix stair and railing joints by rebuilding with plan_stair or plan_stair_lines.',
       'seconds' => (Time.now.to_f - started).round(2)
     }
