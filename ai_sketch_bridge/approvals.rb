@@ -19,9 +19,9 @@ module AISketchBridge
     # Not group_entities, transform_entities or run_ruby: those can wrap or touch the user's own parts.
     CREATING_TOOLS = %w[create_boxes create_extrusions create_mesh create_curves follow_me clone_entities
                         place_component place_entourage extrude_svg].freeze
-    # A detailed library tree can hold a million edges. Past this many pieces in one pass a part is
+    # A detailed library tree can hold a million edges; reading 250,000 takes about 1.5 s. Past this many pieces in one pass a part is
     # not remembered, which only means deleting it asks.
-    MAX_PIECES = 40_000
+    MAX_PIECES = 250_000
 
     def initialize
       @prints = {}
