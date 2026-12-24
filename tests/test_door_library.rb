@@ -145,7 +145,7 @@ module AISketchBridge
 
     def model_token(_) = 'token'
     def ensure_root_editing_context(_) = nil
-    def check_deadline(_) = nil
+    def check_deadline(request) = request.fetch('deadline') > Time.now.to_f || raise('too late')
     def confirm_edit(text) = (questions << text) && answer
     def apply_tag(model, entity, tag) = entity.layer = model.layers.add(tag)
     def read_wall(entity, _) = entity.wall
@@ -158,10 +158,13 @@ module AISketchBridge
     def draw(items)
       items.map { |i| drawn << i; @unit_entities.add_group.tap { |g| g.name = i['name']; apply_tag(MODEL, g, i['tag']) }.persistent_id.to_s }
     end
-    def create_extrusions(_, args) = { 'created' => draw(args['profiles']) }
-    def follow_me(_, args) = { 'created' => draw(args['sweeps']).map { |id| { 'id' => id } } }
+    # Every drawing command of the plugin starts with these two.
+    def begin_command(args) = args.fetch('model_token') && check_deadline(args)
+    def create_extrusions(_, args) = begin_command(args) && { 'created' => draw(args['profiles']) }
+    def follow_me(_, args) = begin_command(args) && { 'created' => draw(args['sweeps']).map { |id| { 'id' => id } } }
 
     def group_entities(model, args)
+      begin_command(args)
       d = model.definitions.add(args['group_name'])
       @unit_entities.select { |e| args['target_ids'].include?(e.persistent_id.to_s) }.each { |e| @unit_entities.delete(e); d.entities << e }
       { 'group_id' => @unit_entities.add_instance(d, IDENTITY).tap { |i| i.name = args['group_name'] }.persistent_id.to_s }
@@ -219,6 +222,7 @@ refused('a plan may not run other commands', /may not run delete_entities/) do
   L.units({ 'kind' => 'doors', 'steps' => [{ 'id' => 'U1_x', 'tool' => 'delete_entities', 'args' => {} }], 'metrics' => { 'units' => [{ 'name' => 'U1' }] } }, ['U1'])
 end
 check('U1 does not take the steps of U10', L.units({ 'kind' => 'doors', 'steps' => %w[U1_a U10_a].map { |i| { 'id' => i, 'tool' => 'create_mesh', 'args' => {} } }, 'metrics' => { 'units' => [{ 'name' => 'U1' }, { 'name' => 'U10' }] } }, %w[U1 U10])['U1']['steps'].size == 1)
+check('errors name type and size, not U1', L.explain('U1: wood_flat is limited', 'U1' => a) == 'alu_door 900 x 2200: wood_flat is limited')
 check('tags and part names are made local', L.localize({ 'profiles' => [{ 'name' => 'U1_Frame', 'tag' => 'A-DOOR' }], 'parent_path' => ['A-DOOR'] }, { 'A-DOOR' => 'Cửa đi' }, 'U1', 'D7') ==
   { 'profiles' => [{ 'name' => 'D7_Frame', 'tag' => 'Cửa đi' }], 'parent_path' => ['A-DOOR'] })
 check('codes fill the first free number', L.next_code('door', %w[D1 D3 W1]) == 'D2' && L.next_code('window', %w[D1 W1]) == 'W2')
@@ -266,7 +270,7 @@ walls = storey.entities.add_group
 walls.name = 'A-WALL'
 w1 = wall(walls.entities, south, [['door', 1000, 1900, 0, 2200], ['door', 2500, 3400, 0, 2200], ['window', 4000, 5200, 900, 2300]])
 w2 = wall(walls.entities, north, [['door', 1000, 1900, 0, 2200], ['door', 3000, 3800, 0, 2200]])
-ask = ->(q) { B.place_doors(MODEL, { 'model_token' => 'token' }.merge(q)) }
+ask = ->(q) { B.place_doors(MODEL, { 'model_token' => 'token', 'deadline' => Time.now.to_f + 60 }.merge(q)) }
 id = ->(e) { e.persistent_id.to_s }
 units = -> { MODEL.definitions.select { |d| B.door_record(d) } }
 

@@ -85,6 +85,11 @@ module AISketchBridge
         end
       end
 
+      # The server knows the units as U1, U2...; the reader knows them by type and size.
+      def explain(message, specs_by_name)
+        message.to_s.gsub(/\bU\d+(?=:)/) { |name| specs_by_name[name] ? "#{specs_by_name[name]['type']} #{size_text(specs_by_name[name])}" : name }
+      end
+
       # The arguments of a step for this file: every tag by the name used here, and the parts named
       # after the code of the unit instead of its name in the plan.
       def localize(value, map, unit, code)

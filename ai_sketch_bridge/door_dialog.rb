@@ -148,7 +148,7 @@ module AISketchBridge
         named = specs.each_with_index.to_h { |s, i| ["U#{i + 1}", s] }
         step = lambda do
           AISketchBridge.run_plan_async('plan_doors', DoorLibrary.plan_arguments(named)) do |plan, error|
-            next done.call(plain(error)) if error
+            next done.call(DoorLibrary.explain(error, named)) if error
 
             begin
               found = AISketchBridge.store_door_plans(named, plan)
@@ -160,11 +160,6 @@ module AISketchBridge
           end
         end
         step.call
-      end
-
-      # "U3: alu_folding needs..." means nothing to the user, who sees no U3.
-      def plain(error)
-        error.to_s.sub(/\AU\d+: /, '')
       end
 
       def commit(model, targets, tag_map)

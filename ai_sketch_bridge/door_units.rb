@@ -273,7 +273,12 @@ module AISketchBridge
   def self.fetch_door_plans(specs)
     left = specs.each_with_index.to_h { |s, i| ["U#{i + 1}", s] }
     until left.empty?
-      found = store_door_plans(left, yield(DoorLibrary.plan_arguments(left)))
+      begin
+        plan = yield(DoorLibrary.plan_arguments(left))
+      rescue StandardError => e
+        raise DoorLibrary.explain(e.message, left)
+      end
+      found = store_door_plans(left, plan)
       raise 'The planning server returned none of the doors asked for.' if found.empty?
 
       left = left.reject { |name, _| found.include?(name) }
@@ -387,7 +392,7 @@ module AISketchBridge
       # The parts already lie inside the unit's own component.
       next if step['tool'] == 'group_entities' && step['id'].end_with?('_unit')
 
-      args = DoorLibrary.localize(step['args'], map, plan['unit'], code).merge('model_token' => model_token(model))
+      args = DoorLibrary.localize(step['args'], map, plan['unit'], code).merge('model_token' => model_token(model), 'deadline' => Time.now.to_f + 600)
       sources = step['collect_created_ids_from']
       args['target_ids'] = sources.flat_map { |id| made.fetch(id) } if sources
       result = case step['tool']
