@@ -655,6 +655,11 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
     assert.deepEqual(seen[1].views, views);
     assert.ok(seen[1].deadline - Date.now() / 1000 > 50, 'several pictures get more time');
     await assert.rejects(() => mod.callLocalTool('edit_openings', { model_token: 'd'.repeat(32) + ':1', wall_id: '42' }), /changes/);
+    const parts = [{ id: 'W1', type: 'wall', storey: 1, x_from: 0, x_to: 6000, y_from: 0, y_to: 200, from: 'measured' }, { id: 'D1', type: 'door', x_from: 900, x_to: 1800, y_from: 0, y_to: 200, in: 'W1' }];
+    const storeys = [{ storey: 1, base_mm: 0, top_mm: 3300 }];
+    await mod.callLocalTool('create_walls', { model_token: 'd'.repeat(32) + ':1', parts, storeys, defaults: { door_height_mm: 2200 }, origin_mm: [100, 0] });
+    assert.deepEqual([seen[2].parts, seen[2].storeys, seen[2].defaults, seen[2].origin_mm], [parts, storeys, { door_height_mm: 2200 }, [100, 0]]);
+    await assert.rejects(() => mod.callLocalTool('create_walls', { model_token: 'd'.repeat(32) + ':1', parts }), /storeys/);
   } finally {
     clearInterval(timer);
     if (prev === undefined) delete process.env.AI_SKETCH_HOME;
@@ -664,6 +669,7 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
   const description = catalog.edit_openings.description;
   assert.ok(read('sketchup_mcp_bridge.py').includes(description));
   assert.ok(read('windows/Bridge.cs').includes(description));
+  for (const rel of ['sketchup_mcp_bridge.py', 'windows/Bridge.cs']) assert.ok(read(rel).includes(catalog.create_walls.description), rel);
   assert.ok(read('sketchup_mcp_bridge.py').includes(catalog.capture_view.description));
   assert.ok(read('windows/Bridge.cs').includes(catalog.capture_view.description));
 });

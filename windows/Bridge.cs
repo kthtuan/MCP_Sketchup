@@ -496,7 +496,7 @@ static partial class Bridge
     static readonly string[] KnownTools = {
         "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
         "list_extensions", "select_entities", "read_drawing", "check_clashes", "check_model",
-        "create_boxes", "create_extrusions", "edit_openings", "create_mesh", "create_curves", "follow_me", "boolean_solid",
+        "create_boxes", "create_extrusions", "create_walls", "edit_openings", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component", "create_section", "update_section", "create_key_board",
         "place_entourage", "extrude_svg", "crop_image", "read_project", "save_project", "run_ruby"
@@ -547,7 +547,7 @@ static partial class Bridge
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view"
             || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model" || tool == "read_project" || tool == "crop_image";
-        bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "edit_openings" || tool == "create_mesh"
+        bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_walls" || tool == "edit_openings" || tool == "create_mesh"
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
             || tool == "delete_entities" || tool == "place_component"
@@ -663,6 +663,11 @@ static partial class Bridge
             } else if(tool == "clone_entities") {
                 Require(Read(args, "clones") is object[], "Provide model_token and clones.");
                 payload["clones"] = args["clones"];
+            } else if(tool == "create_walls") {
+                object[] houseParts = Read(args, "parts") as object[];
+                Require(houseParts != null && houseParts.Length >= 1 && houseParts.Length <= 400 && Read(args, "storeys") is object[], "Provide model_token, parts (1 to 400) and storeys.");
+                foreach (string key in new[] { "parts", "storeys", "defaults", "origin_mm", "wall_tag", "column_tag", "wall_material", "column_material" })
+                    if (args.ContainsKey(key)) payload[key] = args[key];
             } else if(tool == "edit_openings") {
                 Require(Read(args, "wall_id") is string && Read(args, "changes") is object[], "Provide model_token, wall_id and changes.");
                 payload["wall_id"] = args["wall_id"];
@@ -994,6 +999,22 @@ static partial class Bridge
                                   points_mm=pts2dSchema, holes_mm=new {type="array",maxItems=24,items=pts2dSchema}, curve_tolerance_mm=curveTolSchema,
                                   rotation_z_deg=rotSchema, rotate_deg=rot3Schema, rgb=rgbSchema, material=matSchema, tag=tagSchema }
                           }} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "create_walls", description = "Build all walls and columns of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project. Other types are listed in not_built.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","parts","storeys"},
+                      properties = new { model_token = new {type="string"}, parent_path = parentPathSchema,
+                          parts = new {type="array", minItems=1, maxItems=400, items=new {type="object", additionalProperties=false, required=new[]{"id","type"},
+                              properties = new { id = tagSchema, type = new {type="string", minLength=1, maxLength=32}, storey = new {type="integer", minimum=1, maximum=60},
+                                  x_from = new {type="number"}, x_to = new {type="number"}, y_from = new {type="number"}, y_to = new {type="number"},
+                                  @in = tagSchema, base_mm = new {type="number"}, height_mm = new {type="number"},
+                                  top_points_mm = new {type="array", minItems=2, maxItems=40, items=new {type="array", minItems=2, maxItems=2, items=new {type="number"}}},
+                                  @from = new {type="string", maxLength=64}, note = new {type="string", maxLength=400} } } },
+                          storeys = new {type="array", minItems=1, maxItems=60, items=new {type="object", additionalProperties=false, required=new[]{"storey","base_mm","top_mm"},
+                              properties = new { storey = new {type="integer", minimum=1, maximum=60}, name = tagSchema, base_mm = new {type="number"}, top_mm = new {type="number"} } } },
+                          defaults = new {type="object", additionalProperties=false,
+                              properties = new { door_height_mm = new {type="number"}, window_base_mm = new {type="number"}, window_height_mm = new {type="number"} } },
+                          origin_mm = new {type="array", minItems=2, maxItems=2, items=new {type="number"}},
+                          wall_tag = tagSchema, column_tag = tagSchema, wall_material = matSchema, column_material = matSchema } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
             new { name = "edit_openings", description = "Move, resize, add or remove doors and windows in a wall that is already built, without rebuilding the wall: it keeps its id, name, tag and material. Call inspect_entities on the wall first: its wall.openings lists each opening with an id and sizes in mm, from_mm/to_mm measured along the wall from start_mm, sill_mm/head_mm measured up from the bottom of the wall (sill 0 = door). In changes, give the id with only the sizes that change, or the id with remove: true, or no id to add an opening (from_mm, to_mm, head_mm, and sill_mm for a window). Works on any straight upright wall part. Door and window parts standing in the opening are not moved.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","wall_id","changes"},

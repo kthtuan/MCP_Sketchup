@@ -45,6 +45,7 @@ jobs:
           ruby -c ai_sketch_bridge/receipts.rb
           ruby -c ai_sketch_bridge/approvals.rb
           ruby -c ai_sketch_bridge/wall_openings.rb
+          ruby -c ai_sketch_bridge/create_walls.rb
           ruby -c ai_sketch_bridge/views.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby -c ai_sketch_bridge/drawing.rb
@@ -69,6 +70,7 @@ jobs:
           ruby tests/test_approvals.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_wall_openings.rb
+          ruby tests/test_create_walls.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_views.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

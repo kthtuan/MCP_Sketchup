@@ -27,7 +27,7 @@ SESSION_NAME = re.compile(r"[0-9a-f]{32}")
 DEFAULT_REMOTE_URL = "https://mcp.ktsdata.com/mcp"
 LOCAL_TOOLS = frozenset({
     "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
-    "create_boxes", "create_extrusions", "edit_openings", "create_mesh", "follow_me", "boolean_solid",
+    "create_boxes", "create_extrusions", "create_walls", "edit_openings", "create_mesh", "follow_me", "boolean_solid",
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
     "delete_entities", "place_component", "read_drawing", "check_clashes",
     "check_model", "create_section", "update_section", "create_key_board",
@@ -319,6 +319,64 @@ class CaptureView(BaseModel):
     fov_deg: float | None = Field(default=None, ge=10, le=100)
     hide_tags: list[str] | None = Field(default=None, max_length=64)
     zoom_to_ids: list[str] | None = Field(default=None, min_length=1, max_length=64)
+
+
+class HousePart(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: str = Field(min_length=1, max_length=64)
+    type: str = Field(min_length=1, max_length=32)
+    storey: int | None = Field(default=None, ge=1, le=60)
+    x_from: float | None = None
+    x_to: float | None = None
+    y_from: float | None = None
+    y_to: float | None = None
+    in_: str | None = Field(default=None, alias="in", min_length=1, max_length=64)
+    base_mm: float | None = None
+    height_mm: float | None = None
+    top_points_mm: list[tuple[float, float]] | None = Field(default=None, min_length=2, max_length=40)
+    from_: str | None = Field(default=None, alias="from", max_length=64)
+    note: str | None = Field(default=None, max_length=400)
+
+
+class StoreyHeights(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    storey: int = Field(ge=1, le=60)
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    base_mm: float
+    top_mm: float
+
+
+class OpeningDefaults(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    door_height_mm: float | None = None
+    window_base_mm: float | None = None
+    window_height_mm: float | None = None
+
+
+@mcp.tool()
+def create_walls(
+    model_token: str,
+    parts: list[HousePart] = Field(min_length=1, max_length=400),
+    storeys: list[StoreyHeights] = Field(min_length=1, max_length=60),
+    defaults: OpeningDefaults | None = None,
+    origin_mm: tuple[float, float] | None = None,
+    parent_path: list[str] | None = Field(default=None, min_length=1, max_length=6),
+    wall_tag: str | None = Field(default=None, min_length=1, max_length=64),
+    column_tag: str | None = Field(default=None, min_length=1, max_length=64),
+    wall_material: MaterialSpec | None = None,
+    column_material: MaterialSpec | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
+) -> dict:
+    """Build all walls and columns of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project. Other types are listed in not_built."""
+    dump = lambda m: m.model_dump(mode="json", exclude_none=True, by_alias=True)
+    payload: dict = {"model_token": model_token, "parts": [dump(p) for p in parts], "storeys": [dump(s) for s in storeys]}
+    for key, value in {"defaults": defaults, "wall_material": wall_material, "column_material": column_material}.items():
+        if value is not None:
+            payload[key] = dump(value)
+    for key, value in {"origin_mm": origin_mm, "parent_path": parent_path, "wall_tag": wall_tag, "column_tag": column_tag}.items():
+        if value is not None:
+            payload[key] = list(value) if isinstance(value, tuple) else value
+    return exchange("create_walls", 45, request_id=request_id, **payload)
 
 
 class OpeningChange(BaseModel):

@@ -130,6 +130,7 @@ export const KNOWN_TOOLS = [
   'check_model',
   'create_boxes',
   'create_extrusions',
+  'create_walls',
   'edit_openings',
   'create_mesh',
   'create_curves',
@@ -886,6 +887,71 @@ export function buildCatalog() {
       annotations: wr,
     },
     {
+      name: 'create_walls',
+      description: 'Build all walls and columns of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project. Other types are listed in not_built.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'parts', 'storeys'],
+        properties: {
+          model_token: { type: 'string' },
+          parent_path: parentPathSchema,
+          parts: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 400,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'type'],
+              properties: {
+                id: tagSchema,
+                type: { type: 'string', minLength: 1, maxLength: 32 },
+                storey: { type: 'integer', minimum: 1, maximum: 60 },
+                x_from: { type: 'number' },
+                x_to: { type: 'number' },
+                y_from: { type: 'number' },
+                y_to: { type: 'number' },
+                in: tagSchema,
+                base_mm: { type: 'number' },
+                height_mm: { type: 'number' },
+                top_points_mm: { type: 'array', minItems: 2, maxItems: 40, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } },
+                from: { type: 'string', maxLength: 64 },
+                note: { type: 'string', maxLength: 400 },
+              },
+            },
+          },
+          storeys: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 60,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['storey', 'base_mm', 'top_mm'],
+              properties: {
+                storey: { type: 'integer', minimum: 1, maximum: 60 },
+                name: tagSchema,
+                base_mm: { type: 'number' },
+                top_mm: { type: 'number' },
+              },
+            },
+          },
+          defaults: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { door_height_mm: { type: 'number' }, window_base_mm: { type: 'number' }, window_height_mm: { type: 'number' } },
+          },
+          origin_mm: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } },
+          wall_tag: tagSchema,
+          column_tag: tagSchema,
+          wall_material: matSchema,
+          column_material: matSchema,
+        },
+      },
+      annotations: wr,
+    },
+    {
       name: 'edit_openings',
       description: 'Move, resize, add or remove doors and windows in a wall that is already built, without rebuilding the wall: it keeps its id, name, tag and material. Call inspect_entities on the wall first: its wall.openings lists each opening with an id and sizes in mm, from_mm/to_mm measured along the wall from start_mm, sill_mm/head_mm measured up from the bottom of the wall (sill 0 = door). In changes, give the id with only the sizes that change, or the id with remove: true, or no id to add an opening (from_mm, to_mm, head_mm, and sill_mm for a window). Works on any straight upright wall part. Door and window parts standing in the opening are not moved.',
       inputSchema: {
@@ -1485,6 +1551,9 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'create_extrusions') {
       requireCond(Array.isArray(args.profiles), 'Provide model_token and profiles.');
       payload.profiles = args.profiles;
+    } else if (tool === 'create_walls') {
+      requireCond(Array.isArray(args.parts) && args.parts.length >= 1 && args.parts.length <= 400 && Array.isArray(args.storeys), 'Provide model_token, parts (1 to 400) and storeys.');
+      for (const k of ['parts', 'storeys', 'defaults', 'origin_mm', 'wall_tag', 'column_tag', 'wall_material', 'column_material']) if (k in args) payload[k] = args[k];
     } else if (tool === 'edit_openings') {
       requireCond(typeof args.wall_id === 'string' && Array.isArray(args.changes), 'Provide model_token, wall_id and changes.');
       payload.wall_id = args.wall_id;

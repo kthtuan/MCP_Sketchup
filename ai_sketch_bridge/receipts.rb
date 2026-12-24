@@ -18,7 +18,7 @@ module AISketchBridge
     MAX_IDS = 500
     MAX_ERROR = 300
     FILE_NAME = 'receipts.json'
-    EDIT_TOOLS = %w[create_boxes create_extrusions edit_openings create_mesh create_curves setup_tags follow_me boolean_solid
+    EDIT_TOOLS = %w[create_boxes create_extrusions create_walls edit_openings create_mesh create_curves setup_tags follow_me boolean_solid
                     apply_materials group_entities transform_entities clone_entities delete_entities place_component
                     create_section update_section create_key_board place_entourage run_ruby extrude_svg
                     save_project].freeze
