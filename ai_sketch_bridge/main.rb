@@ -71,7 +71,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.8.5'
+    '1.9.0'
   end
 
   def self.protocol_version

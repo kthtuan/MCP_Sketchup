@@ -230,7 +230,7 @@ module AISketchBridge
         list.each { |b, spec, _| made << [b, extrude_group(model, target, spec, []), spec] }
       end
       PlanCheck.remember(model, made.map do |b, group, spec|
-        { 'id' => b[:id], 'entity' => group.persistent_id.to_s, 'box' => spec_box(spec).flatten.map { |v| v.round(1) }, 'openings' => PlanCheck.openings(b[:rows]) }
+        { 'id' => b[:id], 'entity' => group.persistent_id.to_s, 'house' => parent.first, 'origin' => origin, 'box' => spec_box(spec).flatten.map { |v| v.round(1) }, 'openings' => PlanCheck.openings(b[:rows]) }
       end)
       model.commit_operation
     rescue StandardError

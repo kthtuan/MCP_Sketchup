@@ -142,7 +142,7 @@ module AISketchBridge
                 'molding_inside_wall_or_opening: a moulding or casing grouped inside a wall, door or window; keep it a group of its own. ' \
                 'unnamed_top_level: a top-level group with no name. ' \
                 'size_checks: the approved sizes kept by save_project locked_sizes, measured again (pass, fail, unverified with a reason). ' \
-                'plan_check: every wall, column and opening built with create_walls, compared with the plan it was built from (null when there is none); a change the user wants goes through edit_openings or create_walls, which update the plan. ' \
+                'plan_check: every wall, column and opening built with create_walls, compared with the plan it was built from (null when there is none); a change the user wants goes through edit_openings or create_walls, which update the plan. moved_as_a_whole and deleted_as_a_whole name a house that was moved or removed as one: no fault, but tell the user. ' \
                 'gap_below and gap_above: a column or wall that stops 1–300 mm short of the part below or above it, measured on its faces. ' \
                 'Joints, measured on real faces with a 5 mm tolerance (distance_mm is the measured gap; other is the part it was measured to): ' \
                 'baluster_top_off_rail and baluster_foot_off_floor: a tall thin railing post whose top does not touch a handrail or whose foot does not stand on a tread or slab; ' \
