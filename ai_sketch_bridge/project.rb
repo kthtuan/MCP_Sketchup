@@ -24,7 +24,7 @@ module AISketchBridge
       def read(model)
         raw = model.get_attribute(DICT, 'record')
         unless raw.is_a?(String) && !raw.empty?
-          return { 'record' => nil, 'revision' => 0, 'saved_at' => nil, 'images' => [], 'locked_sizes' => [], 'size_checks' => [] }
+          return { 'record' => nil, 'revision' => 0, 'saved_at' => nil, 'images' => [], 'locked_sizes' => [], 'size_checks' => [], 'plan_check' => PlanCheck.check(model) }
         end
 
         record = begin
@@ -38,7 +38,8 @@ module AISketchBridge
           'saved_at' => model.get_attribute(DICT, 'saved_at'),
           'images' => stored_images(model).map { |img| image_status(img) },
           'locked_sizes' => stored_locked_sizes(model),
-          'size_checks' => size_checks(model)
+          'size_checks' => size_checks(model),
+          'plan_check' => PlanCheck.check(model)
         }
       end
 

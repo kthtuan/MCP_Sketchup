@@ -23,15 +23,30 @@ module AISketchBridge
 
     current_entities = model.entities
     path_segments.each do |seg|
+      added = false
       group = current_entities.grep(Sketchup::Group).find { |g| g.name == seg }
       unless group
         group = current_entities.add_group
         group.name = seg
+        added = true
       end
       tag_path_group(model, group, seg)
+      @run_parts&.record_container(group) if added && auto_approve?
       current_entities = group.entities
     end
     current_entities
+  end
+
+  # Where the axes of a group path stand in the model: identity unless one of its groups was moved or turned.
+  def self.path_transform(model, path_segments)
+    entities = model.entities
+    (path_segments || []).reduce(IDENTITY) do |tr, seg|
+      group = entities.grep(Sketchup::Group).find { |g| g.name == seg }
+      break tr unless group
+
+      entities = group.entities
+      tr * group.transformation
+    end
   end
 
   # A path segment named like an existing tag (LVL-01, A-RAILING, m_metal...)
@@ -449,6 +464,8 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     deleted_ids = []
+    # With a group go the parts in it: once Undo brings them back they are the user's to keep.
+    inside = @run_parts ? collect_instances_with_tr(matched.map { |e| e.definition.entities }.flat_map(&:to_a)).map { |e, _| e.persistent_id.to_s } : []
     model.start_operation('Delete Entities', true)
     begin
       matched.each do |e|
@@ -461,7 +478,7 @@ module AISketchBridge
       model.abort_operation
       raise
     end
-    @run_parts&.forget(deleted_ids)
+    @run_parts&.forget(deleted_ids + inside)
     { 'deleted_count' => deleted_ids.size, 'deleted_ids' => deleted_ids }
   end
 

@@ -25,6 +25,7 @@ module AISketchBridge
 
     def initialize
       @prints = {}
+      @containers = {}
     end
 
     def size
@@ -40,28 +41,45 @@ module AISketchBridge
       end
     end
 
+    # A house, storey or tag group this run made to hold its parts.
+    def record_container(group)
+      @containers[group.persistent_id.to_s] = shell(group)
+    end
+
     def untouched?(entities)
       cache = {}
       @left = MAX_PIECES
-      !entities.empty? && entities.all? do |e|
-        saved = @prints[e.persistent_id.to_s]
-        saved && saved == print_of(e, cache)
-      end
+      !entities.empty? && entities.all? { |e| own?(e, cache) }
     end
 
     # A part the user brings back with Undo after a delete is kept on purpose: ask next time.
     def forget(ids)
-      ids.each { |id| @prints.delete(id.to_s) }
+      ids.each do |id|
+        @prints.delete(id.to_s)
+        @containers.delete(id.to_s)
+      end
     end
 
     private
+
+    # A container counts as made by this run while it is where it was put and holds nothing but parts of this run.
+    def own?(entity, cache)
+      id = entity.persistent_id.to_s
+      return @prints[id] == print_of(entity, cache) if @prints.key?(id)
+      return false unless @containers.key?(id) && @containers[id] == shell(entity)
+
+      entity.definition.entities.all? { |e| e.respond_to?(:definition) && own?(e, cache) }
+    end
+
+    def shell(entity)
+      [entity.name.to_s, label(entity.layer), label(entity.material), entity.hidden?, entity.locked?, entity.transformation.to_a.map { |v| v.round(5) }]
+    end
 
     def print_of(entity, cache)
       inside = contents(entity.definition, cache)
       return nil unless inside
 
-      Digest::SHA256.hexdigest([entity.name.to_s, label(entity.layer), label(entity.material), entity.hidden?, entity.locked?,
-                                entity.transformation.to_a.map { |v| v.round(5) }, inside].inspect)
+      Digest::SHA256.hexdigest([*shell(entity), inside].inspect)
     end
 
     def contents(definition, cache)

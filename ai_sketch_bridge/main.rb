@@ -10,6 +10,7 @@ Sketchup.require('ai_sketch_bridge/geometry')
 Sketchup.require('ai_sketch_bridge/extrusions')
 Sketchup.require('ai_sketch_bridge/wall_openings')
 Sketchup.require('ai_sketch_bridge/create_walls')
+Sketchup.require('ai_sketch_bridge/plan_check')
 Sketchup.require('ai_sketch_bridge/views')
 Sketchup.require('ai_sketch_bridge/tags')
 Sketchup.require('ai_sketch_bridge/drawing')
@@ -47,6 +48,7 @@ module AISketchBridge
     File.expand_path('extrusions.rb', EXTENSION_ROOT),
     File.expand_path('wall_openings.rb', EXTENSION_ROOT),
     File.expand_path('create_walls.rb', EXTENSION_ROOT),
+    File.expand_path('plan_check.rb', EXTENSION_ROOT),
     File.expand_path('views.rb', EXTENSION_ROOT),
     File.expand_path('tags.rb', EXTENSION_ROOT),
     File.expand_path('drawing.rb', EXTENSION_ROOT),
@@ -69,7 +71,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.8.5'
+    '1.9.0'
   end
 
   def self.protocol_version

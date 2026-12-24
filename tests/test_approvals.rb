@@ -232,6 +232,31 @@ Dir.mktmpdir do |dir|
   asked, = ask.call([d])
   check('a part brought back with Undo asks') { asked == 1 && model.parts.key?(d.to_i) }
 
+  house = lambda do |id, parts|
+    group = Part.new(id, 0)
+    group.definition = Definition.new(parts)
+    group
+  end
+  runs = B::RunParts.new
+  wall = Part.new(9101)
+  storey = house.call(9102, [wall])
+  whole = house.call(9103, [storey])
+  runs.record([wall])
+  check('a group the run did not make asks, whatever is in it') { !runs.untouched?([whole]) }
+  [storey, whole].each { |g| runs.record_container(g) }
+  check('a house made by the run with only its own parts is its own') { runs.untouched?([whole]) }
+  whole.transformation = Tr.new([1.0, 0.0, 7.0])
+  check('a house the user moved asks') { !runs.untouched?([whole]) && runs.untouched?([storey]) }
+  whole.transformation = Tr.new([1.0, 0.0, 0.0])
+  storey.definition.entities << Part.new(9104)
+  check('a part of the user inside it asks') { !runs.untouched?([whole]) }
+  storey.definition.entities.pop
+  whole.definition.entities << Edge.new(5.0, Box.new(Point.new(0, 0, 0)))
+  check('a line drawn loose in the house asks') { !runs.untouched?([whole]) }
+  whole.definition.entities.pop
+  runs.forget([9101])
+  check('so does a part brought back with Undo') { !runs.untouched?([whole]) }
+
   heavy = Part.new(9000, B::RunParts::MAX_PIECES + 1)
   runs = B::RunParts.new
   runs.record([heavy])
