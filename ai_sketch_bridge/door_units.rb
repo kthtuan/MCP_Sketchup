@@ -176,10 +176,10 @@ module AISketchBridge
     settings = DoorLibrary.settings_for(type, given, old)
     target[:spec] = if target[:wall]
                       o = target[:opening]
-                      DoorLibrary.spec(type, o[:to] - o[:from], o[:head] - o[:sill], target[:wall][:flat][:thickness], settings)
+                      DoorLibrary.spec(type, o[:to] - o[:from], o[:head] - o[:sill], target[:wall][:flat][:thickness], settings, o[:kind] == 'door')
                     else
                       s = target[:door][:stand] ||= door_stand(target[:door])
-                      DoorLibrary.spec(type, s[:width], s[:height], old['wall_mm'], settings)
+                      DoorLibrary.spec(type, s[:width], s[:height], old['wall_mm'], settings, old['at_floor'] == true)
                     end
   end
 
@@ -356,7 +356,7 @@ module AISketchBridge
         definition = built[key]
         unless definition
           plan = @door_plans.fetch(key)
-          definition = built[key] = build_door(model, t[:spec], t[:kind], plan, map)
+          definition = built[key] = build_door(model, t[:spec], plan, map)
           code = definition.get_attribute(DOOR_DICT, 'door_code')
           notes.concat(plan['notes'].map { |n| "#{code}: #{n}" })
         end
@@ -374,18 +374,21 @@ module AISketchBridge
   end
 
   def self.door_schedule(model, placements)
-    definitions = placements.map { |p| p['code'] }.uniq
-    door_definitions(model).values.select { |d| definitions.include?(d.get_attribute(DOOR_DICT, 'door_code')) }.map do |d|
-      spec = door_record(d)['spec']
-      { 'code' => d.get_attribute(DOOR_DICT, 'door_code'), 'type' => spec['type'], 'width_mm' => spec['width_mm'], 'height_mm' => spec['height_mm'],
-        'count_in_model' => d.count_used_instances }
+    codes = placements.map { |p| p['code'] }.uniq
+    door_definitions(model).values.group_by { |d| d.get_attribute(DOOR_DICT, 'door_code') }.slice(*codes).map do |code, list|
+      spec = door_record(list.first)['spec']
+      { 'code' => code, 'type' => spec['type'], 'width_mm' => spec['width_mm'], 'height_mm' => spec['height_mm'],
+        'count_in_model' => list.sum(&:count_used_instances) }
     end
   end
 
-  def self.build_door(model, spec, kind, plan, map)
-    taken = model.definitions.map { |d| d.get_attribute(DOOR_DICT, 'door_code') }.compact
-    code = DoorLibrary.next_code(kind, taken)
-    definition = model.definitions.add("#{code} #{plan['title']} #{DoorLibrary.size_text(spec)}")
+  def self.build_door(model, spec, plan, map)
+    tag = DoorLibrary.unit_tag(plan['steps'])
+    records = model.definitions.map { |d| door_record(d) }.compact
+    twin = records.find { |r| DoorLibrary.code_key(r['spec']) == DoorLibrary.code_key(spec) }
+    code = twin ? twin['code'] : DoorLibrary.next_code(tag, records.map { |r| r['code'] })
+    open = spec['open_deg'].to_f.positive? ? " mở #{spec['open_deg'].round}°" : ''
+    definition = model.definitions.add("#{code} #{plan['title']} #{DoorLibrary.size_text(spec)}#{open}")
     made = {}
     @unit_entities = definition.entities
     plan['steps'].each do |step|
@@ -405,6 +408,7 @@ module AISketchBridge
     end
     definition.set_attribute(DOOR_DICT, 'door_spec', JSON.generate(spec))
     definition.set_attribute(DOOR_DICT, 'door_code', code)
+    definition.set_attribute(DOOR_DICT, 'door_tag', tag)
     definition
   ensure
     @unit_entities = nil
@@ -412,7 +416,7 @@ module AISketchBridge
 
   def self.put_door(model, target, definition, map, replaced)
     code = definition.get_attribute(DOOR_DICT, 'door_code')
-    tag = target[:kind] == 'window' ? 'A-WINDOW' : 'A-DOOR'
+    tag = definition.get_attribute(DOOR_DICT, 'door_tag') || 'A-DOOR'
     tag = map[tag] || tag
     door = target[:door]
     world = if target[:wall]
@@ -427,6 +431,7 @@ module AISketchBridge
       replaced << entity.definition unless entity.definition == definition
       entity.definition = definition
       entity.transformation = door[:parent_tr].inverse * world
+      apply_tag(model, entity, tag)
     else
       entities, parent_tr = door_container(model, target[:wall], tag)
       entity = entities.add_instance(definition, parent_tr.inverse * world)

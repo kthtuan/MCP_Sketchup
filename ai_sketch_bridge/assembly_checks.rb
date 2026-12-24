@@ -133,6 +133,9 @@ module AISketchBridge
       own_tag = part[:entity].layer ? part[:entity].layer.name : ''
       next unless own =~ MOLDING_NAME_RE || own_tag =~ /MOLD|TRIM/i
 
+      # The casing of a library unit belongs to its component and is replaced with it.
+      next if part[:chain].any? { |e| e.definition.respond_to?(:get_attribute) && e.definition.get_attribute('AISketchBridge', 'door_spec') }
+
       host = part[:chain][0..-2].find { |e| e.layer && e.layer.name =~ HOST_TAG_RE }
       found['molding_inside_wall_or_opening'] << part.merge(detail: "inside #{host.layer.name} '#{host.name}'") if host
     end

@@ -67,5 +67,14 @@ check('a bar with no frame near it is reported as such', alone == { 'opening_par
 past = rows(front(group('A', WINDOW), 0), part('A2_Mullion', [880, 82, 100], [920, 118, 2400]))
 check('a bar running past its frame is reported', past == { 'bar_past_frame' => ['A2_Mullion'] }, past.inspect)
 
+# A casing kept inside a door group is reported; inside a unit of the door library it belongs there.
+Bare = Struct.new(:entities)
+nested = group('A-DOOR', Layer.new('A-DOOR'))
+unit = group('D1')
+unit.definition.define_singleton_method(:get_attribute) { |dict, key| dict == 'AISketchBridge' && key == 'door_spec' ? '{}' : nil }
+casings = ->(*around) { B.check_structure(Bare.new([]), [part('U1_Casing', [0, 0, 0], [70, 20, 2200], *around, layer: Layer.new('A-FINISH-WALL'))])['molding_inside_wall_or_opening'].size }
+check('a casing inside a door group is reported', casings.call(nested) == 1)
+check('but not the casing of a library door', casings.call(unit, nested).zero?)
+
 abort "#{$failed} checks failed" if $failed.positive?
 puts 'All checks passed.'

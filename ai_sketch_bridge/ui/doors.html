@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>Thư viện cửa</title>
 <style>
+  [hidden] { display: none !important; }
   * { box-sizing: border-box; }
   body { font: 13px "Segoe UI", sans-serif; margin: 0; color: #1f2a33; background: #f6f7f8; display: flex; flex-direction: column; height: 100vh; }
   header { padding: 10px 14px 0; background: #243B4A; color: #fff; }
@@ -63,6 +64,7 @@
     <div class="fields">
       <label>Bản lề (nhìn từ ngoài)<select id="hinge"><option value="">Theo mẫu</option><option value="left">Bên trái</option><option value="right">Bên phải</option><option value="both">Hai bên</option></select></label>
       <label>Hướng mở<select id="swing"><option value="">Theo mẫu</option><option value="in">Vào trong</option><option value="out">Ra ngoài</option></select></label>
+      <label id="facesbox">Nẹp cửa gỗ<select id="casing_faces"><option value="">Theo mẫu</option><option value="outside">Mặt ngoài</option><option value="inside">Mặt trong</option><option value="both">Cả hai mặt</option></select></label>
       <label>Góc mở cánh (độ)<input type="number" id="open_deg" min="0" max="90" step="5" placeholder="0"></label>
       <label>Số cánh<input type="number" id="leaves" min="1" max="8" placeholder="Tự tính"></label>
       <label>Màu, vật liệu<select id="color"></select></label>
@@ -159,6 +161,7 @@ function fill(s) {
   $('swing').value = s.swing || '';
   $('open_deg').value = s.open_deg === undefined ? '' : s.open_deg;
   $('leaves').value = o.leaves || '';
+  $('casing_faces').value = o.casing_faces || '';
   SIZES.forEach(function (k) { $(k).value = p[k] === undefined ? '' : p[k]; });
   colors(m.leaf ? JSON.stringify(m.leaf) : '');
   // What this window has no field for stays with the door.
@@ -172,6 +175,7 @@ function choice() {
   var color = $('color').value ? JSON.parse($('color').value) : undefined;
   var painted = type === 'hidden' ? ['leaf'] : t && t.system === 'wood' ? ['frame', 'leaf', 'casing'] : ['frame', 'leaf'];
   put(o, 'leaves', number('leaves'));
+  put(o, 'casing_faces', t && t.system === 'wood' && type !== 'hidden' ? $('casing_faces').value : '');
   SIZES.forEach(function (k) { put(p, k, number(k)); });
   painted.forEach(function (k) { put(m, k, color); });
   keep(o, 'profile', p);
@@ -187,6 +191,8 @@ function choice() {
 }
 function changed() { buttons(); sketchup.choose(JSON.stringify(choice())); }
 function buttons() {
+  var t = typeOf(type);
+  $('facesbox').hidden = !t || t.system !== 'wood' || type === 'hidden';
   var n = selection ? selection.doors + selection.windows + selection.filled : 0;
   $('pick').disabled = $('save').disabled = !type;
   $('apply').disabled = $('same').disabled = !type || !n;
@@ -251,7 +257,7 @@ function toast(t) { msg(t.message, !t.ok); }
 function flipDone() { $('flip').checked = false; }
 
 document.querySelectorAll('[role=tab]').forEach(function (b) { b.onclick = function () { tab = b.dataset.tab; render(); }; });
-['hinge', 'swing', 'open_deg', 'leaves', 'color', 'flip'].concat(SIZES).forEach(function (id) { $(id).onchange = changed; });
+['hinge', 'swing', 'open_deg', 'leaves', 'casing_faces', 'color', 'flip'].concat(SIZES).forEach(function (id) { $(id).onchange = changed; });
 $('pick').onclick = function () { send('pick'); };
 $('apply').onclick = function () { send('apply', 'selection'); };
 $('same').onclick = function () { send('apply', 'same'); };

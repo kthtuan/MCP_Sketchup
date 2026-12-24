@@ -179,10 +179,11 @@ module AISketchBridge
     steps = args['openings'].flat_map do |o|
       n = o['name']
       path = %w[Library Unit A-DOOR]
+      tag = o['type'] =~ /window|fixed/ ? 'A-WINDOW' : 'A-DOOR'
       [{ 'id' => "#{n}_frame_1", 'tool' => 'create_extrusions', 'args' => { 'parent_path' => path, 'profiles' => [{ 'name' => "#{n}_Frame", 'tag' => 'A-DOOR' }] } },
        { 'id' => "#{n}_leaf_1_parts", 'tool' => 'create_extrusions', 'args' => { 'parent_path' => path, 'profiles' => [{ 'name' => "#{n}_Leaf", 'tag' => 'A-DOOR' }] } },
        { 'id' => "#{n}_leaf_1", 'tool' => 'group_entities', 'args' => { 'parent_path' => path, 'group_name' => "#{n}_Leaf_1", 'as_component' => true, 'tag' => 'A-DOOR' }, 'collect_created_ids_from' => ["#{n}_leaf_1_parts"] },
-       { 'id' => "#{n}_unit", 'tool' => 'group_entities', 'args' => { 'parent_path' => path, 'group_name' => n, 'as_component' => true, 'tag' => 'A-DOOR' }, 'collect_created_ids_from' => ["#{n}_frame_1", "#{n}_leaf_1"] },
+       { 'id' => "#{n}_unit", 'tool' => 'group_entities', 'args' => { 'parent_path' => path, 'group_name' => n, 'as_component' => true, 'tag' => tag }, 'collect_created_ids_from' => ["#{n}_frame_1", "#{n}_leaf_1"] },
        { 'id' => "#{n}_casing", 'tool' => 'follow_me', 'args' => { 'parent_path' => path, 'sweeps' => [{ 'name' => "#{n}_Casing", 'tag' => 'A-FINISH-WALL' }] } }]
     end
     { 'kind' => 'doors', 'steps' => steps, 'metrics' => { 'units' => units, 'warnings' => ["#{args['openings'][0]['name']}: 2 leaves"] } }
@@ -225,7 +226,9 @@ check('U1 does not take the steps of U10', L.units({ 'kind' => 'doors', 'steps' 
 check('errors name type and size, not U1', L.explain('U1: wood_flat is limited', 'U1' => a) == 'alu_door 900 x 2200: wood_flat is limited')
 check('tags and part names are made local', L.localize({ 'profiles' => [{ 'name' => 'U1_Frame', 'tag' => 'A-DOOR' }], 'parent_path' => ['A-DOOR'] }, { 'A-DOOR' => 'Cửa đi' }, 'U1', 'D7') ==
   { 'profiles' => [{ 'name' => 'D7_Frame', 'tag' => 'Cửa đi' }], 'parent_path' => ['A-DOOR'] })
-check('codes fill the first free number', L.next_code('door', %w[D1 D3 W1]) == 'D2' && L.next_code('window', %w[D1 W1]) == 'W2')
+check('codes fill the first free number', L.next_code('A-DOOR', %w[D1 D3 W1]) == 'D2' && L.next_code('A-WINDOW', %w[D1 W1]) == 'W2')
+check('a type on the floor is planned without a sill, unless asked for', L.plan_arguments('U1' => L.spec('alu_fixed', 2000, 2400, 200, {}, true))['openings'][0].then { |q| q['options'] == { 'sill' => false } && !q.key?('at_floor') } &&
+  !L.plan_arguments('U1' => L.spec('alu_window', 1200, 1400, 200))['openings'][0].key?('options'))
 
 # --- where a unit stands
 south = { origin: [0, 0, 0], along: [1, 0], length: 6000, thickness: 200 }
@@ -319,6 +322,13 @@ check('and it stays that way until flipped again', close(beside.entities[0].tran
 loose = MODEL.entities.add_instance(d1, Geom::Transformation.new([[1.5, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 20_000, 0]))
 ask.call('door_ids' => [id.call(loose)])
 check('a unit stretched by hand becomes a true unit of that width', B.door_record(loose.definition)['spec']['width_mm'] == 1350 && close(loose.transformation.axes, IDENTITY.axes))
+
+# leaves drawn open: another component, the same code
+r = ask.call('door_ids' => [id.call(beside.entities[3])], 'open_deg' => 60)
+check('an open door keeps its code', r['placements'][0]['code'] == 'D2' && beside.entities[3].definition.name.end_with?('mở 60°'), r)
+r = ask.call('openings' => [{ 'wall_id' => id.call(w2), 'opening_id' => 'o2', 'open_deg' => 0, 'type' => 'alu_fixed' }])
+check('fixed glass on the floor is a window by code and tag', r['placements'][0]['code'] == 'W1' && beside.entities[3].layer.name == 'A-WINDOW', r)
+ask.call('openings' => [{ 'wall_id' => id.call(w2), 'opening_id' => 'o2', 'type' => 'wood_flat' }])
 
 # a door of another library in an opening
 foreign = walls.entities.add_instance(MODEL.definitions.add('Door 2D'), Geom::Transformation.new(IDENTITY.axes, [4000, 50, 900]))

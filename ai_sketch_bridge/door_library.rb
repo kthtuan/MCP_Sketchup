@@ -24,12 +24,14 @@ module AISketchBridge
 
     class << self
       # What decides the shape of a unit. Two openings with the same spec share one component.
-      def spec(type, width, height, wall, settings = {})
+      # at_floor: the opening goes down to the floor, where a window type gets no sill to trip over.
+      def spec(type, width, height, wall, settings = {}, at_floor = false)
         raise ArgumentError, "Unknown door type: #{type.inspect}" unless type.is_a?(String) && TYPE_RE.match?(type)
 
         check_settings(settings)
         out = { 'type' => type, 'width_mm' => tidy(width), 'height_mm' => tidy(height), 'wall_mm' => tidy(wall) }
         SETTINGS.each { |k| out[k] = settings[k] unless settings[k].nil? || settings[k] == {} }
+        out['at_floor'] = true if at_floor
         out
       end
 
@@ -47,6 +49,11 @@ module AISketchBridge
         Digest::SHA256.hexdigest(JSON.generate(sorted(spec)))
       end
 
+      # The code of a unit in the door schedule stays the same however far its leaves are drawn open.
+      def code_key(spec)
+        key(spec.reject { |k, _| k == 'open_deg' })
+      end
+
       # A new unit starts from what stood there: the same type keeps its settings unless they are
       # given again; another type starts from its own defaults and keeps only the hinge side.
       def settings_for(type, given, old_spec)
@@ -62,7 +69,17 @@ module AISketchBridge
       # Arguments of plan_doors: every unit at the origin, to be moved into its opening afterwards.
       def plan_arguments(specs_by_name)
         { 'project' => 'Library', 'level' => 'Unit',
-          'openings' => specs_by_name.map { |name, s| { 'name' => name, 'origin_mm' => [0, 0, 0] }.merge(s) } }
+          'openings' => specs_by_name.map do |name, s|
+            q = { 'name' => name, 'origin_mm' => [0, 0, 0] }.merge(s)
+            q['options'] = { 'sill' => false }.merge(q['options'] || {}) if q.delete('at_floor')
+            q
+          end }
+      end
+
+      # The tag of the unit itself: a glazed wall is a window also where it stands on the floor.
+      def unit_tag(steps)
+        unit = steps.find { |s| s['id'].to_s.end_with?('_unit') }
+        (unit && unit['args']['tag']) || 'A-DOOR'
       end
 
       # The answer of plan_doors by unit name: the steps to run, the title and the notes of each.
@@ -195,8 +212,8 @@ module AISketchBridge
       end
 
       # D1, D2... for doors and W1, W2... for windows; the next number that is free.
-      def next_code(kind, taken)
-        prefix = kind == 'window' ? 'W' : 'D'
+      def next_code(tag, taken)
+        prefix = tag == 'A-WINDOW' ? 'W' : 'D'
         n = 1
         n += 1 while taken.include?("#{prefix}#{n}")
         "#{prefix}#{n}"
