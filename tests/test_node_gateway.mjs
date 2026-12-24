@@ -624,3 +624,46 @@ test('locked sizes are checked the same way before SketchUp sees them', async ()
   assert.match(read('ai_sketch_bridge/sections.rb'), /'size_checks' => size_checks/);
   assert.match(read('ai_sketch_bridge/project.rb'), /'size_checks' => size_checks\(model\)/);
 });
+
+test('edit_openings and capture views reach SketchUp as sent, in all three gateways', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  const catalog = Object.fromEntries(mod.buildCatalog().map((t) => [t.name, t]));
+  assert.equal(catalog.edit_openings.annotations.readOnlyHint, false);
+  assert.deepEqual(catalog.edit_openings.inputSchema.required, ['model_token', 'wall_id', 'changes']);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'asb-openings-'));
+  const session = path.join(home, '.ai_sketch_bridge', 'd'.repeat(32));
+  fs.mkdirSync(session, { recursive: true });
+  fs.writeFileSync(path.join(session, 'alive'), '');
+  const seen = [];
+  const timer = setInterval(() => {
+    for (const f of fs.readdirSync(session).filter((n) => n.endsWith('.request'))) {
+      seen.push(JSON.parse(fs.readFileSync(path.join(session, f), 'utf8')));
+      fs.unlinkSync(path.join(session, f));
+      fs.writeFileSync(path.join(session, f.replace('.request', '.response')), JSON.stringify({ ok: true, result: { done: true } }));
+    }
+  }, 20);
+  const prev = process.env.AI_SKETCH_HOME;
+  process.env.AI_SKETCH_HOME = home;
+  try {
+    const changes = [{ id: 'o1', sill_mm: 900 }, { id: 'o2', remove: true }];
+    await mod.callLocalTool('edit_openings', { model_token: 'd'.repeat(32) + ':1', wall_id: '42', changes });
+    assert.equal(seen[0].wall_id, '42');
+    assert.deepEqual(seen[0].changes, changes);
+    assert.match(seen[0].request_id, /^[0-9a-f]{32}$/);
+    const views = [{ preset: 'front' }, { name: 'stair', eye_mm: [0, 0, 0], target_mm: [1, 1, 1], hide_tags: ['A-WALL'] }];
+    await mod.callLocalTool('capture_view', { views });
+    assert.deepEqual(seen[1].views, views);
+    assert.ok(seen[1].deadline - Date.now() / 1000 > 50, 'several pictures get more time');
+    await assert.rejects(() => mod.callLocalTool('edit_openings', { model_token: 'd'.repeat(32) + ':1', wall_id: '42' }), /changes/);
+  } finally {
+    clearInterval(timer);
+    if (prev === undefined) delete process.env.AI_SKETCH_HOME;
+    else process.env.AI_SKETCH_HOME = prev;
+  }
+  const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+  const description = catalog.edit_openings.description;
+  assert.ok(read('sketchup_mcp_bridge.py').includes(description));
+  assert.ok(read('windows/Bridge.cs').includes(description));
+  assert.ok(read('sketchup_mcp_bridge.py').includes(catalog.capture_view.description));
+  assert.ok(read('windows/Bridge.cs').includes(catalog.capture_view.description));
+});

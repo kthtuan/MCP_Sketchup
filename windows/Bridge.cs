@@ -496,7 +496,7 @@ static partial class Bridge
     static readonly string[] KnownTools = {
         "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
         "list_extensions", "select_entities", "read_drawing", "check_clashes", "check_model",
-        "create_boxes", "create_extrusions", "create_mesh", "create_curves", "follow_me", "boolean_solid",
+        "create_boxes", "create_extrusions", "edit_openings", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component", "create_section", "update_section", "create_key_board",
         "place_entourage", "extrude_svg", "crop_image", "read_project", "save_project", "run_ruby"
@@ -547,7 +547,7 @@ static partial class Bridge
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view"
             || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model" || tool == "read_project" || tool == "crop_image";
-        bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_mesh"
+        bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "edit_openings" || tool == "create_mesh"
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
             || tool == "delete_entities" || tool == "place_component"
@@ -567,7 +567,7 @@ static partial class Bridge
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : tool == "save_project" ? 90 : tool == "read_project" ? 30 : tool == "crop_image" ? 60 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
+        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : tool == "save_project" ? 90 : tool == "read_project" ? 30 : tool == "crop_image" ? 60 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" && args.ContainsKey("views") ? 60 : tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
             if (tool == "model_info") {
@@ -587,6 +587,7 @@ static partial class Bridge
                 if (args.ContainsKey("width")) payload["width"] = args["width"];
                 if (args.ContainsKey("height")) payload["height"] = args["height"];
                 if (args.ContainsKey("zoom_to_ids")) payload["zoom_to_ids"] = args["zoom_to_ids"];
+                if (args.ContainsKey("views")) payload["views"] = args["views"];
             } else if (tool == "read_drawing") {
                 string path = Read(args, "path") as string;
                 Require(!String.IsNullOrWhiteSpace(path) && path.Length <= 1024, "Provide path: the full path of a .dxf file.");
@@ -662,6 +663,10 @@ static partial class Bridge
             } else if(tool == "clone_entities") {
                 Require(Read(args, "clones") is object[], "Provide model_token and clones.");
                 payload["clones"] = args["clones"];
+            } else if(tool == "edit_openings") {
+                Require(Read(args, "wall_id") is string && Read(args, "changes") is object[], "Provide model_token, wall_id and changes.");
+                payload["wall_id"] = args["wall_id"];
+                payload["changes"] = args["changes"];
             } else if(tool == "delete_entities") {
                 Require(Read(args, "target_ids") is object[] || Read(args, "target_names") is object[],
                     "Provide target_ids or target_names.");
@@ -918,13 +923,21 @@ static partial class Bridge
                   inputSchema = new {type="object", additionalProperties=false,
                       properties = new { target_ids = idList12 } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
-            new { name = "capture_view", description = "Export the current SketchUp viewport (optionally framing zoom_to_ids temporarily and restoring camera) to ~/.ai_sketch_bridge/captures/.",
+            new { name = "capture_view", description = "Save the SketchUp view as an image in ~/.ai_sketch_bridge/captures/. Without views: the current view (zoom_to_ids frames parts first). With views: up to 8 pictures in one call, each with a preset (front, back, left, right, top, front_left, front_right, back_left, back_right; front looks from -Y) or eye_mm and target_mm, and optional hide_tags (for example hide walls to see a stair) and zoom_to_ids. The user's camera and tags are put back. After building, capture front_left, back_right and the straight views and look at them before saying it is done.",
                   inputSchema = new {type="object", additionalProperties=false,
                       properties = new {
                           filename = new { type = "string", minLength = 1, maxLength = 128 },
                           width = new { type = "integer", minimum = 320, maximum = 1920 },
                           height = new { type = "integer", minimum = 240, maximum = 1080 },
-                          zoom_to_ids = new { type = "array", minItems = 1, maxItems = 64, items = tagSchema }
+                          zoom_to_ids = new { type = "array", minItems = 1, maxItems = 64, items = tagSchema },
+                          views = new { type = "array", minItems = 1, maxItems = 8, items = new { type = "object", additionalProperties = false,
+                              properties = new {
+                                  name = new { type = "string", pattern = "^[A-Za-z0-9_-]{1,32}$" },
+                                  preset = new { type = "string", @enum = new[]{"front","back","left","right","top","front_left","front_right","back_left","back_right"} },
+                                  eye_mm = xyz, target_mm = xyz, perspective = new { type = "boolean" },
+                                  fov_deg = new { type = "number", minimum = 10, maximum = 100 },
+                                  hide_tags = new { type = "array", maxItems = 64, items = tagSchema },
+                                  zoom_to_ids = new { type = "array", minItems = 1, maxItems = 64, items = tagSchema } } } }
                       } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
             new { name = "list_extensions", description = "List installed SketchUp extensions (name, version, creator, loaded status) via official Sketchup.extensions API.",
@@ -981,6 +994,13 @@ static partial class Bridge
                                   points_mm=pts2dSchema, holes_mm=new {type="array",maxItems=24,items=pts2dSchema}, curve_tolerance_mm=curveTolSchema,
                                   rotation_z_deg=rotSchema, rotate_deg=rot3Schema, rgb=rgbSchema, material=matSchema, tag=tagSchema }
                           }} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "edit_openings", description = "Move, resize, add or remove doors and windows in a wall that is already built, without rebuilding the wall: it keeps its id, name, tag and material. Call inspect_entities on the wall first: its wall.openings lists each opening with an id and sizes in mm, from_mm/to_mm measured along the wall from start_mm, sill_mm/head_mm measured up from the bottom of the wall (sill 0 = door). In changes, give the id with only the sizes that change, or the id with remove: true, or no id to add an opening (from_mm, to_mm, head_mm, and sill_mm for a window). Works on any straight upright wall part. Door and window parts standing in the opening are not moved.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","wall_id","changes"},
+                      properties = new { model_token = new {type="string"}, wall_id = tagSchema,
+                          changes = new {type="array", minItems=1, maxItems=24, items=new {type="object", additionalProperties=false,
+                              properties = new { id = new {type="string", pattern="^o[0-9]{1,3}$"}, remove = new {type="boolean"},
+                                  from_mm = new {type="number"}, to_mm = new {type="number"}, sill_mm = new {type="number"}, head_mm = new {type="number"} } } } } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
             new { name = "create_mesh", description = "Create 1–8 true 3D polygon meshes/solids from 3D vertices_mm and face index lists (ideal for sloped hip/L-shaped roofs, gables, chamfers, stairs and angled planes).",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","meshes"},

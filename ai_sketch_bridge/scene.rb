@@ -3,9 +3,10 @@ require 'fileutils'
 module AISketchBridge
   ROOT = File.join(Dir.home, '.ai_sketch_bridge') unless defined?(ROOT)
   # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-  %i[CAPTURES_DIR ALLOWED_CAPTURE_EXT].each { |c| remove_const(c) if const_defined?(c, false) }
+  %i[CAPTURES_DIR ALLOWED_CAPTURE_EXT SHARE_COPIES_FROM].each { |c| remove_const(c) if const_defined?(c, false) }
   CAPTURES_DIR = File.join(ROOT, 'captures')
   ALLOWED_CAPTURE_EXT = %w[.png .jpg .jpeg].freeze
+  SHARE_COPIES_FROM = 4
 
   def self.round_pt_mm(pt)
     [pt.x.to_mm.round(1), pt.y.to_mm.round(1), pt.z.to_mm.round(1)]
@@ -206,6 +207,14 @@ module AISketchBridge
     end
   end
 
+  # A straight wall also reports its length, height and openings, the numbers edit_openings takes.
+  def self.wall_note(ent, parent_tr)
+    wall = read_wall(ent, parent_tr)
+    wall ? { 'wall' => wall_summary(wall) } : {}
+  rescue StandardError
+    {}
+  end
+
   def self.inspect_entities(model, request)
     target_ids = request['target_ids']
     targets = []
@@ -272,13 +281,15 @@ module AISketchBridge
         'vertical_faces' => dedup_v,
         'scanned_faces' => budget[:faces],
         'truncated' => budget[:truncated]
-      }
+      }.merge(wall_note(ent, parent_tr))
     end
 
     { 'inspected' => inspected }
   end
 
   def self.capture_view(model, request)
+    return capture_views(model, request) if request.key?('views')
+
     width = request['width'] || 1280
     height = request['height'] || 720
     unless width.is_a?(Integer) && width.between?(320, 1920) && height.is_a?(Integer) && height.between?(240, 1080)
@@ -435,6 +446,22 @@ module AISketchBridge
     { 'updated_count' => updated.size, 'updated_ids' => updated }
   end
 
+  def self.single_part?(entity)
+    entity.definition.entities.none? { |e| e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance) }
+  end
+
+  # A component with the same mesh as the group. The group itself is left alone.
+  def self.shared_definition(model, entities, group)
+    copy = entities.add_instance(group.definition, IDENTITY)
+    copy.make_unique
+    instance = copy.to_component
+    definition = instance.definition
+    label = group.name.empty? ? 'Part' : group.name
+    definition.name = model.definitions.unique_name(label)
+    instance.erase!
+    definition
+  end
+
   def self.clone_entities(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
     ensure_root_editing_context(model)
@@ -518,11 +545,24 @@ module AISketchBridge
     model.start_operation('Clone Entities', true)
     begin
       target_entities = resolve_parent_path_entities(model, path_segments)
+      copies = Hash.new(0)
+      resolved.each { |r| copies[r[:source].persistent_id] += r[:array] ? r[:array][:count] : 1 }
+      shared = {}
       resolved.each do |r|
         count = r[:array] ? r[:array][:count] : 1
+        source = r[:source]
+        # SketchUp gives a group its own full mesh as soon as it is named. Many copies of one part
+        # (balusters, fins) become instances of one component instead. Modules with parts inside
+        # stay groups, so one storey can still be changed without changing the others.
+        repeated = source.is_a?(Sketchup::Group) && copies[source.persistent_id] >= SHARE_COPIES_FROM && single_part?(source)
         count.times do |idx|
-          world_tr = r[:parent_tr] * r[:source].transformation
-          inst = target_entities.add_instance(r[:source].definition, world_tr)
+          world_tr = r[:parent_tr] * source.transformation
+          inst = if repeated
+                   shared[source.persistent_id] ||= shared_definition(model, target_entities, source)
+                   target_entities.add_instance(shared[source.persistent_id], world_tr)
+                 else
+                   target_entities.add_instance(source.definition, world_tr)
+                 end
           inst.material = r[:source].material if r[:source].material
           inst.layer = r[:source].layer if r[:source].layer
           if r[:name]

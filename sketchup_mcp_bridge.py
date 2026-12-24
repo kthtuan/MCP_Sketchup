@@ -20,14 +20,14 @@ from typing import Annotated, Any, Literal
 
 from mcp import types as mcp_types
 from mcp.server.fastmcp import FastMCP
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 ROOT = Path.home() / ".ai_sketch_bridge"
 SESSION_NAME = re.compile(r"[0-9a-f]{32}")
 DEFAULT_REMOTE_URL = "https://mcp.ktsdata.com/mcp"
 LOCAL_TOOLS = frozenset({
     "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
-    "create_boxes", "create_extrusions", "create_mesh", "follow_me", "boolean_solid",
+    "create_boxes", "create_extrusions", "edit_openings", "create_mesh", "follow_me", "boolean_solid",
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
     "delete_entities", "place_component", "read_drawing", "check_clashes",
     "check_model", "create_section", "update_section", "create_key_board",
@@ -309,20 +309,59 @@ def inspect_entities(target_ids: list[str] | None = None) -> dict:
     return exchange("inspect_entities", 15, **payload)
 
 
+class CaptureView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,32}$")
+    preset: Literal["front", "back", "left", "right", "top", "front_left", "front_right", "back_left", "back_right"] | None = None
+    eye_mm: tuple[float, float, float] | None = None
+    target_mm: tuple[float, float, float] | None = None
+    perspective: bool | None = None
+    fov_deg: float | None = Field(default=None, ge=10, le=100)
+    hide_tags: list[str] | None = Field(default=None, max_length=64)
+    zoom_to_ids: list[str] | None = Field(default=None, min_length=1, max_length=64)
+
+
+class OpeningChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str | None = Field(default=None, pattern=r"^o[0-9]{1,3}$")
+    remove: bool | None = None
+    from_mm: float | None = None
+    to_mm: float | None = None
+    sill_mm: float | None = None
+    head_mm: float | None = None
+
+
+@mcp.tool()
+def edit_openings(
+    model_token: str,
+    wall_id: str = Field(min_length=1, max_length=64),
+    changes: list[OpeningChange] = Field(min_length=1, max_length=24),
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
+) -> dict:
+    """Move, resize, add or remove doors and windows in a wall that is already built, without rebuilding the wall: it keeps its id, name, tag and material. Call inspect_entities on the wall first: its wall.openings lists each opening with an id and sizes in mm, from_mm/to_mm measured along the wall from start_mm, sill_mm/head_mm measured up from the bottom of the wall (sill 0 = door). In changes, give the id with only the sizes that change, or the id with remove: true, or no id to add an opening (from_mm, to_mm, head_mm, and sill_mm for a window). Works on any straight upright wall part. Door and window parts standing in the opening are not moved."""
+    return exchange(
+        "edit_openings", 45, request_id=request_id, model_token=model_token, wall_id=wall_id,
+        changes=[c.model_dump(mode="json", exclude_none=True) for c in changes],
+    )
+
+
 @mcp.tool()
 def capture_view(
     filename: str | None = None,
     width: int = 1280,
     height: int = 720,
     zoom_to_ids: list[str] | None = None,
+    views: list[CaptureView] | None = Field(default=None, min_length=1, max_length=8),
 ) -> dict:
-    """Export the SketchUp viewport to ~/.ai_sketch_bridge/captures/ for visual verification."""
+    """Save the SketchUp view as an image in ~/.ai_sketch_bridge/captures/. Without views: the current view (zoom_to_ids frames parts first). With views: up to 8 pictures in one call, each with a preset (front, back, left, right, top, front_left, front_right, back_left, back_right; front looks from -Y) or eye_mm and target_mm, and optional hide_tags (for example hide walls to see a stair) and zoom_to_ids. The user's camera and tags are put back. After building, capture front_left, back_right and the straight views and look at them before saying it is done."""
     payload: dict = {"width": width, "height": height}
+    if views is not None:
+        payload["views"] = [v.model_dump(mode="json", exclude_none=True) for v in views]
     if filename is not None:
         payload["filename"] = filename
     if zoom_to_ids is not None:
         payload["zoom_to_ids"] = zoom_to_ids
-    return exchange("capture_view", 15, **payload)
+    return exchange("capture_view", 60 if views is not None else 15, **payload)
 
 
 @mcp.tool()

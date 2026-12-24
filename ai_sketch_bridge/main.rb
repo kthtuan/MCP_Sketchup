@@ -8,6 +8,8 @@ Sketchup.require('ai_sketch_bridge/scene')
 Sketchup.require('ai_sketch_bridge/curves')
 Sketchup.require('ai_sketch_bridge/geometry')
 Sketchup.require('ai_sketch_bridge/extrusions')
+Sketchup.require('ai_sketch_bridge/wall_openings')
+Sketchup.require('ai_sketch_bridge/views')
 Sketchup.require('ai_sketch_bridge/tags')
 Sketchup.require('ai_sketch_bridge/drawing')
 Sketchup.require('ai_sketch_bridge/plan_reader')
@@ -42,6 +44,8 @@ module AISketchBridge
     File.expand_path('curves.rb', EXTENSION_ROOT),
     File.expand_path('geometry.rb', EXTENSION_ROOT),
     File.expand_path('extrusions.rb', EXTENSION_ROOT),
+    File.expand_path('wall_openings.rb', EXTENSION_ROOT),
+    File.expand_path('views.rb', EXTENSION_ROOT),
     File.expand_path('tags.rb', EXTENSION_ROOT),
     File.expand_path('drawing.rb', EXTENSION_ROOT),
     File.expand_path('plan_reader.rb', EXTENSION_ROOT),
@@ -74,7 +78,7 @@ module AISketchBridge
     %w[
       model_info list_materials list_entities inspect_entities capture_view
       list_extensions select_entities read_drawing check_clashes check_model
-      create_boxes create_extrusions create_mesh create_curves follow_me boolean_solid
+      create_boxes create_extrusions edit_openings create_mesh create_curves follow_me boolean_solid
       apply_materials group_entities transform_entities clone_entities
       delete_entities place_component setup_tags
       create_section update_section create_key_board
@@ -560,6 +564,8 @@ module AISketchBridge
       create_boxes(model, request)
     when 'create_extrusions'
       create_extrusions(model, request)
+    when 'edit_openings'
+      edit_openings(model, request)
     when 'create_mesh'
       create_mesh(model, request)
     when 'create_curves'

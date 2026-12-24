@@ -25,7 +25,7 @@ check("no table or limit is skipped on reload (#{offenders.join(', ')})", offend
 
 # Files that load without SketchUp: load each twice, with a changed value in between.
 require 'stringio'
-%w[joint_checks receipts approvals drawing plan_reader].each do |name|
+%w[joint_checks receipts approvals wall_openings views drawing plan_reader].each do |name|
   path = File.join(ROOT_DIR, "#{name}.rb")
   load path
   old_stderr = $stderr

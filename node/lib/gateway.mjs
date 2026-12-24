@@ -130,6 +130,7 @@ export const KNOWN_TOOLS = [
   'check_model',
   'create_boxes',
   'create_extrusions',
+  'edit_openings',
   'create_mesh',
   'create_curves',
   'follow_me',
@@ -771,7 +772,7 @@ export function buildCatalog() {
     },
     {
       name: 'capture_view',
-      description: 'Export the current SketchUp viewport (optionally framing zoom_to_ids temporarily and restoring camera) to ~/.ai_sketch_bridge/captures/.',
+      description: "Save the SketchUp view as an image in ~/.ai_sketch_bridge/captures/. Without views: the current view (zoom_to_ids frames parts first). With views: up to 8 pictures in one call, each with a preset (front, back, left, right, top, front_left, front_right, back_left, back_right; front looks from -Y) or eye_mm and target_mm, and optional hide_tags (for example hide walls to see a stair) and zoom_to_ids. The user's camera and tags are put back. After building, capture front_left, back_right and the straight views and look at them before saying it is done.",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -780,6 +781,25 @@ export function buildCatalog() {
           width: { type: 'integer', minimum: 320, maximum: 1920 },
           height: { type: 'integer', minimum: 240, maximum: 1080 },
           zoom_to_ids: { type: 'array', minItems: 1, maxItems: 64, items: tagSchema },
+          views: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 8,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                name: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,32}$' },
+                preset: { type: 'string', enum: ['front', 'back', 'left', 'right', 'top', 'front_left', 'front_right', 'back_left', 'back_right'] },
+                eye_mm: xyz,
+                target_mm: xyz,
+                perspective: { type: 'boolean' },
+                fov_deg: { type: 'number', minimum: 10, maximum: 100 },
+                hide_tags: { type: 'array', maxItems: 64, items: tagSchema },
+                zoom_to_ids: { type: 'array', minItems: 1, maxItems: 64, items: tagSchema },
+              },
+            },
+          },
         },
       },
       annotations: ro,
@@ -858,6 +878,37 @@ export function buildCatalog() {
                 rgb: rgbSchema,
                 material: matSchema,
                 tag: tagSchema,
+              },
+            },
+          },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'edit_openings',
+      description: 'Move, resize, add or remove doors and windows in a wall that is already built, without rebuilding the wall: it keeps its id, name, tag and material. Call inspect_entities on the wall first: its wall.openings lists each opening with an id and sizes in mm, from_mm/to_mm measured along the wall from start_mm, sill_mm/head_mm measured up from the bottom of the wall (sill 0 = door). In changes, give the id with only the sizes that change, or the id with remove: true, or no id to add an opening (from_mm, to_mm, head_mm, and sill_mm for a window). Works on any straight upright wall part. Door and window parts standing in the opening are not moved.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'wall_id', 'changes'],
+        properties: {
+          model_token: { type: 'string' },
+          wall_id: tagSchema,
+          changes: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 24,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string', pattern: '^o[0-9]{1,3}$' },
+                remove: { type: 'boolean' },
+                from_mm: { type: 'number' },
+                to_mm: { type: 'number' },
+                sill_mm: { type: 'number' },
+                head_mm: { type: 'number' },
               },
             },
           },
@@ -1378,7 +1429,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' ? 90 : tool === 'read_project' ? 30 : tool === 'crop_image' ? 60 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' ? 90 : tool === 'read_project' ? 30 : tool === 'crop_image' ? 60 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -1393,6 +1444,7 @@ export async function callLocalTool(tool, args) {
       if ('width' in args) payload.width = args.width;
       if ('height' in args) payload.height = args.height;
       if ('zoom_to_ids' in args) payload.zoom_to_ids = args.zoom_to_ids;
+      if ('views' in args) payload.views = args.views;
     } else if (tool === 'check_clashes') {
       for (const k of ['target_ids', 'tolerance_mm', 'limit']) if (k in args) payload[k] = args[k];
     } else if (tool === 'check_model') {
@@ -1433,6 +1485,10 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'create_extrusions') {
       requireCond(Array.isArray(args.profiles), 'Provide model_token and profiles.');
       payload.profiles = args.profiles;
+    } else if (tool === 'edit_openings') {
+      requireCond(typeof args.wall_id === 'string' && Array.isArray(args.changes), 'Provide model_token, wall_id and changes.');
+      payload.wall_id = args.wall_id;
+      payload.changes = args.changes;
     } else if (tool === 'create_mesh') {
       requireCond(Array.isArray(args.meshes), 'Provide model_token and meshes.');
       payload.meshes = args.meshes;
