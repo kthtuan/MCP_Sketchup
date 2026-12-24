@@ -279,6 +279,18 @@ check('  and a real casing is still found', AISketchBridge.name_of_its_own(named
 posts = [box(0, 'T1_Post', 'S-BEAM', [0, 0, 160], [50, 50, 900]), box(1, 'T1_Chord_Bottom', 'S-BEAM', [-900, 0, 0], [900, 50, 150])]
 check('the post of a truss is judged as a member, not as a column', AISketchBridge.contact_rows(posts).none? { |r| r[1].zero? && r[3] > 100 })
 
+winder = prism(1, 'ST1_Tread_14', 'A-STAIR', [[0, 0], [30, 0], [30, 900], [0, 900]], 0, 100)
+tip = [[0, 0], [900, 0], [900, 250]]
+winder[:faces] = [[0, -1], [30, 1]].map { |z, n| { n: [0.0, 0.0, n.to_f], tris: [tip.map { |x, y| [x.to_f, y.to_f, z.to_f] }] } } +
+                 tip.each_with_index.map do |a, k|
+                   b = tip[(k + 1) % 3]
+                   long = Math.hypot(b[0] - a[0], b[1] - a[1])
+                   q = [[*a, 0], [*b, 0], [*b, 30], [*a, 30]].map { |v| v.map(&:to_f) }
+                   { n: [(b[1] - a[1]) / long, (a[0] - b[0]) / long, 0.0], tris: [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] }
+                 end
+check('a long triangular tread is no bar', J.bar_axis(winder).nil?)
+check('  but a flat strip of the same length is', !J.bar_axis(box(0, 'x', 'y', [0, 0, 0], [900, 250, 30])).nil?)
+
 # Pairs that a plane parts are not sent to the solid test.
 load File.expand_path('../ai_sketch_bridge/clashes.rb', __dir__)
 shape = lambda do |s|

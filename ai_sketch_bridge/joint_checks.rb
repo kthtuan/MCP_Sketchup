@@ -369,7 +369,26 @@ module AISketchBridge
       u = mul(u, 1.0 / len(u))
       size = [d, u, cross(d, u)].map { |k| vertices(s).map { |p| dot(p, k) }.minmax.reduce { |a, b| b - a } }
       wide = size[1, 2].max
-      size[0] >= BAR_MIN_MM && size[0] >= BAR_SLENDER * wide && wide <= BAR_MAX_WIDTH_MM ? d : nil
+      return nil unless size[0] >= BAR_MIN_MM && size[0] >= BAR_SLENDER * wide && wide <= BAR_MAX_WIDTH_MM
+
+      even_section?(s, d, u) ? d : nil
+    end
+
+    # A long triangular plate, such as a winder tread, is no bar: a bar is as wide near one end as near the other.
+    def self.even_section?(s, dir, side)
+      low, high = vertices(s).map { |p| dot(p, dir) }.minmax
+      spans = [0.25, 0.75].map do |k|
+        level = low + (high - low) * k
+        cut = all_tris(s).flat_map do |a, b, c|
+          [[a, b], [b, c], [c, a]].filter_map do |p, q|
+            x = dot(p, dir) - level
+            y = dot(q, dir) - level
+            add(p, mul(sub(q, p), x / (x - y))) if x * y < 0
+          end
+        end
+        [side, cross(dir, side)].map { |v| cut.empty? ? 0.0 : cut.map { |p| dot(p, v) }.minmax.reduce { |a, b| b - a } }
+      end
+      spans[0].zip(spans[1]).all? { |a, b| [a, b].min > [a, b].max * 0.6 }
     end
 
     # Points on a cut end: half a millimetre inside the corners, the middles of the edges and the middle of each triangle.
@@ -408,6 +427,8 @@ module AISketchBridge
 
         low, high = seen.min, left.max
         if low <= END_TOUCH_MM
+          # A single ray may slip through the hairline between two parts that touch: one point is no opening.
+          next if left.count { |d| d > END_OPEN_MM } < [2, samples.size * 0.05].max
           next unless high > END_OPEN_MM && high <= (key == 'wall_top_open' ? HANG_MM * 5 : END_REACH_MM)
 
           [high, o, format('touches the next part in one place but stands open up to %.0f mm: cut it along that face', high)]
