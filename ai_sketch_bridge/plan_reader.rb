@@ -10,7 +10,7 @@
 # explained by a crossing wall, a column, a door or a window; what is left over is reported.
 module AISketchBridge
   module PlanReader
-    %i[MIN_THICK MAX_THICK MIN_OPENING MAX_OPENING SNAP TOUCH PLAN_GAP MAX_SEGMENTS MAX_WALLS MAX_PARTS WORDS DASHED_TYPE DASHED_LAYER ROLES Seg Arc Mark Wall Opening].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[MIN_THICK MAX_THICK MIN_OPENING MAX_OPENING SNAP TOUCH PLAN_GAP MAX_SEGMENTS MAX_WALLS MAX_PARTS FAR WORDS DASHED_TYPE DASHED_LAYER ROLES Seg Arc Mark Wall Opening].each { |c| remove_const(c) if const_defined?(c, false) }
     MIN_THICK = 60.0
     MAX_THICK = 500.0
     MIN_OPENING = 400.0
@@ -21,6 +21,7 @@ module AISketchBridge
     MAX_SEGMENTS = 120_000
     MAX_WALLS = 1500    # more than this is a sheet of many plans or hatching
     MAX_PARTS = 200
+    FAR = 10_000.0      # mm, an origin further outside the walls belongs to another plan
 
     # Words in layer and block names, without accents. Longer words are tried first.
     WORDS = {
@@ -93,7 +94,7 @@ module AISketchBridge
         groups = plan_groups(walls)
         if groups.size > 1 && !request['region']
           return { 'status' => 'choose_region', 'plans' => groups.map { |box| plan_entry(box, flat, doc[:scale] / scale, turn) },
-                   'next_step' => 'The file holds several plans. Call again once per floor with its region_mm as region. Ask the user which plan is which floor if the titles do not say.' }
+                   'next_step' => 'The file holds several plans. Call again once per floor with its region_mm as region and its storey number. Ask the user which plan is which floor if the titles do not say.' }
         end
 
         raise ArgumentError, "More than #{MAX_WALLS} wall pieces here. Name the wall layers in layer_roles." if walls.size > MAX_WALLS
@@ -741,7 +742,8 @@ module AISketchBridge
         box = walls.map(&:rect).reduce { |a, b| Drawing.merge_bbox(a, b) }
         columns = columns.select { |c| c[0] < box[2] + PLAN_GAP && c[2] > box[0] - PLAN_GAP && c[1] < box[3] + PLAN_GAP && c[3] > box[1] - PLAN_GAP }
         box = columns.select { |c| touch?(c, box) }.reduce(box) { |a, b| Drawing.merge_bbox(a, b) }
-        ox, oy = box[0], box[1]
+        given = request['origin_mm'] && Drawing.validate_point(request['origin_mm'], 'origin_mm')
+        ox, oy = given ? unturn(given, -turn) : box
         storey = request['storey'] || 1
         raise ArgumentError, 'storey must be 1 to 60.' unless storey.is_a?(Integer) && storey.between?(1, 60)
 
@@ -788,19 +790,24 @@ module AISketchBridge
         guessed = details.select { |d| d['guess'] }.map { |d| d['id'] }
         notes << "Openings read from unclear lines: #{guessed.first(30).join(', ')}." if guessed.any?
         notes << "Only the first #{MAX_PARTS} parts are listed. Give a smaller region." if parts.size > MAX_PARTS
+        origin = unturn([ox, oy], turn).map { |v| v.round(1) }
+        if given && (ox < box[0] - FAR || ox > box[2] + FAR || oy < box[1] - FAR || oy > box[3] + FAR)
+          notes << "origin_mm #{origin} is far from this plan, whose own corner is #{unturn(box[0, 2], turn).map { |v| v.round(1) }}. Every plan of a sheet has its own origin_mm: give the point of this plan that lies above the origin of storey 1."
+        elsif storey > 1 && !given
+          notes << "x and y start at the front-left corner of the walls of this storey, #{origin} in the drawing. If storey 1 starts at another corner of the house (a storey that is set back or smaller), call again with origin_mm: the point of this plan that lies above the origin of storey 1. Find it from a wall, stair or grid axis that both plans share. Otherwise the storeys do not line up."
+        end
         notes << 'Heights, sills and head heights are not in a floor plan. Take them from a section, an elevation or the user.'
 
-        origin = unturn([ox, oy], turn)
         {
-          'status' => 'draft', 'file' => doc[:file], 'mm_per_unit' => scale, 'origin_mm' => origin.map { |v| v.round(1) },
-          'turned_deg' => turn.round(3), 'front_mm' => (box[2] - ox).round, 'depth_mm' => (box[3] - oy).round,
+          'status' => 'draft', 'file' => doc[:file], 'mm_per_unit' => scale, 'origin_mm' => origin,
+          'turned_deg' => turn.round(3), 'front_mm' => (box[2] - box[0]).round, 'depth_mm' => (box[3] - box[1]).round,
           'wall_mm' => walls.group_by { |w| thickness(w.thick) }.sort_by { |_, l| -l.sum(&:length) }.first(6).map(&:first),
           'counts' => %w[wall door window column].to_h { |t| [t, parts.count { |p| p['type'] == t }] },
-          'plan_project' => { 'sources' => ['dxf'], 'front_mm' => (box[2] - ox).round, 'front_from' => 'measured', 'depth_mm' => (box[3] - oy).round, 'depth_from' => 'measured',
+          'plan_project' => { 'sources' => ['dxf'], 'front_mm' => (box[2] - box[0]).round, 'front_from' => 'measured', 'depth_mm' => (box[3] - box[1]).round, 'depth_from' => 'measured',
                               'no_dimension_rows' => true, 'counts' => %w[door window column].map { |t| { 'storey' => storey, 'type' => t, 'count' => parts.count { |p| p['type'] == t } } } },
-          'parts' => parts.first(MAX_PARTS), 'openings' => details, 'rooms' => rooms(flat, box),
+          'parts' => parts.first(MAX_PARTS), 'openings' => details, 'rooms' => rooms(flat, box, ox, oy),
           'layers' => layer_report(raw, wall_layers), 'check' => notes,
-          'next_step' => 'Show the user the counts, sizes and every line of check, and correct the draft with the answers. x runs from the left, y from the bottom of the drawing. If remote tool plan_project is available call it with the fields of plan_project plus parts, wall_mm and the levels the user gives; build only after the user agrees, then pass all walls, doors, windows and columns to create_walls in one call.'
+          'next_step' => 'Show the user the counts, sizes and every line of check, and correct the draft with the answers. x runs from the left, y from the bottom of the drawing, both from origin_mm. If remote tool plan_project is available call it with the fields of plan_project plus parts, wall_mm and the levels the user gives; build only after the user agrees, then pass all walls, doors, windows and columns to create_walls in one call.'
         }
       end
 
@@ -821,14 +828,14 @@ module AISketchBridge
         end
       end
 
-      def rooms(flat, box)
+      def rooms(flat, box, ox, oy)
         texts = flat[:texts].select { |_, p, _, _| p[0].between?(box[0], box[2]) && p[1].between?(box[1], box[3]) }
         areas = texts.filter_map { |t, p, h, _| (m = t.match(/(\d+(?:[.,]\d+)?)\s*(?:m2|m²|M2)/)) && [m[1].tr(',', '.').to_f, p, h] }
         texts.filter_map do |t, p, h, layer|
           name = t.gsub(/(?:S|DT)?\s*[:=]?\s*\d+(?:[.,]\d+)?\s*(?:m2|m²|M2)/, '').strip
           next unless name =~ /\p{L}{2}/ && role_of(layer) != :window
 
-          room = { 'name' => name[0, 60], 'at_mm' => [(p[0] - box[0]).round, (p[1] - box[1]).round] }
+          room = { 'name' => name[0, 60], 'at_mm' => [(p[0] - ox).round, (p[1] - oy).round] }
           own = t[/(\d+(?:[.,]\d+)?)\s*(?:m2|m²|M2)/, 1]
           near = areas.min_by { |_, q, _| Math.hypot(q[0] - p[0], q[1] - p[1]) }
           area = own ? own.tr(',', '.').to_f : (near && Math.hypot(near[1][0] - p[0], near[1][1] - p[1]) < h * 5 ? near[0] : nil)
