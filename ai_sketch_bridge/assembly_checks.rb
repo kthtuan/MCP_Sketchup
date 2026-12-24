@@ -157,7 +157,8 @@ module AISketchBridge
 
   def self.contact_rows(solids)
     solids.each_with_index.flat_map do |s, i|
-      standing = s[:tag] =~ /COLUMN|COL\b|A-WALL/i || s[:own_name] =~ CONTACT_NAME_RE
+      # The posts of a truss are members too: their ends are checked by bar_end_open.
+      standing = s[:tag] =~ /COLUMN|COL\b|A-WALL/i || (s[:own_name] =~ CONTACT_NAME_RE && s[:tag] !~ /S-BEAM/i)
       next [] unless standing || s[:tag] =~ CONTACT_TAG_RE
       next [] if Joints.railing?(s)
 

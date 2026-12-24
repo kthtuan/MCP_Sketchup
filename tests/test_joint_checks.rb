@@ -276,4 +276,18 @@ named = ->(n) { { entity: (e = Thing.new(n, Def.new(n))), chain: [unit, e] } }
 check('a part is judged by its own name, not by that of the door', AISketchBridge.name_of_its_own(named['D1_NEP_Frame']) !~ AISketchBridge::MOLDING_NAME_RE)
 check('  and a real casing is still found', AISketchBridge.name_of_its_own(named['D1_NEP_Casing']) =~ AISketchBridge::MOLDING_NAME_RE)
 
+posts = [box(0, 'T1_Post', 'S-BEAM', [0, 0, 160], [50, 50, 900]), box(1, 'T1_Chord_Bottom', 'S-BEAM', [-900, 0, 0], [900, 50, 150])]
+check('the post of a truss is judged as a member, not as a column', AISketchBridge.contact_rows(posts).none? { |r| r[1].zero? && r[3] > 100 })
+
+# Pairs that a plane parts are not sent to the solid test.
+load File.expand_path('../ai_sketch_bridge/clashes.rb', __dir__)
+shape = lambda do |s|
+  { points: J.vertices(s), normals: s[:faces].map { |f| f[:n] } }
+end
+slope = prism(1, 'x', 'y', [[0, 0], [1000, 1000], [0, 1000]], 0, 100)
+under = prism(0, 'x', 'y', [[0, 0], [1000, 0], [1000, 1000]], 0, 100)
+check('two wedges that share a slope are parted', AISketchBridge.parted?(shape[slope], shape[under], 1.0))
+deeper = prism(0, 'x', 'y', [[0, 20], [1000, 0], [1000, 1020]], 0, 100)
+check('two wedges that run into each other are not', !AISketchBridge.parted?(shape[slope], shape[deeper], 1.0))
+
 puts 'joint checks: OK'

@@ -1,6 +1,6 @@
 module AISketchBridge
   # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-  %i[MM3_PER_INCH3].each { |c| remove_const(c) if const_defined?(c, false) }
+  %i[MM3_PER_INCH3 CLASH_PLANES].each { |c| remove_const(c) if const_defined?(c, false) }
   # Finds solids that run into each other, such as a stair tread that passes through a wall.
   # Read-only: overlaps are measured on temporary copies inside an operation that is always aborted.
   MM3_PER_INCH3 = 16_387.064
@@ -48,6 +48,34 @@ module AISketchBridge
     (0..2).all? { |k| hi[k] > lo[k] } ? [lo, hi] : nil
   end
 
+  CLASH_PLANES = 80
+
+  # Corners of a part in model axes and the different directions its faces look to, both as plain numbers.
+  def self.clash_shape(part)
+    part[:shape] ||= begin
+      faces = part[:entity].definition.entities.grep(Sketchup::Face)
+      points = faces.flat_map(&:vertices).uniq.map { |v| v.position.transform(part[:tr]).to_a }
+      rows = [X_AXIS, Y_AXIS, Z_AXIS].map { |v| v.transform(part[:tr].inverse) }
+      # The largest faces are the likeliest to part two solids.
+      normals = faces.sort_by { |f| -f.area }.first(CLASH_PLANES).map do |f|
+        n = rows.map { |r| r.dot(f.normal) }
+        long = Math.sqrt(n.sum { |v| v * v })
+        n.map { |v| (v / long).round(6) }
+      end
+      { points: points, normals: normals.uniq { |n| n.find { |v| v.abs > 1e-6 }.to_f.negative? ? n.map { |v| -v + 0.0 } : n } }
+    end
+  end
+
+  # Is there a plane along a face of either part with one part on each side, give or take the tolerance?
+  # Then they can only touch, whatever their shapes. When there is none, the solids themselves are compared.
+  def self.parted?(a, b, gap)
+    (a[:normals] + b[:normals]).any? do |n|
+      a0, a1 = a[:points].map { |p| p[0] * n[0] + p[1] * n[1] + p[2] * n[2] }.minmax
+      b0, b1 = b[:points].map { |p| p[0] * n[0] + p[1] * n[1] + p[2] * n[2] }.minmax
+      [a1, b1].min - [a0, b0].max < gap
+    end
+  end
+
   def self.temp_copy(entities, part)
     holder = entities.add_group
     holder.entities.add_instance(part[:entity].definition, IDENTITY).explode
@@ -89,9 +117,11 @@ module AISketchBridge
         box = overlap_box(a[:box], b[:box])
         next unless box && (0..2).all? { |k| box[1][k] - box[0][k] >= gap }
 
-        candidates << [a, b]
+        candidates << [a, b, (0..2).reduce(1.0) { |v, k| v * (box[1][k] - box[0][k]) }]
       end
     end
+    # Pairs that a flat plane parts need no solid test. Then the largest overlaps first, in case time runs out.
+    candidates = candidates.reject { |a, b, _| parted?(clash_shape(a), clash_shape(b), gap) }.sort_by { |c| -c[2] }.map { |c| c[0, 2] }
 
     exact = Sketchup.respond_to?(:is_pro?) && Sketchup.is_pro? && Sketchup::Group.method_defined?(:intersect)
     clashes = []
