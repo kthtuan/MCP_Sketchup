@@ -133,7 +133,11 @@ module AISketchBridgeGate
     failed = results.reject { |r| r['pass'] }
     File.write(OUT, JSON.pretty_generate('sketchup' => Sketchup.version, 'passed' => failed.empty?, 'failed' => failed.size, 'checks' => results))
     puts "Geometry gate: #{failed.empty? ? 'PASS' : "#{failed.size} FAILED"} -> #{OUT}"
-    Sketchup.quit if ENV['GATE_QUIT'] == '1'
+    return unless ENV['GATE_QUIT'] == '1'
+
+    # Drop the samples first, or SketchUp stops at its save question instead of closing.
+    model.close(true)
+    Sketchup.quit
   end
 end
 
