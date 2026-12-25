@@ -1,5 +1,4 @@
 require 'json'
-require 'open3'
 
 # Puts doors and windows of the type library into the openings of walls, and changes them in place.
 # The shape comes from the planning server through the Node gateway, which holds the token. The
@@ -339,14 +338,14 @@ module AISketchBridge
     raise 'Node.js was not found. The door library needs it to reach the planning server: install Node.js LTS and try again.' unless cmd
 
     Sketchup.status_text = 'AI Sketch Bridge: planning doors...'
-    out = nil
-    worker = Thread.new { out, = Open3.capture3(*cmd, '--plan', tool, stdin_data: JSON.generate(arguments)) }
+    reply = nil
+    worker = Thread.new { reply = gateway_call(cmd, ['--plan', tool], input: JSON.generate(arguments)) }
     worker.report_on_exception = false
     unless worker.join(DOOR_PLAN_SECONDS)
       worker.kill
       raise 'The planning server did not answer in time. Try again.'
     end
-    plan_answer(out)
+    plan_answer(reply)
   ensure
     Sketchup.status_text = ''
   end
@@ -358,8 +357,7 @@ module AISketchBridge
 
     answer = nil
     Thread.new do
-      out, = Open3.capture3(*cmd, '--plan', tool, stdin_data: JSON.generate(arguments))
-      answer = [plan_answer(out), nil]
+      answer = [plan_answer(gateway_call(cmd, ['--plan', tool], input: JSON.generate(arguments))), nil]
     rescue StandardError => e
       answer = [nil, e.message]
     end
@@ -373,13 +371,25 @@ module AISketchBridge
     end
   end
 
-  def self.plan_answer(text)
-    answer = JSON.parse(text.to_s.dup.force_encoding('UTF-8').scrub('').lines.last.to_s)
-    return answer['result'] if answer.is_a?(Hash) && answer['ok'] == true
+  # The plan out of what gateway_call returned; otherwise raises with whatever the gateway did say.
+  def self.plan_answer(reply)
+    raise "Node.js could not be started: #{reply[:error]}" if reply[:error]
 
-    raise((answer.is_a?(Hash) && answer['error']) || 'The planning server gave no usable answer.')
+    lines = reply[:text].to_s.lines.map(&:strip).reject(&:empty?)
+    answer = parse_plan_line(lines.reverse.find { |line| line.start_with?('{') })
+    return answer['result'] if answer && answer['ok'] == true
+    raise answer['error'].to_s if answer && !answer['error'].to_s.empty?
+
+    raise 'Node.js ran but SketchUp got no answer from it.' if lines.empty?
+
+    raise "The planning server gave no usable answer: #{lines.last[0, 300]}"
+  end
+
+  def self.parse_plan_line(line)
+    answer = JSON.parse(line.to_s)
+    answer.is_a?(Hash) ? answer : nil
   rescue JSON::ParserError
-    raise 'The planning server gave no usable answer.'
+    nil
   end
 
   # Builds the missing components and puts every unit in its place, as one Undo step.

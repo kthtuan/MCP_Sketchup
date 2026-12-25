@@ -457,7 +457,9 @@ B.server = ->(_) { raise 'The planning server did not answer in time. Try again.
 refused('without the server nothing starts', /did not answer/) { ask.call('all' => true, 'type' => 'hidden') }
 check('no operation was opened', MODEL.log.size == 2)
 
-check('an answer of the gateway is read from its last line', B.plan_answer("(node) warning\n{\"ok\":true,\"result\":{\"kind\":\"doors\"}}\n") == { 'kind' => 'doors' })
-refused('its error is passed on', /No API token/) { B.plan_answer('{"ok":false,"error":"No API token yet."}') }
-refused('anything else is refused', /no usable answer/) { B.plan_answer('') }
+check('an answer of the gateway is read from its last line', B.plan_answer({ text: "(node) warning\n{\"ok\":true,\"result\":{\"kind\":\"doors\"}}\n(node) late warning\n" }) == { 'kind' => 'doors' })
+refused('its error is passed on', /No API token/) { B.plan_answer({ text: '{"ok":false,"error":"No API token yet."}' }) }
+refused('silence is told as silence', /got no answer from it/) { B.plan_answer({ text: '' }) }
+refused('other text is shown', /no usable answer: \[LOI\] boom/) { B.plan_answer({ text: "[LOI] boom\n" }) }
+refused('a Node.js that does not start is told', /could not be started: nope/) { B.plan_answer({ text: '', error: 'nope' }) }
 puts "#{$checks} checks passed"

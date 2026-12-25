@@ -1,8 +1,5 @@
 require 'sketchup.rb'
 require 'json'
-require 'open3'
-require 'securerandom'
-require 'tmpdir'
 
 module AISketchBridge
   # "AI Connection" window: the remote server token (save, clear, check; only a masked hint is
@@ -66,7 +63,7 @@ module AISketchBridge
       end
 
       run_cli_async(['--token-hint']) do |res|
-        line = res[:stdout].to_s.strip.lines.last.to_s.strip
+        line = res[:text].to_s.strip.lines.last.to_s.strip
         state['token_hint'] = res[:ok] && !line.empty? && !line.start_with?('[LOI]') ? line : '(unknown)'
         call_js('setState', state)
       end
@@ -82,20 +79,20 @@ module AISketchBridge
         call_js('toast', { 'ok' => false, 'message' => 'Token không hợp lệ.' })
         return
       end
-      run_action(['--set-token'], 'Đã lưu token. Khởi động lại ứng dụng AI để thấy đủ công cụ.', stdin_data: "#{value}\n")
+      run_action(['--set-token'], 'Đã lưu token. Khởi động lại ứng dụng AI để thấy đủ công cụ.', secret: "#{value}\n")
     end
 
     # Runs a gateway command; never puts the token or its output into the log.
-    def self.run_action(args, success, stdin_data: nil, show_output: false)
+    def self.run_action(args, success, secret: nil, show_output: false)
       unless AISketchBridge.remote_cli_command(require_node: true)
         call_js('toast', { 'ok' => false, 'message' => 'Không tìm thấy Node.js. Cài Node.js LTS (https://nodejs.org) rồi mở lại cửa sổ này.' })
         return
       end
       call_js('busy', true)
-      run_cli_async(args, stdin_data: stdin_data) do |res|
-        out = res[:stdout].to_s.strip
+      run_cli_async(args, secret: secret) do |res|
+        out = res[:text].to_s.strip
         message = if res[:ok]
-                    success || (out.empty? ? 'Xong.' : out.lines.last.to_s.strip)
+                    success || (out.empty? ? 'Node.js đã chạy nhưng không trả lời gì.' : out.lines.last.to_s.strip)
                   else
                     res[:error] || (out.empty? ? 'Thao tác không thành công.' : out.lines.last.to_s.strip)
                   end
@@ -106,35 +103,25 @@ module AISketchBridge
       end
     end
 
-    def self.run_cli_async(args, stdin_data: nil, &on_done)
+    def self.run_cli_async(args, secret: nil, &on_done)
       cmd = AISketchBridge.remote_cli_command(require_node: true)
       unless cmd
-        on_done&.call({ done: true, ok: false, stdout: '', error: 'Không tìm thấy Node.js.' })
+        on_done&.call({ ok: false, text: '', error: 'Không tìm thấy Node.js.' })
         return
       end
 
-      state = { done: false, ok: false, stdout: '', error: nil }
-      Thread.new do
-        begin
-          out, status = Open3.capture2e(*cmd, *args, stdin_data: stdin_data.to_s)
-          state[:stdout] = sanitize(out)
-          state[:ok] = status && status.exitstatus.to_i.zero?
-        rescue StandardError => e
-          state[:error] = e.message
-        ensure
-          state[:done] = true
-        end
-      end
+      reply = nil
+      Thread.new { reply = AISketchBridge.gateway_call(cmd, args, secret: secret) }
 
       @timers ||= []
       timer = nil
       timer = UI.start_timer(POLL_INTERVAL, true) do
-        next unless state[:done]
+        next unless reply
 
         UI.stop_timer(timer)
         @timers.delete(timer)
         begin
-          on_done&.call(state)
+          on_done&.call(reply)
         rescue StandardError => e
           warn "[AI Sketch Bridge] Connection window: #{e.class}: #{e.message}"
         end
@@ -154,11 +141,6 @@ module AISketchBridge
       @dialog.execute_script("window.ASB && window.ASB.#{fn} && window.ASB.#{fn}(#{json});")
     rescue StandardError => e
       warn "[AI Sketch Bridge] Connection window: #{e.class}: #{e.message}"
-    end
-
-    def self.sanitize(text)
-      out = text.to_s.dup.force_encoding('UTF-8')
-      out.valid_encoding? ? out : out.scrub('')
     end
 
     def self.model_title

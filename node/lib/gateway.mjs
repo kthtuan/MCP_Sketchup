@@ -2373,15 +2373,17 @@ export async function runInstallFlow(remove = false) {
   return await runStdioSelfTest(true);
 }
 
-async function readAllStdin() {
+async function readPlanArguments() {
+  if (process.env.ASB_IN_FILE) return fs.readFileSync(process.env.ASB_IN_FILE, 'utf8');
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
   return Buffer.concat(chunks).toString('utf8');
 }
 
 // Never throws: the plugin shows the error to the user.
-export async function planOnce(tool, text, { client = new RemoteClient(), cfg = resolveRemoteConfig() } = {}) {
+export async function planOnce(tool, text, { client = new RemoteClient(), cfg } = {}) {
   try {
+    if (cfg === undefined) cfg = resolveRemoteConfig();
     if (!cfg) throw new Error('No API token yet. Enter it in Extensions > AI Sketch Bridge > AI Connection.');
     const args = JSON.parse(text || '{}');
     rejectLocalSecrets(args);
@@ -2455,9 +2457,9 @@ export async function main(args) {
       return 0;
     }
     case '--plan': {
-      // For the plugin itself: one planning call, arguments on stdin, one line of JSON on stdout.
+      // For the plugin itself: one planning call, arguments on stdin (or in --in-file), one line of JSON on stdout.
       requireCond(args.length === 2 && /^plan_[a-z][a-z0-9_]{1,58}$/.test(args[1]), 'Usage: --plan <plan_...>');
-      console.log(JSON.stringify(await planOnce(args[1], await readAllStdin())));
+      console.log(JSON.stringify(await planOnce(args[1], await readPlanArguments())));
       return 0;
     }
     case '--test-stdio':
