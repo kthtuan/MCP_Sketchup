@@ -499,7 +499,7 @@ static partial class Bridge
         "create_boxes", "create_extrusions", "create_walls", "edit_openings", "fit_to_part", "place_doors", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component", "create_section", "update_section", "create_key_board",
-        "place_entourage", "extrude_svg", "crop_image", "cover_doors", "read_project", "save_project", "run_ruby"
+        "place_entourage", "extrude_svg", "cover_doors", "crop_image", "read_project", "save_project", "run_ruby"
     };
     static readonly string[] SaveProjectKeys = { "model_token", "record", "base_revision", "image_paths", "locked_sizes", "request_id" };
     const int MaxLockedSizes = 64;
