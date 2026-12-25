@@ -28,18 +28,20 @@ module AISketchBridge
     skipped += untyped.map { |t| door_row(t).merge('reason' => "No type given for this #{t[:kind]}: send #{t[:kind]}_type, or type for the opening itself.") }
     raise ArgumentError, "Nothing to place. #{skipped.first(5).map { |s| s['reason'] }.uniq.join(' ')}" if targets.empty?
 
+    changes = door_wall_changes(targets)
     missing = door_missing(model, targets)
     fetch_door_plans(missing) { |args| run_plan_cli('plan_doors', args) }
     count = targets.group_by { |t| t[:spec] }.map { |s, list| "#{list.size} x #{s['type']} #{DoorLibrary.size_text(s)}" }
     replaced = targets.count { |t| t[:door] }
     model_name = model.title.empty? ? 'Untitled' : model.title
     raise 'User declined in SketchUp.' unless confirm_edit("Place #{targets.size} doors and windows in #{model_name}?" \
-      "#{replaced.positive? ? " #{replaced} standing there now will be replaced." : ''}\n\n#{count.first(20).join("\n")}")
+      "#{replaced.positive? ? " #{replaced} standing there now will be replaced." : ''}" \
+      "#{changes.empty? ? '' : " Openings of #{changes.size} #{changes.size == 1 ? 'wall' : 'walls'} get another shape or a finer arc."}\n\n#{count.first(20).join("\n")}")
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
-    door_commit(model, targets, request['tag_map']).merge('skipped' => skipped)
+    door_commit(model, targets, request['tag_map'], changes).merge('skipped' => skipped)
   end
 
   # Walls with their openings, and the library units already in the model. A part that is in the
@@ -147,11 +149,12 @@ module AISketchBridge
 
     targets.reject! do |t|
       other = t[:wall] && !t[:door] && door_occupant(scene, t)
-      shape = t[:wall] && !t[:opening][:rect]
+      asked = t[:wall] && ((own[[t[:wall][:entity].entityID, t[:opening][:id]]] || {})['opening_shape'] || request['opening_shape'])
+      free = t[:wall] && !t[:opening][:shape] && !asked
       reason = if other
                  "'#{other.name.empty? ? other.definition.name : other.name}' (id #{other.persistent_id}) already stands in this opening: remove it first."
-               elsif shape
-                 'This opening is not rectangular: use plan_arch_opening.'
+               elsif free
+                 'This opening has a free shape, not a rectangle, one arc over straight jambs or a circle: give opening_shape to change it, or use plan_arch_opening.'
                end
       skipped << door_row(t).merge('reason' => reason) if reason
       reason
@@ -165,7 +168,7 @@ module AISketchBridge
     [targets, skipped]
   end
 
-  # The type, size and settings of one target.
+  # The type, size and settings of one target. opening_shape gives the opening another head first.
   def self.door_settle(target, row, request)
     old = target[:door] && target[:door][:record]['spec']
     type = row['type'] || request['type'] || request["#{target[:kind]}_type"] || (old && old['type'])
@@ -174,13 +177,36 @@ module AISketchBridge
 
     given = DoorLibrary::SETTINGS.each_with_object({}) { |k, h| h[k] = row.key?(k) ? row[k] : request[k] }
     settings = DoorLibrary.settings_for(type, given, old)
-    target[:spec] = if target[:wall]
-                      o = target[:opening]
-                      DoorLibrary.spec(type, o[:to] - o[:from], o[:head] - o[:sill], target[:wall][:flat][:thickness], settings, o[:kind] == 'door')
-                    else
-                      s = target[:door][:stand] ||= door_stand(target[:door])
-                      DoorLibrary.spec(type, s[:width], s[:height], old['wall_mm'], settings, old['at_floor'] == true)
-                    end
+    shape = row['opening_shape'] || request['opening_shape']
+    if target[:wall]
+      base = target[:wall][:read][:state][:base]
+      o = target[:opening]
+      o = WallOpenings.reshape(o, shape, base) if shape
+      o = WallOpenings.refined(o, base) || o
+      target[:opening] = o
+      thickness = target[:wall][:flat][:thickness]
+      floor = o[:kind] == 'door'
+    else
+      s = target[:door][:stand] ||= door_stand(target[:door])
+      o = DoorLibrary.as_opening(old, s[:width], s[:height])
+      o = WallOpenings.reshape(o, shape, 0.0) if shape
+      thickness = old['wall_mm']
+      floor = old['at_floor'] == true && o[:shape] != 'round'
+    end
+    target[:spec] = DoorLibrary.spec(type, o[:to] - o[:from], o[:head] - o[:sill], thickness, settings, floor, WallOpenings.shape_row(o))
+  end
+
+  # Walls whose outline has to change before the units go in: an opening got another shape, or its
+  # arc was drawn coarser than the frame that stands in it.
+  def self.door_wall_changes(targets)
+    targets.select { |t| t[:wall] && t[:spec] }.group_by { |t| t[:wall][:entity].entityID }.values.filter_map do |list|
+      wall = list.first[:wall]
+      now = wall[:read][:state][:openings]
+      fresh = now.map { |o| (list.find { |t| t[:opening][:id] == o[:id] } || {})[:opening] || o }
+      next if fresh.zip(now).all? { |a, b| a.equal?(b) }
+
+      { wall: wall, openings: fresh, rings: checked_rings(wall[:read], fresh) }
+    end
   end
 
   # The opening a unit stands in, or nil for a unit without a straight wall around it.
@@ -237,7 +263,7 @@ module AISketchBridge
       o = target[:opening]
       row.merge!('wall_id' => target[:wall][:entity].persistent_id.to_s, 'wall' => target[:wall][:entity].name, 'opening_id' => o[:id],
                  'width_mm' => (o[:to] - o[:from]).round(1), 'height_mm' => (o[:head] - o[:sill]).round(1), 'sill_mm' => o[:sill].round(1),
-                 'wall_mm' => target[:wall][:flat][:thickness].round(1))
+                 'wall_mm' => target[:wall][:flat][:thickness].round(1), **WallOpenings.shape_row(o))
     end
     if target[:door]
       row.merge!('door_id' => target[:door][:entity].persistent_id.to_s, 'code' => target[:door][:record]['code'], 'type_now' => target[:door][:record]['spec']['type'])
@@ -341,14 +367,16 @@ module AISketchBridge
   end
 
   # Builds the missing components and puts every unit in its place, as one Undo step.
-  def self.door_commit(model, targets, new_tags = nil)
+  def self.door_commit(model, targets, new_tags = nil, changes = door_wall_changes(targets))
     placements = []
     notes = []
     layers_before = model.layers.map(&:name)
+    own = changes.map { |c| c[:wall][:entity] }.select { |e| run_made_all?([e]) }
     model.start_operation('Place Doors', true)
     begin
       map = door_tag_map(model).merge(new_tags || {})
       model.set_attribute(DOOR_DICT, 'door_tag_map', JSON.generate(map)) if new_tags && !new_tags.empty?
+      changes.each { |c| rebuild_wall(model, c[:wall][:entity], c[:wall][:parent_tr], c[:wall][:read], c[:openings], *c[:rings]) }
       built = door_definitions(model)
       replaced = []
       targets.each do |t|
@@ -368,9 +396,11 @@ module AISketchBridge
       model.abort_operation
       raise
     end
-    { 'placements' => placements, 'types' => door_schedule(model, placements), 'notes' => notes,
+    @run_parts.record(own) unless own.empty?
+    done = { 'placements' => placements, 'types' => door_schedule(model, placements), 'notes' => notes,
       'tags_added' => model.layers.map(&:name) - layers_before,
       'note' => 'Each unit remembers its type and size. After an opening was moved or resized, or to change type, hinge or options, call place_doors again with door_ids.' }
+    changes.empty? ? done : done.merge('walls_redrawn' => changes.map { |c| { 'wall_id' => c[:wall][:entity].persistent_id.to_s, 'openings' => WallOpenings.rows(c[:openings]) } })
   end
 
   def self.door_schedule(model, placements)
@@ -378,7 +408,7 @@ module AISketchBridge
     door_definitions(model).values.group_by { |d| d.get_attribute(DOOR_DICT, 'door_code') }.slice(*codes).map do |code, list|
       spec = door_record(list.first)['spec']
       { 'code' => code, 'type' => spec['type'], 'width_mm' => spec['width_mm'], 'height_mm' => spec['height_mm'],
-        'count_in_model' => list.sum(&:count_used_instances) }
+        **spec.slice('arch_rise_mm', 'round'), 'count_in_model' => list.sum(&:count_used_instances) }
     end
   end
 

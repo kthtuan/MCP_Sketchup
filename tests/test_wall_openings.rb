@@ -1,4 +1,6 @@
 # Reading and changing the openings of a wall outline, without SketchUp: ruby tests/test_wall_openings.rb
+require_relative '../ai_sketch_bridge/curves'
+require_relative '../ai_sketch_bridge/geometry'
 require_relative '../ai_sketch_bridge/wall_openings'
 W = AISketchBridge::WallOpenings
 $checks = 0
@@ -69,12 +71,34 @@ check('a real wall has wall size') { W.wall_size?(wall, 200.0) }
 check('a stair tread is not a wall') { !W.wall_size?(W.read(rect(0.0, 1000.0, 0.0, 30.0), []), 300.0) }
 check('a low kerb is not a wall') { !W.wall_size?(W.read(rect(0.0, 4000.0, 0.0, 150.0), []), 100.0) }
 
-# Arched door: found with its size, but only removable.
+# Arched door drawn by hand in eight pieces: found with its rise, and changed like any other.
 arch = (0..8).map { |i| a = Math::PI * (1 - i / 8.0); [1500 + 400 * Math.cos(a), 2000 + 400 * Math.sin(a)] }
 arched = W.read([[0, 0], [1100, 0], *arch, [1900, 0], [6000, 0], [6000, 3000], [0, 3000]], [])
 row = W.rows(arched[:openings]).first
-check('arched door is found') { row['kind'] == 'door' && row['head_mm'] == 2400 && row['shape'] == 'not_rectangular' }
-refused('arched door cannot be resized', /not rectangular/) { W.change(arched, [{ 'id' => 'o1', 'head_mm' => 2200 }]) }
+check('arched door is found') { row['kind'] == 'door' && row['head_mm'] == 2400 && row['arch_rise_mm'] == 400 && !row.key?('shape') }
+size = ->(list, i = 0) { W.rows(list)[i].values_at('from_mm', 'to_mm', 'sill_mm', 'head_mm', 'arch_rise_mm', 'round') }
+again = ->(state, list) { W.rows(W.read(*W.rings(state, list))[:openings]) == W.rows(list) }
+check('a lower crown keeps the rise') { size.call(W.change(arched, [{ 'id' => 'o1', 'head_mm' => 2200 }])) == [1100, 1900, 0, 2200, 400, nil] }
+wide = W.change(arched, [{ 'id' => 'o1', 'to_mm' => 2100 }])
+check('half round stays half round at another width') { size.call(wide) == [1100, 2100, 0, 2400, 500, nil] && again.call(arched, wide) }
+low = W.change(arched, [{ 'id' => 'o1', 'arch_rise_mm' => 100 }])
+check('a low arch is read back as it was drawn') { size.call(low) == [1100, 1900, 0, 2400, 100, nil] && again.call(arched, low) }
+check('a low arch keeps its rise at another width') { size.call(W.change(W.read(*W.rings(arched, low)), [{ 'id' => 'o1', 'to_mm' => 2100 }]))[4] == 100 }
+check('rise 0 makes the head straight') { W.change(arched, [{ 'id' => 'o1', 'arch_rise_mm' => 0 }])[0][:shape] == 'rect' }
+refused('an arch higher than half its width', /20 to 400 mm/) { W.change(arched, [{ 'id' => 'o1', 'arch_rise_mm' => 500 }]) }
+blank = W.read(rect(0.0, 6000.0, 0.0, 3000.0), [])
+moon = W.change(blank, [{ 'from_mm' => 3000, 'to_mm' => 4000, 'sill_mm' => 1000, 'head_mm' => 1500, 'arch_rise_mm' => 500 }])
+check('a half moon window without jambs') { size.call(moon, -1) == [3000, 4000, 1000, 1500, 500, nil] && again.call(blank, moon) }
+disc = W.change(blank, [{ 'from_mm' => 3000, 'to_mm' => 4000, 'sill_mm' => 1000, 'round' => true }])
+check('a round window: height is the width') { size.call(disc, -1) == [3000, 4000, 1000, 2000, nil, true] && again.call(blank, disc) }
+check('a wider circle keeps its middle') { size.call(W.change(W.read(*W.rings(blank, disc)), [{ 'id' => W.rows(disc).last['id'], 'from_mm' => 2900, 'to_mm' => 4100 }]), -1) == [2900, 4100, 900, 2100, nil, true] }
+refused('a circle on the floor', /stay above the bottom/) { W.change(blank, [{ 'from_mm' => 3000, 'to_mm' => 4000, 'sill_mm' => 0, 'round' => true }]) }
+check('each shape from a rectangle') { %w[half_round low_arch rectangular round arched].map { |s| W.reshape(W.change(wall, [{ 'from_mm' => 3000, 'to_mm' => 3900, 'sill_mm' => 900, 'head_mm' => 2100 }]).last, s, 0.0).values_at(:shape, :rise) }.map { |s, r| [s, r.to_f] } == [['arch', 450], ['arch', 150], ['rect', 0], ['round', 0], ['arch', 450]] }
+check('arched keeps the arch that is there') { W.reshape(low[0], 'arched', 0.0).equal?(low[0]) }
+check('a coarse arc has a finer one, a fine arc has none') { W.refined(arched[:openings][0], 0.0)[:ring].size > 12 && W.refined(low[0], 0.0).nil? }
+gothic = W.read([[0, 0], [1100, 0], [1100, 1800], [1500, 2600], [1900, 1800], [1900, 0], [6000, 0], [6000, 3000], [0, 3000]], [])
+check('a pointed head is a free shape') { W.rows(gothic[:openings])[0]['shape'] == 'not_rectangular' }
+refused('a free shape needs to be told its new head', /free shape/) { W.change(gothic, [{ 'id' => 'o1', 'head_mm' => 2200 }]) }
 check('arched door survives a change elsewhere') do
   more = W.change(arched, [{ 'from_mm' => 3000, 'to_mm' => 4000, 'sill_mm' => 900, 'head_mm' => 2100 }])
   W.rows(W.read(*W.rings(arched, more))[:openings]) == W.rows(more)

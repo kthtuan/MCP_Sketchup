@@ -7,7 +7,7 @@ module AISketchBridge
     %i[MAX_PARTS OPENINGS PART_KEYS STOREY_KEYS DEFAULT_KEYS MAX_PROBLEMS].each { |c| remove_const(c) if const_defined?(c, false) }
     MAX_PARTS = 400
     OPENINGS = %w[door window opening].freeze
-    PART_KEYS = %w[id type storey x_from x_to y_from y_to in base_mm height_mm top_points_mm from note].freeze
+    PART_KEYS = %w[id type storey x_from x_to y_from y_to in base_mm height_mm top_points_mm arch_rise_mm round from note].freeze
     STOREY_KEYS = %w[storey name base_mm top_mm].freeze
     DEFAULT_KEYS = %w[door_height_mm window_base_mm window_height_mm].freeze
     MAX_PROBLEMS = 20
@@ -93,7 +93,7 @@ module AISketchBridge
           problems << "#{p['id']}: needs x_from < x_to and y_from < y_to in mm."
           return nil
         end
-        bad = %w[base_mm height_mm].find { |k| !p[k].nil? && !number?(p[k]) }
+        bad = %w[base_mm height_mm arch_rise_mm].find { |k| !p[k].nil? && !number?(p[k]) }
         problems << "#{p['id']}: #{bad} must be a number in mm." if bad
         bad ? nil : p
       end
@@ -123,7 +123,7 @@ module AISketchBridge
         state = { contour: contour, openings: [], base: 0.0 }
         rows = openings.map { |o| opening(o, p, x, base, floor[:base], defaults, problems) }.compact
         list = rows.empty? ? [] : rows.each_slice(WallOpenings::MAX_CHANGES).reduce([]) { |all, some| WallOpenings.change(state.merge(openings: all), some) }
-        outer, holes = WallOpenings.rings(state, list)
+        outer, holes = WallOpenings.rings(state, list, bent: true)
         common.merge(plane: x ? 'XZ' : 'YZ', outer: outer, holes: holes, depth: thick, openings: openings.map { |o| o['id'] }, rows: WallOpenings.rows(list))
       rescue ArgumentError => e
         problems << "#{p['id']}: #{e.message}"
@@ -165,7 +165,7 @@ module AISketchBridge
         end
         window = o['type'] == 'window'
         sill = o['base_mm'] || (window ? defaults['window_base_mm'] : 0)
-        tall = o['height_mm'] || defaults[window ? 'window_height_mm' : 'door_height_mm']
+        tall = o['height_mm'] || (o['round'] == true ? o[hi] - o[lo] : nil) || defaults[window ? 'window_height_mm' : 'door_height_mm']
         unless sill && tall
           problems << "#{o['id']}: #{window ? 'no sill or height (base_mm, height_mm, or window_base_mm and window_height_mm in defaults)' : 'no height (height_mm, or door_height_mm in defaults)'}. Ask the user, do not guess."
           return nil
@@ -173,7 +173,7 @@ module AISketchBridge
         # Sizes count from the finished floor of the storey, also when the wall starts lower or higher.
         up = floor_base + sill - wall_base
         up = 0.0 if up.negative? && sill.zero?
-        { 'from_mm' => o[lo] - wall[lo], 'to_mm' => o[hi] - wall[lo], 'sill_mm' => up, 'head_mm' => floor_base + sill + tall - wall_base }
+        { 'from_mm' => o[lo] - wall[lo], 'to_mm' => o[hi] - wall[lo], 'sill_mm' => up, 'head_mm' => floor_base + sill + tall - wall_base }.merge(o.slice('arch_rise_mm', 'round'))
       end
     end
   end

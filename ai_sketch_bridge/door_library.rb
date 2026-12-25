@@ -25,14 +25,29 @@ module AISketchBridge
     class << self
       # What decides the shape of a unit. Two openings with the same spec share one component.
       # at_floor: the opening goes down to the floor, where a window type gets no sill to trip over.
-      def spec(type, width, height, wall, settings = {}, at_floor = false)
+      # head: { 'arch_rise_mm' => } or { 'round' => true } for an opening that is not a rectangle.
+      def spec(type, width, height, wall, settings = {}, at_floor = false, head = {})
         raise ArgumentError, "Unknown door type: #{type.inspect}" unless type.is_a?(String) && TYPE_RE.match?(type)
 
         check_settings(settings)
         out = { 'type' => type, 'width_mm' => tidy(width), 'height_mm' => tidy(height), 'wall_mm' => tidy(wall) }
         SETTINGS.each { |k| out[k] = settings[k] unless settings[k].nil? || settings[k] == {} }
         out['at_floor'] = true if at_floor
+        # A half round is exactly half the width, however the wall was measured.
+        rise = head['arch_rise_mm']
+        out['arch_rise_mm'] = (rise - out['width_mm'] / 2.0).abs <= 0.5 ? tidy(out['width_mm'] / 2.0, 2) : tidy(rise) if rise
+        out.merge!('round' => true, 'height_mm' => out['width_mm']) if head['round']
         out
+      end
+
+      # The unit as an opening of its own, for one that stands without a wall: its size after it was
+      # scaled by hand, its head scaled along. A half round stays half round, a circle a circle.
+      def as_opening(spec, width, height)
+        rise = spec['arch_rise_mm']
+        rise &&= (rise - spec['width_mm'] / 2.0).abs <= 0.5 ? width / 2.0 : [rise * height / spec['height_mm'], width / 2.0].min
+        high = spec['round'] ? width : height
+        { kind: spec['at_floor'] ? 'door' : 'window', from: 0.0, to: width.to_f, sill: 1000.0, head: 1000.0 + high,
+          shape: spec['round'] ? 'round' : rise ? 'arch' : 'rect', rise: rise }
       end
 
       def check_settings(settings)
@@ -220,15 +235,17 @@ module AISketchBridge
       end
 
       def size_text(spec)
-        "#{spec['width_mm'].round} x #{spec['height_mm'].round}"
+        return "Ø#{spec['width_mm'].round}" if spec['round']
+
+        "#{spec['width_mm'].round} x #{spec['height_mm'].round}#{" vòm #{spec['arch_rise_mm'].round}" if spec['arch_rise_mm']}"
       end
 
       private
 
-      def tidy(value)
+      def tidy(value, digits = 1)
         raise ArgumentError, 'Door sizes must be numbers in mm.' unless value.is_a?(Numeric) && value.finite? && value.positive?
 
-        r = value.round(1)
+        r = value.round(digits)
         r == r.to_i ? r.to_i : r
       end
 

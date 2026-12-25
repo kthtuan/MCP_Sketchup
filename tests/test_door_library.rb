@@ -132,10 +132,15 @@ module Sketchup
 end
 
 require_relative '../ai_sketch_bridge/assembly_checks'
+require_relative '../ai_sketch_bridge/curves'
+require_relative '../ai_sketch_bridge/geometry'
+require_relative '../ai_sketch_bridge/extrusions'
+require_relative '../ai_sketch_bridge/wall_openings'
 require_relative '../ai_sketch_bridge/door_library'
 require_relative '../ai_sketch_bridge/door_units'
 L = AISketchBridge::DoorLibrary
 B = AISketchBridge
+W = AISketchBridge::WallOpenings
 MODEL = Sketchup::Model.new
 
 # Stand-ins for the parts of the plugin that need SketchUp.
@@ -158,6 +163,13 @@ module AISketchBridge
     def draw(items)
       items.map { |i| drawn << i; @unit_entities.add_group.tap { |g| g.name = i['name']; apply_tag(MODEL, g, i['tag']) }.persistent_id.to_s }
     end
+    def run_made_all?(_) = false
+
+    # The wall as it reads after it was drawn again.
+    def rebuild_wall(_model, entity, _tr, _wall, openings, outer, holes)
+      W.read(outer, holes).then { |s| entity.wall = entity.wall.merge(state: s) if s[:openings].size == openings.size }
+    end
+
     # Every drawing command of the plugin starts with these two.
     def begin_command(args) = args.fetch('model_token') && check_deadline(args)
     def create_extrusions(_, args) = begin_command(args) && { 'created' => draw(args['profiles']) }
@@ -264,7 +276,7 @@ def wall(entities, flat, openings)
   e.layer = MODEL.layers.add('A-WALL')
   o = flat[:origin]
   e.wall = { origin: Geom::Point3d.new(o[0], o[1], o[2] + 100), along: Geom::Vector3d.new(*flat[:along], 0), length: flat[:length], height: 3000.0, thickness: flat[:thickness].to_f,
-             state: { openings: openings.each_with_index.map { |(k, f, t, s, h), i| { id: "o#{i + 1}", kind: k, from: f.to_f, to: t.to_f, sill: s.to_f, head: h.to_f, rect: true } } } }
+             state: { base: 0.0, contour: [[0.0, 0.0], [flat[:length].to_f, 0.0], [flat[:length].to_f, 3000.0], [0.0, 3000.0]], openings: openings.each_with_index.map { |(k, f, t, s, h), i| { id: "o#{i + 1}", kind: k, from: f.to_f, to: t.to_f, sill: s.to_f, head: h.to_f, shape: 'rect' } } } }
   e
 end
 storey = MODEL.entities.add_group
@@ -329,6 +341,41 @@ check('an open door keeps its code', r['placements'][0]['code'] == 'D2' && besid
 r = ask.call('openings' => [{ 'wall_id' => id.call(w2), 'opening_id' => 'o2', 'open_deg' => 0, 'type' => 'alu_fixed' }])
 check('fixed glass on the floor is a window by code and tag', r['placements'][0]['code'] == 'W1' && beside.entities[3].layer.name == 'A-WINDOW', r)
 ask.call('openings' => [{ 'wall_id' => id.call(w2), 'opening_id' => 'o2', 'type' => 'wood_flat' }])
+
+# --- arches and circles
+half = L.spec('wood_arch', 900.4, 2200, 200, {}, true, 'arch_rise_mm' => 450.2)
+check('a half round is exactly half the width', half.values_at('width_mm', 'arch_rise_mm') == [900.4, 450.2] && L.spec('wood_arch', 901, 2200, 200, {}, true, 'arch_rise_mm' => 450.3)['arch_rise_mm'] == 450.5)
+check('a round unit is as high as wide', L.spec('round_fixed', 900, 899.8, 200, {}, false, 'round' => true).values_at('height_mm', 'round') == [900, true])
+check('sizes in words', [L.size_text(half), L.size_text('width_mm' => 900, 'height_mm' => 900, 'round' => true)] == ['900 x 2200 vòm 450', 'Ø900'])
+check('scaled by hand: half round stays half round, a low arch scales', L.as_opening(half, 1350, 2200)[:rise] == 675 && L.as_opening(half.merge('arch_rise_mm' => 150), 900, 4400)[:rise] == 300)
+
+at = ->(w, i) { w.wall[:state][:openings][i] }
+gable = wall(walls.entities, east, [['door', 500, 1500, 0, 2400], ['window', 2500, 3500, 900, 2100]])
+r = ask.call('openings' => [{ 'wall_id' => id.call(gable), 'opening_id' => 'o1', 'type' => 'wood_arch', 'opening_shape' => 'arched' }, { 'wall_id' => id.call(gable), 'opening_id' => 'o2', 'type' => 'round_fixed', 'opening_shape' => 'round' }])
+check('a rectangular opening becomes a half round, another one a circle, in one step', at.call(gable, 0).values_at(:shape, :head).then { |s, h| s == 'arch' && (h - 2400).abs < 0.5 } && at.call(gable, 1)[:shape] == 'round' && r['walls_redrawn'].size == 1, r)
+check('the question says so', B.questions.last =~ /Openings of 1 wall get another shape/ && B.questions.last =~ /wood_arch 1000 x 2400 vòm 500/ && B.questions.last =~ /round_fixed Ø1000/, B.questions.last)
+check('the schedule names the arch and the circle', r['types'].map { |t| t.values_at('arch_rise_mm', 'round') } == [[500, nil], [nil, true]], r['types'])
+arched = MODEL.definitions.find { |d| B.door_record(d)&.dig('spec', 'type') == 'wood_arch' }.instances[0]
+circle = MODEL.definitions.find { |d| B.door_record(d)&.dig('spec', 'type') == 'round_fixed' }.instances[0]
+r = ask.call('door_ids' => [id.call(arched)], 'type' => 'alu_arch')
+check('another type in the same arch leaves the wall alone', !r.key?('walls_redrawn') && B.door_record(arched.definition)['spec'].values_at('type', 'arch_rise_mm') == ['alu_arch', 500], r)
+gable.wall[:state] = W.read(*W.rings(gable.wall[:state], W.change(gable.wall[:state], [{ 'id' => 'o1', 'to_mm' => 1700 }, { 'id' => 'o2', 'from_mm' => 2400, 'to_mm' => 3600 }])))
+ask.call('wall_ids' => [id.call(gable)])
+check('wider openings: the units follow with new arcs', B.door_record(arched.definition)['spec'].values_at('width_mm', 'arch_rise_mm') == [1200, 600] && B.door_record(circle.definition)['spec'].values_at('width_mm', 'height_mm', 'round') == [1200, 1200, true])
+ask.call('door_ids' => [id.call(arched)], 'type' => 'wood_flat', 'opening_shape' => 'rectangular')
+check('back to a straight head', at.call(gable, 0)[:shape] == 'rect' && !B.door_record(arched.definition)['spec'].key?('arch_rise_mm'))
+refused('an unknown shape', /opening_shape must be/) { ask.call('door_ids' => [id.call(arched)], 'opening_shape' => 'star') }
+coarse = (0..6).map { |i| Math::PI * (1 - i / 6.0) }.map { |a| [2000 + 400 * Math.cos(a), 1800 + 400 * Math.sin(a)] }
+gable.wall[:state] = W.read([[0, 0], [1600, 0], *coarse, [2400, 0], [5000, 0], [5000, 3000], [0, 3000]], [])
+r = ask.call('wall_ids' => [id.call(gable)], 'type' => 'wood_arch')
+check('a coarse arc drawn by hand is drawn finer when a unit goes in', r['walls_redrawn'].size == 1 && at.call(gable, 0)[:ring].size > 12 && W.refined(at.call(gable, 0), 0.0).nil?, r)
+gable.wall[:state] = W.read([[0, 0], [1600, 0], [1600, 1800], [2000, 2600], [2400, 1800], [2400, 0], [5000, 0], [5000, 3000], [0, 3000]], [])
+refused('a gothic opening is refused with the way out', /free shape.*opening_shape/) { ask.call('wall_ids' => [id.call(gable)], 'type' => 'wood_arch') }
+r = ask.call('wall_ids' => [id.call(gable)], 'type' => 'wood_arch', 'opening_shape' => 'half_round')
+check('and changed when asked', r['placements'].size == 1 && at.call(gable, 0)[:shape] == 'arch')
+[arched, circle].each { |e| e.parent.entities.delete(e) if e.parent.entities.include?(e) }
+walls.entities.delete(gable)
+MODEL.definitions.each { |d| d.entities.reject! { |e| B.door_record(e.definition) && B.door_record(e.definition)['spec']['type'] =~ /arch|round/ } if d.entities.any? { |e| e.respond_to?(:definition) } }
 
 # a door of another library in an opening
 foreign = walls.entities.add_instance(MODEL.definitions.add('Door 2D'), Geom::Transformation.new(IDENTITY.axes, [4000, 50, 900]))

@@ -78,10 +78,10 @@ module AISketchBridge
 
       # Every opening in the model of the same kind and size as these.
       def with_same_size(scene, targets)
-        size = ->(o) { [o[:kind], (o[:to] - o[:from]).round, (o[:head] - o[:sill]).round] }
+        size = ->(o) { [o[:kind], (o[:to] - o[:from]).round, (o[:head] - o[:sill]).round, o[:shape], o[:rise].to_f.round] }
         wanted = targets.select { |t| t[:wall] }.map { |t| size.call(t[:opening]) }.uniq
         more = scene[:walls].flat_map do |w|
-          w[:read][:state][:openings].select { |o| o[:rect] && wanted.include?(size.call(o)) }.map { |o| AISketchBridge.door_target(scene, w, o) }
+          w[:read][:state][:openings].select { |o| wanted.include?(size.call(o)) }.map { |o| AISketchBridge.door_target(scene, w, o) }
         end
         more.reject { |t| t[:door].nil? && AISketchBridge.door_occupant(scene, t) }
       end
@@ -138,7 +138,7 @@ module AISketchBridge
 
       def request_for(choice)
         { 'type' => choice['type'], 'hinge' => choice['hinge'], 'swing' => choice['swing'], 'open_deg' => choice['open_deg'],
-          'options' => choice['options'], 'flip' => choice['flip'] }.reject { |_, v| v.nil? || v == '' }
+          'options' => choice['options'], 'opening_shape' => choice['opening_shape'], 'flip' => choice['flip'] }.reject { |_, v| v.nil? || v == '' }
       end
 
       # Plans for the missing specs, one background call after the other.
@@ -167,7 +167,7 @@ module AISketchBridge
 
         DoorLibrary.check_tag_map(tag_map) if tag_map
         done = AISketchBridge.door_commit(model, targets, tag_map)
-        kinds = done['types'].map { |t| "#{t['code']} (#{t['width_mm'].round} x #{t['height_mm'].round})" }
+        kinds = done['types'].map { |t| "#{t['code']} (#{DoorLibrary.size_text(t)})" }
         say((["Đã dựng #{done['placements'].size} cửa: #{kinds.first(6).join(', ')}. Ctrl+Z để trả lại."] + done['notes'].first(3)).join(' '))
         push_selection
       end
@@ -191,7 +191,7 @@ module AISketchBridge
         selected = model.selection.to_a
         AISketchBridge.ensure_root_editing_context(model)
         scene = AISketchBridge.door_scene(model)
-        targets, skipped = AISketchBridge.door_targets(model, scene, { 'selection' => true }, selected)
+        targets, skipped = AISketchBridge.door_targets(model, scene, { 'selection' => true, 'opening_shape' => data['opening_shape'] }, selected)
         # A door type goes to the doors of the selected walls only; single units may become anything.
         kind = AISketchBridge.door_selection(scene, selected)[:walls].empty? ? nil : data['kind']
         chosen = targets.select { |t| kind.nil? || t[:kind] == kind }
@@ -322,8 +322,8 @@ module AISketchBridge
       return DoorDialog.say('Bấm vào trong một ô cửa của tường thẳng.', false) unless found
 
       wall, opening = found
-      unless opening[:rect]
-        return DoorDialog.say('Ô này không phải hình chữ nhật: nhờ AI dựng bằng plan_arch_opening.', false)
+      unless opening[:shape] || DoorDialog.choice['opening_shape']
+        return DoorDialog.say('Ô này có hình tự do, không phải chữ nhật, vòm một cung hay tròn. Chọn "Dạng ô" để đổi hình ô, rồi bấm lại.', false)
       end
 
       target = AISketchBridge.door_target(@scene, wall, opening)
@@ -343,7 +343,7 @@ module AISketchBridge
       wall, opening = @over
       view.drawing_color = Sketchup::Color.new(232, 163, 61, 110)
       quad = corners(wall, opening)
-      view.draw(GL_QUADS, quad)
+      view.draw(GL_POLYGON, quad)
       view.drawing_color = Sketchup::Color.new(36, 59, 74)
       view.line_width = 3
       view.draw(GL_LINE_LOOP, quad)
@@ -377,13 +377,18 @@ module AISketchBridge
 
     def corners(wall, opening)
       o, a = wall[:flat].values_at(:origin, :along)
-      [[opening[:from], opening[:sill]], [opening[:to], opening[:sill]], [opening[:to], opening[:head]], [opening[:from], opening[:head]]].map do |u, v|
+      box = [[opening[:from], opening[:sill]], [opening[:to], opening[:sill]], [opening[:to], opening[:head]], [opening[:from], opening[:head]]]
+      (%w[arch round].include?(opening[:shape]) ? opening[:ring] : box).map do |u, v|
         Geom::Point3d.new((o[0] + a[0] * u).mm, (o[1] + a[1] * u).mm, (o[2] + v).mm)
       end
     end
 
     def label(opening)
-      "#{opening[:kind] == 'window' ? 'Cửa sổ' : 'Cửa đi'} #{(opening[:to] - opening[:from]).round} x #{(opening[:head] - opening[:sill]).round}"
+      kind = opening[:kind] == 'window' ? 'Cửa sổ' : 'Cửa đi'
+      wide = (opening[:to] - opening[:from]).round
+      return "#{kind} tròn Ø#{wide}" if opening[:shape] == 'round'
+
+      "#{kind} #{wide} x #{(opening[:head] - opening[:sill]).round}#{", vòm cao #{opening[:rise].round}" if opening[:shape] == 'arch'}"
     end
 
     def tell
