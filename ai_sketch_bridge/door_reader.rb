@@ -129,7 +129,10 @@ module AISketchBridge
         aslant = glass < 0.05 ? (aslant / 2.0).ceil : 0
         glass = 0.5 if aslant.positive?
         meet = meetings(faces, width, height)
-        stiles = panes.each_cons(2).count { |a, b| b[0] - a[1] > BAR }
+        between = panes.each_cons(2).map { |a, b| b[0] - a[1] }
+        stiles = between.count { |gap| gap > BAR }
+        # Every leaf has as many panes as the next: else some of these are wide bars, and leaves meet at the widest.
+        stiles = between.count { |gap| gap > between.max * 0.8 } if stiles.positive? && panes.size % (stiles + 1) != 0
         pane = panes.max_by { |a, b| b - a }
         column = pane ? scan(front, 0, (pane[0] + pane[1]) / 2, height)[:glass].select { |a, b| b - a > 40 } : []
         fields = front.reject { |f| f[:glass] || spread(f, 0) < 120 || spread(f, 1) < 120 || spread(f, 1) > height * 0.8 }
@@ -195,7 +198,7 @@ module AISketchBridge
 
         # A roller curtain goes from guide to guide, the slats of a louvre from stile to stile.
         wide = leaning.map { |f| spread(f, 0) }.sort
-        { share: (run.last - run.first) / height, wide: wide[wide.size / 2] }
+        { share: (run.last - run.first) / height, wide: wide[wide.size / 2], rows: run.size }
       end
 
       # The head of the opening: an arch gets narrower towards the top, a circle also towards the foot.
@@ -243,6 +246,9 @@ module AISketchBridge
         return seen[:panes].clamp(1, 6) if type['id'] == 'alu_fixed' && seen[:pane].to_f >= 300
         return row['leaves'] unless few && type['leaves'].to_a.any?
 
+        # One leaf with its frame and trims is wider than the leaf itself.
+        return 1 if row['leaves'] == 1 && row['width_mm'] <= most + 220 && type['leaves'].include?(1)
+
         fits = type['leaves'].select { |n| (row['width_mm'] / n).between?(few, most) }
         fits.empty? || fits.include?(row['leaves']) ? row['leaves'] : fits.min_by { |n| (n - row['leaves']).abs }
       end
@@ -254,13 +260,19 @@ module AISketchBridge
         r > g && g >= b && r - b > 25
       end
 
-      # Slats as wide as the opening itself, and too wide for one leaf or without room for its stiles.
-      def curtain?(seen, width) = seen[:slats][:wide] > width * (width > 1100 ? 0.75 : 0.88)
+      # Slats as wide as the opening, without room for the stiles of a leaf. When the curtain is drawn as
+      # a plain sheet they show only where it is rolled up; the mouldings of a door have fewer rows.
+      def curtain?(seen, width)
+        share, wide, rows = seen[:slats].values_at(:share, :wide, :rows)
+        return wide > width * (width > 1100 ? 0.75 : 0.88) || width > 2200 if share > 0.6
+
+        rows >= 15 && wide > width * 0.85 && seen[:glass] < 0.05
+      end
 
       def door_type(seen, said, wood, row)
         arched = %w[half_round low_arch].include?(row['opening_shape'])
         leaf = row['width_mm'] / [row['leaves'], (row['width_mm'] / 1200.0).ceil].max
-        return 'roller' if said.(:roller) || (seen[:slats] && seen[:slats][:share] > 0.6 && (row['width_mm'] > 2200 || curtain?(seen, row['width_mm'])))
+        return 'roller' if said.(:roller) || (seen[:slats] && curtain?(seen, row['width_mm']))
         return (if !wood then 'alu_arch' elsif seen[:glass] > 0.15 then 'wood_arch_glass' else 'wood_arch' end) if arched
         return wood ? 'wood_folding' : 'alu_folding' if said.(:folding) || (row['leaves'] > 2 && seen[:even] && !said.(:sliding) && !said.(:hinged) && !seen[:shifted] && leaf < 900)
         return 'alu_sliding' if said.(:sliding) || seen[:shifted] || (row['leaves'] > 2 && seen[:even] && !wood && !said.(:hinged))

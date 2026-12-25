@@ -71,6 +71,10 @@ check('leaves that stand open are counted, and their glass is seen', got['leaves
 curtain = frame(0, 1300, 2400, GREY) + (0...30).map { |i| z = 10 + i * 76; { loops: [[[50, 40, z], [1250, 40, z], [1250, 55, z + 40], [50, 55, z + 40]]], glass: false, look: nil, rgb: GREY } } +
           box(50, 1250, 50, 52, 0, 2340, GREY)
 check('a curtain from guide to guide is a roller door, also a narrow one', R.read(curtain, 'bo cua.skp')[0]['type'] == 'roller', R.read(curtain, 'bo cua.skp').map { |d| d['type'] })
+rolled = frame(0, 1300, 2400, GREY) + box(50, 1250, 50, 52, 0, 2340, GREY) + (0...20).map { |i| z = 2100 + i * 12; { loops: [[[50, 40, z], [1250, 40, z], [1250, 50, z + 10], [50, 50, z + 10]]], glass: false, look: nil, rgb: GREY } }
+check('a plain curtain is known by where it is rolled up', R.read(rolled, 'bo cua.skp')[0]['type'] == 'roller', R.read(rolled, 'bo cua.skp').map { |d| d['type'] })
+wide = frame(0, 1150, 2400) + box(53, 1097, 30, 70, 8, 2347)
+check('a wide door without a joint has one leaf', R.read(wide, 'cua go.skp', types)[0]['leaves'] == 1, R.read(wide, 'cua go.skp', types)[0]['leaves'])
 row = R.read(flat + flat(1500), '1 canh cua di.skp', types, true)
 check('single doors drawn along a path keep their size', row.size == 2 && row.none? { |d| d['style_only'] })
 check('nothing in an empty file', R.read([], 'x.skp') == [] && R.read(floor, 'x.skp') == [])
