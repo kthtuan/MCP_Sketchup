@@ -480,8 +480,8 @@ check('no operation was opened', MODEL.log.size == 2)
 
 types = [%w[hidden Cửa\ khung\ ẩn wood], %w[alu_door Cửa\ nhôm alu], %w[wood_flat Cửa\ gỗ\ phẳng wood]].map { |i, v, g| { 'id' => i, 'vi' => v, 'group' => g } }
 said = 'hidden 1200 x 2500: hidden is limited to 1000 mm in width. Types that fit 1200 x 2500: alu_door (Cửa nhôm), wood_flat (Cửa gỗ phẳng)'
-check('a size that was refused, in Vietnamese', L.refusal_in_vietnamese(said, types) == 'Cửa khung ẩn chỉ rộng tối đa 1000 mm; ô đang là 1200 x 2500. Đổi kích thước ô, hoặc chọn loại vừa ô này: Cửa gỗ phẳng; Cửa nhôm.', L.refusal_in_vietnamese(said, types))
-check('nothing fits', L.refusal_in_vietnamese('x 9000 x 2500: hidden is limited to 1000 mm in width. Types that fit 9000 x 2500: none, split the opening', types).end_with?('chia thành nhiều ô nhỏ hơn.'))
+check('a size that was refused, in Vietnamese', L.refusal_in_vietnamese(said, types) == 'Cửa khung ẩn chỉ rộng tối đa 1000 mm; ô đang là 1200 x 2500. Đổi kích thước ô, hoặc chọn loại vừa ô này: Cửa gỗ phẳng; Cửa nhôm. Muốn giữ loại này thì nhập Số cánh.', L.refusal_in_vietnamese(said, types))
+check('nothing fits', L.refusal_in_vietnamese('x 9000 x 2500: hidden is limited to 1000 mm in width. Types that fit 9000 x 2500: none, split the opening', types).include?('chia thành nhiều ô nhỏ hơn.'))
 check('other messages stay', L.refusal_in_vietnamese('No API token yet.', types) == 'No API token yet.')
 check('an answer of the gateway is read from its last line', B.plan_answer({ text: "(node) warning\n{\"ok\":true,\"result\":{\"kind\":\"doors\"}}\n(node) late warning\n" }) == { 'kind' => 'doors' })
 refused('its error is passed on', /No API token/) { B.plan_answer({ text: '{"ok":false,"error":"No API token yet."}' }) }

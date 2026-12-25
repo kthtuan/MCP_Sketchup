@@ -272,7 +272,7 @@ function sizes() {
   var stand = $('sill_mm').value !== '' ? '' : { sill: ' Ô cửa đi sẽ được xây bậu 900, giữ cao độ đỉnh ô.', floor: ' Ô cửa sổ sẽ được mở xuống sàn, giữ cao độ đỉnh ô.' }[standOf(t)] || '';
   $('sizehint').textContent = typed ? 'Ô trên tường sẽ đổi theo số đã nhập, giữ tâm ô theo bề ngang. Để trống là theo ô có sẵn.' + stand
     : cut ? 'Để trống là theo ô có sẵn. Bấm lên tường trống sẽ khoét ô ' + sizeText({ width_mm: cut.width_mm, height_mm: cut.height_mm, round: t.opening === 'round' }) + (cut.sill_mm ? ', bậu ' + cut.sill_mm : '') + '.' + stand : '';
-  if (tooWide(t)) $('sizehint').textContent = t.vi + ' chỉ ' + widths(t) + ' mm. Nhập lại Rộng ô, hoặc chọn một loại không bị mờ.';
+  if (tooWide(t)) $('sizehint').textContent = t.vi + ' chỉ ' + widths(t) + ' mm. Nhập lại Rộng ô, chọn loại không bị mờ, hoặc nhập Số cánh nếu vẫn muốn loại này.';
   $('sizehint').className = tooWide(t) ? 'hint bad' : 'hint';
   $('sizehint').hidden = !$('sizehint').textContent;
 }

@@ -154,6 +154,7 @@ module AISketchBridge
         advice = if fits.empty? then 'Không loại nào vừa ô này: chia thành nhiều ô nhỏ hơn.'
                  else "Đổi kích thước ô, hoặc chọn loại vừa ô này: #{(near + far).first(4).map(&:last).join('; ')}#{" và #{fits.size - 4} loại khác" if fits.size > 4}."
                  end
+        advice += ' Muốn giữ loại này thì nhập Số cánh.' if why.match?(/in width|needs leaves/)
         "#{names.dig(id, 'vi') || id} #{reason}; ô đang là #{width} x #{height}. #{advice}"
       end
 
