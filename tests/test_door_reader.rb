@@ -59,5 +59,14 @@ check('an open leaf leaves the size alone', R.read(open_leaf, 'cua di.skp', type
 wide = frame(0, 1600, 2200) + box(53, 1547, 30, 70, 8, 2147)
 check('leaves without a joint are counted by what the type can be', R.read(wide, 'cua di.skp', types)[0]['leaves'] == 2)
 check('a type the server does not have is not offered', R.read(pair, 'x.skp', types)[0]['type'].nil?)
+long = frame(0, 4877, 2400) + (0..3).flat_map { |i| box(60 + i * 1190, 60 + i * 1190 + 590, 30, 70, 8, 2340) + box(653 + i * 1190, 653 + i * 1190 + 590, 30, 70, 8, 2340) }
+row = R.read(long, '2 canh cua di.skp', types)
+check('a long row gives its look, not its size', row.size == 1 && row[0]['style_only'] && row[0]['type'] == 'wood_flat' && !row[0]['options'].key?('leaves'), row)
+sign = box(100, 1700, 0, 0, 2600, 3040) + box(3000, 4600, 0, 0, 100, 540)
+check('signs next to a door are not doors', seen.(flat(6000) + sign).size == 1, seen.(flat(6000) + sign))
+check('there is no gate in the library', R.read(flat, 'Gate_FREE_002.skp', types)[0]['type'].nil?)
+half_glass = frame(0, 1800, 2200, GREY) + [[55, 95], [890, 930]].flat_map { |a, b| box(a, b, -850, 30, 8, 2147, GREY) + box(a + 15, a + 21, -780, -60, 108, 2050, [200, 220, 230], glass: true) }
+got = R.read(half_glass, 'cua nhom.skp')[0]
+check('leaves that stand open are counted, and their glass is seen', got['leaves'] == 2 && got['type'] == 'alu_door', got.reject { |k, _| k == 'sketch' })
 check('nothing in an empty file', R.read([], 'x.skp') == [] && R.read(floor, 'x.skp') == [])
 puts 'door reader: OK'

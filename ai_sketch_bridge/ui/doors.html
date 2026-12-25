@@ -276,7 +276,7 @@ function renderCompany(g) {
         function () { msg(''); chooseFile({ file: o.file, width_mm: o.own_mm[0], height_mm: o.own_mm[1], kind: o.kind, piece: o.piece_mm, shape: p.opening_shape }); preset = p.name; render(); }, function () { sketchup.drop_preset(p.name); }, PICTURES[o.file]));
     }
     g.appendChild(card(p.type, p.name, (t ? t.vi : p.type) + (COMPANY.folder && !p.shared ? ', chỉ trên máy này' : ''), preset === p.name,
-      function () { preset = p.name; type = p.type; company = null; fill(p); render(); changed(); }, function () { sketchup.drop_preset(p.name); }));
+      function () { preset = p.name; type = p.type; company = null; sample = p.sample || null; fill(p); render(); changed(); }, function () { sketchup.drop_preset(p.name); }));
   });
   var last = null;
   COMPANY.files.filter(function (f) { return offered(f) && fits(f.file); }).forEach(function (f) {
@@ -537,7 +537,7 @@ function standard() {
       return b;
     })));
   }
-  box.appendChild(el('p', { text: d.type ? 'Gần nhất trong thư viện: ' + (d.type_name || d.type) + (d.leaves > 1 ? ', ' + d.leaves + ' cánh' : '') + '. Dựng theo chuẩn thì chỉnh được mọi thông số; giữ nguyên thì cửa đúng hình trong file.' : 'Thư viện chưa có loại giống mẫu này, nên giữ nguyên mẫu.' }));
+  box.appendChild(el('p', { text: d.type ? 'Gần nhất trong thư viện: ' + (d.type_name || d.type) + (d.leaves > 1 ? ', ' + d.leaves + ' cánh' : '') + '. ' + (d.style_only ? 'File này là một dãy cửa dựng theo đường dẫn, không phải một cửa có cỡ thật: nên dùng theo chuẩn, lấy kiểu và màu, cỡ theo ô trên tường.' : 'Dựng theo chuẩn thì chỉnh được mọi thông số; giữ nguyên thì cửa đúng hình trong file.') : 'Thư viện chưa có loại giống mẫu này, nên giữ nguyên mẫu.' }));
   if (!d.type) return;
   var use = el('button', { 'class': 'act primary', type: 'button', text: 'Dùng theo chuẩn' });
   use.onclick = function () { toStandard(d); };
@@ -551,7 +551,7 @@ function toStandard(d) {
   type = d.type;
   tab = t.kind;
   group = '';
-  sample = { type: d.type, width_mm: d.width_mm, height_mm: d.height_mm, sill_mm: d.kind === 'window' && d.height_mm <= 1900 ? 900 : 0 };
+  sample = d.style_only ? null : { type: d.type, width_mm: d.width_mm, height_mm: d.height_mm, sill_mm: d.kind === 'window' && d.height_mm <= 1900 ? 900 : 0 };
   fill({ options: d.options, opening_shape: /arch|half/.test(d.opening_shape) ? d.opening_shape : '' });
   origin = name;
   render();
@@ -630,7 +630,7 @@ $('find').onclick = function () { msg(''); sketchup.find(); };
 $('pick').onclick = function () { send('pick'); };
 $('apply').onclick = function () { send('apply', 'selection'); };
 $('same').onclick = function () { send('apply', 'same'); };
-$('save').onclick = function () { var c = choice(); c.title = preset || origin; msg(''); sketchup.save_preset(JSON.stringify(c)); };
+$('save').onclick = function () { var c = choice(); c.title = preset || origin; if (sample && sample.type === type) c.sample = sample; msg(''); sketchup.save_preset(JSON.stringify(c)); };
 colors();
 render();
 buttons();

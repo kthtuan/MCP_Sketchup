@@ -23,13 +23,20 @@ module AISketchBridge
       sliding: /\blua\b|truot|slid/,
       folding: /\bxep\b|\bgap\b|fold/,
       awning: /\bhat\b|awning/,
+      hinged: /\bmo\b|swing|casement|hinged/,
+      gate: /\bgates?\b|\A\s*cong\b|vrata|hang rao|fence/,
       fixed: /\bvach\b|\bfix(ed)?\b|\bchet\b|co dinh|partition/
     }.freeze
 
     class << self
       # The doors of a file, from left to right. rel: its name, a hint. types: the catalogue, or [].
-      def read(faces, rel, types = [])
-        split(faces).filter_map { |part| describe(part, rel, types) }.first(MAX_PIECES)
+      # run: the file is a row of any length, so it gives the look of a door and not its size.
+      def read(faces, rel, types = [], run = false)
+        found = split(faces).filter_map { |part| describe(part, rel, types, run) }
+        # Signs and labels next to the doors.
+        high = found.map { |d| d['height_mm'] }.max
+        found = found.reject { |d| d['height_mm'] < high * 0.5 || d['depth_mm'] < 8 }.then { |rest| rest.empty? ? found : rest }
+        found.first(MAX_PIECES)
       end
 
       # Faces that belong together: cut wherever an empty strip goes through all of them. Lines and
@@ -44,7 +51,7 @@ module AISketchBridge
       end
 
       # The box of one door in the file and what was read from it. Nil for what cannot be a door.
-      def describe(part, rel, types = [])
+      def describe(part, rel, types = [], run = false)
         outlines = part.map { |f| f[:loops][0] }
         box = CompanyDoors.frame(outlines) || box_of(part).merge(whole: true)
         face = CompanyDoors.facing(box)
@@ -55,9 +62,12 @@ module AISketchBridge
         kind = CompanyDoors.guess_kind(rel, height)
         seen = look(flat, width, height)
         name = CompanyDoors.plain(rel)
-        row = { 'width_mm' => width.round, 'height_mm' => height.round, 'kind' => kind, 'leaves' => seen[:leaves], 'glass' => seen[:glass].round(2),
+        row = { 'width_mm' => width.round, 'height_mm' => height.round, 'depth_mm' => face[:depth].round, 'kind' => kind, 'leaves' => seen[:leaves], 'glass' => seen[:glass].round(2),
                 'opening_shape' => seen[:shape], 'measured' => box[:whole] ? 'whole' : 'frame', 'odd' => CompanyDoors.odd(box), 'sketch' => seen[:sketch],
                 'piece_mm' => box_of(part).then { |b| [*b[:min].first(2), *b[:max].first(2)].map { |v| v.round(1) } } }.compact
+        # As long as this it is a row of doors, not one.
+        run ||= width > 4000 && row['leaves'] > 3 && !name.match?(WORDS[:sliding]) && !name.match?(WORDS[:folding])
+        row = row.merge('style_only' => true, 'leaves' => [row['leaves'], 2].min) if run
         row.merge(suggest(seen, name, row, types))
       end
 
@@ -112,13 +122,17 @@ module AISketchBridge
         line = cuts.each_index.select { |i| cuts[i].size == usual }.max_by { |i| total(cuts[i]) } || 0
         panes = cuts[line]
         shifted = shifted?(front, panes, height * (line + 0.5) / SCANS)
+        # Leaves that stand open show their glass from the side.
+        aslant = faces.select { |f| f[:glass] && spread(f, 1) > 200 && spread(f, 2) >= 3 && Math.hypot(spread(f, 0), spread(f, 2)) * spread(f, 1) > width * height * 0.05 }.size
+        aslant = glass < 0.05 ? (aslant / 2.0).ceil : 0
+        glass = 0.5 if aslant.positive?
         meet = meetings(faces, width, height)
         stiles = panes.each_cons(2).count { |a, b| b[0] - a[1] > BAR }
         pane = panes.max_by { |a, b| b - a }
         column = pane ? scan(front, 0, (pane[0] + pane[1]) / 2, height)[:glass].select { |a, b| b - a > 40 } : []
         fields = front.reject { |f| f[:glass] || spread(f, 0) < 120 || spread(f, 1) < 120 || spread(f, 1) > height * 0.8 }
         painted = front.reject { |f| f[:glass] }.group_by { |f| [f[:look], f[:rgb]] }.max_by { |_, list| list.sum { |f| spread(f, 0) * spread(f, 1) } }
-        { glass: glass, solid: solid, sketch: sketch(rows, width), leaves: shifted ? panes.size : [meet, stiles].max + 1, shifted: shifted, edge: panes[0] && panes[0][0],
+        { glass: glass, solid: solid, sketch: sketch(rows, width), leaves: shifted ? panes.size : [meet + 1, stiles + 1, aslant].max, even: panes.map { |a, b| b - a }.then { |w| w.empty? || w.min > w.max * 0.8 }, shifted: shifted, edge: panes[0] && panes[0][0],
           panes: panes.size, pane: pane && pane[1] - pane[0],
           bars: panes.each_cons(2).any? { |a, b| b[0] - a[1] <= BAR } || column.each_cons(2).any? { |a, b| b[0] - a[1] <= BAR },
           rail: column.each_cons(2).any? { |a, b| b[0] - a[1] > BAR }, foot: column.empty? ? 0 : column[0][0], fields: fields.map { |f| spread(f, 0) },
@@ -167,7 +181,7 @@ module AISketchBridge
           middle = (a + b) / 2
           front.select { |f| f[:glass] && f[:loops][0].map { |p| p[0] }.minmax.then { |u, v| u < middle && v > middle } && f[:loops][0].map { |p| p[1] }.minmax.then { |u, v| u < at && v > at } }.map { |f| f[:loops][0][0][2] }.min
         end
-        depths.size > 1 && depths.each_cons(2).all? { |a, b| a && b && (a - b).abs > 15 }
+        depths.size > 1 && depths.each_cons(2).any? { |a, b| a && b && (a - b).abs > 15 }
       end
 
       # Slats of a louvre: many low faces of the same kind, one above the other, that lean.
@@ -202,12 +216,13 @@ module AISketchBridge
                elsif of.match?(WORDS[:alu]) then false
                else brown?(seen[:color]) || seen[:glass] < 0.3
                end
-        id = row['kind'] == 'window' ? window_type(seen, said, wood, row) : door_type(seen, said, wood, row)
+        row['leaves'] = seen[:panes] if said.(:sliding) && seen[:panes] > 1 && !row['style_only']
+        id = said.(:gate) ? nil : row['kind'] == 'window' ? window_type(seen, said, wood, row) : door_type(seen, said, wood, row)
         type = types.find { |t| t['id'] == id }
         id = nil if types.any? && !type
-        row['leaves'] = leaves_for(type, row, seen) if type
+        row['leaves'] = leaves_for(type, row, seen) if type && !row['style_only']
         options = {}
-        options['leaves'] = row['leaves'].clamp(1, 8) if type.nil? || type['leaves'].to_a.size > 1
+        options['leaves'] = row['leaves'].clamp(1, 8) if !row['style_only'] && (type.nil? || type['leaves'].to_a.size > 1)
         if (c = seen[:color]) && id != 'steel_fire' && !(seen[:solid] < 0.03)
           paint = { 'name' => format('Mau_%02X%02X%02X', *c), 'rgb' => c }
           options['materials'] = { 'frame' => paint, 'leaf' => paint }
@@ -238,8 +253,8 @@ module AISketchBridge
         leaf = row['width_mm'] / [row['leaves'], (row['width_mm'] / 1200.0).ceil].max
         return 'roller' if said.(:roller) || (seen[:slats] && seen[:slats] > 0.7 && row['width_mm'] > 2200)
         return (if !wood then 'alu_arch' elsif seen[:glass] > 0.15 then 'wood_arch_glass' else 'wood_arch' end) if arched
-        return wood ? 'wood_folding' : 'alu_folding' if said.(:folding) || (row['leaves'] > 2 && !said.(:sliding) && !seen[:shifted] && leaf < 900)
-        return 'alu_sliding' if said.(:sliding) || seen[:shifted] || (row['leaves'] > 2 && !wood)
+        return wood ? 'wood_folding' : 'alu_folding' if said.(:folding) || (row['leaves'] > 2 && seen[:even] && !said.(:sliding) && !said.(:hinged) && !seen[:shifted] && leaf < 900)
+        return 'alu_sliding' if said.(:sliding) || seen[:shifted] || (row['leaves'] > 2 && seen[:even] && !wood && !said.(:hinged))
 
         if seen[:glass] < 0.05
           return 'steel_fire' if said.(:steel)
@@ -248,7 +263,10 @@ module AISketchBridge
           # A panel leaves room for the stiles; strips between grooves go from edge to edge.
           return seen[:fields].count { |w| w < leaf * 0.8 } >= 2 ? 'wood_panel' : 'wood_flat'
         end
-        return 'glass_door' if !wood && (seen[:solid] < 0.06 || seen[:edge].to_f < 40)
+        return 'glass_door' if !wood && seen[:edge] && (seen[:solid] < 0.06 || seen[:edge] < 40)
+
+        # Glass right behind a frame, without a leaf around it.
+        return 'alu_fixed' if !wood && seen[:edge] && seen[:edge] < 65 && !said.(:hinged)
 
         foot = seen[:foot] > 350
         if wood

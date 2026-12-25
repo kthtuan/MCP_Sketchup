@@ -161,9 +161,13 @@ module AISketchBridge
       end
 
       def guess_kind(rel, height)
-        name = rel.unicode_normalize(:nfc)
-        window = name.match?(WINDOW_NAME)
-        window = height < 1800 if window == name.match?(DOOR_NAME)
+        # The name of the file says more than the folders it lies in.
+        said = [File.basename(rel), rel].map do |name|
+          name = name.unicode_normalize(:nfc)
+          [name.match?(WINDOW_NAME), name.match?(DOOR_NAME)]
+        end
+        window, door = said.find(&:any?) || [false, false]
+        window = height < 1800 if window == door
         window ? 'window' : 'door'
       end
 
@@ -233,15 +237,18 @@ module AISketchBridge
         flat = head && spread(head, along) >= [spread(bands[bands.index(head) + 1], along) * 0.9, spread(around, along) * 0.45].max
         from, to = (flat ? head : around).map { |p| p[along] }.minmax
         depth = head_depth(faces, along, from, to, top) || (head || around).map { |p| p[across] }.minmax
-        trim = flat ? trim_width(faces, along, (from + to) / 2, depth.sum / 2, top) : side_trim(upright, along, from, depth.sum / 2, (top - low) * 0.3)
-        trim = 0 if to - from - trim * 2 < 300
+        trim = flat ? trim_width(faces, along, (from + to) / 2, depth.sum / 2, top) : 0
+        # What reaches over the frame at the top does so at the sides as well, unless a side shows otherwise.
+        left, right = [[from, 1], [to, -1]].map { |edge, way| side_trim(upright, along, edge, way, depth.sum / 2, (top - low) * 0.3) || trim }
+        trim = [left, right].min unless flat
+        left = right = trim = 0 if to - from - left - right < 300
 
         # A window has them below as well. A narrower gap there is only the air under a leaf.
         below = trim.zero? ? 0 : trim_width(faces.map { |f| f.map { |x, y, z| [x, y, -z] } }, along, (from + to) / 2, depth.sum / 2, -low)
         below = 0 unless below.between?([20, trim * 0.5].max, trim * 2)
 
         box = { min: [0.0, 0.0, low + below], max: [0.0, 0.0, top - trim], foot: low }
-        box[:min][along], box[:max][along] = from + trim, to - trim
+        box[:min][along], box[:max][along] = from + left, to - right
         box[:min][across], box[:max][across] = depth
         box if facing(box)[:turned] == (along == 1)
       end
@@ -302,10 +309,17 @@ module AISketchBridge
         begin
           definition = load(model, rel)
           all = faces(definition)
-          { bounds: bounds(definition, all), doors: all ? DoorReader.read(all, rel, types) : [] }
+          { bounds: bounds(definition, all), doors: all ? DoorReader.read(all, rel, types, run?(definition, rel)) : [] }
         ensure
           model.abort_operation
         end
+      end
+
+      # Whether a file was drawn with Profile Builder: a row of any length, whose sizes mean nothing.
+      def run?(definition, rel)
+        return true if plain(rel).include?('profile builder')
+
+        definition.entities.any? { |e| [e, *(e.respond_to?(:definition) ? [e.definition] : [])].any? { |x| x.attribute_dictionaries.to_a.any? { |d| d.name =~ /profile.?builder/i } } }
       end
 
       # One door out of a file that holds several: a copy without the others. piece: where it lies in the
@@ -414,11 +428,11 @@ module AISketchBridge
         met && top - met > 5 ? top - met : 0
       end
 
-      # The same for an arch, from its side: the outermost high face that goes through the middle of the depth.
-      def side_trim(upright, along, from, depth, high)
+      # The same from a side: the outermost high face that goes through the middle of the depth. Nil without one.
+      def side_trim(upright, along, edge, way, depth, high)
         sides = upright.select { |f| spread(f, along) < 1 && spread(f, 2) >= high && f.map { |p| p[1 - along] }.minmax.then { |a, b| a < depth && b > depth } }
-        met = sides.map { |f| f[0][along] }.min
-        met && (met - from).between?(5, 200) ? met - from : 0
+        met = sides.map { |f| (f[0][along] - edge) * way }.min
+        met && met <= 200 ? (met > 5 ? met : 0) : nil
       end
 
       # Whether a lying face covers a point: u along the wall, v across it.

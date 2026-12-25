@@ -340,7 +340,6 @@ module AISketchBridge
 
       def save_preset(choice)
         raise ArgumentError, 'Chọn một loại cửa trước khi lưu mẫu.' unless choice['type']
-        raise ArgumentError, 'Cửa từ file .skp đã nằm trong thư mục của công ty, không cần lưu mẫu.' if choice['type'] == CompanyDoors::TYPE
 
         # Cancel answers false, not nil.
         answer = UI.inputbox(['Tên mẫu:'], [choice['title'].to_s], 'Lưu mẫu cửa của công ty')
@@ -352,6 +351,8 @@ module AISketchBridge
         raise ArgumentError, "Tối đa #{MAX_PRESETS} mẫu." if list.size >= MAX_PRESETS
 
         list << { 'name' => name }.merge(request_for(choice).reject { |k, _| %w[flip stand width_mm height_mm sill_mm].include?(k) })
+        # The size the type was taken from, for new openings.
+        list.last['sample'] = choice['sample'] if choice['sample'].is_a?(Hash)
         shared ? CompanyDoors.presets = list : write_json(presets_file, list)
         js('setPresets', presets)
         say(shared ? "Đã lưu mẫu #{name} vào thư mục của công ty." : "Đã lưu mẫu #{name} trên máy này.")

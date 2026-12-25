@@ -137,4 +137,7 @@ check('a file that looks wrong says why', odd.(1300, 2552, 500) =~ /nằm/ && od
 check('an ordinary one does not', [odd.(900, 100, 2200, false), odd.(4200, 100, 2200, false), odd.(900, 200, 2200)].all?(&:nil?))
 refused('a drawing without any height', /2D/) { C.guess('window.skp', { min: [0, 0, 0], max: [1250, 900, 0], whole: true }) }
 refused('a file needs its own size', /own_mm/) { C.options('options' => { 'file' => 'a.skp' }) }
+check('the name of a file says more than its folder', C.guess_kind('4 DOOR/window_hung.skp', 2200) == 'window' && C.guess_kind('Cửa sổ/A.skp', 2200) == 'window')
+half = solid.(0, 45, 0, 100, 0, 2200) + solid.(0, 900, 0, 100, 2155, 2200) + solid.(45, 900, 30, 70, 8, 2150) + solid.(0, 900, -15, 0, 2140, 2260) + solid.(0, 900, 100, 115, 2140, 2260)
+check('a trim at the top only takes nothing from the sides', is.(C.frame(half), [0, -15, 0], [900, 115, 2200]), C.frame(half))
 puts 'company doors: OK'
