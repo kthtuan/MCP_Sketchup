@@ -109,5 +109,7 @@ check('small faces all over do', R.read(flat + dots.(60, 840, 100, 2100), 'cua d
 carved = frame(0, 1290, 2200) + box(53, 1237, 30, 70, 8, 2147) + dots.(60, 1230, 100, 2100)
 check('a carved door as wide as two leaves has two', R.read(carved, 'cua di.skp')[0]['leaves'] == 2, R.read(carved, 'cua di.skp')[0]['leaves'])
 check('one door is not cut again', R.read(flat + flat(1500), 'x.skp', [], false, single: true).size == 1)
+bars = frame(0, 805, 2110) + (0..9).flat_map { |i| x = 60 + i * 72; box(x, x + 32, 30, 60, 8, 2057) }
+check('upright bars are not the leaves of a folding door', R.read(bars, '3D.skp')[0].then { |d| d['leaves'] == 1 && d['type'] != 'wood_folding' }, R.read(bars, '3D.skp')[0])
 check('nothing in an empty file', R.read([], 'x.skp') == [] && R.read(floor, 'x.skp') == [])
 puts 'door reader: OK'

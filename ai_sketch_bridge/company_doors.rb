@@ -352,17 +352,11 @@ module AISketchBridge
           definition = load(model, rel)
           all = faces(definition)
           run = run?(definition, rel)
-          stop = Time.now + READ_SECONDS
-          doors = in_turn(groups(definition) || (all ? [all] : chunks(definition))).flat_map do |part|
-            single = part.is_a?(Hash)
-            part = Time.now < stop && collect(part[:nodes], MAX_DOOR) || part if single
-            next [heavy(part, rel)].compact if part.is_a?(Hash)
-
-            DoorReader.read(part, rel, types, run, single: single) do |row, *front|
-              row['faces'] = front[0].size if front[0].size > MAX_FACES
-              row['picture'] = draw(rel, row, *front)
-            end
-          end
+          doors = all ? read([all], rel, types, run) : []
+          # Its groups may tell more doors than the gaps between them.
+          parts = groups(definition)
+          parts = chunks(definition) if parts.nil? && all.nil?
+          doors = read(in_turn(parts), rel, types, run) if parts && (all.nil? || parts.count { |part| part.is_a?(Hash) } > doors.size)
           # Signs and scraps next to the doors.
           high = doors.map { |d| d['height_mm'] }.max
           doors = doors.reject { |d| d['height_mm'] < high * 0.5 }
@@ -384,6 +378,21 @@ module AISketchBridge
       # How many faces a group has with all that is in it.
       def counter = Hash.new { |h, d| h[d] = d.entities.sum { |e| count_of(e, h) } }
       def count_of(entity, count) = entity.is_a?(Sketchup::Face) ? 1 : entity.respond_to?(:definition) ? count[entity.definition] : 0
+
+      # The doors in some parts of a file: faces, or the box of one door with what is in it.
+      def read(parts, rel, types, run)
+        stop = Time.now + READ_SECONDS
+        parts.flat_map do |part|
+          single = part.is_a?(Hash)
+          part = Time.now < stop && collect(part[:nodes], MAX_DOOR) || part if single
+          next [heavy(part, rel)].compact if part.is_a?(Hash)
+
+          DoorReader.read(part, rel, types, run, single: single) do |row, *front|
+            row['faces'] = front[0].size if front[0].size > MAX_FACES
+            row['picture'] = draw(rel, row, *front)
+          end
+        end
+      end
 
       # A file with a group for every door, whatever else is around those groups. Nil for any other.
       def groups(definition)

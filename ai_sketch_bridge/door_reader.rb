@@ -7,7 +7,7 @@
 module AISketchBridge
   module DoorReader
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[GAP TOUCH BAR TIER MAX_PIECES MAX_LOOK SCANS WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[GAP TOUCH LEAF BAR TIER MAX_PIECES MAX_LOOK SCANS WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
     # Doors of one file stand at least this far apart.
     GAP = 40.0
     # Parts of one door that are groups of their own lie closer than this.
@@ -17,6 +17,8 @@ module AISketchBridge
     # Rows of doors one above the other are each at least this high; anything lower belongs to the door below.
     TIER = 1200.0
     MAX_PIECES = 40
+    # The narrowest leaf of a door.
+    LEAF = 330.0
     # How many faces of a door are looked at, the largest ones. The picture shows them all.
     MAX_LOOK = 15_000
     SCANS = 24
@@ -174,6 +176,8 @@ module AISketchBridge
         flat = flat.max_by(MAX_LOOK) { |f| spread(f, 0) + spread(f, 1) } if flat.size > MAX_LOOK
         kind = CompanyDoors.guess_kind(rel, height)
         seen = look(flat, width, height)
+        # No leaf of a door is this narrow: what was counted are bars.
+        seen[:leaves] = 1 if kind == 'door' && width / seen[:leaves] < LEAF
         ornate = seen[:tiny] > 400 && seen[:strewn] > 0.15 || seen[:marks] > [5 * seen[:leaves], 8].max
         # In a lattice every bar looks like a joint and the joint like a bar: the width tells more.
         seen[:leaves] = ornate_leaves(width, seen[:leaves]) if ornate
@@ -292,8 +296,9 @@ module AISketchBridge
         # Lattices and carvings: no type of the library has them, so the drawing is worth keeping.
         marks = rows.sum { |r| r[:solid].size } / SCANS.to_f
         tiny = front.select { |f| spread(f, 0) < 60 && spread(f, 1) < 60 }
-        # A finely modelled handle has as many small faces, all in one place.
-        strewn = tiny.map { |f| [f[:loops][0][0][0] * 10 / width, f[:loops][0][0][1] * 20 / height].map(&:floor) }.uniq.size / 200.0
+        # A finely modelled handle has as many small faces, all in one place, and a rounded frame has them
+        # around the leaves: only those over the middle of the door count.
+        strewn = tiny.map { |f| [f[:loops][0][0][0] * 10 / width, f[:loops][0][0][1] * 20 / height].map(&:floor) }.uniq.count { |x, y| x.between?(1, 8) && y.between?(1, 18) } / 144.0
         { marks: marks, tiny: tiny.size, strewn: strewn, glass: glass, solid: solid, leaves: shifted ? panes.size : [meet + 1, stiles + 1, aslant].max, even: panes.map { |a, b| b - a }.then { |w| w.empty? || w.min > w.max * 0.8 }, shifted: shifted, edge: panes[0] && panes[0][0],
           panes: panes.size, pane: pane && pane[1] - pane[0],
           bars: panes.each_cons(2).any? { |a, b| b[0] - a[1] <= BAR } || column.each_cons(2).any? { |a, b| b[0] - a[1] <= BAR },
