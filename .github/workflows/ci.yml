@@ -50,6 +50,8 @@ jobs:
           ruby -c ai_sketch_bridge/door_library.rb
           ruby -c ai_sketch_bridge/door_units.rb
           ruby -c ai_sketch_bridge/door_dialog.rb
+          ruby -c ai_sketch_bridge/door_picker.rb
+          ruby -c ai_sketch_bridge/company_doors.rb
           ruby -c ai_sketch_bridge/create_walls.rb
           ruby -c ai_sketch_bridge/plan_check.rb
           ruby -c ai_sketch_bridge/views.rb
@@ -81,6 +83,7 @@ jobs:
           ruby tests/test_wall_openings.rb
           ruby tests/test_fit_parts.rb
           ruby tests/test_door_library.rb
+          ruby tests/test_company_doors.rb
           ruby tests/test_create_walls.rb
           ruby tests/test_plan_check.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
