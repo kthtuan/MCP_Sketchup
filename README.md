@@ -5,7 +5,9 @@
 [![GitHub stars](https://img.shields.io/github/stars/kthtuan/MCP_Sketchup?style=flat)](https://github.com/kthtuan/MCP_Sketchup/stargazers)
 [![CI](https://github.com/kthtuan/MCP_Sketchup/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kthtuan/MCP_Sketchup/actions/workflows/ci.yml)
 
-**[Tải bộ cài](https://github.com/kthtuan/MCP_Sketchup/releases/latest)** · [Wiki tiếng Việt](https://github.com/kthtuan/MCP_Sketchup/wiki) · [Báo lỗi](https://github.com/kthtuan/MCP_Sketchup/issues/new) · [English quick start](#english-quick-start)
+**Tiếng Việt** · [English](README.en.md)
+
+**[Tải bộ cài](https://github.com/kthtuan/MCP_Sketchup/releases/latest)** · [Wiki](https://github.com/kthtuan/MCP_Sketchup/wiki) · [Báo lỗi](https://github.com/kthtuan/MCP_Sketchup/issues/new)
 
 Dùng AI để đọc bản vẽ DXF, dựng hình và đo lại kích thước trong mô hình SketchUp đang mở. Plugin còn có hai bảng dùng trực tiếp, không cần qua AI: thư viện cửa và hatch mặt cắt. AI Sketch Bridge kết nối SketchUp Desktop với ứng dụng AI qua Model Context Protocol (MCP). Theo mặc định, bạn duyệt các thay đổi ngay trong SketchUp.
 
@@ -97,7 +99,7 @@ Section Fill gốc của SketchUp chỉ tô một màu. Plugin dựng mặt cắ
 1. Gắn tag vật liệu `m_*` (ví dụ `m_brick#1`) cho từng lớp nếu muốn mặt cắt tách đúng lớp. Phần chưa có tag `m_*` được gom theo tag cấu kiện và vật liệu SketchUp.
 2. Bảo AI chạy `check_model` để tìm khối hở, vì khối hở không dựng được mặt cắt.
 3. Đặt section plane, hoặc bảo AI gọi `create_section`.
-4. Bấm **Section Hatch**, đánh dấu section cần tô, chọn mẫu, tỷ lệ và màu, rồi bấm **Apply**. Sau khi sửa mô hình, bấm lại hoặc bảo AI gọi `update_section`.
+4. Bấm **Section Hatch**, đánh dấu section cần tô, chọn mẫu, tỷ lệ và màu, rồi bấm **Apply to ticked sections**. Sau khi sửa mô hình, bấm lại hoặc bảo AI gọi `update_section`.
 
 Trong LayOut, đặt khung nhìn ở chế độ **Hybrid** hoặc **Raster**; chế độ Vector làm mất hatch. Trích đoạn, nét cắt theo tỷ lệ in, nhiều scene từ một lần cắt và bảng KEY: xem [Mặt cắt và hatch](https://github.com/kthtuan/MCP_Sketchup/wiki/Mat-cat-va-hatch).
 
@@ -196,19 +198,8 @@ for f in tests/test_*.rb; do ruby "$f" || break; done
 python package.py
 ```
 
-[package.py](package.py) kiểm tra phiên bản trong `ai_sketch_bridge.rb`, `ai_sketch_bridge/main.rb` và `package.json` trước khi tạo RBZ và ZIP trong `dist/`. README được đưa vào ZIP dưới tên `HUONG_DAN.md`. Huy hiệu **downloads** cộng lượt tải các tệp đính kèm ở bản phát hành công khai. Một người có thể tải nhiều lần. Xem [quy trình CI](.github/workflows/ci.yml) để chạy thêm kiểm thử Python và Windows. Trước khi ký, làm theo [checklist phát hành](docs/release-checklist.md): cổng chất lượng hình học [tests/sketchup_gate.rb](tests/sketchup_gate.rb) chạy trong SketchUp Desktop, sau đó thử tay từng lệnh ghi và Undo.
+[package.py](package.py) kiểm tra phiên bản trong `ai_sketch_bridge.rb`, `ai_sketch_bridge/main.rb` và `package.json` trước khi tạo RBZ và ZIP trong `dist/`. README được đưa vào ZIP dưới tên `HUONG_DAN.md`, bản tiếng Anh là `GUIDE_EN.md`. Huy hiệu **downloads** cộng lượt tải các tệp đính kèm ở bản phát hành công khai. Một người có thể tải nhiều lần. Xem [quy trình CI](.github/workflows/ci.yml) để chạy thêm kiểm thử Python và Windows. Trước khi ký, làm theo [checklist phát hành](docs/release-checklist.md): cổng chất lượng hình học [tests/sketchup_gate.rb](tests/sketchup_gate.rb) chạy trong SketchUp Desktop, sau đó thử tay từng lệnh ghi và Undo.
 
 </details>
 
-## English quick start
-
-AI Sketch Bridge connects an MCP client to SketchUp Desktop on the same computer and OS account. It can read ASCII DXF drawings, build walls and other geometry, cut hatched sections and measure the result. Two toolbar panels also work without an AI client: **Doors and Windows** (built-in types need a server token) and **Section Hatch**.
-
-1. On Windows, download the **AI_Sketch_Bridge** ZIP from [Release assets](https://github.com/kthtuan/MCP_Sketchup/releases/latest) and extract the entire archive.
-2. Install the included `.rbz` in **Extension Manager**. Open a blank model and choose **Extensions → AI Sketch Bridge → Start bridge**.
-3. Run `Cai-MCP.cmd`. Skip the optional Remote MCP token for local tools. Restart your AI client.
-4. Ask your AI client to call `model_info` and report the active model title before making any edits. Review edit requests in SketchUp. Your AI provider may receive tool results.
-
-The full guide is in Vietnamese on the [wiki](https://github.com/kthtuan/MCP_Sketchup/wiki).
-
-[Report an issue](https://github.com/kthtuan/MCP_Sketchup/issues/new) · [Release history](https://github.com/kthtuan/MCP_Sketchup/releases)
+Hướng dẫn tiếng Anh: [README.en.md](https://github.com/kthtuan/MCP_Sketchup/blob/main/README.en.md) · [Lịch sử phát hành](https://github.com/kthtuan/MCP_Sketchup/releases)

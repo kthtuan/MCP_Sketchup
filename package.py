@@ -51,6 +51,7 @@ def main() -> None:
         package.write(rbz, rbz.name)
         package.write(ROOT / "sketchup_mcp_bridge.py", "sketchup_mcp_bridge.py")
         package.write(ROOT / "README.md", "HUONG_DAN.md")
+        package.write(ROOT / "README.en.md", "GUIDE_EN.md")
         cai_cmd = ROOT / "windows" / "Cai-MCP.cmd"
         package.writestr("Cai-MCP.cmd", cai_cmd.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8"))
         package.write(ROOT / "examples" / "Mat_da_R35.json", "Mat_da_R35.json")
