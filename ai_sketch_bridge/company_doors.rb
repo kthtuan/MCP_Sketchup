@@ -9,7 +9,7 @@ require 'fileutils'
 module AISketchBridge
   module CompanyDoors
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TYPE SHAPES SHARED MAX_FILES MAX_SCAN MAX_SECONDS MAX_FACES WINDOW_NAME DOOR_NAME DOOR_WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TYPE SHAPES SHARED MAX_FILES MAX_SCAN MAX_SECONDS MAX_FACES WINDOW_NAME DOOR_NAME DOOR_WORDS NOT_DOORS].each { |c| remove_const(c) if const_defined?(c, false) }
     TYPE = 'company_file'.freeze
     SHAPES = %w[rectangular half_round low_arch].freeze
     SHARED = 'ai_sketch_doors.json'.freeze
@@ -21,11 +21,14 @@ module AISketchBridge
     DOOR_NAME = %r{door|cửa đi|cua di|(\A|/)d\d}i.freeze
 
     # What doors, windows and gates are called in a folder that also holds furniture, without accents,
-    # in the languages the downloaded ones come in. A gate is "cổng": without accents that is also "công".
+    # in the languages the downloaded ones come in. A gate is "cổng": without accents that
+    # is also "công" and "cong" (curved), so it has to come first.
     DOOR_WORDS = %r{
-      (?<!in|out)doors?|window|\bcua|\bvach\b|\bcong\b(?!\s(ty|trinh|nghiep|cong|viec|an|suat|tac)\b)|\bgates?\b|partition|louvre|louver|shutter|bifold|casement|
-      \bporta(s|o|il)?\b|\bportes?\b|\bpuertas?\b|\bventanas?\b|\bjanelas?\b|\bfenetres?\b|\btur(en)?\b|\bfenster|\bfinestr|\bvrata\b|\bdver|\bokno\b|(\A|/)\s*(d|s|w|ds|dw)\s?\d{1,3}\b
+      (?<!in|out)doors?|window|\bcua(?!dra)|\bvach\b|\A\s*cong\b(?!\s(ty|trinh|nghiep|cong|viec|an|suat|tac)\b)|\bgates?\b|partition|louvre|louver|shutter|bifold|casement|
+      \bporta(s|o|il)?\b|\bportes?\b|\bpuertas?\b|\bventanas?\b|\bjanelas?\b|\bfenetres?\b|\btur(en)?\b|\bfenster|\bfinestr|\bvrata\b|\bdver|\bokno\b|\A\s*(d|s|w|ds|dw)\s?\d{1,3}\b
     }x.freeze
+    # What has the word in its name and is something else: fittings, furniture, curtains.
+    NOT_DOORS = /cabinet|cupboard|\btu\b|wardrobe|shelf|\bke\b|sofa|seat|\b(?<!with )(handles?|hinges?|locks?)\b|\btay\s?nam|\bban le\b|\bkhoa\b|blinds?\b|curtain|\brem\b|urinal|\blamps?\b/.freeze
 
     class << self
       # Where this computer keeps its own settings and pictures.
@@ -81,7 +84,7 @@ module AISketchBridge
           at = queue.shift
           names = children(File.join(root, at))
           dirs, plain = names.partition { |n| File.directory?(File.join(root, at, n)) }
-          plain.each { |n| found << (at.empty? ? n : "#{at}/#{n}") if n =~ /\.skp\z/i }
+          plain.each { |n| found << (at.empty? ? n : "#{at}/#{n}") if n =~ /\.skp\z/i && !n.start_with?('.') }
           dirs.each { |n| queue << (at.empty? ? n : "#{at}/#{n}") unless n.start_with?('.', '$') }
         end
         known = shared['files']
@@ -101,7 +104,10 @@ module AISketchBridge
       # Whether a file is called a door, or lies in a folder of doors.
       def like_door?(rel)
         above = folder.to_s.split('/').last(2)
-        [rel.sub(/\.skp\z/i, ''), *above].any? { |name| plain(name).match?(DOOR_WORDS) }
+        (rel.sub(/\.skp\z/i, '').split('/') + above).any? do |name|
+          name = plain(name)
+          name.match?(DOOR_WORDS) && !name.match?(NOT_DOORS)
+        end
       end
 
       # The full path of a file of the folder; nothing outside of it.
@@ -146,7 +152,7 @@ module AISketchBridge
         height = bounds[:max][2] - bounds[:foot] if !window && bounds[:foot]
         raise ArgumentError, 'File này không có khối đứng nào, có thể là bản vẽ 2D. Chọn file khác.' if width < 100 || height < 100
         known = like_door?(rel)
-        raise ArgumentError, 'Không thấy khung cửa trong file này, có thể không phải cửa. Nếu đúng là cửa, nhập cỡ ô tường của mẫu ở trên rồi dùng.' if bounds[:whole] && !known
+        raise ArgumentError, 'Không thấy khung cửa trong file này, có thể không phải cửa. Nếu đúng là cửa, nhập cỡ ô tường của mẫu ở trên rồi dùng.' if !known && (bounds[:whole] || odd(bounds))
 
         { 'width_mm' => width.round, 'height_mm' => height.round, 'kind' => window ? 'window' : 'door', 'shape' => 'rectangular',
           'measured' => bounds[:whole] ? 'whole' : 'frame', 'odd' => odd(bounds) || (known ? nil : 'Tên file không cho biết đây là cửa, xem lại trước khi dùng.') }.compact

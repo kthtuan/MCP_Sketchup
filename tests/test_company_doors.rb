@@ -68,9 +68,10 @@ Dir.mktmpdir do |tmp|
   check('a very large folder is cut off and says so', C.files.then { |r| r['files'].size == C::MAX_FILES && r['more'] })
   # A folder with everything in it, as downloaded.
   mixed = File.join(tmp, 'Tai ve')
-  FileUtils.mkdir_p(File.join(mixed, 'CỬA ĐI/1141520'))
-  doors = ['PENTEK_RP+Hermetic+70FP_SingleLeaf_Glazed_Fire_Door', 'CUANHUA', 'cuavom', 'Cổng sắt', 'CONG HIEN DAI', 'CỬA ĐI/1141520/3D', 'French+Doors', 'Porta_Principal', 'S1', 'Vách kính', 'Window 3']
-  rest = ['Office+Chairs', 'Outdoor+Chair', 'Samsung+Smart+TV', 'tu locker', 'Wooden+floor+2+light', 'Công trình A', 'HB106-K-GNM-GBT', 'giuongdep', 'Portable+Fan']
+  ['CỬA ĐI/1141520', 'taynamcua lib', 'window seat'].each { |d| FileUtils.mkdir_p(File.join(mixed, d)) }
+  File.write(File.join(mixed, '._Window.skp'), '')
+  doors = ['PENTEK_RP+Hermetic+70FP_SingleLeaf_Glazed_Fire_Door', 'CUANHUA', 'cuavom', 'Cổng sắt', 'CONG HIEN DAI', 'CỬA ĐI/1141520/3D', 'French+Doors', 'Porta_Principal', 'S1', 'Vách kính', 'Window 3', 'Fire door with lock', 'cua+ve+sinh', 'taynamcua lib/CUA GO 01']
+  rest = ['Office+Chairs', 'Outdoor+Chair', 'Samsung+Smart+TV', 'tu locker', 'Wooden+floor+2+light', 'Công trình A', 'HB106-K-GNM-GBT', 'giuongdep', 'Portable+Fan', 'Ke_Cong', 'Tấm Kệ Cong', 'MECO cabinet glass doors', 'KARE shelf 2 doors', 'taynamcua', 'Indoor_Door_Handle', 'Door Hinge', 'WindowBlinds', 'urinal_partition', 'COLUMNAS CUADRADAS', 'rem cua trang', 'window seat/SOFABED']
   (doors + rest).each { |f| File.write(File.join(mixed, "#{f}.skp"), '') }
   C.folder = mixed
   shown = C.files['files'].reject { |f| f['other'] }.map { |f| f['file'].delete_suffix('.skp') }
@@ -78,6 +79,7 @@ Dir.mktmpdir do |tmp|
   check('the rest is still there', C.files['files'].size == doors.size + rest.size)
   thing = { min: [0, 0, 0], max: [2543, 700, 1188], whole: true }
   refused('a chair is not placed as a door', /có thể không phải cửa/) { C.guess('Office+Chairs.skp', thing) }
+  refused('nor a television that is far too large', /có thể không phải cửa/) { C.guess('Samsung+Smart+TV.skp', { min: [0, 0, 0], max: [26_035, 900, 15_169] }) }
   C.remember('tu locker.skp', 900, 2200, 'door')
   check('a file the office gave a size counts as a door', C.files['files'].find { |f| f['file'] == 'tu locker.skp' }['other'].nil?)
   (C::MAX_FILES + 5).times { |i| File.write(File.join(mixed, "a chair #{i}.skp"), '') }
