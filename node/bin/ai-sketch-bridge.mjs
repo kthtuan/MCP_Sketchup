@@ -33,7 +33,10 @@ if (outFile) {
 function finish(code) {
   if (outFile) {
     try {
-      fs.writeFileSync(outFile, JSON.stringify({ exit: code, text: said }), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      // Written beside it, then renamed: whoever waits for the file never sees half of it.
+      const part = `${outFile}.part`;
+      fs.writeFileSync(part, JSON.stringify({ exit: code, text: said }), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      fs.renameSync(part, outFile);
     } catch {}
   }
   if (code !== 0) process.exit(code);

@@ -35,9 +35,22 @@ with_node_output(lost) do
   check('a failed command is a failure, with its message', !wrong[:ok] && wrong[:text].include?('[LOI] Unknown option: --nonsense'))
 end
 
+# SketchUp may even hear that Node is done while it is still working.
+Open3.singleton_class.send(:alias_method, :whole_capture2e, :capture2e)
+early = nil
+Open3.define_singleton_method(:capture2e) do |*args, **_opts|
+  early = Process.spawn(*args, in: File::NULL, out: File::NULL, err: File::NULL)
+  ['', nil]
+end
+late = B.gateway_call(gateway, ['--plan', 'plan_doors'], input: '{}')
+Process.wait(early)
+check('an answer that comes late is waited for', late[:ok] && late[:text].include?('No API token yet'))
+Open3.define_singleton_method(:capture2e) { |*args, **opts| whole_capture2e(*args, **opts) }
+
 seen = nil
 real = Open3.method(:capture2e)
 Open3.define_singleton_method(:capture2e) { |*args, **opts| (seen = [args, opts]) && ['', nil] }
+B.define_singleton_method(:wait_for_gateway_answer) { |_path, _seconds| nil }
 B.gateway_call(gateway, ['--set-token'], secret: "kts_secret\n")
 check('a secret goes in through stdin', seen[1][:stdin_data] == "kts_secret\n")
 check('and never through the command line or a file', !seen[0].join(' ').include?('kts_secret') && !seen[0].include?('--in-file'))
