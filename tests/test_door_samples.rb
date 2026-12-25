@@ -41,9 +41,9 @@ Dir.mktmpdir do |tmp|
   check('a row of any length gives no size', !S.standard(ROW.merge('style_only' => true), 'x', 'ai').key?('sample'))
   refused('without a type there is nothing to rebuild', /Chưa có loại nào/) { S.standard(ROW.merge('type' => nil), 'x', 'plugin') }
 
-  save = lambda do |file|
+  save = lambda do |file, ends = %w[.skp .png]|
     FileUtils.mkdir_p(File.dirname(File.join(S.folder, file)))
-    %w[.skp .png].each { |e| File.write(File.join(S.folder, file.sub('.skp', e)), e) }
+    ends.each { |e| File.write(File.join(S.folder, file.sub('.skp', e)), e) }
     file
   end
   name = S.file_name('Hoa văn: a/b?')
@@ -64,7 +64,7 @@ Dir.mktmpdir do |tmp|
   check('the files of the office were only read', Dir.children(office) == ['3D.skp'])
 
   # --- the doors that wait for an AI app
-  wait = ->(i, more = {}) { S.wait_for(ROW.merge('name' => "3D #{i}", 'from' => from.(i), 'file' => "~/#{save.("#{S::WAITING}/#{i}.skp")}", 'picture' => "p#{i}.png").merge(more)) }
+  wait = ->(i, more = {}) { S.wait_for(ROW.merge('name' => "3D #{i}", 'from' => from.(i), 'file' => "~/#{save.("#{S::WAITING}/#{i}.skp", %w[.skp .png -3d.png])}", 'picture' => "p#{i}.png").merge(more)) }
   check('doors get an id each', [3, 4, 5].map { |i| wait.(i) } == %w[s1 s2 s3])
   check('the same door waits once', wait.(5) == 's4' && S.waiting.map { |r| r['id'] } == %w[s1 s2 s4])
   seen = S.overview
@@ -74,7 +74,10 @@ Dir.mktmpdir do |tmp|
                  { 'id' => 's4', 'how' => 'standard', 'type' => 'no_such' }, { 'id' => 's9', 'how' => 'keep' }, 'x'], TYPES)
   check('one mistake does not lose the others', got['results'].map { |r| r.key?('error') } == [false, false, true, true, true] && got['still_waiting'] == ['s4'], got)
   check('what it decided is what is saved', S.find('Pano 2 cánh').values_at('type', 'options', 'by') == ['wood_panel', { 'leaves' => 2 }, 'ai'] && S.find('Chấn song')['options']['own_mm'] == [1250, 2200])
-  check('the kept file moved out of the queue, the other one is gone', File.file?(File.join(S.folder, 'Chấn song.skp')) && File.file?(File.join(S.folder, 'Chấn song.png')) && Dir.children(File.join(S.folder, S::WAITING)).sort == ['5.png', '5.skp', 'cho-ai.json'], Dir.children(File.join(S.folder, S::WAITING)))
+  check('the kept file moved out of the queue, the other one is gone', File.file?(File.join(S.folder, 'Chấn song.skp')) && File.file?(File.join(S.folder, 'Chấn song.png')) && Dir.children(File.join(S.folder, S::WAITING)).sort == ['5-3d.png', '5.png', '5.skp', 'cho-ai.json'], Dir.children(File.join(S.folder, S::WAITING)))
+  wait.(6, 'options' => { 'leaves' => 1, 'materials' => { 'leaf' => 'nâu' } })
+  S.cover([{ 'id' => S.waiting.last['id'], 'how' => 'standard', 'name' => 'Màu', 'type' => 'wood_panel', 'options' => { 'leaves' => 2 } }], TYPES)
+  check('the colour that was read stays', S.find('Màu')['options'] == { 'leaves' => 2, 'materials' => { 'leaf' => 'nâu' } }, S.find('Màu'))
   refused('covers is a list', /1 to 60/) { S.cover([], TYPES) }
   check('a size must make sense', S.cover([{ 'id' => 's4', 'how' => 'keep', 'width_mm' => 5 }], TYPES)['results'][0]['error'] =~ /100/)
 

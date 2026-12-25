@@ -38,9 +38,9 @@ module AISketchBridge
       # The doors of a file, from left to right. rel: its name, a hint. types: the catalogue, or [].
       # run: the file was drawn along a path. What is long in it is a row of any length, which gives the
       # look of a door and not its size; single doors in it keep theirs. The block gets every row with
-      # its faces as seen from the front, for a picture.
-      def read(faces, rel, types = [], run = false)
-        found = split(faces).filter_map { |part| describe(part, rel, types, run) }
+      # its faces as seen from the front, for a picture. single: these faces are known to be one door.
+      def read(faces, rel, types = [], run = false, single: false)
+        found = (single ? [standing(faces)] : split(faces)).filter_map { |part| describe(part, rel, types, run) }
         # Signs and labels next to the doors.
         high = found.map { |d| d['height_mm'] }.max
         found = found.reject { |d| d['height_mm'] < high * 0.5 || d['depth_mm'] < 8 }.then { |rest| rest.empty? ? found : rest }
@@ -105,19 +105,19 @@ module AISketchBridge
       end
 
       # The groups of a file when each of them is a door of its own, however close they stand: the nodes of
-      # every door, and last what belongs to none. nodes: { loops: [[low, high]], node: }. The block opens
-      # a node into those within it, or gives the same one back. Nil when the groups do not tell the doors.
+      # every door, what belongs to none, and the lumps that lie over several. nodes: { loops: [[low, high]],
+      # node:, face: true for a single face }. The block opens a node, or gives the same one back. Nil when the groups do not tell the doors.
       def stands(nodes)
         along = (0..1).max_by { |i| nodes.flat_map { |n| n[:loops][0].map { |p| p[i] } }.minmax.then { |a, b| b - a } }
         sized = nil
-        3.times do
+        6.times do
           sized, rest = nodes.partition { |n| door_size?(n, along) }
           # A group over several doors holds something of each.
           over = nodes.select { |n| sized.count { |d| !d.equal?(n) && over?(n, d) && spread(n, along) > spread(d, along) * 1.8 } > 1 }
           break if over.empty?
 
           opened = over.flat_map { |n| yield(n) }
-          break if opened.size == over.size
+          break if opened.zip(over).all? { |a, b| a.equal?(b) }
 
           nodes = nodes.reject { |n| over.any? { |o| o.equal?(n) } } + opened
         end
@@ -125,6 +125,8 @@ module AISketchBridge
         doors = join(sized) { |a, b| over?(a, b) }
         return if doors.size < 3
 
+        # A group over several doors that cannot be opened any further is none itself, and tells nothing.
+        lumps, rest = rest.partition { |n| !n[:face] && doors.count { |d| one_box(d).then { |box| over?(n, box) && shared(n, box, 2) > spread(box, 2) * 0.5 } } > 1 }
         # A head or a sill that goes on over the next one: these are the leaves of one door.
         rest.select { |n| spread(n, 2) >= 10 }.each do |n|
           held = doors.select { |d| d.any? { |k| shared(n, k, along) > spread(k, along) * 0.5 && reach(n, k, 2) <= GAP } }
@@ -145,11 +147,22 @@ module AISketchBridge
           near = doors.min_by { |d| away(n, d) }
           away(n, near) <= TOUCH && spread(n, along) - shared(n, one_box(near), along) <= 200 && near << n
         end
-        [doors, left]
+        [doors, left, lumps]
+      end
+
+      # The faces of one door, without what reaches past it on the floor.
+      def standing(faces)
+        upright, lying = faces.partition { |f| spread(f, 2) >= 1 }
+        return [] if upright.empty?
+
+        box = box_of(upright)
+        upright + lying.select { |f| within?(box_of([f]), box) }
       end
 
       # The box of one door in the file and what was read from it. Nil for what cannot be a door.
       def describe(part, rel, types = [], run = false)
+        return if part.empty?
+
         outlines = part.map { |f| f[:loops][0] }
         box = CompanyDoors.frame(outlines) || box_of(part).merge(whole: true)
         face = CompanyDoors.facing(box)
@@ -161,6 +174,9 @@ module AISketchBridge
         flat = flat.max_by(MAX_LOOK) { |f| spread(f, 0) + spread(f, 1) } if flat.size > MAX_LOOK
         kind = CompanyDoors.guess_kind(rel, height)
         seen = look(flat, width, height)
+        ornate = seen[:tiny] > 400 && seen[:strewn] > 0.15 || seen[:marks] > [5 * seen[:leaves], 8].max
+        # In a lattice every bar looks like a joint and the joint like a bar: the width tells more.
+        seen[:leaves] = ornate_leaves(width, seen[:leaves]) if ornate
         name = CompanyDoors.plain(rel)
         row = { 'front' => [all, width, height], 'width_mm' => width.round, 'height_mm' => height.round, 'depth_mm' => face[:depth].round, 'kind' => kind, 'leaves' => seen[:leaves], 'glass' => seen[:glass].round(2),
                 'opening_shape' => seen[:shape], 'measured' => box[:whole] ? 'whole' : 'frame', 'odd' => CompanyDoors.odd(box),
@@ -168,7 +184,7 @@ module AISketchBridge
         # As long as this it is a row of doors, not one.
         run = width > 3000 if run
         run ||= width > 4000 && row['leaves'] > 3 && !name.match?(WORDS[:sliding]) && !name.match?(WORDS[:folding])
-        row['ornate'] = true if seen[:tiny] > 400 || seen[:marks] > [5 * seen[:leaves], 8].max
+        row['ornate'] = true if ornate
         row = row.merge('style_only' => true, 'leaves' => [row['leaves'], 2].min) if run
         row.merge(suggest(seen, name, row, types))
       end
@@ -275,12 +291,19 @@ module AISketchBridge
         painted = front.select { |f| !f[:glass] && f[:rgb] }.group_by { |f| [f[:look], f[:rgb]] }.max_by { |_, list| list.sum { |f| spread(f, 0) * spread(f, 1) } }
         # Lattices and carvings: no type of the library has them, so the drawing is worth keeping.
         marks = rows.sum { |r| r[:solid].size } / SCANS.to_f
-        tiny = front.count { |f| spread(f, 0) < 60 && spread(f, 1) < 60 }
-        { marks: marks, tiny: tiny, glass: glass, solid: solid, leaves: shifted ? panes.size : [meet + 1, stiles + 1, aslant].max, even: panes.map { |a, b| b - a }.then { |w| w.empty? || w.min > w.max * 0.8 }, shifted: shifted, edge: panes[0] && panes[0][0],
+        tiny = front.select { |f| spread(f, 0) < 60 && spread(f, 1) < 60 }
+        # A finely modelled handle has as many small faces, all in one place.
+        strewn = tiny.map { |f| [f[:loops][0][0][0] * 10 / width, f[:loops][0][0][1] * 20 / height].map(&:floor) }.uniq.size / 200.0
+        { marks: marks, tiny: tiny.size, strewn: strewn, glass: glass, solid: solid, leaves: shifted ? panes.size : [meet + 1, stiles + 1, aslant].max, even: panes.map { |a, b| b - a }.then { |w| w.empty? || w.min > w.max * 0.8 }, shifted: shifted, edge: panes[0] && panes[0][0],
           panes: panes.size, pane: pane && pane[1] - pane[0],
           bars: panes.each_cons(2).any? { |a, b| b[0] - a[1] <= BAR } || column.each_cons(2).any? { |a, b| b[0] - a[1] <= BAR },
           rail: column.each_cons(2).any? { |a, b| b[0] - a[1] > BAR }, foot: column.empty? ? 0 : column[0][0], fields: fields.map { |f| spread(f, 0) },
           slats: slats(faces, height), color: painted && painted[0][1], look: painted && painted[0][0].to_s }.merge(head(rows, width, height))
+      end
+
+      def ornate_leaves(width, read)
+        most = [(width / 450).floor, 1].max
+        read == 1 && width.between?(1200, 2400) ? 2 : read.clamp(1, most)
       end
 
       # What a straight line across the front meets: axis 1 at a height, axis 0 at a place along the wall.

@@ -9,7 +9,7 @@ require 'fileutils'
 module AISketchBridge
   module CompanyDoors
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TYPE SHAPES SHARED MAX_FILES MAX_SCAN MAX_SECONDS MAX_FACES MAX_DOOR READ_SECONDS MAX_DEPTH WINDOW_NAME DOOR_NAME DOOR_WORDS NOT_DOORS OTHER_FOLDERS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TYPE SHAPES SHARED MAX_FILES MAX_SCAN MAX_SECONDS MAX_FACES MAX_DOOR MAX_LOOSE READ_SECONDS MAX_DEPTH WINDOW_NAME DOOR_NAME DOOR_WORDS NOT_DOORS OTHER_FOLDERS].each { |c| remove_const(c) if const_defined?(c, false) }
     TYPE = 'company_file'.freeze
     SHAPES = %w[rectangular half_round low_arch].freeze
     SHARED = 'ai_sketch_doors.json'.freeze
@@ -19,6 +19,7 @@ module AISketchBridge
     MAX_FACES = 40_000
     # One door on its own may have more, as carved ones do; after so many seconds only sizes are read.
     MAX_DOOR = 250_000
+    MAX_LOOSE = 5000
     READ_SECONDS = 30
     MAX_DEPTH = 6
     WINDOW_NAME = %r{window|cửa sổ|cua so|vách|vach|(\A|/)w\d|\bcs\b}i.freeze
@@ -352,11 +353,12 @@ module AISketchBridge
           all = faces(definition)
           run = run?(definition, rel)
           stop = Time.now + READ_SECONDS
-          doors = (groups(definition) || (all ? [all] : chunks(definition))).flat_map do |part|
-            part = Time.now < stop && collect(part[:nodes], MAX_DOOR) || part if part.is_a?(Hash)
+          doors = in_turn(groups(definition) || (all ? [all] : chunks(definition))).flat_map do |part|
+            single = part.is_a?(Hash)
+            part = Time.now < stop && collect(part[:nodes], MAX_DOOR) || part if single
             next [heavy(part, rel)].compact if part.is_a?(Hash)
 
-            DoorReader.read(part, rel, types, run) do |row, *front|
+            DoorReader.read(part, rel, types, run, single: single) do |row, *front|
               row['faces'] = front[0].size if front[0].size > MAX_FACES
               row['picture'] = draw(rel, row, *front)
             end
@@ -373,24 +375,34 @@ module AISketchBridge
         end
       end
 
+      # The doors with few faces first: should the time run out, only the heaviest go without a picture.
+      def in_turn(parts)
+        count = counter
+        parts.sort_by { |part| part.is_a?(Hash) ? part[:nodes].sum { |e, *| count_of(e, count) } : part.size }
+      end
+
+      # How many faces a group has with all that is in it.
+      def counter = Hash.new { |h, d| h[d] = d.entities.sum { |e| count_of(e, h) } }
+      def count_of(entity, count) = entity.is_a?(Sketchup::Face) ? 1 : entity.respond_to?(:definition) ? count[entity.definition] : 0
+
       # A file with a group for every door, whatever else is around those groups. Nil for any other.
       def groups(definition)
         level = nodes(definition.entities, Geom::Transformation.new, nil)
-        MAX_DEPTH.times { level = open_node(level[0]) if level.size == 1 }
-        doors, left = DoorReader.stands(level) { |n| open_node(n) }
-        doors && [*doors, *(left.empty? ? [] : [left])].map { |list| boxed(list) }
+        MAX_DEPTH.times { level = open_node(level[0]) if level.size == 1 && !loose?(level[0]) }
+        doors, left = DoorReader.stands(level) { |n| loose?(n) ? [n] : open_node(n) }
+        doors && [*doors.map { |list| boxed(list) }, *(left.empty? ? [] : [collect(left.map { |n| n[:node] })].compact)]
       end
 
       # The faces of a file that is too large to be read in one go, door by door: its groups are told apart
       # by their boxes, and opened as far as it takes. What stays too large comes as its box and nodes.
       def chunks(definition)
-        count = Hash.new { |h, d| h[d] = d.entities.sum { |e| e.is_a?(Sketchup::Face) ? 1 : e.respond_to?(:definition) ? h[e.definition] : 0 } }
+        count = counter
         out = []
         queue = [[nodes(definition.entities, Geom::Transformation.new, nil), 0]]
         until queue.empty?
           found, depth = queue.shift
           DoorReader.split(found).each do |part|
-            size = part.sum { |n| n[:node][0].is_a?(Sketchup::Face) ? 1 : n[:node][0].respond_to?(:definition) ? count[n[:node][0].definition] : 0 }
+            size = part.sum { |n| count_of(n[:node][0], count) }
             if size <= MAX_FACES
               out << collect(part.map { |n| n[:node] })
             elsif depth < MAX_DEPTH && part.any? { |n| n[:node][0].respond_to?(:definition) }
@@ -515,9 +527,12 @@ module AISketchBridge
         entities.filter_map do |e|
           next if unseen?(e) || !(e.is_a?(Sketchup::Face) || e.respond_to?(:definition))
 
-          { loops: [extents(e, at).transpose], node: [e, at, painted] }
+          { loops: [extents(e, at).transpose], node: [e, at, painted], face: e.is_a?(Sketchup::Face) }
         end
       end
+
+      # A group with so many faces of its own that it is one modelled lump.
+      def loose?(node) = node[:node][0].respond_to?(:definition) && node[:node][0].definition.entities.size > MAX_LOOSE
 
       def open_node(node)
         e, at, painted = node[:node]

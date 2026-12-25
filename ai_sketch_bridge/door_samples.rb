@@ -137,7 +137,7 @@ module AISketchBridge
         end
         { 'waiting' => rows, 'samples' => list.map { |p| p['name'] },
           'next' => rows.empty? ? 'Nothing waits. The user adds doors in Extensions > AI Sketch Bridge > Doors and Windows, tab "Cửa công ty", button "Nhờ AI".' :
-            'Look at every picture first. Then call cover_doors with covers: how "standard" with the type of plan_doors that comes closest and its options, or how "keep" for lattices, carvings and whatever no type matches. Correct name, kind, leaves and sizes where the picture shows they were read wrong.' }
+            'Look at every picture first. Then call cover_doors with covers: how "standard" with the type of plan_doors that comes closest and its options, or how "keep" for lattices, carvings and whatever no type matches. Correct name, kind, leaves and sizes where the picture shows they were read wrong; colours that were read stay unless you give others.' }
       end
 
       # What an AI app decided. Every door on its own, so one mistake does not lose the others.
@@ -158,6 +158,8 @@ module AISketchBridge
         source = path(from)
         drawn = source.sub(/\.skp\z/i, '.png')
         FileUtils.mv(source, File.join(folder, base))
+        solid = source.sub(/\.skp\z/i, '-3d.png')
+        File.delete(solid) if File.file?(solid)
         FileUtils.mv(drawn, File.join(folder, base).sub(/\.skp\z/i, '.png')) if File.file?(drawn)
         base
       end
@@ -177,7 +179,7 @@ module AISketchBridge
         row = waiting.find { |r| r['id'] == change['id'] } or raise ArgumentError, "No door #{change['id'].inspect} waits."
         raise ArgumentError, "how must be #{HOWS.join(' or ')}." unless HOWS.include?(change['how'])
 
-        row = row.merge(change.slice('width_mm', 'height_mm', 'kind', 'opening_shape', 'type', 'options'))
+        row = row.merge(change.slice('width_mm', 'height_mm', 'kind', 'opening_shape', 'type')).merge('options' => options(row, change))
         size(row)
         name = free_name(change['name'] || row['name'], row['from'])
         sample = if change['how'] == 'standard'
@@ -192,6 +194,13 @@ module AISketchBridge
         add(sample.merge('from' => row['from']))
         done_waiting(row['id'])
         name
+      end
+
+      # What was read stays where the AI app says nothing about it; for another type only the colours do.
+      def options(row, change)
+        read = row['options'].is_a?(Hash) ? row['options'] : {}
+        read = read.slice('materials') if change['type'] && change['type'] != row['type']
+        change['options'].is_a?(Hash) ? read.merge(change['options']) : read
       end
 
       def size(row)

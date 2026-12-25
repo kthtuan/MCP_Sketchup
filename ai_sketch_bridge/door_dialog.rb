@@ -182,6 +182,8 @@ module AISketchBridge
                         'materials' => model.materials.map(&:name).sort, 'presets' => presets })
         cached = read_json(types_file)
         js('setTypes', cached) if cached.is_a?(Array) && !cached.empty?
+        # SketchUp keeps the size of a window that was closed with the panel open; the page starts without it.
+        raw_panel(false) if CompanyDoors.setting('raw_open')
         guard { push_samples }
         guard { push_company } if CompanyDoors.folder
         push_selection
@@ -258,6 +260,7 @@ module AISketchBridge
 
         width, height = @dialog.get_size
         @dialog.set_size([width + (on ? RAW_WIDTH : -RAW_WIDTH), WIDTH].max, height)
+        CompanyDoors.remember_setting('raw_open', on || nil)
       end
 
       # A file was chosen: the doors in it, as far as they can be told.
