@@ -7,7 +7,7 @@
 
 **[Tải bộ cài](https://github.com/kthtuan/MCP_Sketchup/releases/latest)** · [Wiki tiếng Việt](https://github.com/kthtuan/MCP_Sketchup/wiki) · [Báo lỗi](https://github.com/kthtuan/MCP_Sketchup/issues/new) · [English quick start](#english-quick-start)
 
-Dùng AI để đọc bản vẽ DXF, dựng hình và đo lại kích thước trong mô hình SketchUp đang mở. AI Sketch Bridge kết nối SketchUp Desktop với ứng dụng AI qua Model Context Protocol (MCP). Theo mặc định, bạn duyệt các thay đổi ngay trong SketchUp.
+Dùng AI để đọc bản vẽ DXF, dựng hình và đo lại kích thước trong mô hình SketchUp đang mở. Plugin còn có hai bảng dùng trực tiếp, không cần qua AI: thư viện cửa và hatch mặt cắt. AI Sketch Bridge kết nối SketchUp Desktop với ứng dụng AI qua Model Context Protocol (MCP). Theo mặc định, bạn duyệt các thay đổi ngay trong SketchUp.
 
 > **Cài lần đầu trên Windows?** Mở [Releases → Assets](https://github.com/kthtuan/MCP_Sketchup/releases/latest), tải **`AI_Sketch_Bridge_*.zip`** và giải nén toàn bộ. Gói **Source code (zip)** dành cho người phát triển.
 
@@ -44,6 +44,9 @@ Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở ca
 | Nút | Chức năng |
 | --- | --- |
 | ![AI Connection](ai_sketch_bridge/ui/icons/connect_24.png) **AI Connection** | Cửa sổ **Kết nối AI**: lưu, kiểm tra hoặc xoá token máy chủ (chỉ hiện dạng che), xem cầu nối đang chạy hay tắt, và một nút đăng ký MCP cho Antigravity, ChatGPT (Codex) và Claude. |
+| ![Load Tag Template](ai_sketch_bridge/ui/icons/tags_24.png) **Load Tag Template** | Nạp bộ tag IFC4 có sẵn hoặc template công ty (`.xlsx`, `.csv`, `.json`), tạo vật liệu `m_*` còn thiếu. |
+| ![Section Hatch](ai_sketch_bridge/ui/icons/hatch_24.png) **Section Hatch** | Chọn mẫu hatch, tỷ lệ và màu cho từng vật liệu trên mặt cắt rồi dựng lại các mặt cắt đã chọn. |
+| ![Doors and Windows](ai_sketch_bridge/ui/icons/doors_24.png) **Doors and Windows** | Mở **Thư viện cửa**: chọn loại cửa rồi bấm vào ô trên tường, hoặc đổi loại cửa đã dựng. Các loại có sẵn cần token máy chủ; cửa `.skp` của công ty thì không. |
 | ![Start](ai_sketch_bridge/ui/icons/start_24.png) **Start** | Kết nối ứng dụng AI với mô hình đang mở. |
 | ![Stop](ai_sketch_bridge/ui/icons/stop_24.png) **Stop** | Ngắt kết nối và tắt tự động duyệt. |
 | ![Reload](ai_sketch_bridge/ui/icons/reload_24.png) **Reload** | Khởi động lại kết nối khi AI không nhận được phản hồi. |
@@ -74,23 +77,33 @@ Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở ca
 
 </details>
 
-## Mặt cắt và bảng KEY
+## Thư viện cửa
 
-Section Fill gốc của SketchUp chỉ tô một màu. Bộ công cụ này dựng mặt cắt thật để hồ sơ LayOut có hatch theo vật liệu.
+Bấm **Doors and Windows** trên thanh công cụ. Bảng có ba tab: **Cửa đi**, **Cửa sổ, vách, lam** (gồm cả gạch kính, gạch bông gió và lam trang trí) và **Cửa công ty**.
 
-- **Chuẩn bị**: mỗi vật liệu nằm trong một group gắn tag `m_*` (ví dụ `m_brick#1`), group này nằm trong group cấu kiện (`A-WALL`) và group tầng (`LVL-01`). Vật liệu hatch đặt tên trùng tag, lấy từ template văn phòng. `setup_tags` với `materials: true` tạo vật liệu cho các tag `m_*` còn thiếu: ưu tiên file `<tag>.skm`, rồi ảnh `<tag>.jpg/.png` trong thư mục vật liệu, cuối cùng là màu của tag. Vật liệu đã có trong template không bị đổi.
-- **`check_model`**: chạy trước để tìm khối hở (không dựng được mặt cắt), mặt quay ngược, khối chưa gắn tag và cạnh thừa trên mặt phẳng. Nó còn đo mối nối trên mặt thật (sai số 5 mm, mỗi dòng ghi khoảng hở đo được): con tiện không chạm tay vịn hoặc không đứng trên bậc, sàn; hai cấu kiện kề nhau hở 5–50 mm; cấu kiện lơ lửng (không có gì bên dưới hay bên cạnh trong 300 mm); đất, nước không chạm đủ các mặt bồn; lan can không có sàn bên dưới. Cửa, cây cảnh không nằm trong phần đo này; nhà lớn thì phần đo tự dừng sau 12 giây và báo `joints.stopped_early`.
-- **`create_section`**: `kind: "plan"` cắt ngang ở `elevation_mm + cut_height_mm` (mặc định 1200) và nhìn xuống; `kind: "section"` cắt đứng theo `line_mm` (hai điểm trên mặt bằng), nhìn sang trái hoặc phải. Mỗi lần tạo một section plane, một scene cùng tên và mặt cắt tô theo vật liệu của từng tag `m_*`, đặt trên tag `SF-<tên>` chỉ hiện trong scene đó. Hatch chỉ hiện ở style có texture, nên khi style đang dùng không hiện được thì scene mới nhận style riêng, style cũ của bạn giữ nguyên. Trong LayOut, đặt khung nhìn ở chế độ **Hybrid** hoặc **Raster**; Vector làm mất hatch. Một lần Undo.
-  - **Trích đoạn**: `crop_mm` là hai góc của vùng cần trích (`[x, y]` trên mặt bằng, `[khoảng cách dọc line_mm, cao độ]` trên mặt cắt). Scene tự canh vào vùng đó.
-  - **Theo tỷ lệ in**: `scale: 75` là 1/75. Nét cắt được dựng thành dải đen rộng `cut_line_mm` trên giấy (mặc định 0,3; lớp mỏng tự giảm nét), đường nối giữa các phần cùng vật liệu được ẩn, cỡ hatch chỉnh theo tỷ lệ.
-  - **Nhiều bản vẽ từ một lần cắt**: `extra_scenes` tạo thêm scene trên cùng mặt cắt, mỗi scene ẩn các tag riêng (bố trí, kích thước, cửa, lát gạch).
-- **`update_section`**: sau khi sửa mô hình, dựng lại mặt cắt của một section (theo tên hoặc id), xóa sạch mặt cắt cũ. Dùng được cả với section plane vẽ tay. Scene đang hiện mặt cắt thì vẫn hiện, dù tên khác tên section; `show_in_scenes` chọn rõ các scene được hiện.
-- **`create_key_board`**: dựng bảng KEY gồm ô mẫu và tên cho mỗi tag `m_*`, `face_*`, `edge_*` đang dùng, đặt cạnh mô hình. Chạy lại thì bảng được thay tại chỗ, không trùng lặp.
-- Plugin không tự vẽ mẫu hatch: hatch lấy từ vật liệu trong template của bạn.
+- **Đặt cửa mới**: chọn loại, bấm **Bấm vào mô hình**, rồi bấm vào ô cửa. Giữ Shift khi bấm để đặt cho mọi ô cùng kích thước. Bấm lên tường trống thì plugin khoét ô và dựng cửa cùng lúc.
+- **Đổi cửa đã dựng**: bấm **Chọn cửa trong mô hình** và chọn cửa, kể cả cửa nằm trong nhiều lớp group. Đổi loại hoặc thông số rồi bấm **Áp cho phần đang chọn**.
+- **Kích thước lấy theo ô trên tường.** Khung, cánh và tay nắm không bị kéo giãn. Ô có thể là chữ nhật, vòm hoặc tròn.
+- **Cửa công ty**: chọn một file `.skp` bất kỳ để nạp cả thư mục chứa nó. File chỉ được đọc trên máy, không gửi đi.
+
+Hình cửa trong hai tab đầu do máy chủ tính nên cần token và mạng. Máy chủ chỉ nhận loại cửa, kích thước ô và thông số, không nhận mô hình. Loại nhôm kính là mô phỏng, không phải hệ của một hãng.
+
+Hướng dẫn đầy đủ: [Thư viện cửa](https://github.com/kthtuan/MCP_Sketchup/wiki/Thu-vien-cua).
+
+## Mặt cắt và Section Hatch
+
+Section Fill gốc của SketchUp chỉ tô một màu. Plugin dựng mặt cắt thật và tô hatch theo từng vật liệu, dùng được cho cả section plane bạn tự đặt. Section plane phải nằm ở gốc mô hình; plane nằm trong group chưa tô được.
+
+1. Gắn tag vật liệu `m_*` (ví dụ `m_brick#1`) cho từng lớp nếu muốn mặt cắt tách đúng lớp. Phần chưa có tag `m_*` được gom theo tag cấu kiện và vật liệu SketchUp.
+2. Bảo AI chạy `check_model` để tìm khối hở, vì khối hở không dựng được mặt cắt.
+3. Đặt section plane, hoặc bảo AI gọi `create_section`.
+4. Bấm **Section Hatch**, đánh dấu section cần tô, chọn mẫu, tỷ lệ và màu, rồi bấm **Apply**. Sau khi sửa mô hình, bấm lại hoặc bảo AI gọi `update_section`.
+
+Trong LayOut, đặt khung nhìn ở chế độ **Hybrid** hoặc **Raster**; chế độ Vector làm mất hatch. Trích đoạn, nét cắt theo tỷ lệ in, nhiều scene từ một lần cắt và bảng KEY: xem [Mặt cắt và hatch](https://github.com/kthtuan/MCP_Sketchup/wiki/Mat-cat-va-hatch).
 
 ## Công cụ MCP
 
-Plugin có **36 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs).
+Plugin có **36 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs). Cách dùng và giới hạn của từng công cụ: [Công cụ MCP](https://github.com/kthtuan/MCP_Sketchup/wiki/Cong-cu-MCP).
 
 | Công việc | Công cụ |
 | --- | --- |
@@ -104,52 +117,16 @@ Plugin có **36 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gate
 | Hồ sơ dự án và đọc ảnh | `save_project`, `read_project`, `crop_image` |
 | Script Ruby (tắt sẵn) | `run_ruby` |
 
-`create_section` và `update_section` tô mặt cắt bằng **hatch kiểu CAD** theo tag vật liệu `m_*` (mặc định `fill: "hatch"`): gạch ANSI31, bê tông có hạt cốt liệu, gạch block đan chéo, vữa trát chấm, cách nhiệt zigzag, gỗ vân, thép, đất, đá, kính; nền là màu vật liệu nhạt. `fill: "material"` dùng màu phẳng như trước, `"white"`/`"black"` tô trắng hoặc đen toàn bộ. Lựa chọn được nhớ trên mặt cắt; ảnh hatch lưu ở `~/.ai_sketch_bridge/hatches/`. Muốn chỉnh từng vật liệu, bấm nút **Section Hatch** trên toolbar (hoặc **Extensions → AI Sketch Bridge → Section Hatch…**): bảng liệt kê mọi phần bị cắt: theo tag `m_*` nếu có, còn phần chưa gắn `m_*` thì gom theo tag cấu kiện và vật liệu SketchUp (vd. `A-WALL · Concrete`), kèm số mặt cắt tìm thấy; mỗi dòng chọn được mẫu (ANSI31/32/33/37, AR-CONC, EARTH, INSUL, gỗ, vữa, kính, màng, solid), tỉ lệ, màu nền, màu nét, kiểu tô, hoặc ảnh riêng; bảng liệt kê cả section plane bạn tự đặt; đánh dấu section cần tô, nhập tỷ lệ in riêng của từng section nếu muốn nét cắt theo tỷ lệ, rồi **Apply** lưu vào file .skp và dựng mặt cắt cho các section đã chọn (một lần Ctrl+Z; riêng style mới gán cho scene thì SketchUp không hoàn tác). AI chỉnh cùng các cài đặt đó qua tham số `hatch_overrides` của `update_section`. Tường dựng nhiều lớp (trát, gạch, cách nhiệt) sẽ hiện đúng từng lớp.
+Bốn điểm nên biết trước khi giao việc cho AI:
 
-`save_project` lưu **hồ sơ dự án** ngay trong file .skp: một bảng JSON do AI ghi (kích thước đọc từ bản vẽ, cao độ các tầng, bảng kiểm, giá trị giả định, câu trả lời của bạn, tiến độ dựng), tối đa 64 KB, plugin giữ nguyên không đọc nội dung. Kèm theo được tối đa 8 ảnh tham khảo do bạn chọn (png, jpg, webp, pdf): nếu file .skp đã lưu, ảnh được chép vào thư mục `<tên file>_AI_Sketch_Bridge` cạnh file, không ghi đè file khác cùng tên. Mỗi lần lưu tăng số `revision`; AI phải gửi đúng revision vừa đọc nên hai cuộc chat không ghi đè lẫn nhau. `read_project` đọc lại hồ sơ, kèm trạng thái từng ảnh (còn hay mất, có bị sửa không). Mở chat mới hoặc đổi ứng dụng AI, chỉ cần bảo AI gọi `read_project` trước là làm tiếp được. Hồ sơ không được gửi lên máy chủ remote.
-
-**Kích thước đã chốt**: `save_project` nhận thêm `locked_sizes`, danh sách tối đa 64 kích thước bạn đã duyệt (tên hoặc persistent id cấu kiện, trục x/y/z theo trục riêng của cấu kiện, giá trị mm, sai số cho phép, nguồn: bản vẽ, ghi kích thước, bạn nói). `read_project` và `check_model` đo lại từng kích thước trên mô hình và trả `pass`, `fail` hoặc `unverified` (không tìm thấy cấu kiện, hoặc nhiều cấu kiện trùng tên: khi đó nên chốt bằng persistent id).
-
-**Biên nhận lệnh sửa**: mỗi lệnh sửa mô hình mang một mã `request_id`. Plugin ghi sổ biên nhận (bắt đầu, đã xong kèm id cấu kiện tạo ra, hoặc đã hoàn tác) trong thư mục phiên của bridge, không ghi vào file .skp nên không làm file đổi trạng thái và không thêm bước Undo. Khi lệnh sửa quá thời gian, lỗi báo mã lệnh và bảo AI gọi `model_info` với `receipt_id` để xem lệnh đã chạy chưa, thay vì gửi lại (dễ dựng trùng). Gửi lại với cùng `request_id` thì plugin trả biên nhận cũ, không dựng lần hai. Sổ giữ 200 lệnh gần nhất và mất khi dừng hoặc nạp lại bridge.
-
-`crop_image` cắt một vùng của file ảnh trên máy ở độ phân giải gốc (vùng tính theo tỉ lệ 0–1 từ góc trên trái, kết quả tối đa 2000 px mỗi chiều) và lưu vào `~/.ai_sketch_bridge/captures/`. Ứng dụng AI thường chỉ thấy ảnh bản vẽ đã thu nhỏ; cắt từng dãy kích thước giúp AI đọc đúng chữ số nhỏ thay vì đoán.
-
-`place_entourage` đặt cây, người, xe từ `~/.ai_sketch_bridge/components/`: ảnh `.png` nền trong suốt thành hình face-me (luôn quay về camera) theo chiều cao `height_mm`, file `.skp` được co giãn đều theo chiều cao. Chép các cây hay dùng từ thư viện vào thư mục này.
-
-`run_ruby` cho AI chạy một đoạn Ruby khi các công cụ khác dựng không tốt (lam, ốp tấm, mảng lặp, vật liệu texture). Mặc định tắt; bật ở **Extensions → AI Sketch Bridge → Allow AI to run Ruby code**. Mỗi lần chạy, SketchUp hiện toàn bộ đoạn code để bạn duyệt; trong 30 phút đầu sau khi bật **Auto-approve AI edits** thì script chạy luôn không hỏi, cả đoạn là một lần Undo và tự hoàn tác nếu lỗi; code được lưu ở `~/.ai_sketch_bridge/run_ruby/`. Ruby trong SketchUp không thể cô lập: đoạn code chạy với quyền của bạn, nên chỉ duyệt code bạn hiểu.
-
-`create_walls` dựng **toàn bộ tường và cột của nhà trong một lệnh**, lỗ cửa khoét sẵn, các tầng chồng đúng cao độ: AI đưa thẳng danh sách bộ phận mà `read_drawing` (chế độ `recognize`) đọc được từ bản vẽ, kèm cao độ từng tầng và chiều cao cửa đã được bạn duyệt. Tường nhận được đỉnh giật cấp hoặc dốc. Mọi thứ được kiểm trước khi vẽ: sai ở đâu thì báo hết một lượt và chưa vẽ gì. Cả lệnh là một lần hỏi, một lần Ctrl+Z. Phương án đã dựng được giữ trong file .skp: từ đó `check_model` và `read_project` luôn so lại từng tường, cột, lỗ cửa với phương án, báo phần nào lệch bao nhiêu, thiếu hay thừa, kể cả khi mở chat mới. Sửa bằng `edit_openings` thì phương án được cập nhật theo; dời cả nhà thì vẫn tính là khớp và báo khoảng dời.
-
-`edit_openings` sửa, thêm, bỏ cửa đi và cửa sổ trên **tường đã dựng**, không phải dựng lại tường: giữ nguyên id, tên, tag và vật liệu. AI gọi `inspect_entities` trước để lấy danh sách lỗ (vị trí dọc tường, bậu, đỉnh, tính từ chân tường), rồi chỉ gửi số cần đổi. Dùng được cho mọi tường thẳng đứng, kể cả tường bạn tự vẽ thành một group. Lỗ có thể là chữ nhật, vòm (`arch_rise_mm` là chiều cao phần vòm, bằng nửa bề rộng là bán nguyệt) hoặc tròn (`round`). Bộ cửa đang đứng trong lỗ không tự dời theo.
-
-`place_doors` đặt **cửa đi, cửa sổ theo thư viện loại cửa** vào ô cửa của tường. Bạn dùng trực tiếp bằng nút **Doors and Windows** trên toolbar: chọn loại trong bảng hình, bấm vào ô cửa trên mô hình (Shift+bấm: mọi ô cùng kích thước), bấm lên tường trống để khoét ô và dựng cửa cùng lúc, hoặc chọn tường, chọn cửa rồi bấm Áp. AI dùng cùng thư viện đó qua lệnh này.
-
-Mở bảng khi chưa chọn gì thì plugin vào chế độ **Chọn cửa trong mô hình**: đưa chuột vào một cửa đã dựng, nằm trong bao nhiêu lớp group cũng được, bấm một lần là chọn (Shift+bấm để chọn thêm), rồi đổi loại hoặc thông số và bấm Áp.
-
-Ngoài cửa, thư viện có **gạch kính, gạch bông gió và lam trang trí** (tab Cửa sổ, vách, lam). Viên gạch giữ đúng cỡ thật: mạch vữa co giãn từ 5 đến 15 mm để vừa ô, phần còn dư thành viền trát quanh ô. Có thể nhập cỡ viên, khoảng cách, bề dày, góc xoay của lam và chiều sâu.
-
-Tab **Cửa công ty** nạp một thư mục file .skp trên máy hoặc trên ổ mạng chung. Bấm **Chọn file .skp trong thư mục cửa** và chọn một file bất kỳ, cả thư mục chứa nó sẽ hiện ra; hoặc dán đường dẫn thư mục rồi nhấn Enter. Nút **Lên một cấp** dùng khi mỗi mẫu nằm trong một thư mục riêng. Thư mục lẫn đồ nội thất thì chỉ hiện file có tên hoặc thư mục giống cửa, phần còn lại xem bằng **Hiện tất cả**. File chỉ được đọc tại máy, không gửi đi đâu. Cỡ ô được đo theo khung cửa trong file, không tính cánh đang mở, nẹp và ký hiệu mặt bằng; nếu chưa đúng thì nhập lại một lần. Cỡ đã nhập và các mẫu thông số đã lưu nằm trong `ai_sketch_doors.json` của chính thư mục đó, nên máy khác trỏ vào là dùng chung. Mặc định ô trên tường đổi theo cỡ mẫu để cửa không bị kéo giãn.
-- Kích thước lấy từ chính ô cửa, nên nhiều ô khác cỡ làm một lượt được. Ô bằng nhau dùng chung component và mã (D1, W1); khung, cánh, tay nắm không bị kéo giãn.
-- Cửa nhớ loại và thông số của nó. Chọn cửa rồi đổi loại, bản lề, màu, bề rộng khung là cửa được dựng lại tại chỗ. Nhập *Rộng ô, Cao ô, Bậu* thì ô trên tường và cửa cùng đổi. Nếu bạn tự sửa ô trên tường thì áp lại để cửa theo ô mới.
-- Ô vòm và ô tròn đọc được từ tường: khung, cánh, kính và nẹp dựng theo đúng cung của ô. Mục *Dạng ô* (AI: `opening_shape`) đổi ô chữ nhật thành bán nguyệt, vòm thấp hoặc tròn rồi mới đặt cửa, và đổi ngược lại được. Đổi cỡ ô thì cung được tính lại; bán nguyệt vẫn là bán nguyệt.
-- Tag lấy theo template của file: chọn một lần trong mục *Tag theo template của công ty* (AI: `tag_map`), file sẽ nhớ. **Lưu mẫu** giữ các bộ thông số hay dùng trên máy bạn.
-- Hình cửa do máy chủ tính nên cần token và mạng. Máy chủ chỉ nhận loại cửa, kích thước ô và thông số, không nhận mô hình. Loại nhôm kính là mô phỏng, không phải hệ của một hãng.
-
-`fit_to_part` cắt hoặc kéo dài **đầu cấu kiện cho khít mặt của khối nó chạm vào**, kể cả mặt cong, dốc hay giật cấp: đố ngang dưới vòm, dầm vào cột tròn, thanh giàn vào nút, tường dưới bản thang hoặc mái dốc. Giữ nguyên id, tên, tag, vật liệu; khối bên cạnh không đổi; một lần Undo trả lại tất cả. `check_model` tự tìm các đầu còn hở (`bar_end_open`, `wall_top_open`).
-
-`capture_view` chụp được tối đa 8 góc trong một lệnh (`views`): góc có sẵn như mặt trước, mặt bên, từ trên, bốn góc phối cảnh, hoặc camera tự đặt; mỗi góc có thể ẩn vài tag, ví dụ ẩn tường để thấy cầu thang. Camera và tag của bạn được trả lại như cũ.
-
-`clone_entities` chép một cấu kiện từ 4 bản trở lên (con tiện, lam) thì các bản sao dùng chung một component, nên file nhẹ hơn nhiều; sửa một bản là sửa tất cả. Cụm có nhiều phần bên trong, như cả một tầng, vẫn chép thành group riêng.
-
-`extrude_svg` dựng cấu kiện từ nét vector: AI vẽ lại mặt đứng (hoặc mặt bằng của khối gấp, khối đua) dưới dạng path SVG theo tỉ lệ thật, mỗi path kín là một cấu kiện, rồi đùn vào trong theo `depth_mm` (mặt đứng) hoặc đùn lên theo `height_mm` (mặt bằng). Cạnh vát, cung, chữ L/U giữ đúng như nét vẽ, path con bên trong thành lỗ. Khi dựng từ ảnh, AI nên cho bạn xem bản SVG và bảng cấu kiện (hình dạng mặt bằng, độ đua, vật liệu) để duyệt trước khi dựng. `check_model` có thêm mục `shapes`: nếu gần như toàn bộ cấu kiện là hộp chữ nhật, nó nhắc AI so lại với ảnh và dựng lại các khối gấp, vát, cong.
-
-Vật liệu m_* chỉ có màu có thể được thêm texture: **Load Tag Template** có thêm lựa chọn *Add textures to colour-only m_\* materials* (AI gọi `setup_tags` với `textures: true`). Ưu tiên file `<tag>.skm` hoặc ảnh `<tag>.jpg/.png` trong thư mục materials, nếu không có thì dùng vật liệu texture có sẵn của SketchUp theo nhóm (gạch, đá marble, bê tông, gỗ, kim loại, gạch ốp, vữa, mái, đất). Vật liệu đã có texture không bị thay; kính giữ màu trong suốt.
-
-`create_mesh` nhận thêm `smooth_edges`: danh sách cặp chỉ số đỉnh của các cạnh cần làm mịn (tối đa 1024). Chỉ các cạnh này được làm mịn, nên mặt đáy thang cong liền mà mép bậc vẫn sắc. Không có `smooth_edges` thì vẫn dùng `smooth_angle_deg` như trước.
+- **Dựng cả nhà bằng `create_walls`.** Toàn bộ tường và cột được dựng trong một lệnh, lỗ cửa khoét sẵn. Phương án được giữ trong file `.skp`, nên `check_model` luôn so lại được tường, cột và lỗ cửa.
+- **Làm tiếp ở cuộc trò chuyện khác bằng hồ sơ dự án.** `save_project` lưu kích thước đã đọc, giả định, câu trả lời của bạn và tiến độ vào file `.skp`. Mở chat mới thì bảo AI gọi `read_project` trước.
+- **Tránh dựng trùng khi lệnh quá thời gian.** Thông báo lỗi có mã lệnh; AI gọi `model_info` với `receipt_id` để biết lệnh đã chạy chưa.
+- **`run_ruby` tắt sẵn.** Script chạy với toàn bộ quyền của bạn và SketchUp không cô lập được, nên chỉ duyệt code bạn hiểu. Trong 30 phút đầu sau khi bật **Auto-approve**, script chạy mà không hỏi. Chi tiết: [An toàn và hồ sơ dự án](https://github.com/kthtuan/MCP_Sketchup/wiki/An-toan-va-ho-so-du-an).
 
 ### Remote MCP và dữ liệu dự án
 
-Các công cụ cục bộ không cần token Remote MCP. Nếu cần công cụ lập phương án từ máy chủ, bấm nút **AI Connection** (hoặc **Extensions → AI Sketch Bridge → AI Connection…**), dán token rồi mở lại ứng dụng AI. Mục **Remote MCP settings…** cũ vẫn dùng được.
+Các công cụ cục bộ không cần token Remote MCP, trừ `place_doors` với các loại cửa trong thư viện. Nếu cần thư viện cửa hoặc công cụ lập phương án (`plan_*`) từ máy chủ, bấm nút **AI Connection** (hoặc **Extensions → AI Sketch Bridge → AI Connection…**), dán token rồi mở lại ứng dụng AI. Mục **Remote MCP settings…** cũ vẫn dùng được.
 
 - Gateway chuyển tham số của các công cụ từ xa được phép qua HTTPS. Các công cụ này phải khai báo `readOnlyHint: true`. Thay đổi hình học diễn ra trong SketchUp.
 - Tệp DXF được đọc trên máy. Kết quả đọc, thông tin mô hình hoặc ảnh chụp có thể được ứng dụng AI gửi đến nhà cung cấp. Kiểm tra quyền chia sẻ hồ sơ trước khi dùng dữ liệu khách hàng.
@@ -210,19 +187,12 @@ uv run --with "mcp>=1.20,<2" sketchup_mcp_bridge.py
 
 [Extension Ruby](ai_sketch_bridge/main.rb) thực thi lệnh trong SketchUp. [Gateway Node.js](node/lib/gateway.mjs) cung cấp công cụ MCP. [Bộ cài Windows](windows/Cai-MCP.cmd) chạy gateway với `--install`.
 
-Từ thư mục gốc của kho, chạy các lệnh sau với Node.js, Ruby và Python đã cài đặt.
+Từ thư mục gốc của kho, chạy các lệnh sau trong Git Bash, macOS hoặc Linux, với Node.js, Ruby và Python đã cài đặt.
 
 ```shell
 npm test
 node node/bin/ai-sketch-bridge.mjs --test-stdio
-ruby tests/test_drawing.rb
-ruby tests/test_curves.rb
-ruby tests/test_toolbar.rb
-ruby tests/test_updates.rb
-ruby tests/test_joint_checks.rb
-ruby tests/test_reload.rb
-ruby tests/test_receipts.rb
-ruby tests/test_locked_sizes.rb
+for f in tests/test_*.rb; do ruby "$f" || break; done
 python package.py
 ```
 
@@ -232,11 +202,13 @@ python package.py
 
 ## English quick start
 
-AI Sketch Bridge connects an MCP client to SketchUp Desktop on the same computer and OS account. It can read ASCII DXF drawings, create geometry and inspect the result.
+AI Sketch Bridge connects an MCP client to SketchUp Desktop on the same computer and OS account. It can read ASCII DXF drawings, build walls and other geometry, cut hatched sections and measure the result. Two toolbar panels also work without an AI client: **Doors and Windows** (built-in types need a server token) and **Section Hatch**.
 
 1. On Windows, download the **AI_Sketch_Bridge** ZIP from [Release assets](https://github.com/kthtuan/MCP_Sketchup/releases/latest) and extract the entire archive.
 2. Install the included `.rbz` in **Extension Manager**. Open a blank model and choose **Extensions → AI Sketch Bridge → Start bridge**.
 3. Run `Cai-MCP.cmd`. Skip the optional Remote MCP token for local tools. Restart your AI client.
 4. Ask your AI client to call `model_info` and report the active model title before making any edits. Review edit requests in SketchUp. Your AI provider may receive tool results.
+
+The full guide is in Vietnamese on the [wiki](https://github.com/kthtuan/MCP_Sketchup/wiki).
 
 [Report an issue](https://github.com/kthtuan/MCP_Sketchup/issues/new) · [Release history](https://github.com/kthtuan/MCP_Sketchup/releases)
