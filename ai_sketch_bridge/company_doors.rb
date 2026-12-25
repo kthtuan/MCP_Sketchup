@@ -9,15 +9,23 @@ require 'fileutils'
 module AISketchBridge
   module CompanyDoors
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TYPE SHAPES SHARED MAX_FILES MAX_SECONDS MAX_FACES WINDOW_NAME DOOR_NAME].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TYPE SHAPES SHARED MAX_FILES MAX_SCAN MAX_SECONDS MAX_FACES WINDOW_NAME DOOR_NAME DOOR_WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
     TYPE = 'company_file'.freeze
     SHAPES = %w[rectangular half_round low_arch].freeze
     SHARED = 'ai_sketch_doors.json'.freeze
     MAX_FILES = 400
+    MAX_SCAN = 5000
     MAX_SECONDS = 4
     MAX_FACES = 40_000
     WINDOW_NAME = %r{window|cửa sổ|cua so|vách|vach|(\A|/)w\d|\bcs\b}i.freeze
     DOOR_NAME = %r{door|cửa đi|cua di|(\A|/)d\d}i.freeze
+
+    # What doors, windows and gates are called in a folder that also holds furniture, without accents,
+    # in the languages the downloaded ones come in. A gate is "cổng": without accents that is also "công".
+    DOOR_WORDS = %r{
+      (?<!in|out)doors?|window|\bcua|\bvach\b|\bcong\b(?!\s(ty|trinh|nghiep|cong|viec|an|suat|tac)\b)|\bgates?\b|partition|louvre|louver|shutter|bifold|casement|
+      \bporta(s|o|il)?\b|\bportes?\b|\bpuertas?\b|\bventanas?\b|\bjanelas?\b|\bfenetres?\b|\btur(en)?\b|\bfenster|\bfinestr|\bvrata\b|\bdver|\bokno\b|(\A|/)\s*(d|s|w|ds|dw)\s?\d{1,3}\b
+    }x.freeze
 
     class << self
       # Where this computer keeps its own settings and pictures.
@@ -58,7 +66,9 @@ module AISketchBridge
       end
 
       # The .skp files, folder by folder, those at the top first. more: the folder holds others
-      # beyond the limits, so a smaller folder should be chosen.
+      # beyond the limits, so a smaller folder should be chosen. other: nothing says it is a door; left
+      # out when nothing says so of any file, and the doors come first where there are too many.
+      # others: how many of those the folder holds, also beyond the limits.
       def files
         root = folder
         return { 'files' => [], 'more' => false } unless root
@@ -67,7 +77,7 @@ module AISketchBridge
         found = []
         queue = ['']
         stop = Time.now + MAX_SECONDS
-        until queue.empty? || found.size > MAX_FILES || Time.now > stop
+        until queue.empty? || found.size > MAX_SCAN || Time.now > stop
           at = queue.shift
           names = children(File.join(root, at))
           dirs, plain = names.partition { |n| File.directory?(File.join(root, at, n)) }
@@ -75,15 +85,23 @@ module AISketchBridge
           dirs.each { |n| queue << (at.empty? ? n : "#{at}/#{n}") unless n.start_with?('.', '$') }
         end
         known = shared['files']
-        found = found.first(MAX_FILES + 1)
+        doors = found.select { |rel| known.key?(rel) || like_door?(rel) }
+        picked = (doors + (found - doors)).first(MAX_FILES).to_h { |rel| [rel, true] }
+        others = doors.empty? ? {} : (found - doors).to_h { |rel| [rel, true] }
         # Downloaded doors are often all called the same, each in a folder of its own.
         same = found.map { |rel| File.basename(rel, '.*').downcase }.tally
-        rows = found.first(MAX_FILES).map do |rel|
+        rows = found.select { |rel| picked[rel] }.map do |rel|
           name = File.basename(rel, '.*')
           name = "#{File.basename(File.dirname(rel))} / #{name}" if same[name.downcase] > 1 && rel.include?('/')
-          { 'file' => rel, 'name' => name, 'group' => rel.include?('/') ? File.dirname(rel) : '' }.merge(info(rel, known) || {})
+          { 'file' => rel, 'name' => name, 'group' => rel.include?('/') ? File.dirname(rel) : '' }.merge(info(rel, known) || {}).merge(others[rel] ? { 'other' => true } : {})
         end
-        { 'files' => rows, 'more' => found.size > MAX_FILES || !queue.empty? }
+        { 'files' => rows, 'others' => others.size, 'more' => (doors.empty? ? found : doors).size > MAX_FILES || !queue.empty? }
+      end
+
+      # Whether a file is called a door, or lies in a folder of doors.
+      def like_door?(rel)
+        above = folder.to_s.split('/').last(2)
+        [rel.sub(/\.skp\z/i, ''), *above].any? { |name| plain(name).match?(DOOR_WORDS) }
       end
 
       # The full path of a file of the folder; nothing outside of it.
@@ -127,9 +145,11 @@ module AISketchBridge
         # A door stands on the floor with all it has, also when its trims go round below.
         height = bounds[:max][2] - bounds[:foot] if !window && bounds[:foot]
         raise ArgumentError, 'File này không có khối đứng nào, có thể là bản vẽ 2D. Chọn file khác.' if width < 100 || height < 100
+        known = like_door?(rel)
+        raise ArgumentError, 'Không thấy khung cửa trong file này, có thể không phải cửa. Nếu đúng là cửa, nhập cỡ ô tường của mẫu ở trên rồi dùng.' if bounds[:whole] && !known
 
         { 'width_mm' => width.round, 'height_mm' => height.round, 'kind' => window ? 'window' : 'door', 'shape' => 'rectangular',
-          'measured' => bounds[:whole] ? 'whole' : 'frame', 'odd' => odd(bounds) }.compact
+          'measured' => bounds[:whole] ? 'whole' : 'frame', 'odd' => odd(bounds) || (known ? nil : 'Tên file không cho biết đây là cửa, xem lại trước khi dùng.') }.compact
       end
 
       # What looks wrong about a file, before it goes into a wall. Nil when nothing does.
@@ -267,6 +287,11 @@ module AISketchBridge
       end
 
       private
+
+      # Without accents, and with the signs that stand for spaces in names as spaces.
+      def plain(name)
+        name.unicode_normalize(:nfd).gsub(/\p{Mn}/, '').tr('đĐ', 'dD').downcase.gsub(/[+_.-]+/, ' ')
+      end
 
       # Corners of the visible faces of a file, in mm. Nil for a file with too many to go through.
       def faces(definition)

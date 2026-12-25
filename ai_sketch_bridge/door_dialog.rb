@@ -204,9 +204,9 @@ module AISketchBridge
       def push_company
         stop_pictures
         list = CompanyDoors.files
-        js('setCompany', { 'folder' => CompanyDoors.folder, 'files' => list['files'], 'more' => list['more'], 'up' => !CompanyDoors.above.nil? })
+        js('setCompany', { 'folder' => CompanyDoors.folder, 'files' => list['files'], 'others' => list['others'], 'more' => list['more'], 'up' => !CompanyDoors.above.nil? })
         js('setPresets', presets)
-        left = list['files'].map { |f| f['file'] }
+        left = list['files'].partition { |f| !f['other'] }.flatten.map { |f| f['file'] }
         @picture_timer = UI.start_timer(0.05, true) do
           rel = left.shift
           next stop_pictures unless rel && visible?
