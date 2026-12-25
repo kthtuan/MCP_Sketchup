@@ -224,7 +224,7 @@ module AISketchBridge
       end
 
       def company_info(row)
-        CompanyDoors.remember(row['file'], row['width_mm'], row['height_mm'], row['kind'])
+        CompanyDoors.remember(row['file'], row['width_mm'], row['height_mm'], row['kind'], row['shape'])
         say("Đã ghi kích thước ô của mẫu #{File.basename(row['file'], '.*')} cho cả công ty.")
       end
 

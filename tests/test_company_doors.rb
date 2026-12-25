@@ -33,8 +33,10 @@ Dir.mktmpdir do |tmp|
   C.remember('Cửa đi/D 01.skp', 900, 2200, 'door')
   C.presets = [{ 'name' => 'P', 'type' => 'wood_flat' }]
   C.remember('B.skp', 1200, 1400, 'window')
-  check('sizes and saved types share a file without losing each other', C.info('Cửa đi/D 01.skp') == { 'width_mm' => 900, 'height_mm' => 2200, 'kind' => 'door' } && C.presets.size == 1 && C.files['files'][1]['width_mm'] == 1200)
+  check('sizes and saved types share a file without losing each other', C.info('Cửa đi/D 01.skp') == { 'width_mm' => 900, 'height_mm' => 2200, 'kind' => 'door', 'shape' => 'rectangular' } && C.presets.size == 1 && C.files['files'][1]['width_mm'] == 1200)
   check('nothing half written stays behind', Dir.children(root).none? { |f| f.end_with?('.part') })
+  C.remember('a.SKP', 1000, 2600, 'door', 'half_round')
+  check('an arched file is remembered as one', C.info('a.SKP')['shape'] == 'half_round')
   refused('a size must make sense', /100/) { C.remember('B.skp', 5, 2200, 'door') }
   File.write(File.join(root, C::SHARED), '{"files": {"B.skp": {"width_mm": "9"}}, "presets": "x"}')
   check('a damaged file of the office does no harm', C.info('B.skp').nil? && C.presets == [])

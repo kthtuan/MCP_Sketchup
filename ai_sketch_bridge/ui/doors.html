@@ -194,7 +194,7 @@ function render() {
       if (list.length && !group && x[1]) g.appendChild(el('h2', { text: x[1] }));
       list.forEach(function (t) {
         var c = card(t.id, t.vi, widths(t), !preset && type === t.id,
-          function () { if (preset || type !== t.id) extra = {}; preset = null; type = t.id; colors(); render(); changed(); });
+          function () { if (preset || type !== t.id) extra = {}; if (type === FROM_FILE) $('opening_shape').value = ''; preset = null; type = t.id; colors(); render(); changed(); });
         if (tooWide(t)) { c.classList.add('off'); c.title = 'Không vừa ô rộng ' + number('width_mm'); }
         g.appendChild(c);
       });
@@ -247,7 +247,7 @@ function chooseFile(f) {
   type = FROM_FILE;
   company = f;
   OPENING.forEach(function (k) { $(k).value = ''; });
-  $('opening_shape').value = '';
+  $('opening_shape').value = f.shape || 'rectangular';
   $('own_width').value = f.width_mm || '';
   $('own_height').value = f.height_mm || '';
   $('own_kind').value = f.kind || 'door';
@@ -364,12 +364,12 @@ function sizes() {
 // Which openings the type can stand in, and what happens to a rectangular one.
 function shapes() {
   var t = typeOf(type), kind = (t && t.opening) || 'rectangular', sel = $('opening_shape');
-  var can = type === FROM_FILE ? ['', 'rectangular', 'half_round', 'low_arch'] : { arched: ['', 'half_round', 'low_arch'], round: [''], rectangular: ['', 'rectangular'] }[kind] || ['', 'rectangular', 'half_round', 'low_arch'];
+  var can = type === FROM_FILE ? ['rectangular', 'half_round', 'low_arch'] : { arched: ['', 'half_round', 'low_arch'], round: [''], rectangular: ['', 'rectangular'] }[kind] || ['', 'rectangular', 'half_round', 'low_arch'];
   Array.prototype.forEach.call(sel.options, function (o) { o.disabled = o.hidden = can.indexOf(o.value) < 0; });
-  if (can.indexOf(sel.value) < 0) sel.value = '';
+  if (can.indexOf(sel.value) < 0) sel.value = can[0];
   $('shapebox').hidden = type !== FROM_FILE && (!t || !t.opening || kind === 'round');
   $('headbox').hidden = !t || !/arched/.test(kind) || !t.arch_leaf || sel.value === 'rectangular';
-  var text = sel.value ? 'Ô trên tường sẽ được đổi dạng trước khi dựng, giữ nguyên bề rộng và cao độ đỉnh ô.'
+  var text = type === FROM_FILE ? 'Chọn đúng dạng đầu cửa của mẫu này: chữ nhật hay vòm. Ô trên tường khác dạng sẽ được đổi theo.' : sel.value ? 'Ô trên tường sẽ được đổi dạng trước khi dựng, giữ nguyên bề rộng và cao độ đỉnh ô.'
     : kind === 'arched' ? 'Loại này dùng cho ô vòm. Ô chữ nhật sẽ được đổi thành vòm bán nguyệt, giữ bề rộng và cao độ đỉnh ô.'
     : kind === 'round' ? 'Loại này dùng cho ô tròn. Ô khác sẽ được đổi thành ô tròn cùng bề rộng, giữ tâm ô.'
     : kind === 'rectangular' && t && t.opening ? 'Loại này cần ô chữ nhật. Ô vòm hoặc tròn sẽ được đổi thành chữ nhật.' : '';
@@ -421,10 +421,10 @@ function setCompanyInfo(f) {
 }
 function ownChanged() {
   if (!isFile()) return;
-  company = { file: company.file, width_mm: number('own_width'), height_mm: number('own_height'), kind: $('own_kind').value };
+  company = { file: company.file, width_mm: number('own_width'), height_mm: number('own_height'), kind: $('own_kind').value, shape: $('opening_shape').value };
   var row = COMPANY.files.find(function (f) { return f.file === company.file; });
   if (ready()) {
-    if (row) { row.width_mm = company.width_mm; row.height_mm = company.height_mm; row.kind = company.kind; }
+    if (row) { row.width_mm = company.width_mm; row.height_mm = company.height_mm; row.kind = company.kind; row.shape = company.shape; }
     sketchup.company_info(JSON.stringify(company));
   }
   render();
@@ -457,7 +457,8 @@ function setSelection(s) {
     var o = s.spec.options;
     tab = 'mine';
     $('fit').value = Math.abs(s.spec.width_mm - o.own_mm[0]) < 1 && Math.abs(s.spec.height_mm - o.own_mm[1]) < 1 ? 'own' : 'stretch';
-    chooseFile({ file: o.file, width_mm: o.own_mm[0], height_mm: o.own_mm[1], kind: o.kind || 'door' });
+    chooseFile({ file: o.file, width_mm: o.own_mm[0], height_mm: o.own_mm[1], kind: o.kind || 'door',
+      shape: !s.spec.arch_rise_mm ? 'rectangular' : Math.abs(s.spec.arch_rise_mm - s.spec.width_mm / 2) < 1 ? 'half_round' : 'low_arch' });
   } else if (s.code && s.code !== shownCode && typeOf(s.spec.type)) {
     preset = null;
     type = s.spec.type;
@@ -479,9 +480,10 @@ function toast(t) { msg(t.message, !t.ok); }
 function flipDone() { $('flip').checked = false; }
 
 document.querySelectorAll('[role=tab]').forEach(function (b) { b.onclick = function () { tab = b.dataset.tab; render(); }; });
-['opening_shape', 'arch_head', 'hinge', 'swing', 'open_deg', 'leaves', 'casing_faces', 'color', 'flip'].concat(SIZES, OPENING).forEach(function (id) { $(id).onchange = changed; });
+['arch_head', 'hinge', 'swing', 'open_deg', 'leaves', 'casing_faces', 'color', 'flip'].concat(SIZES, OPENING).forEach(function (id) { $(id).onchange = changed; });
 ['own_width', 'own_height', 'own_kind'].forEach(function (id) { $(id).onchange = ownChanged; });
 $('fit').onchange = changed;
+$('opening_shape').onchange = function () { if (isFile()) ownChanged(); else changed(); };
 $('find').onclick = function () { msg(''); sketchup.find(); };
 ['width_mm', 'leaves'].forEach(function (id) { $(id).onchange = function () { render(); changed(); }; });
 $('pick').onclick = function () { send('pick'); };

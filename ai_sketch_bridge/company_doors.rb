@@ -9,8 +9,9 @@ require 'fileutils'
 module AISketchBridge
   module CompanyDoors
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TYPE SHARED MAX_FILES MAX_SECONDS WINDOW_NAME].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TYPE SHAPES SHARED MAX_FILES MAX_SECONDS WINDOW_NAME].each { |c| remove_const(c) if const_defined?(c, false) }
     TYPE = 'company_file'.freeze
+    SHAPES = %w[rectangular half_round low_arch].freeze
     SHARED = 'ai_sketch_doors.json'.freeze
     MAX_FILES = 400
     MAX_SECONDS = 4
@@ -70,22 +71,26 @@ module AISketchBridge
       # What someone in the office set for this file: the opening it is made for and what it is.
       def info(rel, known = shared['files'])
         row = known[rel]
-        row.slice('width_mm', 'height_mm', 'kind') if row.is_a?(Hash) && size?(row['width_mm']) && size?(row['height_mm']) && %w[door window].include?(row['kind'])
+        return unless row.is_a?(Hash) && size?(row['width_mm']) && size?(row['height_mm']) && %w[door window].include?(row['kind'])
+
+        { 'shape' => 'rectangular' }.merge(row.slice('width_mm', 'height_mm', 'kind')).merge(row.slice('shape').select { |_, v| SHAPES.include?(v) })
       end
 
-      def remember(rel, width, height, kind)
+      def remember(rel, width, height, kind, shape = 'rectangular')
         raise ArgumentError, 'Rộng và cao của mẫu phải từ 100 đến 12000 mm.' unless size?(width) && size?(height)
         raise ArgumentError, 'kind must be door or window.' unless %w[door window].include?(kind)
 
+        raise ArgumentError, "shape must be #{SHAPES.join(', ')}." unless SHAPES.include?(shape)
+
         all = shared
-        all['files'][rel] = { 'width_mm' => width, 'height_mm' => height, 'kind' => kind }
+        all['files'][rel] = { 'width_mm' => width, 'height_mm' => height, 'kind' => kind, 'shape' => shape }
         write_json(shared_file, all)
       end
 
       # Without an answer from the office: the size of the file itself, and door or window by its name.
       def guess(rel, bounds)
         width, height = facing(bounds).values_at(:width, :height)
-        { 'width_mm' => width.round, 'height_mm' => height.round, 'kind' => rel.unicode_normalize(:nfc) =~ WINDOW_NAME ? 'window' : 'door' }
+        { 'width_mm' => width.round, 'height_mm' => height.round, 'kind' => rel.unicode_normalize(:nfc) =~ WINDOW_NAME ? 'window' : 'door', 'shape' => 'rectangular' }
       end
 
       def presets
