@@ -32,6 +32,29 @@ module AISketchBridge
         write_json(settings_file, { 'folder' => path && path.tr('\\', '/') })
       end
 
+      # Takes what the user picked or pasted: a folder, or a .skp file in it. Returns the file, relative
+      # to the folder, when it was one. The dialogs of Windows show either folders or files, never both.
+      def choose(path)
+        full = path.to_s.strip.gsub(/\A["']+|["']+\z/, '').strip.tr('\\', '/')
+        full = full.sub(%r{(?<=[^/:])/+\z}, '')
+        raise ArgumentError, 'Chưa có đường dẫn thư mục.' if full.empty?
+
+        file = File.basename(full) if full =~ /\.skp\z/i && !File.directory?(full)
+        at = file ? File.dirname(full) : full
+        raise ArgumentError, "Không thấy thư mục #{at}. Kiểm tra lại đường dẫn hoặc ổ mạng." unless File.directory?(at)
+        raise ArgumentError, "Không thấy file #{full}." if file && !File.file?(full)
+
+        self.folder = at
+        file
+      end
+
+      # The folder above, for a library kept as one folder per door. Nil at the top of a drive or share.
+      def above
+        root = folder or return
+        up = File.dirname(root)
+        up if up != root && up !~ %r{\A(//[^/]*|\.)\z} && File.directory?(up)
+      end
+
       # The .skp files, folder by folder, those at the top first. more: the folder holds others
       # beyond the limits, so a smaller folder should be chosen.
       def files
@@ -50,8 +73,13 @@ module AISketchBridge
           dirs.each { |n| queue << (at.empty? ? n : "#{at}/#{n}") unless n.start_with?('.', '$') }
         end
         known = shared['files']
+        found = found.first(MAX_FILES + 1)
+        # Downloaded doors are often all called the same, each in a folder of its own.
+        same = found.map { |rel| File.basename(rel, '.*').downcase }.tally
         rows = found.first(MAX_FILES).map do |rel|
-          { 'file' => rel, 'name' => File.basename(rel, '.*'), 'group' => rel.include?('/') ? File.dirname(rel) : '' }.merge(info(rel, known) || {})
+          name = File.basename(rel, '.*')
+          name = "#{File.basename(File.dirname(rel))} / #{name}" if same[name.downcase] > 1 && rel.include?('/')
+          { 'file' => rel, 'name' => name, 'group' => rel.include?('/') ? File.dirname(rel) : '' }.merge(info(rel, known) || {})
         end
         { 'files' => rows, 'more' => found.size > MAX_FILES || !queue.empty? }
       end

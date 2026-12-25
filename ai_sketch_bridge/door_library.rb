@@ -7,7 +7,7 @@ require 'digest'
 module AISketchBridge
   module DoorLibrary
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TAG_HINTS SETTINGS OPENING_KEYS STEP_TOOLS REFUSALS TYPE_RE MAX_TARGETS MAX_SPECS NEAR].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TAG_HINTS SETTINGS OPENING_KEYS STEP_TOOLS REFUSALS SCREEN_REFUSALS SCREEN_GROUPS TYPE_RE MAX_TARGETS MAX_SPECS NEAR].each { |c| remove_const(c) if const_defined?(c, false) }
     SETTINGS = %w[hinge swing open_deg options].freeze
     # What changes the opening in the wall before the unit is built for it.
     OPENING_KEYS = %w[width_mm height_mm sill_mm opening_shape].freeze
@@ -22,6 +22,16 @@ module AISketchBridge
       /\Aneeds an arched opening/ => 'cần ô vòm',
       /\Ahas no form for a round opening/ => 'không dùng được cho ô tròn',
       /\Ahas no form for an arched opening/ => 'không dùng được cho ô vòm'
+    }.freeze
+    # Glass blocks, ventilation blocks, fins: they have no leaves, so their refusals name other settings.
+    SCREEN_GROUPS = %w[block screen].freeze
+    SCREEN_REFUSALS = {
+      /takes too many parts for one screen: use larger blocks/ => 'Ô này cần quá nhiều viên. Nhập Cỡ viên gạch lớn hơn, hoặc chia thành nhiều ô.',
+      /takes too many parts for one screen|Too many fins/ => 'Ô này cần quá nhiều thanh. Nhập Khoảng cách lớn hơn, hoặc chia thành nhiều ô.',
+      /smaller than one block/ => 'Ô nhỏ hơn một viên gạch. Nhập Cỡ viên gạch nhỏ hơn.',
+      /must sit inside the wall thickness/ => 'Chiều sâu lớn hơn bề dày tường. Nhập Chiều sâu nhỏ hơn.',
+      /fins touch each other|cells of the lattice are too small/ => 'Các thanh sát vào nhau. Nhập Khoảng cách lớn hơn hoặc thanh mỏng hơn.',
+      /fins are too thick for this depth|blades do not fit between/ => 'Thanh không vừa chiều sâu này. Nhập thanh mỏng hơn hoặc góc xoay nhỏ hơn.'
     }.freeze
     # The only commands a door plan may run.
     STEP_TOOLS = %w[create_extrusions create_mesh follow_me group_entities].freeze
@@ -141,6 +151,7 @@ module AISketchBridge
       def refusal_in_vietnamese(message, types)
         return 'Có thông số ngoài giới hạn. Xem lại các số đã nhập trong phần Thông số.' if message.to_s.include?('"code": "too_')
 
+        SCREEN_REFUSALS.each { |pattern, text| return text if message.to_s.match?(pattern) }
         found = message.to_s.match(/\A.*?: (\w+) (.+?)\. Types that fit ([\d.]+) x ([\d.]+): (.*)\z/m)
         return message unless found
 
@@ -154,8 +165,15 @@ module AISketchBridge
         advice = if fits.empty? then 'Không loại nào vừa ô này: chia thành nhiều ô nhỏ hơn.'
                  else "Đổi kích thước ô, hoặc chọn loại vừa ô này: #{(near + far).first(4).map(&:last).join('; ')}#{" và #{fits.size - 4} loại khác" if fits.size > 4}."
                  end
-        advice += ' Muốn giữ loại này thì nhập Số cánh.' if why.match?(/in width|needs leaves/)
+        advice += ' Muốn giữ loại này thì nhập Số cánh.' if why.match?(/in width|needs leaves/) && !SCREEN_GROUPS.include?(names.dig(id, 'group'))
         "#{names.dig(id, 'vi') || id} #{reason}; ô đang là #{width} x #{height}. #{advice}"
+      end
+
+      # What the server remarks about whole blocks, in the words of the window. Other notes stay as they are.
+      def note_in_vietnamese(note)
+        note.to_s.sub(/Whole blocks leave an edge of (\d+) mm at the sides and (\d+) mm above and below\. An opening of (\d+) x (\d+) mm fits without\./) do
+          "gạch nguyên viên còn viền trát #{$1} mm hai bên, #{$2} mm trên dưới; ô #{$3} x #{$4} thì vừa khít."
+        end
       end
 
       # The arguments of a step for this file: every tag by the name used here, and the parts named
