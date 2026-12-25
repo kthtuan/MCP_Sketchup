@@ -42,6 +42,13 @@
   details .fields { margin-top: 8px; }
   summary { cursor: pointer; font-weight: 600; }
   footer { background: #fff; border-top: 1px solid #cfd5da; padding: 10px 14px; }
+  #standard { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; padding: 8px 10px; background: #eef4f7; border: 1px solid #b9cad3; border-radius: 6px; }
+  #standard[hidden] { display: none; }
+  #standard p { margin: 0; flex: 1 1 260px; }
+  #pieces { display: flex; gap: 6px; overflow-x: auto; flex: 1 1 100%; padding: 2px; }
+  #pieces button { font: inherit; background: #fff; border: 1px solid #aab4bb; border-radius: 4px; padding: 5px 7px; cursor: pointer; white-space: nowrap; }
+  #pieces button[aria-pressed=true] { border-color: #C7861F; box-shadow: 0 0 0 2px #E8A33D; }
+  #pieces svg { display: block; height: 58px; margin: 0 auto 3px; }
   #sel { color: #44515a; margin-bottom: 8px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   button.act { font: inherit; padding: 7px 12px; cursor: pointer; border: 1px solid #aab4bb; border-radius: 4px; background: #fff; }
@@ -112,6 +119,7 @@
   </details>
 </main>
 <footer>
+  <div id="standard" hidden></div>
   <div id="sel">Chưa chọn gì trong mô hình.</div>
   <div class="actions">
     <button class="act primary" id="pick">Bấm vào mô hình</button>
@@ -127,6 +135,8 @@ var TYPES = [], FILE = { tags: [], tag_map: {}, suggested: {}, pictures: [], mat
 var COMPANY = { folder: null, files: [], more: false }, PICTURES = {}, FROM_FILE = 'company_file';
 // The .skp of the office that is chosen: { file:, width_mm:, height_mm:, kind: } - without sizes while they are read.
 var company = null, wanted = '', typedPath = '', withOthers = false;
+// The sizes of the sample a type was taken from, and its name: used for a new opening and for saving.
+var sample = null, origin = '';
 var tab = 'door', group = '', type = null, preset = null, selection = null, shownCode = null, extra = {};
 var COLORS = {
   wood: [['Óc chó', 'KTS_Wood_Walnut', [122, 86, 58]], ['Sồi', 'KTS_Wood_Oak', [184, 146, 100]], ['Gỗ đỏ', 'KTS_Wood_Red', [118, 58, 42]],
@@ -257,11 +267,16 @@ function renderCompany(g) {
   if (COMPANY.more) g.appendChild(el('p', { 'class': 'hint', text: 'Thư mục này quá lớn, chưa hiện hết. Chọn một thư mục nhỏ hơn, chỉ chứa cửa.' }));
   function fits(name) { return !wanted || normal(name).indexOf(normal(wanted)) >= 0; }
   var saved = FILE.presets.filter(function (p) { return fits(p.name); });
-  if (saved.length) g.appendChild(el('h2', { text: 'Mẫu thông số' }));
+  if (saved.length) g.appendChild(el('h2', { text: 'Mẫu của công ty' }));
   saved.forEach(function (p) {
     var t = typeOf(p.type);
+    if (p.type === FROM_FILE) {
+      var o = p.options;
+      return g.appendChild(card(null, p.name, 'giữ nguyên mẫu, ô ' + o.own_mm[0] + ' × ' + o.own_mm[1], preset === p.name,
+        function () { msg(''); chooseFile({ file: o.file, width_mm: o.own_mm[0], height_mm: o.own_mm[1], kind: o.kind, piece: o.piece_mm, shape: p.opening_shape }); preset = p.name; render(); }, function () { sketchup.drop_preset(p.name); }, PICTURES[o.file]));
+    }
     g.appendChild(card(p.type, p.name, (t ? t.vi : p.type) + (COMPANY.folder && !p.shared ? ', chỉ trên máy này' : ''), preset === p.name,
-      function () { preset = p.name; type = p.type; company = null; fill(p); render(); changed(); }, function () { sketchup.drop_preset(p.name); }));
+      function () { preset = p.name; type = p.type; company = null; sample = p.sample || null; fill(p); render(); changed(); }, function () { sketchup.drop_preset(p.name); }));
   });
   var last = null;
   COMPANY.files.filter(function (f) { return offered(f) && fits(f.file); }).forEach(function (f) {
@@ -284,6 +299,7 @@ function chooseFile(f) {
   $('own_width').value = f.width_mm || '';
   $('own_height').value = f.height_mm || '';
   $('own_kind').value = f.kind || 'door';
+  origin = f.file.replace(/^.*\//, '').replace(/\.skp$/i, '');
   render();
   changed();
 }
@@ -293,6 +309,7 @@ function ready() { return !!type && (type !== FROM_FILE || !!(company && company
 function fileChoice() {
   var own = [company.width_mm, company.height_mm], sill = company.kind === 'window' && company.height_mm <= 1900 ? 900 : 0, fixed = $('fit').value === 'own';
   var out = { type: FROM_FILE, kind: company.kind, options: { file: company.file, own_mm: own, kind: company.kind } };
+  if (company.piece) out.options.piece_mm = company.piece;
   put(out, 'opening_shape', $('opening_shape').value);
   put(out, 'width_mm', number('width_mm') || (fixed ? own[0] : undefined));
   put(out, 'height_mm', number('height_mm') || (fixed ? own[1] : undefined));
@@ -314,6 +331,11 @@ function colors(keep) {
     sel.appendChild(el('optgroup', { label: 'Vật liệu trong file' }, own.map(function (m) { return el('option', { value: JSON.stringify({ name: m }), text: m }); })));
   }
   sel.value = old;
+  if (sel.selectedIndex < 0 && /"rgb"/.test(old)) {
+    // A colour read from a file, or given by an AI.
+    sel.appendChild(el('option', { value: old, text: 'Màu của mẫu này' }));
+    sel.value = old;
+  }
   if (sel.selectedIndex < 0) sel.value = '';
 }
 // Shows the settings of a saved type or of the selected door.
@@ -332,6 +354,7 @@ function fill(s) {
   colors(m.leaf ? JSON.stringify(m.leaf) : '');
   // What this window has no field for stays with the door.
   extra = copy(o);
+  origin = '';
 }
 function number(id) { var v = $(id).value; return v === '' ? undefined : Number(v); }
 function put(o, k, v) { if (v === undefined || v === '') delete o[k]; else o[k] = v; }
@@ -354,7 +377,7 @@ function choice() {
   if (!file) put(out, 'opening_shape', $('opening_shape').value || (t && t.opening && ({ arched: 'arched', round: 'round', rectangular: 'rectangular' }[t.opening] || 'not_round')));
   if (!file) {
     OPENING.forEach(function (k) { put(out, k, number(k)); });
-    if (t) out.cut = cutSize(t);
+    if (t) out.cut = sample && sample.type === type ? { width_mm: sample.width_mm, height_mm: sample.height_mm, sill_mm: sample.sill_mm } : cutSize(t);
     put(out, 'stand', standOf(t));
     put(out, 'hinge', screen ? '' : $('hinge').value);
     put(out, 'swing', screen ? '' : $('swing').value);
@@ -400,7 +423,7 @@ function sizes() {
   $('ownhint').hidden = !file;
   $('ownhint').textContent = !file ? '' : company.failed ? company.failed : !ready() ? 'Đang đọc file…'
     : (company.odd ? company.odd + ' ' : '') + (company.measured ? 'Cỡ ' + company.width_mm + ' × ' + company.height_mm
-      + (company.measured === 'frame' ? ' là đo theo khung cửa trong file. Nếu chưa đúng, nhập lại cỡ ô tường' : ' là đo cả khối vì không thấy rõ khung. Nhập đúng cỡ ô tường') + ' của mẫu này một lần, các máy khác sẽ dùng theo. ' : '')
+      + (company.measured === 'frame' ? ' là đo theo khung cửa trong file. ' + (company.piece ? 'Nếu chưa đúng thì nhập lại' : 'Nếu chưa đúng, nhập lại cỡ ô tường') : ' là đo cả khối vì không thấy rõ khung. Nhập đúng cỡ ô tường') + (company.piece ? ' cỡ ô của cửa này. ' : ' của mẫu này một lần, các máy khác sẽ dùng theo. ') : '')
     + ($('fit').value === 'own' ? 'Ô trên tường sẽ đổi theo cỡ mẫu, cửa giữ nguyên hình.' : 'Cửa sẽ bị kéo theo ô, bề rộng khung và nẹp cũng giãn theo.');
 }
 // Which openings the type can stand in, and what happens to a rectangular one.
@@ -426,7 +449,8 @@ function buttons() {
   $('facesbox').hidden = !t || t.system !== 'wood' || type === 'hidden' || isScreen(type);
   var n = selection ? selection.doors + selection.windows + selection.filled : 0;
   $('pick').disabled = !ready();
-  $('save').disabled = !type || type === FROM_FILE;
+  $('save').disabled = !ready();
+  standard();
   $('apply').disabled = $('same').disabled = !ready() || !n;
   $('find').disabled = false;
 }
@@ -475,12 +499,72 @@ function setCompanyPicture(p) {
 function setCompanyInfo(f) {
   if (type !== FROM_FILE || !company || company.file !== f.file) return;
   chooseFile(f);
+  if ((f.doors || []).length > 1) pickDoor(0);
+}
+// One of several doors in a file.
+function pickDoor(i) {
+  var d = company.doors[i];
+  chooseFile({ file: company.file, doors: company.doors, door: i, piece: d.piece_mm, width_mm: d.width_mm, height_mm: d.height_mm, kind: d.kind, shape: d.opening_shape === 'round' ? 'rectangular' : d.opening_shape, measured: d.measured, odd: d.odd });
+}
+// What a door looks like from the front, drawn from the lines the reader laid across it.
+function drawing(d) {
+  var ns = 'http://www.w3.org/2000/svg', h = Math.round(1000 * d.height_mm / d.width_mm), step = h / d.sketch.length, svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 1000 ' + h);
+  svg.setAttribute('aria-hidden', 'true');
+  var c = ((d.options.materials || {}).leaf || {}).rgb || [120, 128, 134];
+  d.sketch.forEach(function (row, y) {
+    ['rgb(' + c.join(',') + ')', '#b9d3de'].forEach(function (color, k) {
+      row[k].forEach(function (x) {
+        var r = document.createElementNS(ns, 'rect');
+        [['x', x[0]], ['y', y * step], ['width', x[1] - x[0]], ['height', step + 1], ['fill', color]].forEach(function (a) { r.setAttribute(a[0], a[1]); });
+        svg.appendChild(r);
+      });
+    });
+  });
+  return svg;
+}
+// What was read from the chosen file, and the type of the catalogue that comes closest.
+function standard() {
+  var box = $('standard'), doors = isFile() && company.doors || [], d = doors[company && company.door || 0];
+  box.hidden = !d;
+  box.innerHTML = '';
+  if (!d) return;
+  if (doors.length > 1) {
+    box.appendChild(el('p', { text: 'File này có ' + doors.length + ' cửa. Chọn một:' }));
+    box.appendChild(el('div', { id: 'pieces' }, doors.map(function (x, i) {
+      var b = el('button', { type: 'button', 'aria-pressed': i === (company.door || 0) ? 'true' : 'false' }, [drawing(x), el('span', { text: x.width_mm + ' × ' + x.height_mm })]);
+      b.onclick = function () { pickDoor(i); };
+      return b;
+    })));
+  }
+  box.appendChild(el('p', { text: d.type ? 'Gần nhất trong thư viện: ' + (d.type_name || d.type) + (d.leaves > 1 ? ', ' + d.leaves + ' cánh' : '') + '. ' + (d.style_only ? 'File này là một dãy cửa dựng theo đường dẫn, không phải một cửa có cỡ thật: nên dùng theo chuẩn, lấy kiểu và màu, cỡ theo ô trên tường.' : 'Dựng theo chuẩn thì chỉnh được mọi thông số; giữ nguyên thì cửa đúng hình trong file.') : 'Thư viện chưa có loại giống mẫu này, nên giữ nguyên mẫu.' }));
+  if (!d.type) return;
+  var use = el('button', { 'class': 'act primary', type: 'button', text: 'Dùng theo chuẩn' });
+  use.onclick = function () { toStandard(d); };
+  box.appendChild(use);
+}
+function toStandard(d) {
+  var t = typeOf(d.type), name = origin;
+  if (!t) return msg('Danh mục chưa tải xong, thử lại sau vài giây.', true);
+  preset = null;
+  company = null;
+  type = d.type;
+  tab = t.kind;
+  group = '';
+  sample = d.style_only ? null : { type: d.type, width_mm: d.width_mm, height_mm: d.height_mm, sill_mm: d.kind === 'window' && d.height_mm <= 1900 ? 900 : 0 };
+  fill({ options: d.options, opening_shape: /arch|half/.test(d.opening_shape) ? d.opening_shape : '' });
+  origin = name;
+  render();
+  changed();
+  msg('Đã chuyển mẫu ' + name + ' sang ' + t.vi + '. Chỉnh thông số rồi đặt, hoặc Lưu mẫu để cả công ty dùng.');
+  var on = document.querySelector('.card[aria-pressed=true]');
+  if (on) on.scrollIntoView({ block: 'nearest' });
 }
 function ownChanged() {
   if (!isFile()) return;
-  company = { file: company.file, width_mm: number('own_width'), height_mm: number('own_height'), kind: $('own_kind').value, shape: $('opening_shape').value };
+  company = { file: company.file, doors: company.doors, door: company.door, piece: company.piece, width_mm: number('own_width'), height_mm: number('own_height'), kind: $('own_kind').value, shape: $('opening_shape').value };
   var row = COMPANY.files.find(function (f) { return f.file === company.file; });
-  if (ready()) {
+  if (ready() && !company.piece) {
     if (row) { row.width_mm = company.width_mm; row.height_mm = company.height_mm; row.kind = company.kind; row.shape = company.shape; }
     sketchup.company_info(JSON.stringify(company));
   }
@@ -514,7 +598,7 @@ function setSelection(s) {
     var o = s.spec.options;
     tab = 'mine';
     $('fit').value = Math.abs(s.spec.width_mm - o.own_mm[0]) < 1 && Math.abs(s.spec.height_mm - o.own_mm[1]) < 1 ? 'own' : 'stretch';
-    chooseFile({ file: o.file, width_mm: o.own_mm[0], height_mm: o.own_mm[1], kind: o.kind || 'door',
+    chooseFile({ file: o.file, width_mm: o.own_mm[0], height_mm: o.own_mm[1], kind: o.kind || 'door', piece: o.piece_mm,
       shape: !s.spec.arch_rise_mm ? 'rectangular' : Math.abs(s.spec.arch_rise_mm - s.spec.width_mm / 2) < 1 ? 'half_round' : 'low_arch' });
   } else if (s.code && s.code !== shownCode && typeOf(s.spec.type)) {
     preset = null;
@@ -546,7 +630,7 @@ $('find').onclick = function () { msg(''); sketchup.find(); };
 $('pick').onclick = function () { send('pick'); };
 $('apply').onclick = function () { send('apply', 'selection'); };
 $('same').onclick = function () { send('apply', 'same'); };
-$('save').onclick = function () { send('save_preset'); };
+$('save').onclick = function () { var c = choice(); c.title = preset || origin; if (sample && sample.type === type) c.sample = sample; msg(''); sketchup.save_preset(JSON.stringify(c)); };
 colors();
 render();
 buttons();

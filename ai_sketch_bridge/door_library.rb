@@ -44,6 +44,8 @@ module AISketchBridge
       /Whole blocks leave an edge of (\d+) mm at the sides and (\d+) mm above and below\. An opening of (\d+) x (\d+) mm fits without\./ =>
         'gạch nguyên viên còn viền trát %s mm hai bên, %s mm trên dưới; ô %s x %s thì vừa khít.',
       /Fins longer than (\d+) mm: check the span or add a support behind them\./ => 'lam dài hơn %s mm, nên kiểm độ võng hoặc thêm thanh đỡ phía sau.',
+      /The box needs ([\d.]+) mm above the opening and into the room: check the ceiling, beams and side walls there\./ => 'hộp cuốn cần %s mm phía trên ô và vào trong phòng, nên kiểm trần, dầm và tường hai bên.',
+      /Wider than (\d+) mm: check the span with the shutter maker\./ => 'rộng hơn %s mm, nên hỏi nhà sản xuất cửa cuốn về khẩu độ.',
       /(\d+) leaves, one would be wider than (\d+) mm/ => 'chia %s cánh, vì một cánh sẽ rộng hơn %s mm.',
       /leaves of about (\d+) mm, usual for this type is (\d+) to (\d+) mm/ => 'mỗi cánh khoảng %s mm, loại này thường từ %s đến %s mm.',
       /fixed glass of ([\d.]+) mm above the leaves, the opening is higher than (\d+) mm/ => 'thêm ô kính cố định cao %s mm trên cánh, vì ô cao hơn %s mm.'

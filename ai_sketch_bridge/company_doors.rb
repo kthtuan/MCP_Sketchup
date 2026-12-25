@@ -9,7 +9,7 @@ require 'fileutils'
 module AISketchBridge
   module CompanyDoors
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TYPE SHAPES SHARED MAX_FILES MAX_SCAN MAX_SECONDS MAX_FACES WINDOW_NAME DOOR_NAME DOOR_WORDS NOT_DOORS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TYPE SHAPES SHARED MAX_FILES MAX_SCAN MAX_SECONDS MAX_FACES WINDOW_NAME DOOR_NAME DOOR_WORDS NOT_DOORS OTHER_FOLDERS].each { |c| remove_const(c) if const_defined?(c, false) }
     TYPE = 'company_file'.freeze
     SHAPES = %w[rectangular half_round low_arch].freeze
     SHARED = 'ai_sketch_doors.json'.freeze
@@ -25,10 +25,12 @@ module AISketchBridge
     # is also "công" and "cong" (curved), so it has to come first.
     DOOR_WORDS = %r{
       (?<!in|out)doors?|window|\bcua(?!dra)|\bvach\b|\A\s*cong\b(?!\s(ty|trinh|nghiep|cong|viec|an|suat|tac)\b)|\bgates?\b|partition|louvre|louver|shutter|bifold|casement|
-      \bporta(s|o|il)?\b|\bportes?\b|\bpuertas?\b|\bventanas?\b|\bjanelas?\b|\bfenetres?\b|\btur(en)?\b|\bfenster|\bfinestr|\bvrata\b|\bdver|\bokno\b|\A\s*(d|s|w|ds|dw)\s?\d{1,3}\b
+      \bporta(s|o|il)?\b|\A\s*portes?\b(?!\s*(couteaux|manteaux))|\bpuertas?\b|\bventanas?\b|\bjanelas?\b|\bfenetres?\b|\btur(en)?\b|\bfenster|\bfinestr|\bvrata\b|\bdver|\bokno\b|\A\s*(d|s|w|ds|dw)\s?\d{1,3}\b
     }x.freeze
     # What has the word in its name and is something else: fittings, furniture, curtains.
-    NOT_DOORS = /cabinet|cupboard|\btu\b|wardrobe|shelf|\bke\b|sofa|seat|\b(?<!with )(handles?|hinges?|locks?)\b|\btay\s?nam|\bban le\b|\bkhoa\b|blinds?\b|curtain|\brem\b|urinal|\blamps?\b/.freeze
+    NOT_DOORS = /cabinet|cupboard|\btu\b|wardrobe|shelf|\bke\b|sofa|seat|\b(?<!with )(handles?|hinges?|locks?)\b|\btay\s?nam|\bban le\b|\bkhoa\b|blinds?\b|curtain|\brem\b|urinal/.freeze
+    # Folders of other things: nothing in them is a door, whatever it is called.
+    OTHER_FOLDERS = /\b(lamps?|lights?|lighting|den|bep|kitchen|phu kien|cars?|o ?to|xe|vehicles?|ghe|chairs?|cay|trees?)\b/.freeze
 
     class << self
       # Where this computer keeps its own settings and pictures.
@@ -104,8 +106,10 @@ module AISketchBridge
       # Whether a file is called a door, or lies in a folder of doors.
       def like_door?(rel)
         above = folder.to_s.split('/').last(2)
-        (rel.sub(/\.skp\z/i, '').split('/') + above).any? do |name|
-          name = plain(name)
+        *folders, name = rel.sub(/\.skp\z/i, '').split('/').map { |part| plain(part) }
+        return false if folders.any? { |part| part.match?(OTHER_FOLDERS) || part.match?(NOT_DOORS) }
+
+        [*folders, name, *above.map { |part| plain(part) }].any? do |name|
           name.match?(DOOR_WORDS) && !name.match?(NOT_DOORS)
         end
       end
@@ -145,9 +149,7 @@ module AISketchBridge
       # name. A name that says both, or neither, is settled by the height.
       def guess(rel, bounds)
         width, height = facing(bounds).values_at(:width, :height)
-        name = rel.unicode_normalize(:nfc)
-        window = name.match?(WINDOW_NAME)
-        window = height < 1800 if window == name.match?(DOOR_NAME)
+        window = guess_kind(rel, height) == 'window'
         # A door stands on the floor with all it has, also when its trims go round below.
         height = bounds[:max][2] - bounds[:foot] if !window && bounds[:foot]
         raise ArgumentError, 'File này không có khối đứng nào, có thể là bản vẽ 2D. Chọn file khác.' if width < 100 || height < 100
@@ -158,16 +160,35 @@ module AISketchBridge
           'measured' => bounds[:whole] ? 'whole' : 'frame', 'odd' => odd(bounds) || (known ? nil : 'Tên file không cho biết đây là cửa, xem lại trước khi dùng.') }.compact
       end
 
+      def guess_kind(rel, height)
+        # The name of the file says more than the folders it lies in.
+        said = [File.basename(rel), rel].map do |name|
+          name = name.unicode_normalize(:nfc)
+          [name.match?(WINDOW_NAME), name.match?(DOOR_NAME)]
+        end
+        window, door = said.find(&:any?) || [false, false]
+        window = height < 1800 if window == door
+        window ? 'window' : 'door'
+      end
+
       # What looks wrong about a file, before it goes into a wall. Nil when nothing does.
       def odd(bounds)
         size = facing(bounds)
         width, height, depth = [size[:width], size[:height], size[:depth]].map(&:round)
-        if height < 600 && [width, depth].min > height then "File này có vẻ vẽ nằm trên sàn (chỉ cao #{height} mm). Mở file, dựng đứng cửa lên rồi lưu lại."
+        if height < 600 && [width, depth].min > height then lying_message(height)
         elsif height > 6000 then "File này cao #{height} mm, có thể sai tỷ lệ hoặc gồm nhiều phần. Kiểm lại file trước khi dùng."
         elsif width > (bounds[:whole] ? 5000 : 8000) then "File này rộng #{width} mm, có thể gồm cả hàng rào hoặc nhiều mẫu đặt cạnh nhau. Nên tách riêng từng cửa."
         elsif bounds[:whole] && depth > 400 then "File này sâu #{depth} mm, cánh mở hoặc phần góc sẽ chìa ra ngoài tường."
         end
       end
+
+      # Whether a door was drawn flat on the floor. Which end is its head is for a person to say.
+      def lying?(low, high)
+        x, y, z = low.zip(high).map { |a, b| b - a }
+        z.between?(20, 700) && [x, y].min >= 700 && [x, y].min > z * 1.5
+      end
+
+      def lying_message(height) = "File này có vẻ vẽ nằm trên sàn (chỉ cao #{height.round} mm). Mở file, dựng đứng cửa lên rồi lưu lại."
 
       def presets
         folder ? shared['presets'] : []
@@ -183,7 +204,10 @@ module AISketchBridge
         own = o['own_mm']
         raise ArgumentError, 'A company file needs options.file and options.own_mm [width, height].' unless o['file'].is_a?(String) && own.is_a?(Array) && own.size == 2 && own.all? { |v| size?(v) }
 
-        { file: o['file'], own: own, kind: o['kind'] == 'window' ? 'window' : 'door' }
+        piece = o['piece_mm']
+        raise ArgumentError, 'options.piece_mm must be [left, front, right, back] in mm.' unless piece.nil? || (piece.is_a?(Array) && piece.size == 4 && piece.all? { |v| v.is_a?(Numeric) && v.finite? })
+
+        { file: o['file'], own: own, kind: o['kind'] == 'window' ? 'window' : 'door', piece: piece }
       end
 
       # How a file lies: its long side is the width, and it is seen from its front (-y), or from +x
@@ -204,29 +228,35 @@ module AISketchBridge
         return if upright.empty?
 
         low, top = upright.flatten(1).map { |p| p[2] }.minmax
-        bands = [10, 30, 60].map { |b| faces.flatten(1).select { |p| p[2] >= top - b } }
+        bands = [10, 30, 60, 120].map { |b| faces.flatten(1).select { |p| p[2] >= top - b } }
         along = nil
-        head = bands.find do |points|
+        head = bands.first(3).find do |points|
           wide = [0, 1].map { |i| spread(points, i) }
           along = wide[1] > wide[0] ? 1 : 0
           wide[along] >= 300 && wide[along] >= wide[1 - along] * 3
         end
-        return unless head
+        # The top of a small arch says little: then a file that is clearly wider than deep is one frame.
+        around = upright.flatten(1)
+        along = spread(around, 1) > spread(around, 0) ? 1 : 0 unless head
+        return unless head || spread(around, along) >= spread(around, 1 - along) * 3
 
         across = 1 - along
         # An arch gets wider further down: then all of the file counts.
-        flat = spread(head, along) >= [spread(bands.last, along) * 0.9, spread(upright.flatten(1), along) * 0.45].max
-        from, to = (flat ? head : upright.flatten(1)).map { |p| p[along] }.minmax
-        depth = head_depth(faces, along, from, to, top) || head.map { |p| p[across] }.minmax
+        flat = head && spread(head, along) >= [spread(bands[bands.index(head) + 1], along) * 0.9, spread(around, along) * 0.45].max
+        from, to = (flat ? head : around).map { |p| p[along] }.minmax
+        depth = head_depth(faces, along, from, to, top) || (head || around).map { |p| p[across] }.minmax
         trim = flat ? trim_width(faces, along, (from + to) / 2, depth.sum / 2, top) : 0
-        trim = 0 if to - from - trim * 2 < 300
+        # What reaches over the frame at the top does so at the sides as well, unless a side shows otherwise.
+        left, right = [[from, 1], [to, -1]].map { |edge, way| side_trim(upright, along, edge, way, depth.sum / 2, (top - low) * 0.3) || trim }
+        trim = [left, right].min unless flat
+        left = right = trim = 0 if to - from - left - right < 300
 
         # A window has them below as well. A narrower gap there is only the air under a leaf.
         below = trim.zero? ? 0 : trim_width(faces.map { |f| f.map { |x, y, z| [x, y, -z] } }, along, (from + to) / 2, depth.sum / 2, -low)
         below = 0 unless below.between?([20, trim * 0.5].max, trim * 2)
 
         box = { min: [0.0, 0.0, low + below], max: [0.0, 0.0, top - trim], foot: low }
-        box[:min][along], box[:max][along] = from + trim, to - trim
+        box[:min][along], box[:max][along] = from + left, to - right
         box[:min][across], box[:max][across] = depth
         box if facing(box)[:turned] == (along == 1)
       end
@@ -271,53 +301,110 @@ module AISketchBridge
       end
 
       # The frame in the file, or all of it when there is no telling.
-      def bounds(definition)
+      def bounds(definition, found = faces(definition))
         box = definition.bounds
         raise 'File này trống.' if box.empty?
 
-        found = faces(definition)
-        found = found && frame(found)
+        low, high = [box.min, box.max].map { |p| [p.x, p.y, p.z].map(&:to_mm) }
+        raise lying_message(high[2] - low[2]) if lying?(low, high)
+
+        found = found && frame(found.map { |f| f[:loops][0] })
         return found if found
 
-        { min: [box.min.x, box.min.y, box.min.z].map(&:to_mm), max: [box.max.x, box.max.y, box.max.z].map(&:to_mm), whole: true }
+        { min: low, max: high, whole: true }
       end
 
-      # The size of a file, read by loading it and taking it out again.
-      def measure(model, rel)
+      # What is in a file, read by loading it and taking it out again: its frame, and every door in it.
+      def study(model, rel, types)
         model.start_operation('Measure door file', true)
         begin
-          bounds(load(model, rel))
+          definition = load(model, rel)
+          all = faces(definition)
+          { bounds: bounds(definition, all), doors: all ? DoorReader.read(all, rel, types, run?(definition, rel)) : [] }
         ensure
           model.abort_operation
         end
       end
 
-      private
+      # Whether a file was drawn with Profile Builder: a row of any length, whose sizes mean nothing.
+      def run?(definition, rel)
+        return true if plain("#{folder}/#{rel}").include?('profile builder')
+
+        definition.entities.any? { |e| [e, *(e.respond_to?(:definition) ? [e.definition] : [])].any? { |x| x.attribute_dictionaries.to_a.any? { |d| d.name =~ /profile.?builder/i } } }
+      end
+
+      # One door out of a file that holds several: a copy without the others. piece: where it lies in the
+      # file, [left, front, right, back] in mm.
+      def piece(model, source, piece)
+        copy = model.definitions.add("#{source.name} 1")
+        copy.entities.add_instance(source, Geom::Transformation.new).explode
+        prune(copy.entities, Geom::Transformation.new, piece)
+        raise 'Không tách được cửa này khỏi file.' if copy.bounds.empty?
+
+        copy
+      end
 
       # Without accents, and with the signs that stand for spaces in names as spaces.
       def plain(name)
         name.unicode_normalize(:nfd).gsub(/\p{Mn}/, '').tr('đĐ', 'dD').downcase.gsub(/[+_.-]+/, ' ')
       end
 
-      # Corners of the visible faces of a file, in mm. Nil for a file with too many to go through.
+      # The visible faces of a file for the reader, in mm. Nil for a file with too many to go through.
       def faces(definition)
         out = []
-        queue = [[definition.entities, Geom::Transformation.new]]
+        queue = [[definition.entities, Geom::Transformation.new, nil]]
+        looks = Hash.new { |h, m| h[m] = look_of(m) }
         until queue.empty?
-          entities, at = queue.pop
+          entities, at, painted = queue.pop
           entities.each do |e|
             next if e.hidden? || (e.layer && !e.layer.visible?)
 
             if e.is_a?(Sketchup::Face)
               return nil if out.size >= MAX_FACES
 
-              out << e.outer_loop.vertices.map { |v| v.position.transform(at).to_a.map(&:to_mm) }
+              loops = [e.outer_loop, *(e.loops - [e.outer_loop])].map { |l| l.vertices.map { |v| v.position.transform(at).to_a.map(&:to_mm) } }
+              out << { loops: loops }.merge(looks[e.material || painted || e.back_material])
             elsif e.respond_to?(:definition)
-              queue << [e.definition.entities, at * e.transformation]
+              queue << [e.definition.entities, at * e.transformation, e.material || painted]
             end
           end
         end
         out
+      end
+
+      private
+
+      # Takes out what lies beside the piece. A group that reaches over it is taken apart in turn.
+      def prune(entities, at, piece)
+        left, front, right, back = piece
+        out, over = entities.to_a.partition do |e|
+          x, y = plan_extent(e, at)
+          x[1] < left - 1 || x[0] > right + 1 || y[1] < front - 1 || y[0] > back + 1
+        end
+        over.each do |e|
+          x, y = plan_extent(e, at)
+          next unless e.respond_to?(:definition)
+          next if x[0] > left - 20 && x[1] < right + 20 && y[0] > front - 20 && y[1] < back + 20
+
+          e.make_unique
+          prune(e.definition.entities, at * e.transformation, piece)
+        end
+        entities.erase_entities(out.select(&:valid?)) unless out.empty?
+      end
+
+      # From where to where an entity goes along x and y of the file, in mm.
+      def plan_extent(entity, at)
+        box = entity.respond_to?(:definition) ? entity.definition.bounds : entity.bounds
+        at *= entity.transformation if entity.respond_to?(:definition)
+        corners = Array.new(8) { |i| box.corner(i).transform(at) }
+        [corners.map { |p| p.x.to_mm }.minmax, corners.map { |p| p.y.to_mm }.minmax]
+      end
+
+      def look_of(material)
+        return { glass: false, look: nil, rgb: nil } unless material
+
+        color = material.color
+        { glass: material.alpha < 0.9 || plain(material.display_name).match?(/glass|\bkinh\b|glazing/), look: material.display_name, rgb: [color.red, color.green, color.blue] }
       end
 
       def flat?(face) = face.map { |p| p[2] }.minmax.then { |a, b| b - a < 1 }
@@ -350,6 +437,13 @@ module AISketchBridge
 
         met = lying.select { |f| inside?(f, along, middle, depth) }.map { |f| f[0][2] }.max
         met && top - met > 5 ? top - met : 0
+      end
+
+      # The same from a side: the outermost high face that goes through the middle of the depth. Nil without one.
+      def side_trim(upright, along, edge, way, depth, high)
+        sides = upright.select { |f| spread(f, along) < 1 && spread(f, 2) >= high && f.map { |p| p[1 - along] }.minmax.then { |a, b| a < depth && b > depth } }
+        met = sides.map { |f| (f[0][along] - edge) * way }.min
+        met && met <= 200 ? (met > 5 ? met : 0) : nil
       end
 
       # Whether a lying face covers a point: u along the wall, v across it.
@@ -399,21 +493,35 @@ module AISketchBridge
     end
   end
 
+  # Definitions that came with a file and are not used, such as the other doors in it.
+  def self.drop_unused(model, keep)
+    known = keep.to_h { |d| [d, true] }
+    loop do
+      unused = model.definitions.to_a.reject { |d| known[d] || d.image? || d.count_instances.positive? }
+      break if unused.empty?
+
+      unused.each { |d| model.definitions.remove(d) }
+    end
+  end
+
   # A unit made of a company file: one component around it, with the spec every unit remembers, so
   # it is found, counted, changed and undone like the others.
   def self.build_company_door(model, spec, map, kept = nil)
-    file, own, kind = CompanyDoors.options(spec).values_at(:file, :own, :kind)
+    file, own, kind, piece = CompanyDoors.options(spec).values_at(:file, :own, :kind, :piece)
     tag = kind == 'window' ? 'A-WINDOW' : 'A-DOOR'
     code = door_code(model, spec, tag, kept)
+    before = model.definitions.to_a if piece
     source = CompanyDoors.load(model, file)
     raise "File #{file} là cửa dựng bằng thư viện: chọn loại đó trong danh mục." if door_record(source)
 
+    source = CompanyDoors.piece(model, source, piece) if piece
     definition = model.definitions.add("#{code} #{File.basename(file, '.*')} #{DoorLibrary.size_text(spec)}")
     m = CompanyDoors.matrix(CompanyDoors.bounds(source), own, spec, kind)
     m[12, 3] = m[12, 3].map { |v| v.mm.to_f }
     part = definition.entities.add_instance(source, Geom::Transformation.new(m))
     part.name = "#{code}_#{File.basename(file, '.*')}"
     apply_tag(model, part, map[tag] || tag)
+    drop_unused(model, before + [definition]) if piece
     remember_door(definition, spec, code, tag)
   end
 end

@@ -227,8 +227,10 @@ module AISketchBridge
 
       # A file was chosen: the opening it is made for, from the office or measured now.
       def company_file(rel)
-        info = CompanyDoors.info(rel) || CompanyDoors.guess(rel, CompanyDoors.measure(Sketchup.active_model, rel))
-        js('setCompanyInfo', info.merge('file' => rel))
+        found = CompanyDoors.study(Sketchup.active_model, rel, known_types)
+        # Several doors are told apart by what was read; for one, what the office says of it comes first.
+        info = found[:doors].size > 1 ? found[:doors][0].slice('width_mm', 'height_mm', 'kind') : CompanyDoors.info(rel) || CompanyDoors.guess(rel, found[:bounds])
+        js('setCompanyInfo', info.merge('file' => rel, 'doors' => found[:doors]))
       rescue StandardError => e
         js('setCompanyInfo', { 'file' => rel, 'failed' => e.message })
         say(e.message, false)
@@ -338,10 +340,9 @@ module AISketchBridge
 
       def save_preset(choice)
         raise ArgumentError, 'Chọn một loại cửa trước khi lưu mẫu.' unless choice['type']
-        raise ArgumentError, 'Cửa từ file .skp đã nằm trong thư mục của công ty, không cần lưu mẫu.' if choice['type'] == CompanyDoors::TYPE
 
         # Cancel answers false, not nil.
-        answer = UI.inputbox(['Tên mẫu:'], [''], 'Lưu mẫu cửa của công ty')
+        answer = UI.inputbox(['Tên mẫu:'], [choice['title'].to_s], 'Lưu mẫu cửa của công ty')
         name = answer ? answer.first.to_s.strip[0, 60] : ''
         return if name.empty?
 
@@ -350,6 +351,8 @@ module AISketchBridge
         raise ArgumentError, "Tối đa #{MAX_PRESETS} mẫu." if list.size >= MAX_PRESETS
 
         list << { 'name' => name }.merge(request_for(choice).reject { |k, _| %w[flip stand width_mm height_mm sill_mm].include?(k) })
+        # The size the type was taken from, for new openings.
+        list.last['sample'] = choice['sample'] if choice['sample'].is_a?(Hash)
         shared ? CompanyDoors.presets = list : write_json(presets_file, list)
         js('setPresets', presets)
         say(shared ? "Đã lưu mẫu #{name} vào thư mục của công ty." : "Đã lưu mẫu #{name} trên máy này.")

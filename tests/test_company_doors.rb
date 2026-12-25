@@ -68,10 +68,10 @@ Dir.mktmpdir do |tmp|
   check('a very large folder is cut off and says so', C.files.then { |r| r['files'].size == C::MAX_FILES && r['more'] })
   # A folder with everything in it, as downloaded.
   mixed = File.join(tmp, 'Tai ve')
-  ['CỬA ĐI/1141520', 'taynamcua lib', 'window seat'].each { |d| FileUtils.mkdir_p(File.join(mixed, d)) }
+  ['CỬA ĐI/1141520', '00-Lamp/TUONG', 'LOCK SET/01 door', 'window seat'].each { |d| FileUtils.mkdir_p(File.join(mixed, d)) }
   File.write(File.join(mixed, '._Window.skp'), '')
-  doors = ['PENTEK_RP+Hermetic+70FP_SingleLeaf_Glazed_Fire_Door', 'CUANHUA', 'cuavom', 'Cổng sắt', 'CONG HIEN DAI', 'CỬA ĐI/1141520/3D', 'French+Doors', 'Porta_Principal', 'S1', 'Vách kính', 'Window 3', 'Fire door with lock', 'cua+ve+sinh', 'taynamcua lib/CUA GO 01']
-  rest = ['Office+Chairs', 'Outdoor+Chair', 'Samsung+Smart+TV', 'tu locker', 'Wooden+floor+2+light', 'Công trình A', 'HB106-K-GNM-GBT', 'giuongdep', 'Portable+Fan', 'Ke_Cong', 'Tấm Kệ Cong', 'MECO cabinet glass doors', 'KARE shelf 2 doors', 'taynamcua', 'Indoor_Door_Handle', 'Door Hinge', 'WindowBlinds', 'urinal_partition', 'COLUMNAS CUADRADAS', 'rem cua trang', 'window seat/SOFABED']
+  doors = ['PENTEK_RP+Hermetic+70FP_SingleLeaf_Glazed_Fire_Door', 'CUANHUA', 'cuavom', 'Cổng sắt', 'CONG HIEN DAI', 'CỬA ĐI/1141520/3D', 'French+Doors', 'Porta_Principal', 'S1', 'Vách kính', 'Window 3', 'Fire door with lock', 'cua+ve+sinh']
+  rest = ['Office+Chairs', 'Outdoor+Chair', 'Samsung+Smart+TV', 'tu locker', 'Wooden+floor+2+light', 'Công trình A', 'HB106-K-GNM-GBT', 'giuongdep', 'Portable+Fan', 'Ke_Cong', 'Tấm Kệ Cong', 'MECO cabinet glass doors', 'KARE shelf 2 doors', 'taynamcua', 'Indoor_Door_Handle', 'Door Hinge', 'WindowBlinds', 'urinal_partition', 'COLUMNAS CUADRADAS', 'rem cua trang', 'window seat/SOFABED', '00-Lamp/TUONG/SIMES+WINDOW', 'LOCK SET/01 door/taynam', 'MINI+COOPER+3+PORTE', 'Porte+couteaux']
   (doors + rest).each { |f| File.write(File.join(mixed, "#{f}.skp"), '') }
   C.folder = mixed
   shown = C.files['files'].reject { |f| f['other'] }.map { |f| f['file'].delete_suffix('.skp') }
@@ -137,4 +137,8 @@ check('a file that looks wrong says why', odd.(1300, 2552, 500) =~ /nằm/ && od
 check('an ordinary one does not', [odd.(900, 100, 2200, false), odd.(4200, 100, 2200, false), odd.(900, 200, 2200)].all?(&:nil?))
 refused('a drawing without any height', /2D/) { C.guess('window.skp', { min: [0, 0, 0], max: [1250, 900, 0], whole: true }) }
 refused('a file needs its own size', /own_mm/) { C.options('options' => { 'file' => 'a.skp' }) }
+check('the name of a file says more than its folder', C.guess_kind('4 DOOR/window_hung.skp', 2200) == 'window' && C.guess_kind('Cửa sổ/A.skp', 2200) == 'window')
+half = solid.(0, 45, 0, 100, 0, 2200) + solid.(0, 900, 0, 100, 2155, 2200) + solid.(45, 900, 30, 70, 8, 2150) + solid.(0, 900, -15, 0, 2140, 2260) + solid.(0, 900, 100, 115, 2140, 2260)
+check('a trim at the top only takes nothing from the sides', is.(C.frame(half), [0, -15, 0], [900, 115, 2200]), C.frame(half))
+check('a door drawn flat on the floor is told apart', C.lying?([0, 0, 0], [2552, 1500, 500]) && !C.lying?([0, 0, 0], [900, 900, 2200]) && !C.lying?([0, 0, 0], [1800, 600, 500]) && !C.lying?([0, 0, 0], [1500, 1500, 0]))
 puts 'company doors: OK'
