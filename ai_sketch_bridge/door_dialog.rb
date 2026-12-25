@@ -150,7 +150,7 @@ module AISketchBridge
         named = specs.each_with_index.to_h { |s, i| ["U#{i + 1}", s] }
         step = lambda do
           AISketchBridge.run_plan_async('plan_doors', DoorLibrary.plan_arguments(named)) do |plan, error|
-            next done.call(DoorLibrary.explain(error, named)) if error
+            next done.call(DoorLibrary.refusal_in_vietnamese(DoorLibrary.explain(error, named), known_types)) if error
 
             begin
               found = AISketchBridge.store_door_plans(named, plan)
@@ -244,6 +244,11 @@ module AISketchBridge
       def drop_preset(name)
         write_json(presets_file, presets.reject { |p| p['name'] == name })
         js('setPresets', presets)
+      end
+
+      def known_types
+        list = read_json(types_file)
+        list.is_a?(Array) ? list : []
       end
 
       def types_file = File.join(ROOT, 'door_types.json')

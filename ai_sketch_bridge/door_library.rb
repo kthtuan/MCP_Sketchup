@@ -7,10 +7,22 @@ require 'digest'
 module AISketchBridge
   module DoorLibrary
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TAG_HINTS SETTINGS OPENING_KEYS STEP_TOOLS TYPE_RE MAX_TARGETS MAX_SPECS NEAR].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TAG_HINTS SETTINGS OPENING_KEYS STEP_TOOLS REFUSALS TYPE_RE MAX_TARGETS MAX_SPECS NEAR].each { |c| remove_const(c) if const_defined?(c, false) }
     SETTINGS = %w[hinge swing open_deg options].freeze
     # What changes the opening in the wall before the unit is built for it.
     OPENING_KEYS = %w[width_mm height_mm sill_mm opening_shape].freeze
+    REFUSALS = {
+      /\Ais limited to ([\d.]+) mm in width/ => 'chỉ rộng tối đa %s mm',
+      /\Ais limited to ([\d.]+) mm in height/ => 'chỉ cao tối đa %s mm',
+      /\Aneeds a height of at least ([\d.]+) mm/ => 'cần ô cao ít nhất %s mm',
+      /\Aneeds leaves of ([\d.]+) to ([\d.]+) mm/ => 'cần mỗi cánh rộng %s–%s mm',
+      /\Ahas no room for side glass/ => 'không đủ chỗ cho vách kính bên cạnh',
+      /\Ais too low under this arch/ => 'không đủ cao dưới vòm này',
+      /\Aneeds a round opening/ => 'cần ô tròn',
+      /\Aneeds an arched opening/ => 'cần ô vòm',
+      /\Ahas no form for a round opening/ => 'không dùng được cho ô tròn',
+      /\Ahas no form for an arched opening/ => 'không dùng được cho ô vòm'
+    }.freeze
     # The only commands a door plan may run.
     STEP_TOOLS = %w[create_extrusions create_mesh follow_me group_entities].freeze
     TYPE_RE = /\A[a-z][a-z0-9_]{1,40}\z/.freeze
@@ -122,6 +134,27 @@ module AISketchBridge
       # The server knows the units as U1, U2...; the reader knows them by type and size.
       def explain(message, specs_by_name)
         message.to_s.gsub(/\bU\d+(?=:)/) { |name| specs_by_name[name] ? "#{specs_by_name[name]['type']} #{size_text(specs_by_name[name])}" : name }
+      end
+
+      # A size the server refused, in the words of the window: what the type can do, what the opening
+      # measures and a few types that fit, those of the same material first. Other messages stay as they are.
+      def refusal_in_vietnamese(message, types)
+        return 'Có thông số ngoài giới hạn. Xem lại các số đã nhập trong phần Thông số.' if message.to_s.include?('"code": "too_')
+
+        found = message.to_s.match(/\A.*?: (\w+) (.+?)\. Types that fit ([\d.]+) x ([\d.]+): (.*)\z/m)
+        return message unless found
+
+        id, why, width, height, fitting = found.captures
+        reason = REFUSALS.filter_map { |pattern, text| (m = why.match(pattern)) && format(text, *m.captures) }.first
+        return message unless reason
+
+        names = types.to_h { |t| [t['id'], t] }
+        fits = fitting.scan(/(\w+) \(([^)]*)\)/)
+        near, far = fits.partition { |other, _| names[other] && names[id] && names[other]['group'] == names[id]['group'] }
+        advice = if fits.empty? then 'Không loại nào vừa ô này: chia thành nhiều ô nhỏ hơn.'
+                 else "Đổi kích thước ô, hoặc chọn loại vừa ô này: #{(near + far).first(4).map(&:last).join('; ')}#{" và #{fits.size - 4} loại khác" if fits.size > 4}."
+                 end
+        "#{names.dig(id, 'vi') || id} #{reason}; ô đang là #{width} x #{height}. #{advice}"
       end
 
       # The arguments of a step for this file: every tag by the name used here, and the parts named
