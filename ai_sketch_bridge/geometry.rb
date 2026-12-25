@@ -18,7 +18,24 @@ module AISketchBridge
     nil
   end
 
+  # While a library unit is built (door_units.rb), its commands draw into the unit's own component and
+  # belong to the operation around them.
+  def self.edit_operation(model, name)
+    return yield if @unit_entities
+
+    model.start_operation(name, true)
+    begin
+      result = yield
+      model.commit_operation
+      result
+    rescue StandardError
+      model.abort_operation
+      raise
+    end
+  end
+
   def self.resolve_parent_path_entities(model, path_segments)
+    return @unit_entities if @unit_entities
     return model.entities if path_segments.nil? || path_segments.empty?
 
     current_entities = model.entities
@@ -167,8 +184,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     created = []
-    model.start_operation('Create 3D Meshes', true)
-    begin
+    edit_operation(model, 'Create 3D Meshes') do
       target_entities = resolve_parent_path_entities(model, path_segments)
       specs.each do |s|
         group = target_entities.add_group
@@ -195,10 +211,6 @@ module AISketchBridge
         apply_tag(model, group, s[:tag]) if s[:tag]
         created << { 'id' => group.persistent_id.to_s, 'name' => s[:name] }.merge(quality_report(group))
       end
-      model.commit_operation
-    rescue StandardError
-      model.abort_operation
-      raise
     end
     { 'created' => created, 'parent_path' => path_segments }
   end
@@ -265,8 +277,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     created = []
-    model.start_operation('Follow Me Sweeps', true)
-    begin
+    edit_operation(model, 'Follow Me Sweeps') do
       target_entities = resolve_parent_path_entities(model, path_segments)
       specs.each do |s|
         group = target_entities.add_group
@@ -287,10 +298,6 @@ module AISketchBridge
         apply_tag(model, group, s[:tag]) if s[:tag]
         created << { 'id' => group.persistent_id.to_s, 'name' => s[:name] }.merge(quality_report(group))
       end
-      model.commit_operation
-    rescue StandardError
-      model.abort_operation
-      raise
     end
     { 'created' => created, 'parent_path' => path_segments }
   end

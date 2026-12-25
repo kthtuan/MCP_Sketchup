@@ -16,7 +16,7 @@ export const NAME = 'ai-sketch-bridge';
 export const VERSION = '2.1.0';
 export const DEFAULT_REMOTE_URL = 'https://mcp.ktsdata.com/mcp';
 export const LOCAL_MODELING_GUIDE =
-  "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. End of a bar, beam, truss member or wall that meets a curved or sloped part: build it a little long, then fit_to_part. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: plan_opening. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group.";
+  "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. End of a bar, beam, truss member or wall that meets a curved or sloped part: build it a little long, then fit_to_part. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: place_doors fills the openings of walls with a type from plan_doors; plan_door_window or plan_arch_opening for one read from a detail. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group.";
 
 export const STATIC_REMOTE_FALLBACK_INSTRUCTIONS =
   'AI Sketch Bridge provides 26 local SketchUp tools and optional read-only remote planning tools. ' +
@@ -133,6 +133,7 @@ export const KNOWN_TOOLS = [
   'create_walls',
   'edit_openings',
   'fit_to_part',
+  'place_doors',
   'create_mesh',
   'create_curves',
   'follow_me',
@@ -155,6 +156,22 @@ export const KNOWN_TOOLS = [
   'crop_image',
 ];
 
+
+// place_doors: what one opening, or the whole call, can say about its unit.
+const doorType = { type: 'string', pattern: '^[a-z][a-z0-9_]{1,40}$' };
+const doorFields = {
+  type: doorType,
+  hinge: { type: 'string', enum: ['left', 'right', 'both'] },
+  swing: { type: 'string', enum: ['in', 'out'] },
+  open_deg: { type: 'number', minimum: 0, maximum: 90 },
+  flip: { type: 'boolean' },
+  opening_shape: { type: 'string', enum: ['arched', 'half_round', 'low_arch', 'rectangular', 'round'] },
+  width_mm: { type: 'number', minimum: 50 },
+  height_mm: { type: 'number', minimum: 50 },
+  sill_mm: { type: 'number', minimum: 0 },
+  options: { type: 'object', additionalProperties: true },
+};
+export const PLACE_DOORS_KEYS = ['wall_ids', 'door_ids', 'openings', 'selection', 'all', 'door_type', 'window_type', ...Object.keys(doorFields), 'tag_map', 'dry_run'];
 
 export const READ_DRAWING_DESCRIPTION =
   'Read an ASCII DXF drawing on this computer (read-only; save DWG as DXF first). mode "recognize" is the first step for a floor plan: it finds walls, doors, windows, columns and room names by itself and returns them as a draft in mm, with a list of everything to check with the user (layer_roles names the layers when they are unclear, region picks one plan of a sheet, storey numbers the floor, origin_mm is the point of this plan that lies above the origin of storey 1, so that the storeys line up). mode "summary" lists units, extents, layers with entity counts, blocks with sizes and title/attribute texts with positions. mode "extract" returns lines, polylines, circles, arcs, texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside a region, filtered by layers and types, in mm relative to origin_mm; expand_blocks returns the geometry inside named blocks such as grid blocks. Build a dimension table from it and have the user approve it before modeling. It does not decide what a layer means: ask the user when layer names are unclear.';
@@ -889,7 +906,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_walls',
-      description: 'Build all walls and columns of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built.',
+      description: 'Build all walls and columns of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -917,6 +934,8 @@ export function buildCatalog() {
                 base_mm: { type: 'number' },
                 height_mm: { type: 'number' },
                 top_points_mm: { type: 'array', minItems: 2, maxItems: 40, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } },
+                arch_rise_mm: { type: 'number', minimum: 0 },
+                round: { type: 'boolean' },
                 from: { type: 'string', maxLength: 64 },
                 note: { type: 'string', maxLength: 400 },
               },
@@ -954,7 +973,7 @@ export function buildCatalog() {
     },
     {
       name: 'edit_openings',
-      description: 'Move, resize, add or remove doors and windows in a wall that is already built, without rebuilding the wall: it keeps its id, name, tag and material. Call inspect_entities on the wall first: its wall.openings lists each opening with an id and sizes in mm, from_mm/to_mm measured along the wall from start_mm, sill_mm/head_mm measured up from the bottom of the wall (sill 0 = door). In changes, give the id with only the sizes that change, or the id with remove: true, or no id to add an opening (from_mm, to_mm, head_mm, and sill_mm for a window). Works on any straight upright wall part. Door and window parts standing in the opening are not moved.',
+      description: 'Move, resize, add or remove doors and windows in a wall that is already built, without rebuilding the wall: it keeps its id, name, tag and material. Call inspect_entities on the wall first: its wall.openings lists each opening with an id and sizes in mm, from_mm/to_mm measured along the wall from start_mm, sill_mm/head_mm measured up from the bottom of the wall (sill 0 = door); arch_rise_mm is there for an arched head and round: true for a circle. In changes, give the id with only the sizes that change, or the id with remove: true, or no id to add an opening (from_mm, to_mm, head_mm, and sill_mm for a window). arch_rise_mm makes the head one arc: its height from where the arc starts to its crown at head_mm, at most half the width (= half round); 0 makes it straight again. round: true makes the opening a circle as wide as from_mm to to_mm. A half round stays half round at another width. Works on any straight upright wall part. Door and window parts standing in the opening are not moved.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -976,6 +995,8 @@ export function buildCatalog() {
                 to_mm: { type: 'number' },
                 sill_mm: { type: 'number' },
                 head_mm: { type: 'number' },
+                arch_rise_mm: { type: 'number', minimum: 0 },
+                round: { type: 'boolean' },
               },
             },
           },
@@ -1008,6 +1029,44 @@ export function buildCatalog() {
               },
             },
           },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'place_doors',
+      description: 'Put doors and windows of the type library into the openings of walls, and change them in place later: another type, size, hinge side or options is a rebuild, never a stretch. plan_doors without openings lists the types with their size limits (needs the planning server, like every type). Choose the openings with wall_ids (every opening of these walls), openings (single ones: wall_id and opening_id as inspect_entities lists them; or, to cut a new opening into solid wall, wall_id with from_mm = its left jamb measured from the start of the wall, width_mm, height_mm and sill_mm), door_ids (units placed before), selection: true (what the user selected in SketchUp) or all: true. Give door_type and window_type for all of them, or type for one kind or one opening. The size comes from the opening itself, so openings of different sizes go in one call; width_mm, height_mm and sill_mm change the opening and its unit together (width about its middle); equal ones share a component and a code (D1, W1). options takes the fields of plan_door_window: profile, materials, casing, leaves, handle, leaf_design... flip: true swaps outside and inside. A unit already in the opening is replaced where it stands; anything else in it is reported and left alone. Arched and round openings are read from the wall and get frame, leaves and glass on the same arc (types with opening arched or round need such an opening). opening_shape first gives the opening another shape in its own width and height: arched (keeps an arch that is there, else half_round), half_round, low_arch, rectangular, or round (a circle about its middle). After moving or resizing an opening call it again with door_ids and no type. tag_map puts parts on the tags of the company template, such as {"A-DOOR": "Doors"}; the file remembers it. dry_run: true lists the openings, their sizes and what stands in them without building. One question to the user, one Undo.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token'],
+        properties: {
+          model_token: { type: 'string' },
+          wall_ids: { type: 'array', minItems: 1, maxItems: 200, items: tagSchema },
+          door_ids: { type: 'array', minItems: 1, maxItems: 200, items: tagSchema },
+          openings: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 200,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['wall_id'],
+              properties: {
+                wall_id: tagSchema,
+                opening_id: { type: 'string', pattern: '^o[0-9]{1,3}$' },
+                from_mm: { type: 'number' },
+                ...doorFields,
+              },
+            },
+          },
+          selection: { type: 'boolean' },
+          all: { type: 'boolean' },
+          door_type: doorType,
+          window_type: doorType,
+          ...doorFields,
+          tag_map: { type: 'object', additionalProperties: { type: 'string' } },
+          dry_run: { type: 'boolean' },
         },
       },
       annotations: wr,
@@ -1525,7 +1584,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' ? 90 : tool === 'read_project' ? 30 : tool === 'crop_image' ? 60 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' || tool === 'place_doors' ? 90 : tool === 'read_project' ? 30 : tool === 'crop_image' ? 60 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -1591,6 +1650,12 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'fit_to_part') {
       requireCond(Array.isArray(args.fits) && args.fits.length >= 1 && args.fits.length <= 64, 'Provide model_token and fits (1 to 64).');
       payload.fits = args.fits;
+    } else if (tool === 'place_doors') {
+      requireCond(
+        Array.isArray(args.wall_ids) || Array.isArray(args.door_ids) || Array.isArray(args.openings) || args.selection === true || args.all === true,
+        'Say which openings: wall_ids, openings, door_ids, selection: true or all: true.'
+      );
+      for (const k of PLACE_DOORS_KEYS) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_mesh') {
       requireCond(Array.isArray(args.meshes), 'Provide model_token and meshes.');
       payload.meshes = args.meshes;
@@ -2308,6 +2373,31 @@ export async function runInstallFlow(remove = false) {
   return await runStdioSelfTest(true);
 }
 
+async function readAllStdin() {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+// Never throws: the plugin shows the error to the user.
+export async function planOnce(tool, text, { client = new RemoteClient(), cfg = resolveRemoteConfig() } = {}) {
+  try {
+    if (!cfg) throw new Error('No API token yet. Enter it in Extensions > AI Sketch Bridge > AI Connection.');
+    const args = JSON.parse(text || '{}');
+    rejectLocalSecrets(args);
+    const res = await client.rpc(cfg, 'tools/call', { name: tool, arguments: args }, 20000);
+    const said = (res.content || []).find((c) => c.type === 'text')?.text || '';
+    if (res.isError === true) {
+      throw new Error(said || 'The planning server refused the request.');
+    }
+    return { ok: true, result: res.structuredContent ?? JSON.parse(said) };
+  } catch (e) {
+    const said = String(e?.message || e);
+    const missing = /unknown tool|tool .*not found/i.test(said);
+    return { ok: false, error: missing ? `The planning server does not offer ${tool} yet: it has to be updated.` : said.slice(0, 1500) };
+  }
+}
+
 export async function main(args) {
   if (!args || args.length === 0) {
     await serveStdio();
@@ -2362,6 +2452,12 @@ export async function main(args) {
         approvedCustomHost: !isDefaultRemoteHost(uri) && allowCustom,
       });
       console.log(`[OK] REMOTE URL /  ${uri.toString()}`);
+      return 0;
+    }
+    case '--plan': {
+      // For the plugin itself: one planning call, arguments on stdin, one line of JSON on stdout.
+      requireCond(args.length === 2 && /^plan_[a-z][a-z0-9_]{1,58}$/.test(args[1]), 'Usage: --plan <plan_...>');
+      console.log(JSON.stringify(await planOnce(args[1], await readAllStdin())));
       return 0;
     }
     case '--test-stdio':

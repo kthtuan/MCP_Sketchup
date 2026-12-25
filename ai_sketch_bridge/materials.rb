@@ -255,8 +255,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     result_entity = nil
-    model.start_operation("Create #{kind_label}", true)
-    begin
+    edit_operation(model, "Create #{kind_label}") do
       if source_entities == model.entities
         new_group = source_entities.add_group(matched)
         new_group.name = group_name
@@ -299,10 +298,6 @@ module AISketchBridge
         matched.each { |e| e.erase! if e.valid? }
       end
       apply_tag(model, result_entity, tag_name) if tag_name
-      model.commit_operation
-    rescue StandardError
-      model.abort_operation
-      raise
     end
     {
       'group_id' => result_entity.persistent_id.to_s,

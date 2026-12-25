@@ -27,7 +27,7 @@ SESSION_NAME = re.compile(r"[0-9a-f]{32}")
 DEFAULT_REMOTE_URL = "https://mcp.ktsdata.com/mcp"
 LOCAL_TOOLS = frozenset({
     "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
-    "create_boxes", "create_extrusions", "create_walls", "edit_openings", "fit_to_part", "create_mesh", "follow_me", "boolean_solid",
+    "create_boxes", "create_extrusions", "create_walls", "edit_openings", "fit_to_part", "place_doors", "create_mesh", "follow_me", "boolean_solid",
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
     "delete_entities", "place_component", "read_drawing", "check_clashes",
     "check_model", "create_section", "update_section", "create_key_board",
@@ -129,7 +129,7 @@ _STATIC_REMOTE_INSTRUCTIONS = (
     "Remote tools return data recipes only; apply geometry locally with model_token after SketchUp confirmation."
 )
 LOCAL_MODELING_GUIDE = (
-    "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. End of a bar, beam, truss member or wall that meets a curved or sloped part: build it a little long, then fit_to_part. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: plan_opening. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group."
+    "Modeling guide (local): pick the tool by shape, not by habit. Plain rectangular block: create_boxes. Folded, angled, L/U-shaped or chamfered part, frame with openings, arch: create_extrusions with its plan or elevation profile, or extrude_svg with a traced SVG path. Sloped roof or face: plan_hip_roof or create_mesh. Ledge, cornice, handrail: follow_me or plan_molding. Cut-out: boolean_solid. End of a bar, beam, truss member or wall that meets a curved or sloped part: build it a little long, then fit_to_part. Many repeated slats, fins or panels: run_ruby when the user allows it. Doors and windows: place_doors fills the openings of walls with a type from plan_doors; plan_door_window or plan_arch_opening for one read from a detail. Trees and plants: place_entourage. Building from a photo or render: 1) trace the facade, and the plan of every folded or projecting part, as SVG at real scale; 2) list every part with its plan shape (box, folded, angled, sloped, curved), projection or depth and material; 3) show both to the user and wait for approval; 4) build; 5) capture_view from the photo's angle and list what still differs, then fix it; 6) check_model. Keep floors as LVL-xx groups and every part a named, tagged group with an m_* material tag on its innermost group."
 )
 mcp = FastMCP("AI Sketch Bridge", instructions=LOCAL_MODELING_GUIDE)
 
@@ -334,6 +334,8 @@ class HousePart(BaseModel):
     base_mm: float | None = None
     height_mm: float | None = None
     top_points_mm: list[tuple[float, float]] | None = Field(default=None, min_length=2, max_length=40)
+    arch_rise_mm: float | None = Field(default=None, ge=0)
+    round: bool | None = None
     from_: str | None = Field(default=None, alias="from", max_length=64)
     note: str | None = Field(default=None, max_length=400)
 
@@ -367,7 +369,7 @@ def create_walls(
     column_material: MaterialSpec | None = None,
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Build all walls and columns of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built."""
+    """Build all walls and columns of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built."""
     dump = lambda m: m.model_dump(mode="json", exclude_none=True, by_alias=True)
     payload: dict = {"model_token": model_token, "parts": [dump(p) for p in parts], "storeys": [dump(s) for s in storeys]}
     for key, value in {"defaults": defaults, "wall_material": wall_material, "column_material": column_material}.items():
@@ -387,6 +389,8 @@ class OpeningChange(BaseModel):
     to_mm: float | None = None
     sill_mm: float | None = None
     head_mm: float | None = None
+    arch_rise_mm: float | None = Field(default=None, ge=0)
+    round: bool | None = None
 
 
 @mcp.tool()
@@ -396,7 +400,7 @@ def edit_openings(
     changes: list[OpeningChange] = Field(min_length=1, max_length=24),
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Move, resize, add or remove doors and windows in a wall that is already built, without rebuilding the wall: it keeps its id, name, tag and material. Call inspect_entities on the wall first: its wall.openings lists each opening with an id and sizes in mm, from_mm/to_mm measured along the wall from start_mm, sill_mm/head_mm measured up from the bottom of the wall (sill 0 = door). In changes, give the id with only the sizes that change, or the id with remove: true, or no id to add an opening (from_mm, to_mm, head_mm, and sill_mm for a window). Works on any straight upright wall part. Door and window parts standing in the opening are not moved."""
+    """Move, resize, add or remove doors and windows in a wall that is already built, without rebuilding the wall: it keeps its id, name, tag and material. Call inspect_entities on the wall first: its wall.openings lists each opening with an id and sizes in mm, from_mm/to_mm measured along the wall from start_mm, sill_mm/head_mm measured up from the bottom of the wall (sill 0 = door); arch_rise_mm is there for an arched head and round: true for a circle. In changes, give the id with only the sizes that change, or the id with remove: true, or no id to add an opening (from_mm, to_mm, head_mm, and sill_mm for a window). arch_rise_mm makes the head one arc: its height from where the arc starts to its crown at head_mm, at most half the width (= half round); 0 makes it straight again. round: true makes the opening a circle as wide as from_mm to to_mm. A half round stays half round at another width. Works on any straight upright wall part. Door and window parts standing in the opening are not moved."""
     return exchange(
         "edit_openings", 45, request_id=request_id, model_token=model_token, wall_id=wall_id,
         changes=[c.model_dump(mode="json", exclude_none=True) for c in changes],
@@ -422,6 +426,62 @@ def fit_to_part(
         "fit_to_part", 45, request_id=request_id, model_token=model_token,
         fits=[f.model_dump(mode="json", exclude_none=True) for f in fits],
     )
+
+
+DoorType = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,40}$")]
+OpeningShape = Literal["arched", "half_round", "low_arch", "rectangular", "round"]
+
+
+class DoorOpening(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    wall_id: str = Field(min_length=1, max_length=64)
+    opening_id: str | None = Field(default=None, pattern=r"^o[0-9]{1,3}$")
+    from_mm: float | None = None
+    type: DoorType | None = None
+    hinge: Literal["left", "right", "both"] | None = None
+    swing: Literal["in", "out"] | None = None
+    open_deg: float | None = Field(default=None, ge=0, le=90)
+    flip: bool | None = None
+    opening_shape: OpeningShape | None = None
+    width_mm: float | None = Field(default=None, ge=50)
+    height_mm: float | None = Field(default=None, ge=50)
+    sill_mm: float | None = Field(default=None, ge=0)
+    options: dict | None = None
+
+
+@mcp.tool()
+def place_doors(
+    model_token: str,
+    wall_ids: list[str] | None = Field(default=None, min_length=1, max_length=200),
+    door_ids: list[str] | None = Field(default=None, min_length=1, max_length=200),
+    openings: list[DoorOpening] | None = Field(default=None, min_length=1, max_length=200),
+    selection: bool | None = None,
+    all: bool | None = None,
+    door_type: DoorType | None = None,
+    window_type: DoorType | None = None,
+    type: DoorType | None = None,
+    hinge: Literal["left", "right", "both"] | None = None,
+    swing: Literal["in", "out"] | None = None,
+    open_deg: float | None = Field(default=None, ge=0, le=90),
+    flip: bool | None = None,
+    opening_shape: OpeningShape | None = None,
+    width_mm: float | None = Field(default=None, ge=50),
+    height_mm: float | None = Field(default=None, ge=50),
+    sill_mm: float | None = Field(default=None, ge=0),
+    options: dict | None = None,
+    tag_map: dict[str, str] | None = None,
+    dry_run: bool | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
+) -> dict:
+    """Put doors and windows of the type library into the openings of walls, and change them in place later: another type, size, hinge side or options is a rebuild, never a stretch. plan_doors without openings lists the types with their size limits (needs the planning server, like every type). Choose the openings with wall_ids (every opening of these walls), openings (single ones: wall_id and opening_id as inspect_entities lists them; or, to cut a new opening into solid wall, wall_id with from_mm = its left jamb measured from the start of the wall, width_mm, height_mm and sill_mm), door_ids (units placed before), selection: true (what the user selected in SketchUp) or all: true. Give door_type and window_type for all of them, or type for one kind or one opening. The size comes from the opening itself, so openings of different sizes go in one call; width_mm, height_mm and sill_mm change the opening and its unit together (width about its middle); equal ones share a component and a code (D1, W1). options takes the fields of plan_door_window: profile, materials, casing, leaves, handle, leaf_design... flip: true swaps outside and inside. A unit already in the opening is replaced where it stands; anything else in it is reported and left alone. Arched and round openings are read from the wall and get frame, leaves and glass on the same arc (types with opening arched or round need such an opening). opening_shape first gives the opening another shape in its own width and height: arched (keeps an arch that is there, else half_round), half_round, low_arch, rectangular, or round (a circle about its middle). After moving or resizing an opening call it again with door_ids and no type. tag_map puts parts on the tags of the company template, such as {"A-DOOR": "Doors"}; the file remembers it. dry_run: true lists the openings, their sizes and what stands in them without building. One question to the user, one Undo."""
+    if not (wall_ids or door_ids or openings or selection or all):
+        raise ValueError("Say which openings: wall_ids, openings, door_ids, selection: true or all: true.")
+    given = {
+        "wall_ids": wall_ids, "door_ids": door_ids, "selection": selection, "all": all, "door_type": door_type, "window_type": window_type,
+        "type": type, "hinge": hinge, "swing": swing, "open_deg": open_deg, "flip": flip, "opening_shape": opening_shape, "width_mm": width_mm, "height_mm": height_mm, "sill_mm": sill_mm, "options": options, "tag_map": tag_map, "dry_run": dry_run,
+        "openings": [o.model_dump(mode="json", exclude_none=True) for o in openings] if openings else None,
+    }
+    return exchange("place_doors", 90, request_id=request_id, model_token=model_token, **{k: v for k, v in given.items() if v is not None})
 
 
 @mcp.tool()

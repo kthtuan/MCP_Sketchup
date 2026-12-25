@@ -4,12 +4,17 @@ module AISketchBridge
   # wall whatever tool drew it. Plain Ruby, no SketchUp calls: tests/test_wall_openings.rb.
   module WallOpenings
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TOL MIN_SIZE MIN_WALL_HEIGHT MAX_CHANGES CHANGE_KEYS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TOL MIN_SIZE MIN_WALL_HEIGHT MAX_CHANGES CHANGE_KEYS SHAPES MIN_RISE ARC_FIT SAME_POINT].each { |c| remove_const(c) if const_defined?(c, false) }
     TOL = 0.5
     MIN_SIZE = 50.0
     MIN_WALL_HEIGHT = 300.0
     MAX_CHANGES = 24
-    CHANGE_KEYS = %w[id remove from_mm to_mm sill_mm head_mm].freeze
+    CHANGE_KEYS = %w[id remove from_mm to_mm sill_mm head_mm arch_rise_mm round].freeze
+    SHAPES = %w[arched half_round low_arch rectangular round].freeze
+    MIN_RISE = 20.0
+    # A corner of an arc lies on the circle within ARC_FIT; two outlines are the same within SAME_POINT.
+    ARC_FIT = 1.5
+    SAME_POINT = 0.3
 
     class << self
       # outer and inner rings as [u, v] points. Returns the outline without its doors, and the openings.
@@ -66,13 +71,69 @@ module AISketchBridge
             list << rectangle(c, { sill: 0.0 }, "New opening #{i + 1}", state[:base])
           end
         end
-        doors = list.select { |o| o[:kind] == 'door' }.sort_by { |o| o[:from] }
-        doors.each_cons(2) { |a, b| raise ArgumentError, "#{label(a)} and #{label(b)} overlap." if b[:from] <= a[:to] + 1 }
-        number(list)
+        number(apart(list))
       end
 
-      # The outline with its doors cut in, and the window rings, ready to draw.
-      def rings(state, openings)
+      # The same list, or a refusal when two doors overlap. Windows are checked with the outline.
+      def apart(list)
+        doors = list.select { |o| o[:kind] == 'door' }.sort_by { |o| o[:from] }
+        doors.each_cons(2) { |a, b| raise ArgumentError, "#{label(a)} and #{label(b)} overlap." if b[:from] <= a[:to] + 1 }
+        list
+      end
+
+      # A rectangular opening that is not in the wall yet, from its left jamb.
+      def fresh(from, width, height, sill, base)
+        raise ArgumentError, 'A new opening needs from_mm, width_mm and height_mm in mm.' unless [from, width, height].all? { |v| v.is_a?(Numeric) && v.finite? }
+
+        rectangle({ 'from_mm' => from, 'to_mm' => from + width, 'sill_mm' => sill || 0, 'head_mm' => (sill || 0) + height }, {}, 'New opening', base)
+      end
+
+      # An opening with another size (width about its middle, height from its sill) and then another shape.
+      def adjusted(opening, width, height, sill, shape, base)
+        [width, height, sill].each { |v| raise ArgumentError, 'width_mm, height_mm and sill_mm must be numbers in mm.' unless v.nil? || (v.is_a?(Numeric) && v.finite?) }
+        opening = reshape(opening, 'rectangular', base) if opening[:shape].nil? && shape
+        opening = sized(opening, width, height, sill, base)
+        opening = reshape(opening, shape, base) if shape
+        # Made round about its middle, unless its lowest point was given.
+        opening[:shape] == 'round' ? sized(opening, nil, nil, sill, base) : opening
+      end
+
+      # The same opening with another head: half_round, low_arch, rectangular, or round about its middle.
+      # arched keeps an arch that is there and makes any other head a half round; not_round (used by the
+      # window for types without a round form) only turns a circle into a rectangle.
+      def reshape(opening, shape, base)
+        return opening if (shape == 'arched' && opening[:shape] == 'arch') || (shape == 'not_round' && opening[:shape] && opening[:shape] != 'round')
+
+        wide = opening[:to] - opening[:from]
+        change = case shape
+                 when 'arched' then { 'arch_rise_mm' => wide / 2 }
+                 when 'half_round' then { 'arch_rise_mm' => wide / 2 }
+                 when 'low_arch' then { 'arch_rise_mm' => [wide / 6, MIN_RISE].max.round }
+                 when 'rectangular', 'not_round' then { 'arch_rise_mm' => 0 }
+                 when 'round' then { 'round' => true }
+                 else raise ArgumentError, "opening_shape must be #{SHAPES.join(', ')}."
+                 end
+        made = resized(opening, change, base)
+        # Nothing to change: the wall is left alone.
+        return opening if made[:shape] == opening[:shape] && (made[:rise].to_f - opening[:rise].to_f).abs <= TOL
+
+        made.merge(id: opening[:id])
+      end
+
+      # The arc of an opening as finely divided as the units that are put into it. Nil when it is already.
+      def refined(opening, base)
+        return nil unless %w[arch round].include?(opening[:shape])
+
+        fresh = shaped(opening[:from], opening[:to], opening[:sill], opening[:head], opening[:shape], opening[:rise], base)
+        near = ->(p) { fresh[:ring].any? { |q| Math.hypot(p[0] - q[0], p[1] - q[1]) <= SAME_POINT } }
+        same = (opening[:ring].size - fresh[:ring].size).abs <= 2 && opening[:ring].all?(&near)
+        same ? nil : fresh.merge(id: opening[:id])
+      end
+
+      # The outline with its doors cut in, and the window rings, ready to draw. bent: arcs as one
+      # segment with a bulge, for a builder that divides and smooths them itself.
+      def rings(state, openings, bent: false)
+        line = ->(o) { (bent && o[:bent]) || o[:ring] }
         doors, windows = openings.partition { |o| o[:kind] == 'door' }
         left = doors.sort_by { |o| o[:from] }
         outer = []
@@ -83,18 +144,18 @@ module AISketchBridge
           next unless [a, b].all? { |p| (p[1] - state[:base]).abs <= TOL }
 
           here = left.select { |o| o[:from] > a[0] + 1 && o[:to] < b[0] - 1 }
-          here.each { |o| outer.concat(o[:ring]) }
+          here.each { |o| outer.concat(line.call(o)) }
           left -= here
         end
         raise ArgumentError, "#{label(left.first)} must leave at least 1 mm of wall at both ends." unless left.empty?
 
-        [outer, windows.map { |o| o[:ring] }]
+        [outer, windows.map(&line)]
       end
 
       def rows(openings)
         openings.map do |o|
           { 'id' => o[:id], 'kind' => o[:kind], 'from_mm' => round(o[:from]), 'to_mm' => round(o[:to]),
-            'sill_mm' => round(o[:sill]), 'head_mm' => round(o[:head]) }.merge(o[:rect] ? {} : { 'shape' => 'not_rectangular' })
+            'sill_mm' => round(o[:sill]), 'head_mm' => round(o[:head]) }.merge(shape_row(o))
         end
       end
 
@@ -115,15 +176,40 @@ module AISketchBridge
         "#{opening[:id] || 'New opening'} (#{round(opening[:from])}-#{round(opening[:to])} mm)"
       end
 
-      private
-
-      def round(value)
-        r = value.round(1)
-        r == r.to_i ? r.to_i : r
+      # What a row says about the head: nothing for a rectangle.
+      def shape_row(opening)
+        case opening[:shape]
+        when 'rect' then {}
+        when 'arch' then { 'arch_rise_mm' => round(opening[:rise]) }
+        when 'round' then { 'round' => true }
+        else { 'shape' => 'not_rectangular' }
+        end
       end
 
       def number(list)
         list.sort_by { |o| [o[:from].round, o[:sill].round] }.each_with_index.map { |o, i| o.merge(id: "o#{i + 1}") }
+      end
+
+      private
+
+      # The opening itself when nothing changes, so that its wall is left alone.
+      def sized(opening, width, height, sill, base)
+        now = { 'from_mm' => opening[:from], 'to_mm' => opening[:to], 'sill_mm' => opening[:sill], 'head_mm' => opening[:head] }
+        want = {}
+        if width
+          middle = (opening[:from] + opening[:to]) / 2
+          want.merge!('from_mm' => middle - width / 2.0, 'to_mm' => middle + width / 2.0)
+        end
+        want['sill_mm'] = sill if sill
+        want['head_mm'] = (sill || opening[:sill]) + (height || opening[:head] - opening[:sill]) if (height || sill) && opening[:shape] != 'round'
+        return opening if want.all? { |k, v| (v - now[k]).abs < 0.05 }
+
+        resized(opening, want, base)
+      end
+
+      def round(value)
+        r = value.round(1)
+        r == r.to_i ? r.to_i : r
       end
 
       def opening(ring, kind, base)
@@ -131,17 +217,111 @@ module AISketchBridge
         us = points.map(&:first)
         vs = points.map(&:last)
         square = points.size == 4 && points.all? { |u, v| [us.min, us.max].any? { |x| (x - u).abs <= TOL } && [vs.min, vs.max].any? { |y| (y - v).abs <= TOL } }
-        { kind: kind, from: us.min, to: us.max, sill: vs.min - base, head: vs.max - base, rect: square, ring: points }
+        found = { kind: kind, from: us.min, to: us.max, sill: vs.min - base, head: vs.max - base, ring: points }
+        return found.merge(shape: 'rect') if square
+
+        found.merge(round_shape(points) || arch_shape(points, base) || { shape: nil })
+      end
+
+      # A circle, however its corners are turned.
+      def round_shape(points)
+        return nil if points.size < 8
+
+        cx, cy = points.transpose.map { |v| (v.min + v.max) / 2 }
+        far = points.map { |x, y| Math.hypot(x - cx, y - cy) }
+        # Corners that miss the top or the sides make the box a little smaller than the circle.
+        far.max - far.min <= ARC_FIT ? { shape: 'round' } : nil
+      end
+
+      # Upright jambs (or none) below one arc of half a circle at most.
+      def arch_shape(points, base)
+        left, right = points.map(&:first).minmax
+        low = points.map(&:last).min
+        foot = [left, right].map { |x| points.find { |u, v| (u - x).abs <= TOL && (v - low).abs <= TOL } }
+        return nil unless foot.all? && points.count { |_, v| (v - low).abs <= TOL } == 2
+
+        springs = [left, right].map { |x| points.select { |u, _| (u - x).abs <= TOL }.map(&:last).max }
+        return nil if (springs[0] - springs[1]).abs > TOL
+
+        spring = springs[0]
+        arc = points.select { |u, v| v > spring + TOL && u.between?(left, right) }
+        return nil if arc.size < 2 || points.size != arc.size + (spring - low > TOL ? 4 : 2)
+
+        middle = (left + right) / 2
+        half = (right - left) / 2
+        x, y = arc.max_by(&:last)
+        up = y - spring
+        # The circle through both springing points and the highest corner; its crown may lie between two corners.
+        centre = (up * up + (x - middle)**2 - half * half) / (2 * up)
+        radius = Math.hypot(half, centre)
+        rise = centre + radius
+        return nil if rise > half + ARC_FIT || rise < MIN_RISE / 2
+        return nil unless arc.all? { |u, v| (Math.hypot(u - middle, v - spring - centre) - radius).abs <= ARC_FIT }
+
+        rise = [rise, half].min
+        { shape: 'arch', rise: rise, head: spring + rise - base }
+      end
+
+      def shaped(from, to, sill, head, shape, rise, base)
+        door = sill <= TOL && shape != 'round'
+        low = door ? base : base + sill
+        bent = case shape
+               when 'round' then [[from, base + (sill + head) / 2, -1.0], [to, base + (sill + head) / 2, -1.0]]
+               when 'arch'
+                 spring = base + head - rise
+                 line = [[from, low], [from, spring, -rise * 2 / (to - from)], [to, spring], [to, low]]
+                 spring - low > TOL ? line : line[1, 2]
+               else [[from, low], [from, base + head], [to, base + head], [to, low]]
+               end
+        ring = shape == 'rect' ? bent : AISketchBridge.expand_bulges(bent, closed: true, tolerance: 0.5, label: 'Opening').first
+        { kind: door ? 'door' : 'window', from: from, to: to, sill: door ? 0.0 : sill, head: head, shape: shape, rise: rise, ring: ring, bent: bent }
       end
 
       def resized(old, change, base)
-        raise ArgumentError, "#{label(old)} is not rectangular: remove it and add a new opening instead." unless old[:rect]
+        unless old[:shape] || change.key?('arch_rise_mm') || change['round']
+          raise ArgumentError, "#{label(old)} has a free shape: remove it and add a new opening instead, or give arch_rise_mm or round."
+        end
         raise ArgumentError, "Give #{label(old)} at least one new size, or remove: true." if (change.keys - %w[id remove]).empty?
 
         rectangle(change, old, old[:id], base).merge(id: old[:id])
       end
 
+      # Rise of the head after a change: as asked, else as before. Half round stays half round at another width.
+      def rise_of(change, from, wide, tall, name)
+        given = change['arch_rise_mm']
+        raise ArgumentError, "#{name}: arch_rise_mm must be a number in mm." unless given.nil? || (given.is_a?(Numeric) && given.finite?)
+
+        old = from[:shape] == 'arch' ? from[:rise] : 0.0
+        old = wide / 2 if from[:shape] == 'arch' && (old - (from[:to] - from[:from]) / 2).abs <= TOL
+        rise = (given || [old, wide / 2].min).to_f
+        return 0.0 if rise.zero?
+        raise ArgumentError, "#{name}: arch_rise_mm must be 0 for a straight head, or #{MIN_RISE.to_i} to #{round(wide / 2)} mm (half the width)." unless rise.between?(MIN_RISE, wide / 2 + TOL)
+        raise ArgumentError, "#{name}: the arch is higher than the opening." if rise > tall + TOL
+
+        [rise, wide / 2, tall].min
+      end
+
+      # A round opening has the width as its diameter. Its middle stays where it was unless sill_mm says otherwise.
+      def circle(change, from, name, base)
+        raise ArgumentError, "#{name}: a round opening has no arch_rise_mm." if change['arch_rise_mm'].to_f.positive?
+
+        size = %i[from to].map { |k| change.fetch("#{k}_mm", from[k]) }
+        raise ArgumentError, "#{name} needs from_mm and to_mm in mm." unless size.all? { |v| v.is_a?(Numeric) && v.finite? && v.abs <= 1_000_000 }
+
+        wide = size[1] - size[0]
+        raise ArgumentError, "#{name}: to_mm must be at least #{MIN_SIZE.to_i} mm past from_mm." if wide < MIN_SIZE
+
+        sill = change['sill_mm'] || (change['head_mm'] && change['head_mm'] - wide) || (from[:head] && (from[:sill] + from[:head] - wide) / 2)
+        raise ArgumentError, "#{name}: give sill_mm, the lowest point of the round opening." unless sill.is_a?(Numeric) && sill.finite?
+        raise ArgumentError, "#{name}: a round opening must stay above the bottom of the wall." if sill < 1
+
+        shaped(size[0].to_f, size[1].to_f, sill.to_f, sill.to_f + wide, 'round', nil, base)
+      end
+
       def rectangle(change, from, name, base)
+        raise ArgumentError, "#{name}: round must be true or false." unless [nil, true, false].include?(change['round'])
+        return circle(change, from, name, base) if change['round'] || (from[:shape] == 'round' && change['round'].nil? && !change.key?('arch_rise_mm'))
+
         from_u, to_u, sill, head = %i[from to sill head].map do |key|
           value = change.fetch("#{key}_mm", from[key])
           raise ArgumentError, "#{name} needs #{key}_mm in mm." unless value.is_a?(Numeric) && value.finite? && value.abs <= 1_000_000
@@ -152,10 +332,8 @@ module AISketchBridge
         raise ArgumentError, "#{name}: head_mm must be at least #{MIN_SIZE.to_i} mm above sill_mm." if head - sill < MIN_SIZE
         raise ArgumentError, "#{name}: sill_mm must be 0 or more (0 = down to the bottom of the wall)." if sill < -TOL
 
-        door = sill <= TOL
-        low = door ? base : base + sill
-        ring = [[from_u, low], [from_u, base + head], [to_u, base + head], [to_u, low]]
-        { kind: door ? 'door' : 'window', from: from_u, to: to_u, sill: door ? 0.0 : sill, head: head, rect: true, ring: ring }
+        rise = rise_of(change, from, to_u - from_u, head - sill, name)
+        shaped(from_u, to_u, sill, head, rise.zero? ? 'rect' : 'arch', rise, base)
       end
 
       def counter_clockwise(ring)
@@ -248,17 +426,7 @@ module AISketchBridge
     end
     old = wall[:state][:openings]
     fresh = WallOpenings.change(wall[:state], request['changes'])
-    outer, holes = WallOpenings.rings(wall[:state], fresh)
-    begin
-      @curve_points = true
-      validate_outline(outer)
-      validate_holes(outer, holes)
-    rescue StandardError
-      raise ArgumentError, 'These openings do not fit: they overlap each other or reach outside the wall. ' \
-                           "The wall is #{wall[:length].round} mm long and #{wall[:height].round} mm high; its openings are #{WallOpenings.rows(old).inspect}."
-    ensure
-      @curve_points = false
-    end
+    outer, holes = checked_rings(wall, fresh)
 
     show = ->(list) { list.empty? ? 'none' : list.map { |o| "#{WallOpenings.label(o)} z #{o[:sill].round}-#{o[:head].round}" }.join(', ') }
     model_name = model.title.empty? ? 'Untitled' : model.title
@@ -270,13 +438,7 @@ module AISketchBridge
     own = run_made_all?([entity])
     model.start_operation('Edit Wall Openings', true)
     begin
-      # Copies of this wall elsewhere keep their openings.
-      entity.make_unique if entity.definition.count_instances > 1
-      redraw_wall(entity, wall, outer, holes)
-      raise "Could not rebuild '#{entity.name}' as a closed solid." unless entity.manifold?
-
-      PlanCheck.change_openings(model, id, PlanCheck.rows_in_house(model, entity, parent_tr) || WallOpenings.rows(fresh))
-
+      rebuild_wall(model, entity, parent_tr, wall, fresh, outer, holes)
       model.commit_operation
     rescue StandardError
       model.abort_operation
@@ -287,7 +449,33 @@ module AISketchBridge
       'note' => 'Opening ids are numbered again from the start of the wall. Doors and windows standing in a changed opening are not moved: move or rebuild them.' }
   end
 
-  def self.redraw_wall(entity, wall, outer, holes)
+  # The rings of a wall with these openings, or a refusal that says what the wall is like now.
+  def self.checked_rings(wall, openings)
+    outer, holes = WallOpenings.rings(wall[:state], openings)
+    begin
+      @curve_points = true
+      validate_outline(outer)
+      validate_holes(outer, holes)
+    rescue StandardError
+      raise ArgumentError, 'These openings do not fit: they overlap each other or reach outside the wall. ' \
+                           "The wall is #{wall[:length].round} mm long and #{wall[:height].round} mm high; its openings are #{WallOpenings.rows(wall[:state][:openings]).inspect}."
+    ensure
+      @curve_points = false
+    end
+    [outer, holes]
+  end
+
+  # Inside an open operation: the same wall part with other openings, as the approved ones from now on.
+  def self.rebuild_wall(model, entity, parent_tr, wall, openings, outer, holes)
+    # Copies of this wall elsewhere keep their openings.
+    entity.make_unique if entity.definition.count_instances > 1
+    redraw_wall(entity, wall, outer, holes, openings.any? { |o| %w[arch round].include?(o[:shape]) })
+    raise "Could not rebuild '#{entity.name}' as a closed solid." unless entity.manifold?
+
+    PlanCheck.change_openings(model, entity.persistent_id.to_s, PlanCheck.rows_in_house(model, entity, parent_tr) || WallOpenings.rows(openings))
+  end
+
+  def self.redraw_wall(entity, wall, outer, holes, arcs = false)
     ents = entity.definition.entities
     back_to_part = wall[:world].inverse
     place = ->((u, v)) { wall[:origin].offset(wall[:along], u.mm).offset(Z_AXIS, v.mm).transform(back_to_part) }
@@ -307,7 +495,7 @@ module AISketchBridge
     end
     face.reverse! if face.normal.dot(inward).negative?
     face.pushpull(inward.length)
-    finish_surface(ents, wall[:curved] ? 11.degrees : nil)
+    finish_surface(ents, wall[:curved] || arcs ? 15.degrees : nil)
     ents.grep(Sketchup::Face).each do |f|
       side = f.normal.dot(inward.normalize)
       material = side < -0.999 ? wall[:front_material] : side > 0.999 ? wall[:back_material] : wall[:edge_material]

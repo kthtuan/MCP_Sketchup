@@ -41,6 +41,8 @@ module AISketchBridge
   end
 
   def self.opening_role(model, part)
+    # A framed glass railing has frames and panes too, but stands in no opening.
+    return nil if part_tag_name(model, part) =~ /RAILING/i
     return nil unless part_tag_name(model, part) =~ OPENING_TAG_RE || part_names(part) =~ /door|window|cửa|opening/i
 
     name = part_own_name(part)
@@ -130,6 +132,9 @@ module AISketchBridge
       own = name_of_its_own(part)
       own_tag = part[:entity].layer ? part[:entity].layer.name : ''
       next unless own =~ MOLDING_NAME_RE || own_tag =~ /MOLD|TRIM/i
+
+      # The casing of a library unit belongs to its component and is replaced with it.
+      next if part[:chain].any? { |e| e.definition.respond_to?(:get_attribute) && e.definition.get_attribute('AISketchBridge', 'door_spec') }
 
       host = part[:chain][0..-2].find { |e| e.layer && e.layer.name =~ HOST_TAG_RE }
       found['molding_inside_wall_or_opening'] << part.merge(detail: "inside #{host.layer.name} '#{host.name}'") if host
