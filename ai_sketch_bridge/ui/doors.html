@@ -126,7 +126,7 @@
 var TYPES = [], FILE = { tags: [], tag_map: {}, suggested: {}, pictures: [], materials: [], presets: [] };
 var COMPANY = { folder: null, files: [], more: false }, PICTURES = {}, FROM_FILE = 'company_file';
 // The .skp of the office that is chosen: { file:, width_mm:, height_mm:, kind: } - without sizes while they are read.
-var company = null, wanted = '', typedPath = '';
+var company = null, wanted = '', typedPath = '', withOthers = false;
 var tab = 'door', group = '', type = null, preset = null, selection = null, shownCode = null, extra = {};
 var COLORS = {
   wood: [['Óc chó', 'KTS_Wood_Walnut', [122, 86, 58]], ['Sồi', 'KTS_Wood_Oak', [184, 146, 100]], ['Gỗ đỏ', 'KTS_Wood_Red', [118, 58, 42]],
@@ -185,7 +185,7 @@ function renderGroups() {
     nav.appendChild(b);
   });
   document.querySelectorAll('[role=tab]').forEach(function (b) {
-    var n = b.dataset.tab === 'mine' ? FILE.presets.length + COMPANY.files.length : TYPES.filter(function (t) { return t.kind === b.dataset.tab; }).length;
+    var n = b.dataset.tab === 'mine' ? FILE.presets.length + COMPANY.files.filter(offered).length : TYPES.filter(function (t) { return t.kind === b.dataset.tab; }).length;
     b.querySelector('small').textContent = n ? ' (' + n + ')' : '';
   });
 }
@@ -215,6 +215,8 @@ function render() {
   // Pictures that arrive draw the list again: whoever is typing in it goes on where they were.
   if (typing && $(typing[0])) { $(typing[0]).focus(); $(typing[0]).setSelectionRange(typing[1], typing[1]); }
 }
+// A folder may hold more than doors: the rest is shown on request, and the chosen file always.
+function offered(f) { return !f.other || withOthers || (isFile() && company.file === f.file); }
 function normal(t) { return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase(); }
 // The saved types of the office, then its .skp files, folder by folder.
 function renderCompany(g) {
@@ -244,7 +246,15 @@ function renderCompany(g) {
   path.onkeydown = function (e) { if (e.key === 'Enter' && typedPath.trim()) { msg(''); sketchup.company_path(typedPath); } };
   bar.appendChild(path);
   g.appendChild(bar);
-  if (COMPANY.more) g.appendChild(el('p', { 'class': 'hint', text: 'Thư mục này quá lớn, mới hiện ' + COMPANY.files.length + ' file đầu. Chọn một thư mục nhỏ hơn, chỉ chứa cửa.' }));
+  var others = COMPANY.files.filter(function (f) { return f.other; }).length;
+  if (others) {
+    var rest = el('div', { 'class': 'bar' }), all = el('button', { 'class': 'act', type: 'button', text: withOthers ? 'Chỉ hiện cửa' : 'Hiện tất cả' });
+    all.onclick = function () { withOthers = !withOthers; render(); };
+    rest.appendChild(el('span', { text: withOthers ? 'Đang hiện thêm ' + others + (COMPANY.others > others ? ' trong ' + COMPANY.others : '') + ' file có tên không giống cửa.' : 'Đang ẩn ' + (COMPANY.others || others) + ' file có tên không giống cửa.' }));
+    rest.appendChild(all);
+    g.appendChild(rest);
+  }
+  if (COMPANY.more) g.appendChild(el('p', { 'class': 'hint', text: 'Thư mục này quá lớn, chưa hiện hết. Chọn một thư mục nhỏ hơn, chỉ chứa cửa.' }));
   function fits(name) { return !wanted || normal(name).indexOf(normal(wanted)) >= 0; }
   var saved = FILE.presets.filter(function (p) { return fits(p.name); });
   if (saved.length) g.appendChild(el('h2', { text: 'Mẫu thông số' }));
@@ -254,7 +264,7 @@ function renderCompany(g) {
       function () { preset = p.name; type = p.type; company = null; fill(p); render(); changed(); }, function () { sketchup.drop_preset(p.name); }));
   });
   var last = null;
-  COMPANY.files.filter(function (f) { return fits(f.file); }).forEach(function (f) {
+  COMPANY.files.filter(function (f) { return offered(f) && fits(f.file); }).forEach(function (f) {
     if (f.group !== last) g.appendChild(el('h2', { text: f.group || 'File .skp' }));
     last = f.group;
     g.appendChild(card(null, f.name, f.width_mm ? 'ô ' + f.width_mm + ' × ' + f.height_mm : '.skp', type === FROM_FILE && company && company.file === f.file,
