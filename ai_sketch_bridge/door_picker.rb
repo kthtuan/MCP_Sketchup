@@ -85,7 +85,7 @@ module AISketchBridge
         a, b, c, w = leaf.plane
         slope = a * d.x + b * d.y + c * d.z
         slope.abs < 1e-9 ? nil : -(a * e.x + b * e.y + c * e.z + w) / slope
-      else
+      elsif leaf.respond_to?(:bounds) # the axes of the model are picked too, and have none
         p = leaf.is_a?(Sketchup::Edge) ? Geom.closest_points([e, d], leaf.line).first : leaf.bounds.center
         ((p.x - e.x) * d.x + (p.y - e.y) * d.y + (p.z - e.z) * d.z) / (d.x * d.x + d.y * d.y + d.z * d.z)
       end
