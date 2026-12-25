@@ -7,12 +7,18 @@
 module AISketchBridge
   module DoorReader
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[GAP BAR MAX_PIECES SCANS WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[GAP TOUCH BAR TIER MAX_PIECES MAX_LOOK SCANS WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
     # Doors of one file stand at least this far apart.
     GAP = 40.0
+    # Parts of one door that are groups of their own lie closer than this.
+    TOUCH = 15.0
     # A bar between two panes; anything wider is the stile of a leaf or a rail.
     BAR = 60.0
-    MAX_PIECES = 24
+    # Rows of doors one above the other are each at least this high; anything lower belongs to the door below.
+    TIER = 1200.0
+    MAX_PIECES = 40
+    # How many faces of a door are looked at, the largest ones. The picture shows them all.
+    MAX_LOOK = 15_000
     SCANS = 24
     # What names say, of files and of materials; without accents and in lower case.
     WORDS = {
@@ -31,13 +37,60 @@ module AISketchBridge
     class << self
       # The doors of a file, from left to right. rel: its name, a hint. types: the catalogue, or [].
       # run: the file was drawn along a path. What is long in it is a row of any length, which gives the
-      # look of a door and not its size; single doors in it keep theirs.
+      # look of a door and not its size; single doors in it keep theirs. The block gets every row with
+      # its faces as seen from the front, for a picture.
       def read(faces, rel, types = [], run = false)
         found = split(faces).filter_map { |part| describe(part, rel, types, run) }
         # Signs and labels next to the doors.
         high = found.map { |d| d['height_mm'] }.max
         found = found.reject { |d| d['height_mm'] < high * 0.5 || d['depth_mm'] < 8 }.then { |rest| rest.empty? ? found : rest }
-        found.first(MAX_PIECES)
+        found = found.first(MAX_PIECES)
+        found.each do |d|
+          front = d.delete('front')
+          yield(d, *front) if block_given?
+        end
+      end
+
+      # A door as seen from the front: [width, height, rows of RGB values], the nearest face on top. What
+      # lies further back or leans is darker, so panels and mouldings show in one colour as well.
+      def picture(faces, width, height, tall = 320)
+        scale = [tall / height, tall * 2 / width].min
+        w, h = [width, height].map { |v| [(v * scale).round, 1].max }
+        rows = Array.new(h) { Array.new(w, 0xffffff) }
+        list = faces.filter_map do |f|
+          lean = slope(f[:loops][0])
+          [f[:loops][0].sum { |p| p[2] } / f[:loops][0].size, lean, f] if lean > 0.02
+        end
+        near, far = list.map(&:first).minmax
+        list.sort_by { |d, _, _| -d }.each do |depth, lean, f|
+          light = (0.55 + 0.45 * lean) * (1 - 0.35 * (depth - near) / [far - near, 1].max)
+          color = shade(f[:glass] ? [176, 208, 220] : f[:rgb] || [226, 222, 212], light)
+          edge = shade(f[:glass] ? [176, 208, 220] : f[:rgb] || [226, 222, 212], light * 0.7)
+          low, high = f[:loops][0].map { |p| p[1] }.minmax
+          left, right = f[:loops][0].map { |p| p[0] }.minmax
+          # Finely modelled carving: a dot is all there is to see of such a face.
+          if (high - low) * scale < 1.5 && (right - left) * scale < 1.5
+            x, y = ((left + right) / 2 * scale).floor, ((height - (low + high) / 2) * scale).floor
+            rows[y][x] = color if x.between?(0, w - 1) && y.between?(0, h - 1)
+            next
+          end
+          from = ((height - high) * scale - 0.5).ceil.clamp(0, h)
+          to = ((height - low) * scale - 0.5).floor.clamp(-1, h - 1)
+          (from..to).each do |y|
+            crossings(f[:loops], 1, height - (y + 0.5) / scale).sort.each_slice(2) do |a, b|
+              next unless b
+
+              a = (a * scale).round.clamp(0, w)
+              b = (b * scale).round.clamp(0, w)
+              next if b <= a
+
+              ends = y == from || y == to
+              rows[y].fill(ends && to - from > 2 ? edge : color, a, b - a)
+              rows[y][a] = rows[y][b - 1] = edge if b - a > 3
+            end
+          end
+        end
+        [w, h, rows.map { |r| r.flat_map { |c| [c >> 16, c >> 8 & 255, c & 255] } }]
       end
 
       # Faces that belong together: cut wherever an empty strip goes through all of them. Lines and
@@ -51,6 +104,50 @@ module AISketchBridge
         end
       end
 
+      # The groups of a file when each of them is a door of its own, however close they stand: the nodes of
+      # every door, and last what belongs to none. nodes: { loops: [[low, high]], node: }. The block opens
+      # a node into those within it, or gives the same one back. Nil when the groups do not tell the doors.
+      def stands(nodes)
+        along = (0..1).max_by { |i| nodes.flat_map { |n| n[:loops][0].map { |p| p[i] } }.minmax.then { |a, b| b - a } }
+        sized = nil
+        3.times do
+          sized, rest = nodes.partition { |n| door_size?(n, along) }
+          # A group over several doors holds something of each.
+          over = nodes.select { |n| sized.count { |d| !d.equal?(n) && over?(n, d) && spread(n, along) > spread(d, along) * 1.8 } > 1 }
+          break if over.empty?
+
+          opened = over.flat_map { |n| yield(n) }
+          break if opened.size == over.size
+
+          nodes = nodes.reject { |n| over.any? { |o| o.equal?(n) } } + opened
+        end
+        sized, rest = nodes.partition { |n| door_size?(n, along) }
+        doors = join(sized) { |a, b| over?(a, b) }
+        return if doors.size < 3
+
+        # A head or a sill that goes on over the next one: these are the leaves of one door.
+        rest.select { |n| spread(n, 2) >= 10 }.each do |n|
+          held = doors.select { |d| d.any? { |k| shared(n, k, along) > spread(k, along) * 0.5 && reach(n, k, 2) <= GAP } }
+          next if held.size < 2
+
+          # What lies between two rows belongs to one of them.
+          held = held.group_by { |d| (d.map { |k| k[:loops][0][0][2] }.min / 300).round }.values.max_by(&:size)
+          doors = (doors - held) << held.flatten(1) if held.size > 1
+        end
+        return if doors.size < 3
+
+        close = doors.select { |d| doors.any? { |o| !o.equal?(d) && beside(d, o, along)&.<=(GAP) } }
+        return if close.size * 2 > doors.size
+
+        # Two alike with a joint between them are the leaves of one door.
+        doors = join(doors) { |a, b| beside(a, b, along)&.<=(TOUCH) && alike?(a, b, along) }.map { |list| list.flatten(1) }
+        left = rest.reject do |n|
+          near = doors.min_by { |d| away(n, d) }
+          away(n, near) <= TOUCH && spread(n, along) - shared(n, one_box(near), along) <= 200 && near << n
+        end
+        [doors, left]
+      end
+
       # The box of one door in the file and what was read from it. Nil for what cannot be a door.
       def describe(part, rel, types = [], run = false)
         outlines = part.map { |f| f[:loops][0] }
@@ -60,15 +157,18 @@ module AISketchBridge
         return unless width.between?(300, 12_000) && height.between?(300, 6000) && face[:depth] <= [width, 1500].max
 
         flat = turned(part, box, face[:turned])
+        all = flat
+        flat = flat.max_by(MAX_LOOK) { |f| spread(f, 0) + spread(f, 1) } if flat.size > MAX_LOOK
         kind = CompanyDoors.guess_kind(rel, height)
         seen = look(flat, width, height)
         name = CompanyDoors.plain(rel)
-        row = { 'width_mm' => width.round, 'height_mm' => height.round, 'depth_mm' => face[:depth].round, 'kind' => kind, 'leaves' => seen[:leaves], 'glass' => seen[:glass].round(2),
-                'opening_shape' => seen[:shape], 'measured' => box[:whole] ? 'whole' : 'frame', 'odd' => CompanyDoors.odd(box), 'sketch' => seen[:sketch],
-                'piece_mm' => box_of(part).then { |b| [*b[:min].first(2), *b[:max].first(2)].map { |v| v.round(1) } } }.compact
+        row = { 'front' => [all, width, height], 'width_mm' => width.round, 'height_mm' => height.round, 'depth_mm' => face[:depth].round, 'kind' => kind, 'leaves' => seen[:leaves], 'glass' => seen[:glass].round(2),
+                'opening_shape' => seen[:shape], 'measured' => box[:whole] ? 'whole' : 'frame', 'odd' => CompanyDoors.odd(box),
+                'piece_mm' => box_of(part).then { |b| [*b[:min].first(2), *b[:max].first(2), b[:min][2], b[:max][2]].map { |v| v.round(1) } } }.compact
         # As long as this it is a row of doors, not one.
         run = width > 3000 if run
         run ||= width > 4000 && row['leaves'] > 3 && !name.match?(WORDS[:sliding]) && !name.match?(WORDS[:folding])
+        row['ornate'] = true if seen[:tiny] > 400 || seen[:marks] > [5 * seen[:leaves], 8].max
         row = row.merge('style_only' => true, 'leaves' => [row['leaves'], 2].min) if run
         row.merge(suggest(seen, name, row, types))
       end
@@ -83,11 +183,44 @@ module AISketchBridge
         { min: low, max: high }
       end
 
-      def within?(box, other) = (0..1).all? { |i| box[:min][i] >= other[:min][i] - 1 && box[:max][i] <= other[:max][i] + 1 }
+      def within?(box, other) = (0..2).all? { |i| box[:min][i] >= other[:min][i] - 1 && box[:max][i] <= other[:max][i] + 1 }
 
-      # Cuts along x, then along y, until nothing comes apart any more.
+      def door_size?(node, along) = spread(node, along).between?(300, 4000) && spread(node, 2).between?(TIER, 4500) && spread(node, 1 - along) <= 1500
+
+      # How far one is from the other along an axis; below 0 they overlap.
+      def reach(a, b, axis)
+        (al, ah), (bl, bh) = [a, b].map { |n| n[:loops][0].map { |p| p[axis] }.minmax }
+        [bl - ah, al - bh].max
+      end
+
+      def over?(a, b) = (0..2).all? { |i| reach(a, b, i) < -1 }
+      def shared(a, b, axis) = [-reach(a, b, axis), 0].max
+
+      # The gap between two doors of the same row. Nil when they are not next to each other.
+      def beside(a, b, along)
+        a, b = [a, b].map { |d| one_box(d) }
+        reach(a, b, along) if shared(a, b, 2) > [spread(a, 2), spread(b, 2)].min * 0.5 && reach(a, b, 1 - along) < GAP
+      end
+
+      def alike?(a, b, along)
+        a, b = [a, b].map { |d| one_box(d) }
+        (spread(a, along) - spread(b, along)).abs <= spread(a, along) * 0.03 && (0..1).all? { |i| (a[:loops][0][i][2] - b[:loops][0][i][2]).abs <= 5 }
+      end
+
+      def away(node, door) = one_box(door).then { |box| (0..2).map { |i| reach(node, box, i) }.max }
+      def one_box(nodes) = { loops: [box_of(nodes).values_at(:min, :max)] }
+
+      # Puts together what belongs together, two by two.
+      def join(list)
+        list.each_with_object([]) do |n, out|
+          same, other = out.partition { |g| g.any? { |k| yield(k, n) } }
+          out.replace(other << [*same.flatten(1), n])
+        end
+      end
+
+      # Cuts along x, y and up, until nothing comes apart any more.
       def cut(faces, tried = 0, axis = 0)
-        return [faces].reject(&:empty?) if tried == 2
+        return [faces].reject(&:empty?) if tried == 3
 
         groups = []
         reach = nil
@@ -98,7 +231,10 @@ module AISketchBridge
         end
         # The jambs of a frame without a head are not doors of their own.
         groups = [faces] if groups.none? { |g| (0..1).map { |i| extent(g, i) }.max >= 300 }
-        groups.size == 1 ? cut(faces, tried + 1, 1 - axis) : groups.flat_map { |g| cut(g, 1, 1 - axis) }
+        # One above the other: only whole doors, a light over a door stays with it.
+        groups = [faces] if axis == 2 && groups.size > 1 && groups.any? { |g| extent(g, 2) < TIER }
+        onward = (axis + 1) % 3
+        groups.size == 1 ? cut(faces, tried + 1, onward) : groups.flat_map { |g| cut(g, 1, onward) }
       end
 
       def extent(faces, axis) = faces.flat_map { |f| f[:loops][0].map { |p| p[axis] } }.minmax.then { |a, b| b - a }
@@ -137,7 +273,10 @@ module AISketchBridge
         column = pane ? scan(front, 0, (pane[0] + pane[1]) / 2, height)[:glass].select { |a, b| b - a > 40 } : []
         fields = front.reject { |f| f[:glass] || spread(f, 0) < 120 || spread(f, 1) < 120 || spread(f, 1) > height * 0.8 }
         painted = front.select { |f| !f[:glass] && f[:rgb] }.group_by { |f| [f[:look], f[:rgb]] }.max_by { |_, list| list.sum { |f| spread(f, 0) * spread(f, 1) } }
-        { glass: glass, solid: solid, sketch: sketch(rows, width), leaves: shifted ? panes.size : [meet + 1, stiles + 1, aslant].max, even: panes.map { |a, b| b - a }.then { |w| w.empty? || w.min > w.max * 0.8 }, shifted: shifted, edge: panes[0] && panes[0][0],
+        # Lattices and carvings: no type of the library has them, so the drawing is worth keeping.
+        marks = rows.sum { |r| r[:solid].size } / SCANS.to_f
+        tiny = front.count { |f| spread(f, 0) < 60 && spread(f, 1) < 60 }
+        { marks: marks, tiny: tiny, glass: glass, solid: solid, leaves: shifted ? panes.size : [meet + 1, stiles + 1, aslant].max, even: panes.map { |a, b| b - a }.then { |w| w.empty? || w.min > w.max * 0.8 }, shifted: shifted, edge: panes[0] && panes[0][0],
           panes: panes.size, pane: pane && pane[1] - pane[0],
           bars: panes.each_cons(2).any? { |a, b| b[0] - a[1] <= BAR } || column.each_cons(2).any? { |a, b| b[0] - a[1] <= BAR },
           rail: column.each_cons(2).any? { |a, b| b[0] - a[1] > BAR }, foot: column.empty? ? 0 : column[0][0], fields: fields.map { |f| spread(f, 0) },
@@ -148,17 +287,36 @@ module AISketchBridge
       def scan(front, axis, at, size)
         found = { glass: [], solid: [] }
         front.each do |f|
-          hits = f[:loops].flat_map do |loop|
-            loop.each_with_index.filter_map do |a, i|
-              b = loop[i - 1]
-              a[1 - axis] + (at - a[axis]) * (b[1 - axis] - a[1 - axis]) / (b[axis] - a[axis]) if (a[axis] < at) != (b[axis] < at)
-            end
-          end
-          hits.sort.each_slice(2) { |a, b| found[f[:glass] ? :glass : :solid] << [a.clamp(0, size), b.clamp(0, size)] if b }
+          crossings(f[:loops], axis, at).sort.each_slice(2) { |a, b| found[f[:glass] ? :glass : :solid] << [a.clamp(0, size), b.clamp(0, size)] if b }
         end
         solid = union(found[:solid])
         { solid: solid, glass: without(union(found[:glass]), solid) }
       end
+
+      # Where the outlines of a face cross a line.
+      def crossings(loops, axis, at)
+        loops.flat_map do |loop|
+          loop.each_with_index.filter_map do |a, i|
+            b = loop[i - 1]
+            a[1 - axis] + (at - a[axis]) * (b[1 - axis] - a[1 - axis]) / (b[axis] - a[axis]) if (a[axis] < at) != (b[axis] < at)
+          end
+        end
+      end
+
+      # How much a face looks to the front: 1 flat on, 0 from the side.
+      def slope(loop)
+        n = [0.0, 0.0, 0.0]
+        loop.each_with_index do |(ax, ay, az), i|
+          bx, by, bz = loop[i - 1]
+          n[0] += (by - ay) * (az + bz)
+          n[1] += (bz - az) * (ax + bx)
+          n[2] += (bx - ax) * (ay + by)
+        end
+        size = Math.sqrt(n.sum { |v| v * v })
+        size.zero? ? 0 : (n[2] / size).abs
+      end
+
+      def shade(rgb, light) = rgb.map { |c| (c * light).round.clamp(0, 255) }.then { |r, g, b| r << 16 | g << 8 | b }
 
       def union(list)
         list.reject { |a, b| b - a < 1 }.sort.each_with_object([]) { |(a, b), out| out.any? && a <= out.last[1] + 1 ? out.last[1] = [out.last[1], b].max : out << [a, b] }
@@ -209,11 +367,6 @@ module AISketchBridge
 
         rise = wide.reverse.take_while { |w| w < width * 0.985 }.size * height / SCANS
         { shape: rise > width * 0.35 ? 'half_round' : 'low_arch' }
-      end
-
-      # A small picture for the window: what every line meets, in thousandths of the width, from the top.
-      def sketch(rows, width)
-        rows.reverse.map { |r| %i[solid glass].map { |k| r[k].map { |a, b| [(a * 1000 / width).round, (b * 1000 / width).round] } } }
       end
 
       def suggest(seen, name, row, types)

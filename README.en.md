@@ -72,7 +72,7 @@ When you work on a real project, save a copy and keep the confirmation for each 
 
 ## MCP tools
 
-The extension has **36 local tools** in the [Node.js server](node/lib/gateway.mjs). What each one does: [MCP tools](https://github.com/kthtuan/MCP_Sketchup/wiki/MCP-tools).
+The extension has **37 local tools** in the [Node.js server](node/lib/gateway.mjs). What each one does: [MCP tools](https://github.com/kthtuan/MCP_Sketchup/wiki/MCP-tools).
 
 | Task | Tools |
 | --- | --- |
@@ -84,6 +84,7 @@ The extension has **36 local tools** in the [Node.js server](node/lib/gateway.mj
 | Edit | `edit_openings`, `place_doors`, `fit_to_part`, `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Organise the model | `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
 | Project record and images | `save_project`, `read_project`, `crop_image` |
+| Company door samples | `cover_doors` |
 | Ruby scripts (off by default) | `run_ruby` |
 
 `run_ruby` runs with all of your own permissions, and SketchUp cannot isolate it. Approve only code you understand. If you have allowed it, scripts run without asking for the first 30 minutes of **Auto-approve**.

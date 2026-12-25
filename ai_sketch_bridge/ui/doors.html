@@ -6,7 +6,8 @@
 <style>
   [hidden] { display: none !important; }
   * { box-sizing: border-box; }
-  body { font: 13px "Segoe UI", sans-serif; margin: 0; color: #1f2a33; background: #f6f7f8; display: flex; flex-direction: column; height: 100vh; }
+  body { font: 13px "Segoe UI", sans-serif; margin: 0; color: #1f2a33; background: #f6f7f8; display: flex; height: 100vh; }
+  #room { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; }
   header { padding: 10px 14px 0; background: #243B4A; color: #fff; }
   header h1 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
   .tabs { display: flex; gap: 4px; }
@@ -42,13 +43,26 @@
   details .fields { margin-top: 8px; }
   summary { cursor: pointer; font-weight: 600; }
   footer { background: #fff; border-top: 1px solid #cfd5da; padding: 10px 14px; }
-  #standard { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; padding: 8px 10px; background: #eef4f7; border: 1px solid #b9cad3; border-radius: 6px; }
-  #standard[hidden] { display: none; }
-  #standard p { margin: 0; flex: 1 1 260px; }
-  #pieces { display: flex; gap: 6px; overflow-x: auto; flex: 1 1 100%; padding: 2px; }
-  #pieces button { font: inherit; background: #fff; border: 1px solid #aab4bb; border-radius: 4px; padding: 5px 7px; cursor: pointer; white-space: nowrap; }
+  #raw { flex: 0 0 min(520px, 50vw); display: flex; flex-direction: column; background: #fff; border-left: 1px solid #b9c3ca; min-width: 0; }
+  #raw h2 { font-size: 14px; margin: 0; flex: 1; }
+  #raw .top { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #eef1f3; border-bottom: 1px solid #d3d9dd; }
+  #rawlist { flex: 1 1 0; min-height: 120px; overflow: auto; padding: 10px 14px; }
+  #cut { flex: 0 1 auto; max-height: 68%; overflow: auto; border-top: 1px solid #cfd5da; padding: 10px 14px; }
+  #cut p, #cut > .bar { margin: 0 0 8px; }
+  #pieces { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  #pieces button { font: inherit; position: relative; background: #fff; border: 1px solid #aab4bb; border-radius: 4px; padding: 5px; width: 92px; cursor: pointer; }
   #pieces button[aria-pressed=true] { border-color: #C7861F; box-shadow: 0 0 0 2px #E8A33D; }
-  #pieces svg { display: block; height: 58px; margin: 0 auto 3px; }
+  #pieces img, #pieces .noimg { display: block; width: 100%; height: 84px; object-fit: contain; }
+  #pieces small { display: block; color: #44515a; }
+  .mark { position: absolute; top: 3px; left: 3px; padding: 0 5px; border-radius: 3px; font-size: 11px; background: #2d6a3e; color: #fff; }
+  .mark.wait { background: #7a4d00; }
+  .ways { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .way { border: 1px solid #d3d9dd; border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+  .way small { color: #44515a; }
+  #cut .fields { grid-template-columns: 2fr 1fr 1fr 1fr; }
+  input[type=text] { font: inherit; padding: 4px 6px; width: 100%; border: 1px solid #aab4bb; border-radius: 4px; }
+  #ask { user-select: all; background: #eef4f7; border: 1px solid #b9cad3; border-radius: 4px; padding: 6px 8px; }
+  @media (max-width: 760px) { body.raw #room { display: none; } #raw { flex-basis: 100%; } }
   #sel { color: #44515a; margin-bottom: 8px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   button.act { font: inherit; padding: 7px 12px; cursor: pointer; border: 1px solid #aab4bb; border-radius: 4px; background: #fff; }
@@ -69,6 +83,7 @@
 </style>
 </head>
 <body>
+<div id="room">
 <header>
   <h1>Thư viện cửa</h1>
   <div class="tabs" role="tablist">
@@ -87,9 +102,6 @@
       <label id="shapebox">Dạng ô<select id="opening_shape"><option value="">Giữ nguyên ô</option><option value="rectangular">Chữ nhật</option><option value="half_round">Vòm bán nguyệt</option><option value="low_arch">Vòm thấp</option></select></label>
       <label id="headbox">Phần vòm<select id="arch_head"><option value="">Theo mẫu</option><option value="light">Kính cố định trên vòm</option><option value="leaf">Cánh cong theo vòm</option></select></label>
       <p class="hint" id="shapehint" hidden></p>
-      <label class="own">Mẫu này cho ô rộng (mm)<input type="number" id="own_width" min="100" max="12000" step="10"></label>
-      <label class="own">Mẫu này cho ô cao (mm)<input type="number" id="own_height" min="100" max="12000" step="10"></label>
-      <label class="own">Mẫu này là<select id="own_kind"><option value="door">Cửa đi</option><option value="window">Cửa sổ, vách</option></select></label>
       <label class="own">Khi ô khác cỡ mẫu<select id="fit"><option value="own">Sửa ô theo cửa</option><option value="stretch">Kéo cửa theo ô</option></select></label>
       <p class="hint" id="ownhint" hidden></p>
       <label>Rộng ô (mm)<input type="number" id="width_mm" min="100" max="8000" step="10" placeholder="Theo ô"></label>
@@ -119,7 +131,6 @@
   </details>
 </main>
 <footer>
-  <div id="standard" hidden></div>
   <div id="sel">Chưa chọn gì trong mô hình.</div>
   <div class="actions">
     <button class="act primary" id="pick">Bấm vào mô hình</button>
@@ -130,11 +141,20 @@
   </div>
   <div id="msg" role="status"></div>
 </footer>
+</div>
+<aside id="raw" aria-label="Nạp cửa từ file .skp" hidden>
+  <div class="top"><h2>Nạp cửa từ file .skp</h2><button class="act" id="hideraw" type="button">Ẩn</button></div>
+  <div id="rawlist" class="grid"></div>
+  <div id="cut" hidden></div>
+</aside>
 <script>
 var TYPES = [], FILE = { tags: [], tag_map: {}, suggested: {}, pictures: [], materials: [], presets: [] };
 var COMPANY = { folder: null, files: [], more: false }, PICTURES = {}, FROM_FILE = 'company_file';
-// The .skp of the office that is chosen: { file:, width_mm:, height_mm:, kind: } - without sizes while they are read.
-var company = null, wanted = '', typedPath = '', withOthers = false;
+// The kept sample that is chosen: { name:, file:, width_mm:, height_mm:, kind: }.
+var company = null, typedPath = '', withOthers = false;
+// The panel beside the library: the chosen file { file:, path:, doors:, failed: }, the doors marked in it, and
+// what waits for an AI app.
+var raw = null, marked = [], rawOpen = false, progress = null, SAMPLES = { folder: '', ask: '', waiting: [] };
 // The sizes of the sample a type was taken from, and its name: used for a new opening and for saving.
 var sample = null, origin = '';
 var tab = 'door', group = '', type = null, preset = null, selection = null, shownCode = null, extra = {};
@@ -195,7 +215,7 @@ function renderGroups() {
     nav.appendChild(b);
   });
   document.querySelectorAll('[role=tab]').forEach(function (b) {
-    var n = b.dataset.tab === 'mine' ? FILE.presets.length + COMPANY.files.filter(offered).length : TYPES.filter(function (t) { return t.kind === b.dataset.tab; }).length;
+    var n = b.dataset.tab === 'mine' ? FILE.presets.length : TYPES.filter(function (t) { return t.kind === b.dataset.tab; }).length;
     b.querySelector('small').textContent = n ? ' (' + n + ')' : '';
   });
 }
@@ -205,7 +225,7 @@ function render() {
   var g = $('grid'), empty = '', at = document.activeElement, typing = at && g.contains(at) && at.id ? [at.id, at.selectionStart] : null;
   g.innerHTML = '';
   if (tab === 'mine') {
-    renderCompany(g);
+    renderSamples(g);
     empty = '';
   } else {
     var show = GROUPS.concat([['', '']]).filter(function (x) { return !group || x[0] === group; });
@@ -221,14 +241,61 @@ function render() {
     });
     empty = $('server').hidden ? 'Đang tải danh mục…' : 'Chưa có danh mục.';
   }
+  renderRaw();
   if (!g.children.length && empty) g.appendChild(el('div', { 'class': 'empty', text: empty }));
   // Pictures that arrive draw the list again: whoever is typing in it goes on where they were.
   if (typing && $(typing[0])) { $(typing[0]).focus(); $(typing[0]).setSelectionRange(typing[1], typing[1]); }
 }
 // A folder may hold more than doors: the rest is shown on request, and the chosen file always.
-function offered(f) { return !f.other || withOthers || (isFile() && company.file === f.file); }
+function offered(f) { return !f.other || withOthers || (raw && raw.file === f.file); }
 function normal(t) { return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase(); }
-// The saved types of the office, then its .skp files, folder by folder.
+// Only what is ready to use: doors of the library with settings of their own, and drawings that were cut
+// out, cleaned and measured.
+function renderSamples(g) {
+  var bar = el('div', { 'class': 'bar' }), open = el('button', { 'class': 'act' + (FILE.presets.length || rawOpen ? '' : ' primary'), type: 'button', text: rawOpen ? 'Ẩn bảng nạp file' : 'Nạp từ file .skp…' });
+  open.onclick = function () { panel(!rawOpen); };
+  bar.appendChild(open);
+  if (FILE.presets.length > 12) bar.appendChild(search('sample', 'Tìm mẫu theo tên', render));
+  g.appendChild(bar);
+  FILE.presets.filter(function (p) { return !typed.sample || normal(p.name).indexOf(normal(typed.sample)) >= 0; }).forEach(function (p) {
+    var t = typeOf(p.type), by = p.by === 'ai' ? ', AI chuyển' : '', drop = function () { sketchup.drop_preset(p.name); };
+    if (p.type === FROM_FILE) {
+      var o = p.options;
+      return g.appendChild(card(null, p.name, 'nguyên hình, ô ' + Math.round(o.own_mm[0]) + ' × ' + Math.round(o.own_mm[1]) + by, preset === p.name,
+        function () { msg(''); chooseFile({ name: p.name, file: o.file, width_mm: o.own_mm[0], height_mm: o.own_mm[1], kind: o.kind, piece: o.piece_mm, shape: p.opening_shape }); preset = p.name; render(); buttons(); }, drop, p.picture ? fileUrl(p.picture) : PICTURES[o.file]));
+    }
+    g.appendChild(card(p.type, p.name, (t ? t.vi : p.type) + by, preset === p.name,
+      function () { preset = p.name; type = p.type; company = null; sample = p.sample || null; fill(p); render(); changed(); }, drop));
+  });
+  if (!FILE.presets.length) g.appendChild(el('div', { 'class': 'empty', text: 'Chưa có mẫu nào. Bấm "Nạp từ file .skp" để chuyển cửa có sẵn thành mẫu, hoặc chọn một loại trong danh mục, chỉnh thông số rồi bấm "Lưu mẫu".' }));
+}
+var typed = { sample: '', file: '' };
+function search(id, label, again) {
+  var find = el('input', { id: 'find_' + id, type: 'search', placeholder: label, 'aria-label': label });
+  find.value = typed[id];
+  find.oninput = function () { typed[id] = find.value; again(); };
+  return find;
+}
+// Opens or hides the panel; the window grows and shrinks with it.
+function panel(on) {
+  if (rawOpen === on) return;
+  rawOpen = on;
+  document.body.className = on ? 'raw' : '';
+  $('raw').hidden = !on;
+  sketchup.raw_panel(on);
+  render();
+}
+function fileUrl(path) { return encodeURI('file:///' + path.replace(/^\/+/, '')).replace(/#/g, '%23'); }
+// The folder of the office, folder by folder, and the file that is being turned into samples.
+function renderRaw() {
+  if (!rawOpen) return;
+  var g = $('rawlist'), at = document.activeElement, typing = at && g.contains(at) && at.id ? [at.id, at.selectionStart] : null, top = g.scrollTop;
+  g.innerHTML = '';
+  renderCompany(g);
+  g.scrollTop = top;
+  if (typing && $(typing[0])) { $(typing[0]).focus(); $(typing[0]).setSelectionRange(typing[1], typing[1]); }
+  renderCut();
+}
 function renderCompany(g) {
   var bar = el('div', { 'class': 'bar' }), open = el('button', { 'class': 'act', type: 'button', text: COMPANY.folder ? 'Đổi thư mục' : 'Chọn file .skp trong thư mục cửa', title: 'Chọn một file .skp bất kỳ, cả thư mục chứa nó sẽ được nạp' });
   open.onclick = function () { sketchup.company_folder(); };
@@ -244,51 +311,168 @@ function renderCompany(g) {
     again.onclick = function () { sketchup.company_refresh(); };
     bar.appendChild(again);
   }
-  if (COMPANY.files.length > 12) {
-    var find = el('input', { id: 'wanted', type: 'search', placeholder: 'Tìm theo tên', 'aria-label': 'Tìm cửa theo tên' });
-    find.value = wanted;
-    find.oninput = function () { wanted = find.value; render(); };
-    bar.appendChild(find);
-  }
+  if (COMPANY.files.length > 12) bar.appendChild(search('file', 'Tìm theo tên', renderRaw));
   var path = el('input', { id: 'path', type: 'text', placeholder: 'Hoặc dán đường dẫn thư mục rồi nhấn Enter', 'aria-label': 'Đường dẫn thư mục cửa' });
   path.value = typedPath;
   path.oninput = function () { typedPath = path.value; };
   path.onkeydown = function (e) { if (e.key === 'Enter' && typedPath.trim()) { msg(''); sketchup.company_path(typedPath); } };
   bar.appendChild(path);
   g.appendChild(bar);
+  if (SAMPLES.folder) {
+    var kept = el('div', { 'class': 'bar' }), move = el('button', { 'class': 'act', type: 'button', text: 'Đổi nơi lưu', title: 'Chọn thư mục trên ổ mạng để cả công ty dùng chung mẫu' });
+    move.onclick = function () { sketchup.samples_folder(); };
+    kept.appendChild(el('span', { text: 'Mẫu đã chuyển lưu ở: ' + SAMPLES.folder }));
+    kept.appendChild(move);
+    g.appendChild(kept);
+  }
   var others = COMPANY.files.filter(function (f) { return f.other; }).length;
   if (others) {
     var rest = el('div', { 'class': 'bar' }), all = el('button', { 'class': 'act', type: 'button', text: withOthers ? 'Chỉ hiện cửa' : 'Hiện tất cả' });
-    all.onclick = function () { withOthers = !withOthers; render(); };
+    all.onclick = function () { withOthers = !withOthers; renderRaw(); };
     rest.appendChild(el('span', { text: withOthers ? 'Đang hiện thêm ' + others + (COMPANY.others > others ? ' trong ' + COMPANY.others : '') + ' file có tên không giống cửa.' : 'Đang ẩn ' + (COMPANY.others || others) + ' file có tên không giống cửa.' }));
     rest.appendChild(all);
     g.appendChild(rest);
   }
   if (COMPANY.more) g.appendChild(el('p', { 'class': 'hint', text: 'Thư mục này quá lớn, chưa hiện hết. Chọn một thư mục nhỏ hơn, chỉ chứa cửa.' }));
-  function fits(name) { return !wanted || normal(name).indexOf(normal(wanted)) >= 0; }
-  var saved = FILE.presets.filter(function (p) { return fits(p.name); });
-  if (saved.length) g.appendChild(el('h2', { text: 'Mẫu của công ty' }));
-  saved.forEach(function (p) {
-    var t = typeOf(p.type);
-    if (p.type === FROM_FILE) {
-      var o = p.options;
-      return g.appendChild(card(null, p.name, 'giữ nguyên mẫu, ô ' + o.own_mm[0] + ' × ' + o.own_mm[1], preset === p.name,
-        function () { msg(''); chooseFile({ file: o.file, width_mm: o.own_mm[0], height_mm: o.own_mm[1], kind: o.kind, piece: o.piece_mm, shape: p.opening_shape }); preset = p.name; render(); }, function () { sketchup.drop_preset(p.name); }, PICTURES[o.file]));
-    }
-    g.appendChild(card(p.type, p.name, (t ? t.vi : p.type) + (COMPANY.folder && !p.shared ? ', chỉ trên máy này' : ''), preset === p.name,
-      function () { preset = p.name; type = p.type; company = null; sample = p.sample || null; fill(p); render(); changed(); }, function () { sketchup.drop_preset(p.name); }));
-  });
   var last = null;
-  COMPANY.files.filter(function (f) { return offered(f) && fits(f.file); }).forEach(function (f) {
+  COMPANY.files.filter(function (f) { return offered(f) && (!typed.file || normal(f.file).indexOf(normal(typed.file)) >= 0); }).forEach(function (f) {
     if (f.group !== last) g.appendChild(el('h2', { text: f.group || 'File .skp' }));
     last = f.group;
-    g.appendChild(card(null, f.name, f.width_mm ? 'ô ' + f.width_mm + ' × ' + f.height_mm : '.skp', type === FROM_FILE && company && company.file === f.file,
-      function () { msg(''); chooseFile({ file: f.file }); sketchup.company_file(f.file); }, null, PICTURES[f.file]));
+    var c = card(null, f.name, '.skp', !!raw && raw.file === f.file, function () { chooseRaw(f.file); }, null, PICTURES[f.file]);
+    var n = FILE.presets.filter(function (p) { return p.from && COMPANY.folder && p.from.file === COMPANY.folder.replace(/\/+$/, '') + '/' + f.file; }).length;
+    if (n) c.querySelector('small').textContent = 'đã chuyển ' + n + ' mẫu';
+    g.appendChild(c);
   });
   if (COMPANY.folder && !COMPANY.files.length) g.appendChild(el('div', { 'class': 'empty', text: 'Thư mục này không có file .skp nào.' }));
-  if (!COMPANY.folder && !saved.length) g.appendChild(el('div', { 'class': 'empty', text: 'Chọn file để thấy cửa .skp của công ty. Hoặc chọn một loại cửa trong danh mục, chỉnh thông số rồi bấm "Lưu mẫu".' }));
 }
-// A file of the office becomes the chosen door; its sizes follow from Ruby.
+function chooseRaw(file) {
+  raw = { file: file };
+  marked = [];
+  renderRaw();
+  sketchup.company_file(file);
+}
+// What was read from the file. A door that is a sample already is not marked again.
+function setRaw(f) {
+  if (!raw || raw.file !== f.file) return;
+  raw = f;
+  var base = f.file.replace(/^.*\//, '').replace(/\.skp$/i, ''), folder = f.file.split('/').slice(-2, -1)[0];
+  if (/^(3d|model|untitled|\d+)$/i.test(base)) base = (folder || (COMPANY.folder || '').split('/').pop() || '') + ' ' + base;
+  (f.doors || []).forEach(function (d, i) {
+    d.name = base.trim() + (f.doors.length > 1 ? ' ' + (i + 1) : '');
+    d.only = f.doors.length === 1;
+    var done = stateOf(d);
+    if (done.sample) d.name = done.sample.name;
+    // A drawing no type has stays a drawing; the rest is better off with settings.
+    d.how = !d.type || d.ornate || d.heavy ? 'keep' : 'standard';
+  });
+  marked = (f.doors || []).map(function (d, i) { return i; }).filter(function (i) { return !stateOf(f.doors[i]).sample; });
+  if (!marked.length && f.doors) marked = [0];
+  renderRaw();
+  $('cut').scrollTop = 0;
+}
+function same(from, d) { return from && from.file === raw.path && JSON.stringify(from.piece || null) === JSON.stringify(d.piece_mm || null); }
+function stateOf(d) {
+  return { sample: FILE.presets.find(function (p) { return same(p.from, d); }), waiting: SAMPLES.waiting.find(function (w) { return same(w.from, d); }) };
+}
+function reading(d) {
+  var t = typeOf(d.type), parts = [];
+  if (d.ornate) parts.push('Mẫu hoa văn, thư viện không có loại giống hẳn: nên giữ nguyên hình.');
+  else if (d.heavy) parts.push('Cửa này quá nhiều chi tiết nên chỉ đọc được cỡ: nên giữ nguyên hình.');
+  else if (d.style_only) parts.push('Đây là một dãy dựng theo đường dẫn, không có cỡ thật: chỉ lấy kiểu và màu, cỡ theo ô trên tường.');
+  else if (!d.type) parts.push('Thư viện chưa có loại giống mẫu này: giữ nguyên hình, hoặc nhờ AI xem.');
+  if (t) parts.push('Gần nhất: ' + t.vi + (d.leaves > 1 ? ', ' + d.leaves + ' cánh' : '') + '.');
+  if (d.faces) parts.push('Mẫu nặng, ' + Math.round(d.faces / 1000) + ' nghìn mặt: giữ nguyên hình rồi đặt nhiều cửa sẽ làm chậm mô hình.');
+  if (d.odd) parts.push(d.odd);
+  else if (d.measured === 'whole' && !d.style_only) parts.push('Không thấy rõ khung nên cỡ là đo cả khối, xem lại trước khi chuyển.');
+  return parts.join(' ');
+}
+// The doors of the chosen file, the numbers of the marked one, and the two ways to turn them into samples.
+function renderCut() {
+  var box = $('cut'), at = document.activeElement;
+  if (at && box.contains(at) && /INPUT|SELECT/.test(at.tagName) && !progress) at.blur();
+  box.hidden = !raw && !SAMPLES.waiting.length;
+  box.innerHTML = '';
+  if (raw) renderDoors(box);
+  if (SAMPLES.waiting.length) {
+    box.appendChild(el('p', { text: SAMPLES.waiting.length + ' mẫu đang chờ AI. Mở ChatGPT, Claude hoặc Antigravity đã nối AI Sketch Bridge và dán câu này. Hình của các mẫu đó sẽ được gửi cho ứng dụng AI này.' }));
+    box.appendChild(el('p', { id: 'ask', text: SAMPLES.ask }));
+    var cancel = el('button', { 'class': 'act', type: 'button', text: 'Bỏ chờ' });
+    cancel.onclick = function () { SAMPLES.waiting.slice().forEach(function (w) { sketchup.drop_waiting(w.id); }); };
+    box.appendChild(cancel);
+  }
+}
+function renderDoors(box) {
+  if (raw.failed) return box.appendChild(el('p', { 'class': 'hint bad', text: raw.failed }));
+  if (!raw.doors) return box.appendChild(el('p', { text: 'Đang đọc file… File nặng có thể mất gần một phút.' }));
+  var many = raw.doors.length > 1;
+  if (many) {
+    var bar = el('div', { 'class': 'bar' }), all = el('button', { 'class': 'act', type: 'button', text: 'Chọn cả ' + raw.doors.length });
+    all.disabled = marked.length === raw.doors.length;
+    all.onclick = function () { marked = raw.doors.map(function (d, i) { return i; }); renderCut(); };
+    bar.appendChild(el('span', { text: 'File này có ' + raw.doors.length + ' cửa. Bấm một cửa để xem riêng, Ctrl+bấm để chọn thêm.' }));
+    bar.appendChild(all);
+    box.appendChild(bar);
+  }
+  box.appendChild(el('div', { id: 'pieces' }, raw.doors.map(function (d, i) {
+    var state = stateOf(d), kids = [d.picture ? el('img', { src: fileUrl(d.picture), alt: '' }) : el('span', { 'class': 'noimg' }), el('small', { text: d.width_mm + ' × ' + d.height_mm })];
+    if (state.sample || state.waiting) kids.push(el('span', { 'class': state.sample ? 'mark' : 'mark wait', text: state.sample ? 'Đã chuyển' : 'Chờ AI' }));
+    var b = el('button', { type: 'button', title: d.name, 'aria-pressed': marked.indexOf(i) >= 0 ? 'true' : 'false' }, kids);
+    b.onclick = function (e) {
+      var k = marked.indexOf(i);
+      if (!e.ctrlKey && !e.shiftKey) marked = [i]; else if (k >= 0) marked.splice(k, 1); else marked.push(i);
+      renderCut();
+    };
+    return b;
+  })));
+  var list = marked.map(function (i) { return raw.doors[i]; }), one = list.length === 1 ? list[0] : null;
+  if (!list.length) return;
+  if (one) {
+    var fields = el('div', { 'class': 'fields' });
+    [['name', 'Tên mẫu', 'text'], ['width_mm', 'Ô rộng (mm)', 'number'], ['height_mm', 'Ô cao (mm)', 'number']].forEach(function (f) {
+      var input = el('input', { type: f[2], id: 'cut_' + f[0] }), label = el('label', { text: f[1] });
+      input.value = one[f[0]];
+      input.disabled = f[2] === 'number' && !!one.style_only;
+      input.onchange = function () { one[f[0]] = f[2] === 'number' ? Number(input.value) : input.value; if (f[2] === 'number') one.edited = true; };
+      label.appendChild(input);
+      fields.appendChild(label);
+    });
+    var kind = el('select', { id: 'cut_kind' }, [el('option', { value: 'door', text: 'Cửa đi' }), el('option', { value: 'window', text: 'Cửa sổ, vách' })]), said = el('label', { text: 'Mẫu này là' });
+    kind.value = one.kind;
+    kind.onchange = function () { one.kind = kind.value; one.edited = true; };
+    said.appendChild(kind);
+    fields.appendChild(said);
+    box.appendChild(fields);
+    box.appendChild(el('p', { 'class': 'hint', text: reading(one) }));
+  } else {
+    var kept = list.filter(function (d) { return d.how === 'keep'; }).length, styled = list.length - kept;
+    box.appendChild(el('p', { text: 'Đang chọn ' + list.length + ' cửa: ' + [kept && kept + ' mẫu nên giữ nguyên hình', styled && styled + ' mẫu có loại tương ứng trong thư viện'].filter(Boolean).join(', ') + '.' }));
+  }
+  var ways = el('div', { 'class': 'ways' }), plugin = el('div', { 'class': 'way' }, [el('b', { text: 'Cách 1: plugin chuyển' })]), ai = el('div', { 'class': 'way' }, [el('b', { text: 'Cách 2: nhờ AI' })]);
+  function way(home, text, run, first) {
+    var b = el('button', { 'class': 'act' + (first ? ' primary' : ''), type: 'button', text: text });
+    b.disabled = !!progress;
+    b.onclick = run;
+    home.appendChild(b);
+  }
+  function go(how) { return function () { msg(''); sketchup.cover(JSON.stringify({ file: raw.file, items: list.map(function (d) { var c = copy(d); if (how) c.how = how; return c; }) })); }; }
+  if (one) {
+    if (one.type) way(plugin, 'Dùng theo chuẩn', go('standard'), one.how === 'standard');
+    if (!one.style_only) way(plugin, 'Giữ nguyên hình', go('keep'), one.how === 'keep');
+    plugin.appendChild(el('small', { text: 'Theo chuẩn: dựng lại bằng loại gần nhất, chỉnh được mọi thông số. Giữ nguyên hình: cắt riêng, làm sạch, gắn tag, chỉ đổi được ô.' }));
+  } else {
+    way(plugin, 'Chuyển ' + list.length + ' mẫu', go(null), true);
+    plugin.appendChild(el('small', { text: 'Mỗi mẫu theo cách phù hợp ở trên. Muốn đổi cách thì chọn riêng từng cửa.' }));
+  }
+  way(ai, 'Nhờ AI xem ' + (list.length > 1 ? list.length + ' mẫu' : 'mẫu này'), function () { msg(''); sketchup.ask_ai(JSON.stringify({ file: raw.file, items: list })); });
+  ai.appendChild(el('small', { text: 'Dùng khi plugin đọc sai loại hoặc số cánh. AI xem hình, đặt tên, chọn loại và thông số.' }));
+  ways.appendChild(plugin);
+  ways.appendChild(ai);
+  box.appendChild(ways);
+  if (progress) box.appendChild(el('p', { text: 'Đang chuyển mẫu ' + progress.at + '/' + progress.of + '…' }));
+}
+function coverProgress(p) { progress = p; if (rawOpen) renderCut(); }
+function setSamples(s) { SAMPLES = s; render(); renderRaw(); }
+// A drawing becomes the chosen door.
 function chooseFile(f) {
   preset = null;
   extra = {};
@@ -296,10 +480,7 @@ function chooseFile(f) {
   company = f;
   OPENING.forEach(function (k) { $(k).value = ''; });
   $('opening_shape').value = f.shape || 'rectangular';
-  $('own_width').value = f.width_mm || '';
-  $('own_height').value = f.height_mm || '';
-  $('own_kind').value = f.kind || 'door';
-  origin = f.file.replace(/^.*\//, '').replace(/\.skp$/i, '');
+  origin = f.name || f.file.replace(/^.*\//, '').replace(/\.skp$/i, '');
   render();
   changed();
 }
@@ -421,9 +602,7 @@ function sizes() {
   Object.keys(SCREEN).forEach(function (k) { $(k).parentNode.hidden = file || !SCREEN[k].test(type || ''); });
   if (t && t.group === 'block') $('frame_mm').parentNode.hidden = true;
   $('ownhint').hidden = !file;
-  $('ownhint').textContent = !file ? '' : company.failed ? company.failed : !ready() ? 'Đang đọc file…'
-    : (company.odd ? company.odd + ' ' : '') + (company.measured ? 'Cỡ ' + company.width_mm + ' × ' + company.height_mm
-      + (company.measured === 'frame' ? ' là đo theo khung cửa trong file. ' + (company.piece ? 'Nếu chưa đúng thì nhập lại' : 'Nếu chưa đúng, nhập lại cỡ ô tường') : ' là đo cả khối vì không thấy rõ khung. Nhập đúng cỡ ô tường') + (company.piece ? ' cỡ ô của cửa này. ' : ' của mẫu này một lần, các máy khác sẽ dùng theo. ') : '')
+  $('ownhint').textContent = !file ? '' : 'Mẫu này cho ô ' + Math.round(company.width_mm) + ' × ' + Math.round(company.height_mm) + '. '
     + ($('fit').value === 'own' ? 'Ô trên tường sẽ đổi theo cỡ mẫu, cửa giữ nguyên hình.' : 'Cửa sẽ bị kéo theo ô, bề rộng khung và nẹp cũng giãn theo.');
 }
 // Which openings the type can stand in, and what happens to a rectangular one.
@@ -449,8 +628,8 @@ function buttons() {
   $('facesbox').hidden = !t || t.system !== 'wood' || type === 'hidden' || isScreen(type);
   var n = selection ? selection.doors + selection.windows + selection.filled : 0;
   $('pick').disabled = !ready();
-  $('save').disabled = !ready();
-  standard();
+  // A finished drawing is a sample already.
+  $('save').disabled = !ready() || (isFile() && !!preset);
   $('apply').disabled = $('same').disabled = !ready() || !n;
   $('find').disabled = false;
 }
@@ -480,96 +659,21 @@ function setCompany(c) {
   var moved = COMPANY.folder && COMPANY.folder !== c.folder;
   COMPANY = c;
   // Another folder: a file chosen in the last one is not there any more.
-  if (isFile() && (moved || !ready()) && !c.files.some(function (f) { return f.file === company.file; })) { type = null; company = null; changed(); }
+  if (raw && (moved || !c.files.some(function (f) { return f.file === raw.file; }))) { raw = null; marked = []; }
   render();
 }
 // The file the user pointed at to show its folder.
 function companyChosen(file) {
   tab = 'mine';
   typedPath = '';
-  chooseFile({ file: file });
-  sketchup.company_file(file);
-  var on = document.querySelector('.card[aria-pressed=true]');
+  panel(true);
+  chooseRaw(file);
+  var on = document.querySelector('#rawlist .card[aria-pressed=true]');
   if (on) on.scrollIntoView({ block: 'nearest' });
 }
 function setCompanyPicture(p) {
-  PICTURES[p.file] = encodeURI('file:///' + p.picture.replace(/^\/+/, '')).replace(/#/g, '%23');
-  if (tab === 'mine') { clearTimeout(setCompanyPicture.timer); setCompanyPicture.timer = setTimeout(render, 150); }
-}
-function setCompanyInfo(f) {
-  if (type !== FROM_FILE || !company || company.file !== f.file) return;
-  chooseFile(f);
-  if ((f.doors || []).length > 1) pickDoor(0);
-}
-// One of several doors in a file.
-function pickDoor(i) {
-  var d = company.doors[i];
-  chooseFile({ file: company.file, doors: company.doors, door: i, piece: d.piece_mm, width_mm: d.width_mm, height_mm: d.height_mm, kind: d.kind, shape: d.opening_shape === 'round' ? 'rectangular' : d.opening_shape, measured: d.measured, odd: d.odd });
-}
-// What a door looks like from the front, drawn from the lines the reader laid across it.
-function drawing(d) {
-  var ns = 'http://www.w3.org/2000/svg', h = Math.round(1000 * d.height_mm / d.width_mm), step = h / d.sketch.length, svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 1000 ' + h);
-  svg.setAttribute('aria-hidden', 'true');
-  var c = ((d.options.materials || {}).leaf || {}).rgb || [120, 128, 134];
-  d.sketch.forEach(function (row, y) {
-    ['rgb(' + c.join(',') + ')', '#b9d3de'].forEach(function (color, k) {
-      row[k].forEach(function (x) {
-        var r = document.createElementNS(ns, 'rect');
-        [['x', x[0]], ['y', y * step], ['width', x[1] - x[0]], ['height', step + 1], ['fill', color]].forEach(function (a) { r.setAttribute(a[0], a[1]); });
-        svg.appendChild(r);
-      });
-    });
-  });
-  return svg;
-}
-// What was read from the chosen file, and the type of the catalogue that comes closest.
-function standard() {
-  var box = $('standard'), doors = isFile() && company.doors || [], d = doors[company && company.door || 0];
-  box.hidden = !d;
-  box.innerHTML = '';
-  if (!d) return;
-  if (doors.length > 1) {
-    box.appendChild(el('p', { text: 'File này có ' + doors.length + ' cửa. Chọn một:' }));
-    box.appendChild(el('div', { id: 'pieces' }, doors.map(function (x, i) {
-      var b = el('button', { type: 'button', 'aria-pressed': i === (company.door || 0) ? 'true' : 'false' }, [drawing(x), el('span', { text: x.width_mm + ' × ' + x.height_mm })]);
-      b.onclick = function () { pickDoor(i); };
-      return b;
-    })));
-  }
-  box.appendChild(el('p', { text: d.type ? 'Gần nhất trong thư viện: ' + (d.type_name || d.type) + (d.leaves > 1 ? ', ' + d.leaves + ' cánh' : '') + '. ' + (d.style_only ? 'File này là một dãy cửa dựng theo đường dẫn, không phải một cửa có cỡ thật: nên dùng theo chuẩn, lấy kiểu và màu, cỡ theo ô trên tường.' : 'Dựng theo chuẩn thì chỉnh được mọi thông số; giữ nguyên thì cửa đúng hình trong file.') : 'Thư viện chưa có loại giống mẫu này, nên giữ nguyên mẫu.' }));
-  if (!d.type) return;
-  var use = el('button', { 'class': 'act primary', type: 'button', text: 'Dùng theo chuẩn' });
-  use.onclick = function () { toStandard(d); };
-  box.appendChild(use);
-}
-function toStandard(d) {
-  var t = typeOf(d.type), name = origin;
-  if (!t) return msg('Danh mục chưa tải xong, thử lại sau vài giây.', true);
-  preset = null;
-  company = null;
-  type = d.type;
-  tab = t.kind;
-  group = '';
-  sample = d.style_only ? null : { type: d.type, width_mm: d.width_mm, height_mm: d.height_mm, sill_mm: d.kind === 'window' && d.height_mm <= 1900 ? 900 : 0 };
-  fill({ options: d.options, opening_shape: /arch|half/.test(d.opening_shape) ? d.opening_shape : '' });
-  origin = name;
-  render();
-  changed();
-  msg('Đã chuyển mẫu ' + name + ' sang ' + t.vi + '. Chỉnh thông số rồi đặt, hoặc Lưu mẫu để cả công ty dùng.');
-  var on = document.querySelector('.card[aria-pressed=true]');
-  if (on) on.scrollIntoView({ block: 'nearest' });
-}
-function ownChanged() {
-  if (!isFile()) return;
-  company = { file: company.file, doors: company.doors, door: company.door, piece: company.piece, width_mm: number('own_width'), height_mm: number('own_height'), kind: $('own_kind').value, shape: $('opening_shape').value };
-  var row = COMPANY.files.find(function (f) { return f.file === company.file; });
-  if (ready() && !company.piece) {
-    if (row) { row.width_mm = company.width_mm; row.height_mm = company.height_mm; row.kind = company.kind; row.shape = company.shape; }
-    sketchup.company_info(JSON.stringify(company));
-  }
-  render();
-  changed();
+  PICTURES[p.file] = fileUrl(p.picture);
+  if (rawOpen) { clearTimeout(setCompanyPicture.timer); setCompanyPicture.timer = setTimeout(renderRaw, 150); }
 }
 function picking(on) { $('find').setAttribute('aria-pressed', on ? 'true' : 'false'); }
 function setTypes(list) { TYPES = list; $('server').hidden = true; colors(); render(); buttons(); }
@@ -622,9 +726,9 @@ function flipDone() { $('flip').checked = false; }
 
 document.querySelectorAll('[role=tab]').forEach(function (b) { b.onclick = function () { tab = b.dataset.tab; render(); }; });
 ['arch_head', 'hinge', 'swing', 'open_deg', 'leaves', 'casing_faces', 'color', 'flip'].concat(SIZES, OPENING, Object.keys(SCREEN)).forEach(function (id) { $(id).onchange = changed; });
-['own_width', 'own_height', 'own_kind'].forEach(function (id) { $(id).onchange = ownChanged; });
 $('fit').onchange = changed;
-$('opening_shape').onchange = function () { if (isFile()) ownChanged(); else changed(); };
+$('opening_shape').onchange = changed;
+$('hideraw').onclick = function () { panel(false); };
 $('find').onclick = function () { msg(''); sketchup.find(); };
 ['width_mm', 'leaves'].forEach(function (id) { $(id).onchange = function () { render(); changed(); }; });
 $('pick').onclick = function () { send('pick'); };

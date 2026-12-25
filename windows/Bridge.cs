@@ -499,7 +499,7 @@ static partial class Bridge
         "create_boxes", "create_extrusions", "create_walls", "edit_openings", "fit_to_part", "place_doors", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component", "create_section", "update_section", "create_key_board",
-        "place_entourage", "extrude_svg", "crop_image", "read_project", "save_project", "run_ruby"
+        "place_entourage", "extrude_svg", "crop_image", "cover_doors", "read_project", "save_project", "run_ruby"
     };
     static readonly string[] SaveProjectKeys = { "model_token", "record", "base_revision", "image_paths", "locked_sizes", "request_id" };
     const int MaxLockedSizes = 64;
@@ -542,11 +542,12 @@ static partial class Bridge
     const int MaxProjectRecordBytes = 65536;
     static readonly System.Text.RegularExpressions.Regex CropImagePattern = new System.Text.RegularExpressions.Regex(@"\.(png|jpe?g|bmp|tiff?|webp)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     static readonly System.Text.RegularExpressions.Regex ProjectImagePattern = new System.Text.RegularExpressions.Regex(@"\.(png|jpe?g|webp|pdf)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    static readonly string[] CoverKeys = { "id", "how", "name", "kind", "width_mm", "height_mm", "opening_shape", "type", "options" };
     static readonly string[] ReadDrawingKeys = { "path", "mode", "region", "origin_mm", "layers", "types", "expand_blocks", "limit", "layer_roles", "storey" };
     static Map Call(string tool, Map args) {
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view"
-            || tool == "list_extensions" || tool == "select_entities" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model" || tool == "read_project" || tool == "crop_image";
+            || tool == "list_extensions" || tool == "select_entities" || tool == "cover_doors" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model" || tool == "read_project" || tool == "crop_image";
         bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_walls" || tool == "edit_openings" || tool == "fit_to_part" || tool == "place_doors" || tool == "create_mesh"
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
@@ -567,7 +568,7 @@ static partial class Bridge
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : (tool == "save_project" || tool == "place_doors") ? 90 : tool == "read_project" ? 30 : tool == "crop_image" ? 60 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" && args.ContainsKey("views") ? 60 : tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
+        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : (tool == "save_project" || tool == "place_doors") ? 90 : tool == "read_project" ? 30 : (tool == "crop_image" || tool == "cover_doors") ? 60 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" && args.ContainsKey("views") ? 60 : tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
             if (tool == "model_info") {
@@ -594,6 +595,18 @@ static partial class Bridge
                 Require(path.Trim().EndsWith(".dxf", StringComparison.OrdinalIgnoreCase), "Only .dxf files can be read. Save DWG files as DXF first.");
                 foreach (string key in args.Keys) Require(Array.IndexOf(ReadDrawingKeys, key) >= 0, "Unknown read_drawing argument: " + key);
                 foreach (string key in ReadDrawingKeys) if (args.ContainsKey(key)) payload[key] = args[key];
+            } else if (tool == "cover_doors") {
+                foreach (string key in args.Keys) Require(key == "covers", "Unknown cover_doors argument: " + key);
+                if (args.ContainsKey("covers")) {
+                    var covers = Read(args, "covers") as System.Collections.IList;
+                    Require(covers != null && covers.Count >= 1 && covers.Count <= 60, "covers must list 1 to 60 doors.");
+                    foreach (object row in covers) {
+                        var cover = row as Map;
+                        Require(cover != null && Read(cover, "id") is string && ((Read(cover, "how") as string) == "standard" || (Read(cover, "how") as string) == "keep"), "Every cover needs id and how: \"standard\" or \"keep\".");
+                        foreach (string field in cover.Keys) Require(Array.IndexOf(CoverKeys, field) >= 0, "Unknown field of a cover: " + field);
+                    }
+                    payload["covers"] = covers;
+                }
             } else if (tool == "crop_image") {
                 foreach (string key in args.Keys) Require(key == "path" || key == "region", "Unknown crop_image argument: " + key);
                 string p = Read(args, "path") as string;
@@ -1144,6 +1157,12 @@ static partial class Bridge
                               properties = new { name = tagSchema, d = new {type="string", minLength=1, maxLength=60000},
                                   depth_mm = new {type="number", minimum=1, maximum=100000}, height_mm = new {type="number", minimum=1, maximum=100000},
                                   offset_mm = new {type="number", minimum=-100000, maximum=100000}, tag = tagSchema, material = tagSchema } } } } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "cover_doors", description = "Turn the doors a company has as .skp drawings into finished samples of the door library. The user puts doors aside for you in SketchUp (Doors and Windows, tab Cửa công ty, button Nhờ AI). Without covers: lists the doors that wait, each with its id, the size, leaves and type the plugin read, and picture (seen from the front) and picture_3d: look at the pictures. With covers: decides about each. how standard rebuilds it with a type of plan_doors (call plan_doors without openings for the list), so every setting stays editable: give type and options (leaves, materials, profile, ...) as in place_doors. how keep saves the drawing itself, cut out and cleaned: for lattices, carvings and whatever no type matches. Set name, kind, width_mm, height_mm or opening_shape where the plugin read them wrong; width and height are the wall opening. Writes only to the sample folder; the original files and the model are not changed. The user places the samples from the library window.",
+                  inputSchema = new {type="object", additionalProperties=false, properties = new { covers = new { type="array", minItems=1, maxItems=60, items = new { type="object", additionalProperties=false, required=new[]{"id","how"},
+                      properties = new { id = new {type="string", pattern="^s[0-9]{1,6}$"}, how = new {type="string", @enum=new[]{"standard","keep"}}, name = new {type="string", minLength=1, maxLength=60}, kind = new {type="string", @enum=new[]{"door","window"}},
+                          width_mm = new {type="number", minimum=100, maximum=12000}, height_mm = new {type="number", minimum=100, maximum=12000}, opening_shape = new {type="string", @enum=new[]{"rectangular","half_round","low_arch","round"}},
+                          type = new {type="string", pattern="^[a-z][a-z0-9_]{1,40}$"}, options = new {type="object"} } } } } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
             new { name = "crop_image", description = "Cut a region out of an image file on this computer (png, jpg, jpeg, bmp, tif, webp) at its original resolution, to read small dimension text, levels and labels on a drawing or photo that you only see scaled down. region is [left, top, right, bottom] as shares 0 to 1 of the width and height, from the top left (default: the whole image). The longest side of the result is at most 2000 px; a larger region is scaled down, so crop smaller pieces to read fine text. Read-only: writes a PNG to ~/.ai_sketch_bridge/captures/ and returns its path, the source size and the crop in pixels.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"path"},

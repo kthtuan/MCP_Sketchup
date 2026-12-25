@@ -32,6 +32,7 @@ LOCAL_TOOLS = frozenset({
     "delete_entities", "place_component", "read_drawing", "check_clashes",
     "check_model", "create_section", "update_section", "create_key_board",
     "place_entourage", "run_ruby", "extrude_svg", "save_project", "read_project", "crop_image",
+    "cover_doors",
 })
 ALLOWED_REMOTE_TOOLS = frozenset({
     "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
@@ -581,6 +582,25 @@ def crop_image(path: str, region: list[float] | None = None) -> dict:
             raise ValueError("region must be [left, top, right, bottom], each a share from 0 to 1, right > left and bottom > top.")
         payload["region"] = region
     return exchange("crop_image", 60, **payload)
+
+
+COVER_KEYS = {"id", "how", "name", "kind", "width_mm", "height_mm", "opening_shape", "type", "options"}
+
+
+@mcp.tool()
+def cover_doors(covers: list[dict] | None = None) -> dict:
+    """Turn the doors a company has as .skp drawings into finished samples of the door library. The user puts doors aside for you in SketchUp (Doors and Windows, tab Cửa công ty, button Nhờ AI). Without covers: lists the doors that wait, each with its id, the size, leaves and type the plugin read, and picture (seen from the front) and picture_3d: look at the pictures. With covers: decides about each. how standard rebuilds it with a type of plan_doors (call plan_doors without openings for the list), so every setting stays editable: give type and options (leaves, materials, profile, ...) as in place_doors. how keep saves the drawing itself, cut out and cleaned: for lattices, carvings and whatever no type matches. Set name, kind, width_mm, height_mm or opening_shape where the plugin read them wrong; width and height are the wall opening. Writes only to the sample folder; the original files and the model are not changed. The user places the samples from the library window."""
+    if covers is None:
+        return exchange("cover_doors", 60)
+    if not isinstance(covers, list) or not 1 <= len(covers) <= 60:
+        raise ValueError("covers must list 1 to 60 doors.")
+    for cover in covers:
+        if not isinstance(cover, dict) or not isinstance(cover.get("id"), str) or cover.get("how") not in ("standard", "keep"):
+            raise ValueError('Every cover needs id and how: "standard" or "keep".')
+        unknown = set(cover) - COVER_KEYS
+        if unknown:
+            raise ValueError(f"Unknown field of a cover: {sorted(unknown)[0]}")
+    return exchange("cover_doors", 60, covers=covers)
 
 
 MAX_PROJECT_RECORD_BYTES = 65536

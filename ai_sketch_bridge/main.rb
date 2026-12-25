@@ -14,6 +14,7 @@ Sketchup.require('ai_sketch_bridge/gateway_call')
 Sketchup.require('ai_sketch_bridge/door_library')
 Sketchup.require('ai_sketch_bridge/company_doors')
 Sketchup.require('ai_sketch_bridge/door_reader')
+Sketchup.require('ai_sketch_bridge/door_samples')
 Sketchup.require('ai_sketch_bridge/door_units')
 Sketchup.require('ai_sketch_bridge/create_walls')
 Sketchup.require('ai_sketch_bridge/plan_check')
@@ -60,6 +61,7 @@ module AISketchBridge
     File.expand_path('door_library.rb', EXTENSION_ROOT),
     File.expand_path('company_doors.rb', EXTENSION_ROOT),
     File.expand_path('door_reader.rb', EXTENSION_ROOT),
+    File.expand_path('door_samples.rb', EXTENSION_ROOT),
     File.expand_path('door_units.rb', EXTENSION_ROOT),
     File.expand_path('create_walls.rb', EXTENSION_ROOT),
     File.expand_path('plan_check.rb', EXTENSION_ROOT),
@@ -103,7 +105,7 @@ module AISketchBridge
       delete_entities place_component setup_tags
       create_section update_section create_key_board
       place_entourage run_ruby extrude_svg
-      save_project read_project crop_image
+      save_project read_project crop_image cover_doors
     ]
   end
 
@@ -630,6 +632,10 @@ module AISketchBridge
       extrude_svg(model, request)
     when 'crop_image'
       ImageCrop.crop(request)
+    when 'cover_doors'
+      answer = request['covers'] ? DoorSamples.cover(request['covers'], DoorDialog.known_types) : DoorSamples.overview
+      DoorDialog.samples_changed if request['covers']
+      answer
     when 'read_project'
       Project.read(model)
     when 'save_project'

@@ -9,7 +9,7 @@ require 'fileutils'
 module AISketchBridge
   module CompanyDoors
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TYPE SHAPES SHARED MAX_FILES MAX_SCAN MAX_SECONDS MAX_FACES WINDOW_NAME DOOR_NAME DOOR_WORDS NOT_DOORS OTHER_FOLDERS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TYPE SHAPES SHARED MAX_FILES MAX_SCAN MAX_SECONDS MAX_FACES MAX_DOOR READ_SECONDS MAX_DEPTH WINDOW_NAME DOOR_NAME DOOR_WORDS NOT_DOORS OTHER_FOLDERS].each { |c| remove_const(c) if const_defined?(c, false) }
     TYPE = 'company_file'.freeze
     SHAPES = %w[rectangular half_round low_arch].freeze
     SHARED = 'ai_sketch_doors.json'.freeze
@@ -17,6 +17,10 @@ module AISketchBridge
     MAX_SCAN = 5000
     MAX_SECONDS = 4
     MAX_FACES = 40_000
+    # One door on its own may have more, as carved ones do; after so many seconds only sizes are read.
+    MAX_DOOR = 250_000
+    READ_SECONDS = 30
+    MAX_DEPTH = 6
     WINDOW_NAME = %r{window|cửa sổ|cua so|vách|vach|(\A|/)w\d|\bcs\b}i.freeze
     DOOR_NAME = %r{door|cửa đi|cua di|(\A|/)d\d}i.freeze
 
@@ -44,8 +48,13 @@ module AISketchBridge
       end
 
       def folder=(path)
-        write_json(settings_file, { 'folder' => path && path.tr('\\', '/') })
+        remember_setting('folder', path && path.tr('\\', '/'))
       end
+
+      # What this computer keeps about the doors of the office: the folder that is shown, and where the
+      # finished samples go.
+      def setting(name) = (read_json(settings_file) || {})[name]
+      def remember_setting(name, value) = write_json(settings_file, (read_json(settings_file) || {}).merge(name => value).compact)
 
       # Takes what the user picked or pasted: a folder, or a .skp file in it. Returns the file, relative
       # to the folder, when it was one. The dialogs of Windows show either folders or files, never both.
@@ -116,6 +125,8 @@ module AISketchBridge
 
       # The full path of a file of the folder; nothing outside of it.
       def path(rel)
+        return DoorSamples.path(rel) if rel.is_a?(String) && rel.start_with?(DoorSamples::HERE)
+
         root = folder or raise 'Chưa chọn thư mục cửa của công ty.'
         ok = rel.is_a?(String) && rel =~ /\.skp\z/i && !rel.start_with?('/', '\\') && rel !~ /\A[a-z]:/i && !rel.split(%r{[/\\]}).include?('..')
         raise ArgumentError, 'The file must be a .skp inside the company door folder.' unless ok
@@ -149,6 +160,8 @@ module AISketchBridge
       # name. A name that says both, or neither, is settled by the height.
       def guess(rel, bounds)
         width, height = facing(bounds).values_at(:width, :height)
+        raise ArgumentError, "File này quá nhỏ (#{width.round} × #{height.round} mm), có thể sai đơn vị khi nhập. Mở file, phóng lên đúng cỡ rồi lưu lại." if [width, height].max < 200 && [width, height].min > 5
+
         window = guess_kind(rel, height) == 'window'
         # A door stands on the floor with all it has, also when its trims go round below.
         height = bounds[:max][2] - bounds[:foot] if !window && bounds[:foot]
@@ -198,6 +211,22 @@ module AISketchBridge
         write_json(shared_file, shared.merge('presets' => list))
       end
 
+      def read_json(file)
+        File.file?(file) ? JSON.parse(File.read(file, encoding: 'UTF-8')) : nil
+      rescue JSON::ParserError, SystemCallError
+        nil
+      end
+
+      def write_json(file, value)
+        FileUtils.mkdir_p(File.dirname(file))
+        part = "#{file}.#{Process.pid}.part"
+        File.write(part, JSON.pretty_generate(value), encoding: 'UTF-8')
+        File.rename(part, file)
+      rescue SystemCallError => e
+        File.delete(part) if part && File.file?(part)
+        raise "Không ghi được #{file}: #{e.message}"
+      end
+
       # The options a company file has in the spec of its unit.
       def options(spec)
         o = spec['options'] || {}
@@ -205,7 +234,7 @@ module AISketchBridge
         raise ArgumentError, 'A company file needs options.file and options.own_mm [width, height].' unless o['file'].is_a?(String) && own.is_a?(Array) && own.size == 2 && own.all? { |v| size?(v) }
 
         piece = o['piece_mm']
-        raise ArgumentError, 'options.piece_mm must be [left, front, right, back] in mm.' unless piece.nil? || (piece.is_a?(Array) && piece.size == 4 && piece.all? { |v| v.is_a?(Numeric) && v.finite? })
+        raise ArgumentError, 'options.piece_mm must be [left, front, right, back] in mm, and may add [bottom, top].' unless piece.nil? || (piece.is_a?(Array) && [4, 6].include?(piece.size) && piece.all? { |v| v.is_a?(Numeric) && v.finite? })
 
         { file: o['file'], own: own, kind: o['kind'] == 'window' ? 'window' : 'door', piece: piece }
       end
@@ -314,16 +343,80 @@ module AISketchBridge
         { min: low, max: high, whole: true }
       end
 
-      # What is in a file, read by loading it and taking it out again: its frame, and every door in it.
+      # What is in a file, read by loading it and taking it out again: a row for every door in it, the upper
+      # ones first, from left to right.
       def study(model, rel, types)
         model.start_operation('Measure door file', true)
         begin
           definition = load(model, rel)
           all = faces(definition)
-          { bounds: bounds(definition, all), doors: all ? DoorReader.read(all, rel, types, run?(definition, rel)) : [] }
+          run = run?(definition, rel)
+          stop = Time.now + READ_SECONDS
+          doors = (groups(definition) || (all ? [all] : chunks(definition))).flat_map do |part|
+            part = Time.now < stop && collect(part[:nodes], MAX_DOOR) || part if part.is_a?(Hash)
+            next [heavy(part, rel)].compact if part.is_a?(Hash)
+
+            DoorReader.read(part, rel, types, run) do |row, *front|
+              row['faces'] = front[0].size if front[0].size > MAX_FACES
+              row['picture'] = draw(rel, row, *front)
+            end
+          end
+          # Signs and scraps next to the doors.
+          high = doors.map { |d| d['height_mm'] }.max
+          doors = doors.reject { |d| d['height_mm'] < high * 0.5 }
+          doors = [alone(rel, bounds(definition, all))] if doors.empty?
+          known = info(rel) if doors.size == 1
+          doors[0].merge!(known.slice('width_mm', 'height_mm', 'kind'), 'opening_shape' => known['shape']) if known
+          doors.first(DoorReader::MAX_PIECES).sort_by { |d| d['piece_mm'] ? [-(d['piece_mm'][4] / DoorReader::TIER).round, d['piece_mm'][0]] : [0, 0] }
         ensure
           model.abort_operation
         end
+      end
+
+      # A file with a group for every door, whatever else is around those groups. Nil for any other.
+      def groups(definition)
+        level = nodes(definition.entities, Geom::Transformation.new, nil)
+        MAX_DEPTH.times { level = open_node(level[0]) if level.size == 1 }
+        doors, left = DoorReader.stands(level) { |n| open_node(n) }
+        doors && [*doors, *(left.empty? ? [] : [left])].map { |list| boxed(list) }
+      end
+
+      # The faces of a file that is too large to be read in one go, door by door: its groups are told apart
+      # by their boxes, and opened as far as it takes. What stays too large comes as its box and nodes.
+      def chunks(definition)
+        count = Hash.new { |h, d| h[d] = d.entities.sum { |e| e.is_a?(Sketchup::Face) ? 1 : e.respond_to?(:definition) ? h[e.definition] : 0 } }
+        out = []
+        queue = [[nodes(definition.entities, Geom::Transformation.new, nil), 0]]
+        until queue.empty?
+          found, depth = queue.shift
+          DoorReader.split(found).each do |part|
+            size = part.sum { |n| n[:node][0].is_a?(Sketchup::Face) ? 1 : n[:node][0].respond_to?(:definition) ? count[n[:node][0].definition] : 0 }
+            if size <= MAX_FACES
+              out << collect(part.map { |n| n[:node] })
+            elsif depth < MAX_DEPTH && part.any? { |n| n[:node][0].respond_to?(:definition) }
+              queue << [part.flat_map { |n| open_node(n) }, depth + 1]
+            else
+              out << boxed(part)
+            end
+          end
+        end
+        out.reject { |part| part.is_a?(Array) && part.empty? }
+      end
+
+      # A file in which no door was found on its own: all of it, or the reason why it is none.
+      def alone(rel, box)
+        size = guess(rel, box)
+        size.merge('opening_shape' => size.delete('shape'), 'leaves' => 1, 'glass' => 0, 'options' => {})
+      end
+
+      # What can be said of a door that has too many faces to be read: its size.
+      def heavy(box, rel)
+        size = facing(box)
+        return unless size[:width].between?(300, 12_000) && size[:height].between?(DoorReader::TIER, 6000)
+
+        { 'width_mm' => size[:width].round, 'height_mm' => size[:height].round, 'depth_mm' => size[:depth].round, 'kind' => guess_kind(rel, size[:height]), 'leaves' => 1, 'glass' => 0,
+          'opening_shape' => 'rectangular', 'measured' => 'whole', 'heavy' => true, 'options' => {},
+          'piece_mm' => [*box[:min].first(2), *box[:max].first(2), box[:min][2], box[:max][2]].map { |v| v.round(1) } }
       end
 
       # Whether a file was drawn with Profile Builder: a row of any length, whose sizes mean nothing.
@@ -334,14 +427,35 @@ module AISketchBridge
       end
 
       # One door out of a file that holds several: a copy without the others. piece: where it lies in the
-      # file, [left, front, right, back] in mm.
+      # file, [left, front, right, back, bottom, top] in mm.
       def piece(model, source, piece)
         copy = model.definitions.add("#{source.name} 1")
         copy.entities.add_instance(source, Geom::Transformation.new).explode
-        prune(copy.entities, Geom::Transformation.new, piece)
+        prune(copy.entities, Geom::Transformation.new, piece) if piece
         raise 'Không tách được cửa này khỏi file.' if copy.bounds.empty?
 
         copy
+      end
+
+      # Leaves a door as it stands in a building: without what is hidden, notes, and the lines of a plan
+      # drawn on the floor, and without tags of its own, so it follows the tag of the unit.
+      def clean(model, definition)
+        floor = definition.bounds.min.z.to_mm + 5
+        seen = {}
+        queue = [[definition, Geom::Transformation.new]]
+        until queue.empty?
+          found, at = queue.pop
+          next if seen[found]
+
+          seen[found] = true
+          gone, rest = found.entities.to_a.partition { |e| litter?(e, at, floor) }
+          gone.each { |e| e.locked = false if e.respond_to?(:locked=) }
+          found.entities.erase_entities(gone.select(&:valid?)) unless gone.empty?
+          rest.select(&:valid?).each do |e|
+            e.layer = model.layers[0] unless e.layer == model.layers[0]
+            queue << [e.definition, at * e.transformation] if e.respond_to?(:definition)
+          end
+        end
       end
 
       # Without accents, and with the signs that stand for spaces in names as spaces.
@@ -350,41 +464,86 @@ module AISketchBridge
       end
 
       # The visible faces of a file for the reader, in mm. Nil for a file with too many to go through.
-      def faces(definition)
+      def faces(definition, most = MAX_FACES)
+        identity = Geom::Transformation.new
+        collect(definition.entities.map { |e| [e, identity, nil] }, most)
+      end
+
+      private
+
+      # Some groups and faces with the box around them all.
+      def boxed(list)
+        corners = list.flat_map { |n| n[:loops][0] }
+        low, high = (0..2).map { |i| corners.map { |p| p[i] }.minmax }.transpose
+        { min: low, max: high, whole: true, nodes: list.map { |n| n[:node] } }
+      end
+
+      # rows: [entity, transformation of what holds it, material it takes over].
+      def collect(rows, most = MAX_FACES)
         out = []
-        queue = [[definition.entities, Geom::Transformation.new, nil]]
+        queue = rows.dup
         looks = Hash.new { |h, m| h[m] = look_of(m) }
         until queue.empty?
-          entities, at, painted = queue.pop
-          entities.each do |e|
-            next if e.hidden? || (e.layer && !e.layer.visible?)
+          e, at, painted = queue.pop
+          next if unseen?(e)
 
-            if e.is_a?(Sketchup::Face)
-              return nil if out.size >= MAX_FACES
+          if e.is_a?(Sketchup::Face)
+            return nil if out.size >= most
 
-              loops = [e.outer_loop, *(e.loops - [e.outer_loop])].map { |l| l.vertices.map { |v| v.position.transform(at).to_a.map(&:to_mm) } }
-              out << { loops: loops }.merge(looks[e.material || painted || e.back_material])
-            elsif e.respond_to?(:definition)
-              queue << [e.definition.entities, at * e.transformation, e.material || painted]
-            end
+            loops = [e.outer_loop, *(e.loops - [e.outer_loop])].map { |l| l.vertices.map { |v| v.position.transform(at).to_a.map(&:to_mm) } }
+            out << { loops: loops }.merge(looks[e.material || painted || e.back_material])
+          elsif e.respond_to?(:definition)
+            inner = at * e.transformation
+            e.definition.entities.each { |k| queue << [k, inner, e.material || painted] }
           end
         end
         out
       end
 
-      private
+      def litter?(entity, at, floor)
+        case entity
+        when Sketchup::Face then unseen?(entity)
+        when Sketchup::Edge then entity.faces.empty? && extents(entity, at)[2][1] < floor
+        else !entity.respond_to?(:definition) || entity.is_a?(Sketchup::Image) || unseen?(entity)
+        end
+      end
+
+      def unseen?(entity) = entity.hidden? || (entity.layer && !entity.layer.visible?)
+
+      # Faces and groups as their boxes, in the form the reader cuts: { loops: [[low, high]], node: }.
+      def nodes(entities, at, painted)
+        entities.filter_map do |e|
+          next if unseen?(e) || !(e.is_a?(Sketchup::Face) || e.respond_to?(:definition))
+
+          { loops: [extents(e, at).transpose], node: [e, at, painted] }
+        end
+      end
+
+      def open_node(node)
+        e, at, painted = node[:node]
+        e.respond_to?(:definition) ? nodes(e.definition.entities, at * e.transformation, e.material || painted) : [node]
+      end
+
+      # Writes the picture of one door of a file. Nil when it cannot be drawn: then it is shown by its size.
+      def draw(rel, row, faces, width, height)
+        out = picture_file(path(rel)).sub(/\.png\z/, "-#{Digest::SHA256.hexdigest(row['piece_mm'].inspect)[0, 8]}.png")
+        unless File.file?(out)
+          FileUtils.mkdir_p(File.dirname(out))
+          File.binwrite(out, AISketchBridge.png_bytes(*DoorReader.picture(faces, width, height)))
+        end
+        out
+      rescue SystemCallError
+        nil
+      end
 
       # Takes out what lies beside the piece. A group that reaches over it is taken apart in turn.
       def prune(entities, at, piece)
-        left, front, right, back = piece
-        out, over = entities.to_a.partition do |e|
-          x, y = plan_extent(e, at)
-          x[1] < left - 1 || x[0] > right + 1 || y[1] < front - 1 || y[0] > back + 1
-        end
+        left, front, right, back, bottom, top = piece
+        bounds = [[left, right], [front, back], *(top ? [[bottom, top]] : [])]
+        out, over = entities.to_a.partition { |e| extents(e, at).zip(bounds).any? { |(a, b), (c, d)| d && (b < c - 1 || a > d + 1) } }
         over.each do |e|
-          x, y = plan_extent(e, at)
           next unless e.respond_to?(:definition)
-          next if x[0] > left - 20 && x[1] < right + 20 && y[0] > front - 20 && y[1] < back + 20
+          next if extents(e, at).zip(bounds).all? { |(a, b), (c, d)| d.nil? || (a > c - 20 && b < d + 20) }
 
           e.make_unique
           prune(e.definition.entities, at * e.transformation, piece)
@@ -392,12 +551,12 @@ module AISketchBridge
         entities.erase_entities(out.select(&:valid?)) unless out.empty?
       end
 
-      # From where to where an entity goes along x and y of the file, in mm.
-      def plan_extent(entity, at)
+      # From where to where an entity goes along x, y and z of the file, in mm.
+      def extents(entity, at)
         box = entity.respond_to?(:definition) ? entity.definition.bounds : entity.bounds
         at *= entity.transformation if entity.respond_to?(:definition)
         corners = Array.new(8) { |i| box.corner(i).transform(at) }
-        [corners.map { |p| p.x.to_mm }.minmax, corners.map { |p| p.y.to_mm }.minmax]
+        [corners.map { |p| p.x.to_mm }.minmax, corners.map { |p| p.y.to_mm }.minmax, corners.map { |p| p.z.to_mm }.minmax]
       end
 
       def look_of(material)
@@ -473,22 +632,6 @@ module AISketchBridge
         Dir.children(dir, encoding: 'UTF-8').sort_by(&:downcase)
       rescue SystemCallError
         []
-      end
-
-      def read_json(file)
-        File.file?(file) ? JSON.parse(File.read(file, encoding: 'UTF-8')) : nil
-      rescue JSON::ParserError, SystemCallError
-        nil
-      end
-
-      def write_json(file, value)
-        FileUtils.mkdir_p(File.dirname(file))
-        part = "#{file}.#{Process.pid}.part"
-        File.write(part, JSON.pretty_generate(value), encoding: 'UTF-8')
-        File.rename(part, file)
-      rescue SystemCallError => e
-        File.delete(part) if part && File.file?(part)
-        raise "Không ghi được #{file}: #{e.message}"
       end
     end
   end

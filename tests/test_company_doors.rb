@@ -3,6 +3,7 @@
 require 'tmpdir'
 module AISketchBridge; end
 require_relative '../ai_sketch_bridge/company_doors'
+require_relative '../ai_sketch_bridge/door_samples'
 C = AISketchBridge::CompanyDoors
 
 def check(label, ok, detail = nil)

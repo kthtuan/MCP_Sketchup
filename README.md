@@ -105,7 +105,7 @@ Trong LayOut, đặt khung nhìn ở chế độ **Hybrid** hoặc **Raster**; c
 
 ## Công cụ MCP
 
-Plugin có **36 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs). Cách dùng và giới hạn của từng công cụ: [Công cụ MCP](https://github.com/kthtuan/MCP_Sketchup/wiki/Cong-cu-MCP).
+Plugin có **37 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs). Cách dùng và giới hạn của từng công cụ: [Công cụ MCP](https://github.com/kthtuan/MCP_Sketchup/wiki/Cong-cu-MCP).
 
 | Công việc | Công cụ |
 | --- | --- |
@@ -117,6 +117,7 @@ Plugin có **36 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gate
 | Chỉnh sửa | `edit_openings`, `place_doors`, `fit_to_part`, `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Tổ chức mô hình và thư viện | `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
 | Hồ sơ dự án và đọc ảnh | `save_project`, `read_project`, `crop_image` |
+| Mẫu cửa của công ty | `cover_doors` |
 | Script Ruby (tắt sẵn) | `run_ruby` |
 
 Bốn điểm nên biết trước khi giao việc cho AI:
