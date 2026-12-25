@@ -47,6 +47,22 @@ Dir.mktmpdir do |tmp|
   ['../x.skp', '/etc/x.skp', 'C:/x.skp', 'Cửa đi\\..\\..\\x.skp', 'a.skb', nil].each { |f| refused("not #{f.inspect}", /inside the company door folder/) { C.path(f) } }
   refused('a file that is gone', /Không thấy file/) { C.path('gone.skp') }
 
+  # What the file dialog and the path field give.
+  File.delete(File.join(root, C::SHARED))
+  C.folder = nil
+  check('pointing at a file takes its folder', C.choose(File.join(root, 'Cửa đi/D 01.skp').tr('/', '\\')) == 'D 01.skp' && C.folder == File.join(root, 'Cửa đi') && C.files['files'].size == 1)
+  check('one folder up', C.above == root)
+  check('a pasted folder, in quotes, with a slash at the end', C.choose(" \"#{root}/\" ").nil? && C.folder == root)
+  refused('a path that is not there', /Không thấy thư mục/) { C.choose(File.join(tmp, 'nowhere')) }
+  refused('a file that is not there', /Không thấy file/) { C.choose(File.join(root, 'nothing.skp')) }
+  refused('nothing at all', /Chưa có đường dẫn/) { C.choose(' ""') }
+  check('a wrong path leaves the folder alone', C.folder == root)
+  C.folder = '/'
+  check('nothing above the top', C.above.nil?)
+  C.folder = root
+  %w[1035502 1035777].each { |d| FileUtils.mkdir_p(File.join(root, d)) && File.write(File.join(root, d, '3D.skp'), '') }
+  check('files of the same name are told apart by their folder', C.files['files'].map { |f| f['name'] }.then { |n| n.include?('1035502 / 3D') && n.include?('1035777 / 3D') && n.include?('D 01') })
+
   FileUtils.mkdir_p(File.join(root, 'many'))
   (C::MAX_FILES + 5).times { |i| File.write(File.join(root, 'many', "#{i}.skp"), '') }
   check('a very large folder is cut off and says so', C.files.then { |r| r['files'].size == C::MAX_FILES && r['more'] })

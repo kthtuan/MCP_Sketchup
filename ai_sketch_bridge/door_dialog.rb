@@ -27,6 +27,8 @@ module AISketchBridge
         @dialog.add_action_callback('save_preset') { |_c, json| guard { save_preset(JSON.parse(json)) } }
         @dialog.add_action_callback('find') { |_c| guard { find_doors } }
         @dialog.add_action_callback('company_folder') { |_c| guard { choose_folder } }
+        @dialog.add_action_callback('company_path') { |_c, path| guard { use_folder(path) } }
+        @dialog.add_action_callback('company_up') { |_c| guard { use_folder(CompanyDoors.above) } }
         @dialog.add_action_callback('company_refresh') { |_c| guard { push_company } }
         @dialog.add_action_callback('company_file') { |_c, rel| guard { company_file(rel) } }
         @dialog.add_action_callback('company_info') { |_c, json| guard { company_info(JSON.parse(json)) } }
@@ -185,18 +187,23 @@ module AISketchBridge
       # --- doors of the office
       def choose_folder
         at = CompanyDoors.folder
-        path = at && File.directory?(at) ? UI.select_directory(title: 'Thư mục cửa .skp của công ty', directory: at) : UI.select_directory(title: 'Thư mục cửa .skp của công ty')
-        return unless path.is_a?(String) && !path.empty?
+        # Any file of the folder: the dialog for folders shows no files, so a folder of doors looks empty in it.
+        path = UI.openpanel('Chọn một file cửa .skp bất kỳ, cả thư mục chứa nó sẽ được nạp', at && File.directory?(at) ? at : '', 'SketchUp|*.skp||')
+        use_folder(path) if path.is_a?(String) && !path.empty?
+      end
 
-        CompanyDoors.folder = path
+      # Shows the folder of this path. A file that was pointed at is chosen at once.
+      def use_folder(path)
+        file = CompanyDoors.choose(path)
         push_company
+        js('companyChosen', file) if file
       end
 
       # The list at once, then the pictures one by one: reading them from a network takes a while.
       def push_company
         stop_pictures
         list = CompanyDoors.files
-        js('setCompany', { 'folder' => CompanyDoors.folder, 'files' => list['files'], 'more' => list['more'] })
+        js('setCompany', { 'folder' => CompanyDoors.folder, 'files' => list['files'], 'more' => list['more'], 'up' => !CompanyDoors.above.nil? })
         js('setPresets', presets)
         left = list['files'].map { |f| f['file'] }
         @picture_timer = UI.start_timer(0.05, true) do
@@ -262,7 +269,7 @@ module AISketchBridge
         DoorLibrary.check_tag_map(tag_map) if tag_map
         done = AISketchBridge.door_commit(model, targets, tag_map)
         kinds = done['types'].map { |t| "#{t['code']} (#{DoorLibrary.size_text(t)})" }
-        say((["Đã dựng #{done['placements'].size} cửa: #{kinds.first(6).join(', ')}. Ctrl+Z để trả lại."] + done['notes'].first(3)).join(' '))
+        say((["Đã dựng #{done['placements'].size} cửa: #{kinds.first(6).join(', ')}. Ctrl+Z để trả lại."] + done['notes'].first(3).map { |n| DoorLibrary.note_in_vietnamese(n) }).join(' '))
         push_selection
       end
 
