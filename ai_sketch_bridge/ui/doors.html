@@ -281,14 +281,15 @@ function isFile() { return type === FROM_FILE && !!company; }
 function ready() { return !!type && (type !== FROM_FILE || !!(company && company.width_mm && company.height_mm)); }
 // The choice for a file: the opening takes its size, unless another size was typed or it is to be stretched.
 function fileChoice() {
-  var own = [company.width_mm, company.height_mm], sill = company.kind === 'window' ? 900 : 0, fixed = $('fit').value === 'own';
+  var own = [company.width_mm, company.height_mm], sill = company.kind === 'window' && company.height_mm <= 1900 ? 900 : 0, fixed = $('fit').value === 'own';
   var out = { type: FROM_FILE, kind: company.kind, options: { file: company.file, own_mm: own, kind: company.kind } };
   put(out, 'opening_shape', $('opening_shape').value);
   put(out, 'width_mm', number('width_mm') || (fixed ? own[0] : undefined));
   put(out, 'height_mm', number('height_mm') || (fixed ? own[1] : undefined));
   put(out, 'sill_mm', number('sill_mm'));
   out.cut = { width_mm: own[0], height_mm: own[1], sill_mm: sill };
-  out.stand = company.kind === 'window' ? 'sill' : 'floor';
+  // A window as high as a door stands on the floor.
+  out.stand = sill ? 'sill' : 'floor';
   return out;
 }
 // The colours that suit the type, then every material of the file.
@@ -388,7 +389,8 @@ function sizes() {
   if (t && t.group === 'block') $('frame_mm').parentNode.hidden = true;
   $('ownhint').hidden = !file;
   $('ownhint').textContent = !file ? '' : !ready() ? 'Đang đọc file…'
-    : (company.measured ? 'Cỡ ' + company.width_mm + ' × ' + company.height_mm + ' là đo cả khối, gồm cả nẹp nếu có. Nhập đúng cỡ ô tường của mẫu này một lần, các máy khác sẽ dùng theo. ' : '')
+    : (company.measured ? 'Cỡ ' + company.width_mm + ' × ' + company.height_mm
+      + (company.measured === 'frame' ? ' là đo theo khung cửa trong file. Nếu chưa đúng, nhập lại cỡ ô tường' : ' là đo cả khối vì không thấy rõ khung. Nhập đúng cỡ ô tường') + ' của mẫu này một lần, các máy khác sẽ dùng theo. ' : '')
     + ($('fit').value === 'own' ? 'Ô trên tường sẽ đổi theo cỡ mẫu, cửa giữ nguyên hình.' : 'Cửa sẽ bị kéo theo ô, bề rộng khung và nẹp cũng giãn theo.');
 }
 // Which openings the type can stand in, and what happens to a rectangular one.
