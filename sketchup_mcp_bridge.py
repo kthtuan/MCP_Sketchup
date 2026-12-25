@@ -435,13 +435,17 @@ OpeningShape = Literal["arched", "half_round", "low_arch", "rectangular", "round
 class DoorOpening(BaseModel):
     model_config = ConfigDict(extra="forbid")
     wall_id: str = Field(min_length=1, max_length=64)
-    opening_id: str = Field(pattern=r"^o[0-9]{1,3}$")
+    opening_id: str | None = Field(default=None, pattern=r"^o[0-9]{1,3}$")
+    from_mm: float | None = None
     type: DoorType | None = None
     hinge: Literal["left", "right", "both"] | None = None
     swing: Literal["in", "out"] | None = None
     open_deg: float | None = Field(default=None, ge=0, le=90)
     flip: bool | None = None
     opening_shape: OpeningShape | None = None
+    width_mm: float | None = Field(default=None, ge=50)
+    height_mm: float | None = Field(default=None, ge=50)
+    sill_mm: float | None = Field(default=None, ge=0)
     options: dict | None = None
 
 
@@ -461,17 +465,20 @@ def place_doors(
     open_deg: float | None = Field(default=None, ge=0, le=90),
     flip: bool | None = None,
     opening_shape: OpeningShape | None = None,
+    width_mm: float | None = Field(default=None, ge=50),
+    height_mm: float | None = Field(default=None, ge=50),
+    sill_mm: float | None = Field(default=None, ge=0),
     options: dict | None = None,
     tag_map: dict[str, str] | None = None,
     dry_run: bool | None = None,
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Put doors and windows of the type library into the openings of walls, and change them in place later: another type, size, hinge side or options is a rebuild, never a stretch. plan_doors without openings lists the types with their size limits (needs the planning server, like every type). Choose the openings with wall_ids (every opening of these walls), openings (single ones: wall_id and opening_id as inspect_entities lists them), door_ids (units placed before), selection: true (what the user selected in SketchUp) or all: true. Give door_type and window_type for all of them, or type for one kind or one opening. The size comes from the opening itself, so openings of different sizes go in one call; equal ones share a component and a code (D1, W1). options takes the fields of plan_door_window: profile, materials, casing, leaves, handle, leaf_design... flip: true swaps outside and inside. A unit already in the opening is replaced where it stands; anything else in it is reported and left alone. Arched and round openings are read from the wall and get frame, leaves and glass on the same arc (types with opening arched or round need such an opening). opening_shape first gives the opening another shape in its own width and height: arched (keeps an arch that is there, else half_round), half_round, low_arch, rectangular, or round (a circle about its middle). After moving or resizing an opening call it again with door_ids and no type. tag_map puts parts on the tags of the company template, such as {"A-DOOR": "Doors"}; the file remembers it. dry_run: true lists the openings, their sizes and what stands in them without building. One question to the user, one Undo."""
+    """Put doors and windows of the type library into the openings of walls, and change them in place later: another type, size, hinge side or options is a rebuild, never a stretch. plan_doors without openings lists the types with their size limits (needs the planning server, like every type). Choose the openings with wall_ids (every opening of these walls), openings (single ones: wall_id and opening_id as inspect_entities lists them; or, to cut a new opening into solid wall, wall_id with from_mm = its left jamb measured from the start of the wall, width_mm, height_mm and sill_mm), door_ids (units placed before), selection: true (what the user selected in SketchUp) or all: true. Give door_type and window_type for all of them, or type for one kind or one opening. The size comes from the opening itself, so openings of different sizes go in one call; width_mm, height_mm and sill_mm change the opening and its unit together (width about its middle); equal ones share a component and a code (D1, W1). options takes the fields of plan_door_window: profile, materials, casing, leaves, handle, leaf_design... flip: true swaps outside and inside. A unit already in the opening is replaced where it stands; anything else in it is reported and left alone. Arched and round openings are read from the wall and get frame, leaves and glass on the same arc (types with opening arched or round need such an opening). opening_shape first gives the opening another shape in its own width and height: arched (keeps an arch that is there, else half_round), half_round, low_arch, rectangular, or round (a circle about its middle). After moving or resizing an opening call it again with door_ids and no type. tag_map puts parts on the tags of the company template, such as {"A-DOOR": "Doors"}; the file remembers it. dry_run: true lists the openings, their sizes and what stands in them without building. One question to the user, one Undo."""
     if not (wall_ids or door_ids or openings or selection or all):
         raise ValueError("Say which openings: wall_ids, openings, door_ids, selection: true or all: true.")
     given = {
         "wall_ids": wall_ids, "door_ids": door_ids, "selection": selection, "all": all, "door_type": door_type, "window_type": window_type,
-        "type": type, "hinge": hinge, "swing": swing, "open_deg": open_deg, "flip": flip, "opening_shape": opening_shape, "options": options, "tag_map": tag_map, "dry_run": dry_run,
+        "type": type, "hinge": hinge, "swing": swing, "open_deg": open_deg, "flip": flip, "opening_shape": opening_shape, "width_mm": width_mm, "height_mm": height_mm, "sill_mm": sill_mm, "options": options, "tag_map": tag_map, "dry_run": dry_run,
         "openings": [o.model_dump(mode="json", exclude_none=True) for o in openings] if openings else None,
     }
     return exchange("place_doors", 90, request_id=request_id, model_token=model_token, **{k: v for k, v in given.items() if v is not None})

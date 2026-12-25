@@ -671,7 +671,7 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
     await mod.callLocalTool('fit_to_part', { model_token: 'd'.repeat(32) + ':1', fits });
     assert.deepEqual(seen[3].fits, fits);
     await assert.rejects(() => mod.callLocalTool('fit_to_part', { model_token: 'd'.repeat(32) + ':1', fits: [] }), /fits/);
-    const doors = { openings: [{ wall_id: '42', opening_id: 'o1', type: 'alu_door', flip: true, opening_shape: 'half_round' }], all: true, door_type: 'wood_flat', options: { profile: { frame_mm: 60 } }, tag_map: { 'A-DOOR': 'Cửa đi' } };
+    const doors = { openings: [{ wall_id: '42', opening_id: 'o1', type: 'alu_door', flip: true, opening_shape: 'half_round' }, { wall_id: '42', from_mm: 2500, width_mm: 900, height_mm: 2200, type: 'wood_flat' }], width_mm: 1000, sill_mm: 0, all: true, door_type: 'wood_flat', options: { profile: { frame_mm: 60 } }, tag_map: { 'A-DOOR': 'Cửa đi' } };
     await mod.callLocalTool('place_doors', { model_token: 'd'.repeat(32) + ':1', ...doors });
     for (const k of Object.keys(doors)) assert.deepEqual(seen[4][k], doors[k]);
     assert.ok(seen[4].deadline - Date.now() / 1000 > 80, 'planning and building get more time');

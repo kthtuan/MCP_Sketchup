@@ -96,6 +96,18 @@ refused('a circle on the floor', /stay above the bottom/) { W.change(blank, [{ '
 check('each shape from a rectangle') { %w[half_round low_arch rectangular round arched].map { |s| W.reshape(W.change(wall, [{ 'from_mm' => 3000, 'to_mm' => 3900, 'sill_mm' => 900, 'head_mm' => 2100 }]).last, s, 0.0).values_at(:shape, :rise) }.map { |s, r| [s, r.to_f] } == [['arch', 450], ['arch', 150], ['rect', 0], ['round', 0], ['arch', 450]] }
 check('arched keeps the arch that is there') { W.reshape(low[0], 'arched', 0.0).equal?(low[0]) }
 check('a coarse arc has a finer one, a fine arc has none') { W.refined(arched[:openings][0], 0.0)[:ring].size > 12 && W.refined(low[0], 0.0).nil? }
+win = W.change(blank, [{ 'from_mm' => 3000, 'to_mm' => 3900, 'sill_mm' => 900, 'head_mm' => 2100 }])[0]
+box = ->(o) { o.values_at(:from, :to, :sill, :head).map(&:round) }
+check('a new size: width about the middle, height from the sill') { box.call(W.adjusted(win, 1200, 1500, nil, nil, 0.0)) == [2850, 4050, 900, 2400] }
+check('a new sill moves the opening, its height stays') { box.call(W.adjusted(win, nil, nil, 600, nil, 0.0)) == [3000, 3900, 600, 1800] }
+check('the same size leaves the opening alone') { W.adjusted(win, 900, 1200, 900, nil, 0.0).equal?(win) }
+check('size and shape together') { W.adjusted(win, 1200, 1500, nil, 'half_round', 0.0).then { |o| [box.call(o), o[:rise]] } == [[2850, 4050, 900, 2400], 600] }
+check('round with its lowest point given') { box.call(W.adjusted(win, 1000, nil, 1300, 'round', 0.0)) == [2950, 3950, 1300, 2300] }
+check('a circle takes the width, whatever height is given') { box.call(W.adjusted(W.reshape(win, 'round', 0.0), 1100, 2000, nil, nil, 0.0)) == [2900, 4000, 950, 2050] }
+check('a new opening') { W.fresh(500, 900, 2200, nil, 0.0).then { |o| [box.call(o), o[:kind], o[:shape]] } == [[500, 1400, 0, 2200], 'door', 'rect'] }
+refused('a new opening without a height', /height_mm/) { W.fresh(500, 900, nil, nil, 0.0) }
+check('asked for the shape it has, an opening stays the same') { [win, W.reshape(win, 'round', 0.0), W.reshape(win, 'half_round', 0.0)].zip(%w[rectangular round half_round]).all? { |o, x| W.reshape(o, x, 0.0).equal?(o) } }
+check('not_round only straightens a circle') { W.reshape(low[0], 'not_round', 0.0).equal?(low[0]) && W.reshape(W.reshape(win, 'round', 0.0), 'not_round', 0.0)[:shape] == 'rect' }
 gothic = W.read([[0, 0], [1100, 0], [1100, 1800], [1500, 2600], [1900, 1800], [1900, 0], [6000, 0], [6000, 3000], [0, 3000]], [])
 check('a pointed head is a free shape') { W.rows(gothic[:openings])[0]['shape'] == 'not_rectangular' }
 refused('a free shape needs to be told its new head', /free shape/) { W.change(gothic, [{ 'id' => 'o1', 'head_mm' => 2200 }]) }

@@ -89,6 +89,7 @@ module Sketchup
       (@definition = new).instances << self
     end
     def entities = definition.entities
+    def valid? = true
   end
   class Group < ComponentInstance; end
 
@@ -264,6 +265,9 @@ check('solid wall in front hides the opening behind', L.hit(seen, [3000, -5000, 
 check('from the back the back wall comes first', L.hit(seen, [1400, 9000, 1500], [0, -1, 0]) == [1, seen[1][:openings][0]])
 check('above the wall, behind the eye and along the wall there is nothing', L.hit(seen, [1400, -5000, 5000], [0, 1, 0]).nil? && L.hit(seen, [1400, -5000, 1500], [0, -1, 0]).nil? && L.hit(seen, [1400, -5000, 1500], [1, 0, 0]).nil?)
 
+check('solid wall tells where it was hit', L.wall_hit(seen, [3000, -5000, 1500], [0, 1, 0]) == [0, nil, 3000.0, 1500.0])
+check('a new opening goes near the click, on whole centimetres, clear of the ends', [2003, 0, 6000].map { |u| L.jamb_near(south, u, 900) } == [1550, 50, 5050] && L.jamb_near(south, 0, 5950).nil?)
+
 # --- tags of an office template
 check('tags that look right are suggested', L.suggest_tags(['Untagged', '02_Cửa sổ', '01_Cửa đi', 'Nẹp']) == { 'A-DOOR' => '01_Cửa đi', 'A-WINDOW' => '02_Cửa sổ', 'A-FINISH-WALL' => 'Nẹp' })
 check('not when the file has the tag itself or a map', L.suggest_tags(%w[A-DOOR Doors Windows], 'A-WINDOW' => 'Windows') == {})
@@ -353,7 +357,7 @@ at = ->(w, i) { w.wall[:state][:openings][i] }
 gable = wall(walls.entities, east, [['door', 500, 1500, 0, 2400], ['window', 2500, 3500, 900, 2100]])
 r = ask.call('openings' => [{ 'wall_id' => id.call(gable), 'opening_id' => 'o1', 'type' => 'wood_arch', 'opening_shape' => 'arched' }, { 'wall_id' => id.call(gable), 'opening_id' => 'o2', 'type' => 'round_fixed', 'opening_shape' => 'round' }])
 check('a rectangular opening becomes a half round, another one a circle, in one step', at.call(gable, 0).values_at(:shape, :head).then { |s, h| s == 'arch' && (h - 2400).abs < 0.5 } && at.call(gable, 1)[:shape] == 'round' && r['walls_redrawn'].size == 1, r)
-check('the question says so', B.questions.last =~ /Openings of 1 wall get another shape/ && B.questions.last =~ /wood_arch 1000 x 2400 vòm 500/ && B.questions.last =~ /round_fixed Ø1000/, B.questions.last)
+check('the question says so', B.questions.last =~ /1 wall gets new or changed openings/ && B.questions.last =~ /wood_arch 1000 x 2400 vòm 500/ && B.questions.last =~ /round_fixed Ø1000/, B.questions.last)
 check('the schedule names the arch and the circle', r['types'].map { |t| t.values_at('arch_rise_mm', 'round') } == [[500, nil], [nil, true]], r['types'])
 arched = MODEL.definitions.find { |d| B.door_record(d)&.dig('spec', 'type') == 'wood_arch' }.instances[0]
 circle = MODEL.definitions.find { |d| B.door_record(d)&.dig('spec', 'type') == 'round_fixed' }.instances[0]
@@ -367,6 +371,12 @@ check('wider openings: the units follow with new arcs', B.door_record(arched.def
 ask.call('door_ids' => [id.call(arched)], 'type' => 'wood_flat', 'opening_shape' => 'rectangular')
 check('back to a straight head', at.call(gable, 0)[:shape] == 'rect' && !B.door_record(arched.definition)['spec'].key?('arch_rise_mm'))
 refused('an unknown shape', /opening_shape must be/) { ask.call('door_ids' => [id.call(arched)], 'opening_shape' => 'star') }
+r = ask.call('door_ids' => [id.call(arched)], 'width_mm' => 1000, 'height_mm' => 2300)
+check('a new size changes the opening and the unit together', at.call(gable, 0).values_at(:from, :to, :head).map(&:round) == [600, 1600, 2300] && B.door_record(arched.definition)['spec'].values_at('width_mm', 'height_mm') == [1000, 2300] && r['walls_redrawn'].size == 1, r)
+r = ask.call('openings' => [{ 'wall_id' => id.call(gable), 'from_mm' => 3700, 'width_mm' => 800, 'height_mm' => 2100, 'type' => 'wood_flat' }, { 'wall_id' => id.call(gable), 'from_mm' => 1700, 'width_mm' => 600, 'height_mm' => 600, 'sill_mm' => 1500, 'type' => 'alu_window' }])
+check('openings are cut into solid wall with their units', gable.wall[:state][:openings].size == 4 && r['placements'].map { |p| p['opening_id'] }.sort == %w[o2 o4] && r['placements'].none? { |p| p['replaced'] }, r)
+refused('a new opening over a door', /overlap/) { ask.call('openings' => [{ 'wall_id' => id.call(gable), 'from_mm' => 3900, 'width_mm' => 800, 'height_mm' => 2100, 'type' => 'wood_flat' }]) }
+refused('a new opening needs a size', /width_mm/) { ask.call('openings' => [{ 'wall_id' => id.call(gable), 'from_mm' => 3900, 'type' => 'wood_flat' }]) }
 coarse = (0..6).map { |i| Math::PI * (1 - i / 6.0) }.map { |a| [2000 + 400 * Math.cos(a), 1800 + 400 * Math.sin(a)] }
 gable.wall[:state] = W.read([[0, 0], [1600, 0], *coarse, [2400, 0], [5000, 0], [5000, 3000], [0, 3000]], [])
 r = ask.call('wall_ids' => [id.call(gable)], 'type' => 'wood_arch')
@@ -380,6 +390,50 @@ MODEL.definitions.select { |d| B.door_record(d)&.dig('spec', 'type') =~ /arch|ro
   MODEL.definitions.remove(d)
 end
 walls.entities.delete(gable)
+
+# the tool of the window: what a click on solid wall or on an opening does
+module Sketchup
+  class SelectionObserver; end
+  class Color
+    def initialize(*) = nil
+  end
+end
+CONSTRAIN_MODIFIER_MASK = 4
+require_relative '../ai_sketch_bridge/door_dialog'
+D = B::DoorDialog
+def D.say(text, ok = true) = (@said = [text, ok]) && nil
+def D.said = @said
+def D.fetch(specs)
+  B.fetch_door_plans(specs) { |args| B.run_plan_cli('plan_doors', args) }
+  yield nil
+end
+def D.push_selection = nil
+view = Object.new
+def view.invalidate = nil
+def view.pickray(x, z) = [Geom::Point3d.new(x, 20_000, z), Geom::Vector3d.new(0, -1, 0)]
+tool_wall = wall(MODEL.entities, { origin: [0, 10_000, -100], along: [1, 0], length: 6000, thickness: 200 }, [])
+tool_wall.wall[:state] = W.read([[0, 0], [500, 0], [500, 2200], [1400, 2200], [1400, 0], [6000, 0], [6000, 3000], [0, 3000]], [])
+tool = B::DoorTool.new
+tool.send(:read)
+click = ->(x, z, choice, flags = 0) { D.instance_variable_set(:@choice, choice) && tool.onLButtonUp(flags, x, z, view) }
+cut = { 'type' => 'wood_flat', 'kind' => 'door', 'cut' => { 'width_mm' => 900, 'height_mm' => 2200, 'sill_mm' => 0 } }
+click.call(3000, 1000, cut)
+check('a click on solid wall cuts an opening there with its door', tool_wall.wall[:state][:openings].map { |o| o.values_at(:from, :to, :head).map(&:round) } == [[500, 1400, 2200], [2550, 3450, 2200]] && D.said[0].include?('900 x 2200'), D.said)
+click.call(3000, 1000, cut.merge('type' => 'wood_panel', 'width_mm' => 1000))
+check('a click on that opening with a width changes both', tool_wall.wall[:state][:openings][1].values_at(:from, :to).map(&:round) == [2500, 3500] && tool.instance_variable_get(:@scene)[:doors].any? { |d| d[:record]['spec'].values_at('type', 'width_mm') == ['wood_panel', 1000] }, D.said)
+click.call(1800, 1000, cut)
+check('no opening over another one', D.said[0].include?('đè lên') && tool_wall.wall[:state][:openings].size == 2, D.said)
+click.call(4800, 1500, 'type' => 'round_fixed', 'kind' => 'window', 'opening_shape' => 'round', 'cut' => { 'width_mm' => 1000, 'height_mm' => 1000, 'sill_mm' => 1200 })
+check('a round window is cut as a circle', tool_wall.wall[:state][:openings][2].values_at(:shape, :sill, :head).then { |s, a, b| s == 'round' && (a - 1200).abs < 1 && (b - 2200).abs < 1 }, D.said)
+click.call(4800, 1500, 'type' => 'alu_window', 'kind' => 'window', 'opening_shape' => 'not_round')
+check('an ordinary window in the round opening makes it a rectangle again', tool_wall.wall[:state][:openings][2][:shape] == 'rect', D.said)
+click.call(5000, 9000, cut)
+check('beside the wall nothing happens', D.said[1] == false)
+MODEL.definitions.select { |d| B.door_record(d) }.each do |d|
+  d.instances.select { |e| MODEL.entities.include?(e) && !e.equal?(loose) }.each { |e| MODEL.entities.delete(e) && d.instances.delete(e) }
+  MODEL.definitions.remove(d) if d.instances.empty?
+end
+MODEL.entities.delete(tool_wall)
 
 # a door of another library in an opening
 foreign = walls.entities.add_instance(MODEL.definitions.add('Door 2D'), Geom::Transformation.new(IDENTITY.axes, [4000, 50, 900]))

@@ -38,7 +38,7 @@ module AISketchBridge
     model_name = model.title.empty? ? 'Untitled' : model.title
     raise 'User declined in SketchUp.' unless confirm_edit("Place #{targets.size} doors and windows in #{model_name}?" \
       "#{replaced.positive? ? " #{replaced} standing there now will be replaced." : ''}" \
-      "#{changes.empty? ? '' : " Openings of #{changes.size} #{changes.size == 1 ? 'wall' : 'walls'} get another shape or a finer arc."}\n\n#{count.first(20).join("\n")}")
+      "#{changes.empty? ? '' : " #{changes.size} #{changes.size == 1 ? 'wall gets' : 'walls get'} new or changed openings."}\n\n#{count.first(20).join("\n")}")
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
@@ -117,6 +117,11 @@ module AISketchBridge
     { wall: wall, opening: opening, kind: opening[:kind], door: door, outward: outward }
   end
 
+  # A target for an opening that is cut together with the unit.
+  def self.door_new_target(scene, wall, opening)
+    { wall: wall, opening: opening, kind: opening[:kind], door: nil, new: true, outward: DoorLibrary.outward(wall[:flat], door_centre(scene, wall)) }
+  end
+
   # selected: what counts as the selection, when it was noted before a group was closed.
   def self.door_targets(model, scene, request, selected = model.selection)
     skipped = []
@@ -129,9 +134,15 @@ module AISketchBridge
     (wall_ids - walls.map { |w| w[:entity].persistent_id.to_s }).each { |id| skipped << { 'wall_id' => id, 'reason' => 'Not one straight wall, or not found: give the id of the wall part itself.' } }
 
     Array(request['openings']).each do |row|
-      raise ArgumentError, 'Each opening must be an object with wall_id and opening_id.' unless row.is_a?(Hash) && row['wall_id'] && row['opening_id']
+      raise ArgumentError, 'Each opening must be an object with wall_id and opening_id, or wall_id and from_mm, width_mm, height_mm for a new one.' unless row.is_a?(Hash) && row['wall_id'] && (row['opening_id'] || row['from_mm'])
 
       wall = scene[:walls].find { |w| w[:entity].persistent_id.to_s == row['wall_id'].to_s }
+      raise ArgumentError, "Wall #{row['wall_id']} not found, or not one straight wall: give the id of the wall part itself." if row['opening_id'].nil? && wall.nil?
+
+      if row['opening_id'].nil?
+        targets << door_new_target(scene, wall, WallOpenings.fresh(row['from_mm'], row['width_mm'], row['height_mm'], row['sill_mm'], wall[:read][:state][:base])).merge(row: row)
+        next
+      end
       opening = wall && wall[:read][:state][:openings].find { |o| o[:id] == row['opening_id'] }
       raise ArgumentError, "Opening #{row['opening_id']} of wall #{row['wall_id']} not found. inspect_entities lists the openings of a wall." unless opening
 
@@ -164,7 +175,7 @@ module AISketchBridge
     raise ArgumentError, "At most #{DoorLibrary::MAX_TARGETS} openings per call; this one has #{targets.size}." if targets.size > DoorLibrary::MAX_TARGETS
 
     targets.each do |t|
-      row = t[:wall] ? own[[t[:wall][:entity].entityID, t[:opening][:id]]] || {} : {}
+      row = t[:row] || (t[:wall] ? own[[t[:wall][:entity].entityID, t[:opening][:id]]] || {} : {})
       door_settle(t, row, request)
     end
     [targets, skipped]
@@ -179,34 +190,37 @@ module AISketchBridge
 
     given = DoorLibrary::SETTINGS.each_with_object({}) { |k, h| h[k] = row.key?(k) ? row[k] : request[k] }
     settings = DoorLibrary.settings_for(type, given, old)
-    shape = row['opening_shape'] || request['opening_shape']
+    change = DoorLibrary::OPENING_KEYS.map { |k| row[k] || request[k] }
     if target[:wall]
       base = target[:wall][:read][:state][:base]
-      o = target[:opening]
-      o = WallOpenings.reshape(o, shape, base) if shape
+      o = WallOpenings.adjusted(target[:opening], *change, base)
       o = WallOpenings.refined(o, base) || o
       target[:opening] = o
       thickness = target[:wall][:flat][:thickness]
       floor = o[:kind] == 'door'
     else
       s = target[:door][:stand] ||= door_stand(target[:door])
-      o = DoorLibrary.as_opening(old, s[:width], s[:height])
-      o = WallOpenings.reshape(o, shape, 0.0) if shape
+      change[2] = nil # without a wall there is nothing to measure a sill from
+      o = WallOpenings.adjusted(DoorLibrary.as_opening(old, s[:width], s[:height]), *change, 0.0)
       thickness = old['wall_mm']
       floor = old['at_floor'] == true && o[:shape] != 'round'
     end
     target[:spec] = DoorLibrary.spec(type, o[:to] - o[:from], o[:head] - o[:sill], thickness, settings, floor, WallOpenings.shape_row(o))
   end
 
-  # Walls whose outline has to change before the units go in: an opening got another shape, or its
-  # arc was drawn coarser than the frame that stands in it.
+  # Walls whose outline has to change before the units go in: an opening is new, got another size or
+  # shape, or its arc was drawn coarser than the frame that stands in it.
   def self.door_wall_changes(targets)
     targets.select { |t| t[:wall] && t[:spec] }.group_by { |t| t[:wall][:entity].entityID }.values.filter_map do |list|
       wall = list.first[:wall]
       now = wall[:read][:state][:openings]
-      fresh = now.map { |o| (list.find { |t| t[:opening][:id] == o[:id] } || {})[:opening] || o }
-      next if fresh.zip(now).all? { |a, b| a.equal?(b) }
+      known = list.reject { |t| t[:new] }
+      pairs = now.map { |o| known.find { |t| t[:opening][:id] == o[:id] }.then { |t| [t ? t[:opening] : o, t] } } + (list - known).map { |t| [t[:opening], t] }
+      next if known.size == list.size && pairs.map(&:first).zip(now).all? { |a, b| a.equal?(b) }
 
+      WallOpenings.apart(pairs.map(&:first))
+      fresh = WallOpenings.number(pairs.map { |o, t| o.merge(target: t) })
+      fresh.each { |o| o.delete(:target)&.store(:final_id, o[:id]) }
       { wall: wall, openings: fresh, rings: checked_rings(wall[:read], fresh) }
     end
   end
@@ -487,7 +501,7 @@ module AISketchBridge
     end
     entity.name = code
     row = { 'id' => entity.persistent_id.to_s, 'code' => code, 'type' => target[:spec]['type'], 'replaced' => !door.nil? }
-    row.merge!('wall_id' => target[:wall][:entity].persistent_id.to_s, 'opening_id' => target[:opening][:id]) if target[:wall]
+    row.merge!('wall_id' => target[:wall][:entity].persistent_id.to_s, 'opening_id' => target[:final_id] || target[:opening][:id]) if target[:wall]
     row
   end
 

@@ -73,6 +73,10 @@
       <label id="shapebox">Dạng ô<select id="opening_shape"><option value="">Giữ nguyên ô</option><option value="rectangular">Chữ nhật</option><option value="half_round">Vòm bán nguyệt</option><option value="low_arch">Vòm thấp</option></select></label>
       <label id="headbox">Phần vòm<select id="arch_head"><option value="">Theo mẫu</option><option value="light">Kính cố định trên vòm</option><option value="leaf">Cánh cong theo vòm</option></select></label>
       <p class="hint" id="shapehint" hidden></p>
+      <label>Rộng ô (mm)<input type="number" id="width_mm" min="100" max="8000" step="10" placeholder="Theo ô"></label>
+      <label>Cao ô (mm)<input type="number" id="height_mm" min="100" max="6000" step="10" placeholder="Theo ô"></label>
+      <label>Cao bậu (mm)<input type="number" id="sill_mm" min="0" max="6000" step="10" placeholder="Theo ô"></label>
+      <p class="hint" id="sizehint" hidden></p>
       <label>Bản lề (nhìn từ ngoài)<select id="hinge"><option value="">Theo mẫu</option><option value="left">Bên trái</option><option value="right">Bên phải</option><option value="both">Hai bên</option></select></label>
       <label>Hướng mở<select id="swing"><option value="">Theo mẫu</option><option value="in">Vào trong</option><option value="out">Ra ngoài</option></select></label>
       <label id="facesbox">Nẹp cửa gỗ<select id="casing_faces"><option value="">Theo mẫu</option><option value="outside">Mặt ngoài</option><option value="inside">Mặt trong</option><option value="both">Cả hai mặt</option></select></label>
@@ -93,7 +97,7 @@
 <footer>
   <div id="sel">Chưa chọn gì trong mô hình.</div>
   <div class="actions">
-    <button class="act primary" id="pick">Bấm ô cửa trên mô hình</button>
+    <button class="act primary" id="pick">Bấm vào mô hình</button>
     <button class="act" id="apply">Áp cho phần đang chọn</button>
     <button class="act" id="same">Áp cho mọi ô cùng kích thước</button>
     <button class="act" id="save">Lưu mẫu</button>
@@ -112,6 +116,7 @@ var COLORS = {
 var TAG_NAMES = { 'A-DOOR': 'Cửa đi', 'A-WINDOW': 'Cửa sổ', 'A-FINISH-WALL': 'Nẹp quanh cửa' };
 // The submenu. An arched or round type stands under its shape, every other one under its material.
 var GROUPS = [['wood', 'Gỗ'], ['alu', 'Nhôm kính'], ['glass', 'Kính cường lực'], ['steel', 'Thép'], ['roller', 'Cửa cuốn'], ['shape', 'Vòm và tròn']];
+var OPENING = ['width_mm', 'height_mm', 'sill_mm'];
 var SIZES = ['frame_mm', 'frame_depth_mm', 'glass_mm'];
 function $(id) { return document.getElementById(id); }
 function copy(v) { return JSON.parse(JSON.stringify(v)); }
@@ -195,6 +200,7 @@ function colors(keep) {
 // Shows the settings of a saved type or of the selected door.
 function fill(s) {
   var o = s.options || {}, p = o.profile || {}, m = o.materials || {};
+  OPENING.forEach(function (k) { $(k).value = ''; });
   $('hinge').value = s.hinge || '';
   $('swing').value = s.swing || '';
   $('open_deg').value = s.open_deg === undefined ? '' : s.open_deg;
@@ -223,7 +229,9 @@ function choice() {
   keep(o, 'materials', m);
   var out = { type: type, kind: t ? t.kind : null, options: o };
   // A type made for an arch or a circle brings its opening along: a rectangular one is changed first.
-  put(out, 'opening_shape', $('opening_shape').value || (t && { arched: 'arched', round: 'round' }[t.opening]));
+  put(out, 'opening_shape', $('opening_shape').value || (t && t.opening && ({ arched: 'arched', round: 'round', rectangular: 'rectangular' }[t.opening] || 'not_round')));
+  OPENING.forEach(function (k) { put(out, k, number(k)); });
+  if (t) out.cut = cutSize(t);
   put(out, 'hinge', $('hinge').value);
   put(out, 'swing', $('swing').value);
   put(out, 'open_deg', number('open_deg'));
@@ -231,6 +239,23 @@ function choice() {
   document.querySelectorAll('#tags select').forEach(function (s) { if (s.value !== s.dataset.tag || FILE.tag_map[s.dataset.tag]) map[s.dataset.tag] = s.value; });
   keep(out, 'tag_map', map);
   return out;
+}
+// The usual opening of a type, for a click on solid wall when no size was typed.
+function cutSize(t) {
+  function within(v, a) { return Math.min(a[1], Math.max(a[0], v)); }
+  var one = t.leaves && t.leaves[0] === 1 && t.width_mm[0] < 1200, arched = t.opening === 'arched';
+  if (t.opening === 'round') return { width_mm: 1000, height_mm: 1000, sill_mm: 1200 };
+  if (t.kind === 'window') return { width_mm: within(1200, t.width_mm), height_mm: within(arched ? 1800 : 1400, t.height_mm), sill_mm: 900 };
+  if (arched) return { width_mm: 1200, height_mm: 2800, sill_mm: 0 };
+  // Straight leaves end where the arc starts, so an arch over them makes the opening higher.
+  if (/half|low/.test($('opening_shape').value)) return { width_mm: one ? 1400 : 2400, height_mm: one || $('opening_shape').value === 'low_arch' ? 2800 : 3200, sill_mm: 0 };
+  return { width_mm: one ? within(900, t.width_mm) : within(t.group === 'roller' ? 3000 : 2400, t.width_mm), height_mm: within(t.group === 'roller' ? 2700 : 2200, t.height_mm), sill_mm: 0 };
+}
+function sizes() {
+  var t = typeOf(type), typed = OPENING.some(function (k) { return $(k).value !== ''; }), cut = t && cutSize(t);
+  $('sizehint').textContent = typed ? 'Ô trên tường sẽ đổi theo số đã nhập, giữ tâm ô theo bề ngang. Để trống là theo ô có sẵn.'
+    : cut ? 'Để trống là theo ô có sẵn. Bấm lên tường trống sẽ khoét ô ' + sizeText({ width_mm: cut.width_mm, height_mm: cut.height_mm, round: t.opening === 'round' }) + (cut.sill_mm ? ', bậu ' + cut.sill_mm : '') + '.' : '';
+  $('sizehint').hidden = !$('sizehint').textContent;
 }
 // Which openings the type can stand in, and what happens to a rectangular one.
 function shapes() {
@@ -242,7 +267,8 @@ function shapes() {
   $('headbox').hidden = !t || !/arched/.test(kind) || !t.arch_leaf || sel.value === 'rectangular';
   var text = sel.value ? 'Ô trên tường sẽ được đổi dạng trước khi dựng, giữ nguyên bề rộng và cao độ đỉnh ô.'
     : kind === 'arched' ? 'Loại này dùng cho ô vòm. Ô chữ nhật sẽ được đổi thành vòm bán nguyệt, giữ bề rộng và cao độ đỉnh ô.'
-    : kind === 'round' ? 'Loại này dùng cho ô tròn. Ô khác sẽ được đổi thành ô tròn cùng bề rộng, giữ tâm ô.' : '';
+    : kind === 'round' ? 'Loại này dùng cho ô tròn. Ô khác sẽ được đổi thành ô tròn cùng bề rộng, giữ tâm ô.'
+    : kind === 'rectangular' && t && t.opening ? 'Loại này cần ô chữ nhật. Ô vòm hoặc tròn sẽ được đổi thành chữ nhật.' : '';
   $('shapehint').textContent = text;
   $('shapehint').hidden = !text;
 }
@@ -250,6 +276,7 @@ function changed() { shapes(); buttons(); sketchup.choose(JSON.stringify(choice(
 function buttons() {
   var t = typeOf(type);
   shapes();
+  sizes();
   $('facesbox').hidden = !t || t.system !== 'wood' || type === 'hidden';
   var n = selection ? selection.doors + selection.windows + selection.filled : 0;
   $('pick').disabled = $('save').disabled = !type;
@@ -297,7 +324,7 @@ function setSelection(s) {
   if (s.walls) parts.push(s.walls + ' tường có ' + s.doors + ' ô cửa đi, ' + s.windows + ' ô cửa sổ');
   if (s.filled) parts.push(s.filled + ' cửa đã dựng');
   if (parts.length) text = 'Đang chọn: ' + parts.join('; ') + '.';
-  if (s.code) text = 'Đang chọn cửa ' + s.code + ', ' + sizeText(s.spec) + ' mm. Chọn loại khác rồi bấm Áp để đổi.';
+  if (s.code) text = 'Đang chọn cửa ' + s.code + ', ' + sizeText(s.spec) + ' mm. Đổi loại hoặc kích thước rồi bấm Áp.';
   $('sel').textContent = text;
   if (s.code && s.code !== shownCode && typeOf(s.spec.type)) {
     preset = null;
@@ -320,7 +347,7 @@ function toast(t) { msg(t.message, !t.ok); }
 function flipDone() { $('flip').checked = false; }
 
 document.querySelectorAll('[role=tab]').forEach(function (b) { b.onclick = function () { tab = b.dataset.tab; render(); }; });
-['opening_shape', 'arch_head', 'hinge', 'swing', 'open_deg', 'leaves', 'casing_faces', 'color', 'flip'].concat(SIZES).forEach(function (id) { $(id).onchange = changed; });
+['opening_shape', 'arch_head', 'hinge', 'swing', 'open_deg', 'leaves', 'casing_faces', 'color', 'flip'].concat(SIZES, OPENING).forEach(function (id) { $(id).onchange = changed; });
 $('pick').onclick = function () { send('pick'); };
 $('apply').onclick = function () { send('apply', 'selection'); };
 $('same').onclick = function () { send('apply', 'same'); };

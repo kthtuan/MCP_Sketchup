@@ -166,6 +166,9 @@ const doorFields = {
   open_deg: { type: 'number', minimum: 0, maximum: 90 },
   flip: { type: 'boolean' },
   opening_shape: { type: 'string', enum: ['arched', 'half_round', 'low_arch', 'rectangular', 'round'] },
+  width_mm: { type: 'number', minimum: 50 },
+  height_mm: { type: 'number', minimum: 50 },
+  sill_mm: { type: 'number', minimum: 0 },
   options: { type: 'object', additionalProperties: true },
 };
 export const PLACE_DOORS_KEYS = ['wall_ids', 'door_ids', 'openings', 'selection', 'all', 'door_type', 'window_type', ...Object.keys(doorFields), 'tag_map', 'dry_run'];
@@ -1032,7 +1035,7 @@ export function buildCatalog() {
     },
     {
       name: 'place_doors',
-      description: 'Put doors and windows of the type library into the openings of walls, and change them in place later: another type, size, hinge side or options is a rebuild, never a stretch. plan_doors without openings lists the types with their size limits (needs the planning server, like every type). Choose the openings with wall_ids (every opening of these walls), openings (single ones: wall_id and opening_id as inspect_entities lists them), door_ids (units placed before), selection: true (what the user selected in SketchUp) or all: true. Give door_type and window_type for all of them, or type for one kind or one opening. The size comes from the opening itself, so openings of different sizes go in one call; equal ones share a component and a code (D1, W1). options takes the fields of plan_door_window: profile, materials, casing, leaves, handle, leaf_design... flip: true swaps outside and inside. A unit already in the opening is replaced where it stands; anything else in it is reported and left alone. Arched and round openings are read from the wall and get frame, leaves and glass on the same arc (types with opening arched or round need such an opening). opening_shape first gives the opening another shape in its own width and height: arched (keeps an arch that is there, else half_round), half_round, low_arch, rectangular, or round (a circle about its middle). After moving or resizing an opening call it again with door_ids and no type. tag_map puts parts on the tags of the company template, such as {"A-DOOR": "Doors"}; the file remembers it. dry_run: true lists the openings, their sizes and what stands in them without building. One question to the user, one Undo.',
+      description: 'Put doors and windows of the type library into the openings of walls, and change them in place later: another type, size, hinge side or options is a rebuild, never a stretch. plan_doors without openings lists the types with their size limits (needs the planning server, like every type). Choose the openings with wall_ids (every opening of these walls), openings (single ones: wall_id and opening_id as inspect_entities lists them; or, to cut a new opening into solid wall, wall_id with from_mm = its left jamb measured from the start of the wall, width_mm, height_mm and sill_mm), door_ids (units placed before), selection: true (what the user selected in SketchUp) or all: true. Give door_type and window_type for all of them, or type for one kind or one opening. The size comes from the opening itself, so openings of different sizes go in one call; width_mm, height_mm and sill_mm change the opening and its unit together (width about its middle); equal ones share a component and a code (D1, W1). options takes the fields of plan_door_window: profile, materials, casing, leaves, handle, leaf_design... flip: true swaps outside and inside. A unit already in the opening is replaced where it stands; anything else in it is reported and left alone. Arched and round openings are read from the wall and get frame, leaves and glass on the same arc (types with opening arched or round need such an opening). opening_shape first gives the opening another shape in its own width and height: arched (keeps an arch that is there, else half_round), half_round, low_arch, rectangular, or round (a circle about its middle). After moving or resizing an opening call it again with door_ids and no type. tag_map puts parts on the tags of the company template, such as {"A-DOOR": "Doors"}; the file remembers it. dry_run: true lists the openings, their sizes and what stands in them without building. One question to the user, one Undo.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -1048,10 +1051,11 @@ export function buildCatalog() {
             items: {
               type: 'object',
               additionalProperties: false,
-              required: ['wall_id', 'opening_id'],
+              required: ['wall_id'],
               properties: {
                 wall_id: tagSchema,
                 opening_id: { type: 'string', pattern: '^o[0-9]{1,3}$' },
+                from_mm: { type: 'number' },
                 ...doorFields,
               },
             },

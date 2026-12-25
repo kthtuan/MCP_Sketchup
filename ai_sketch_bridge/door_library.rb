@@ -7,8 +7,10 @@ require 'digest'
 module AISketchBridge
   module DoorLibrary
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TAG_HINTS SETTINGS STEP_TOOLS TYPE_RE MAX_TARGETS MAX_SPECS NEAR].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TAG_HINTS SETTINGS OPENING_KEYS STEP_TOOLS TYPE_RE MAX_TARGETS MAX_SPECS NEAR].each { |c| remove_const(c) if const_defined?(c, false) }
     SETTINGS = %w[hinge swing open_deg options].freeze
+    # What changes the opening in the wall before the unit is built for it.
+    OPENING_KEYS = %w[width_mm height_mm sill_mm opening_shape].freeze
     # The only commands a door plan may run.
     STEP_TOOLS = %w[create_extrusions create_mesh follow_me group_entities].freeze
     TYPE_RE = /\A[a-z][a-z0-9_]{1,40}\z/.freeze
@@ -172,6 +174,12 @@ module AISketchBridge
       # What a ray (eye and direction in world mm) meets first: an opening or solid wall. Returns
       # [wall index, opening] for an opening, else nil. walls: { flat:, openings: }.
       def hit(walls, eye, dir)
+        found = wall_hit(walls, eye, dir)
+        found && found[1] ? found[0, 2] : nil
+      end
+
+      # The same with the place on the wall: [wall index, opening or nil, along, up].
+      def wall_hit(walls, eye, dir)
         best = nil
         walls.each_with_index do |w, i|
           ax, ay = w[:flat][:along]
@@ -189,9 +197,9 @@ module AISketchBridge
           v = eye[2] + dir[2] * t - oz
           next unless u.between?(0, w[:flat][:length]) && v.between?(0, w[:flat][:height])
 
-          best = [t, i, w[:openings].find { |o| u.between?(o[:from], o[:to]) && v.between?(o[:sill], o[:head]) }]
+          best = [t, i, w[:openings].find { |o| u.between?(o[:from], o[:to]) && v.between?(o[:sill], o[:head]) }, u, v]
         end
-        best && best[2] ? best[1, 2] : nil
+        best && best[1..]
       end
 
       # wall: origin [x, y, z], along [x, y] (unit), thickness, all in world mm; the opening in wall
@@ -205,6 +213,13 @@ module AISketchBridge
         back = front ? 0.0 : wall[:thickness]
         # The front faces (ay, -ax), so going in to the back is the other way.
         { origin: [ox + ax * u - ay * back, oy + ay * u + ax * back, oz + opening[:sill]], x_axis: front ? [ax, ay] : [-ax, -ay] }
+      end
+
+      # Left jamb of a new opening with its middle near u: on whole centimetres from the start of the
+      # wall, and clear of both ends. Nil when the wall is too short.
+      def jamb_near(wall, u, width, margin = 50)
+        last = wall[:length] - width - margin
+        last < margin ? nil : (((u - width / 2.0) / 10).round * 10.0).clamp(margin.to_f, last)
       end
 
       # Which side of a wall is outside: the one that looks away from the middle of its storey.

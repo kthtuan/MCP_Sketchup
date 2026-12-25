@@ -71,26 +71,53 @@ module AISketchBridge
             list << rectangle(c, { sill: 0.0 }, "New opening #{i + 1}", state[:base])
           end
         end
+        number(apart(list))
+      end
+
+      # The same list, or a refusal when two doors overlap. Windows are checked with the outline.
+      def apart(list)
         doors = list.select { |o| o[:kind] == 'door' }.sort_by { |o| o[:from] }
         doors.each_cons(2) { |a, b| raise ArgumentError, "#{label(a)} and #{label(b)} overlap." if b[:from] <= a[:to] + 1 }
-        number(list)
+        list
+      end
+
+      # A rectangular opening that is not in the wall yet, from its left jamb.
+      def fresh(from, width, height, sill, base)
+        raise ArgumentError, 'A new opening needs from_mm, width_mm and height_mm in mm.' unless [from, width, height].all? { |v| v.is_a?(Numeric) && v.finite? }
+
+        rectangle({ 'from_mm' => from, 'to_mm' => from + width, 'sill_mm' => sill || 0, 'head_mm' => (sill || 0) + height }, {}, 'New opening', base)
+      end
+
+      # An opening with another size (width about its middle, height from its sill) and then another shape.
+      def adjusted(opening, width, height, sill, shape, base)
+        [width, height, sill].each { |v| raise ArgumentError, 'width_mm, height_mm and sill_mm must be numbers in mm.' unless v.nil? || (v.is_a?(Numeric) && v.finite?) }
+        opening = reshape(opening, 'rectangular', base) if opening[:shape].nil? && shape
+        opening = sized(opening, width, height, sill, base)
+        opening = reshape(opening, shape, base) if shape
+        # Made round about its middle, unless its lowest point was given.
+        opening[:shape] == 'round' ? sized(opening, nil, nil, sill, base) : opening
       end
 
       # The same opening with another head: half_round, low_arch, rectangular, or round about its middle.
-      # arched keeps an arch that is there and makes any other head a half round.
+      # arched keeps an arch that is there and makes any other head a half round; not_round (used by the
+      # window for types without a round form) only turns a circle into a rectangle.
       def reshape(opening, shape, base)
-        return opening if shape == 'arched' && opening[:shape] == 'arch'
+        return opening if (shape == 'arched' && opening[:shape] == 'arch') || (shape == 'not_round' && opening[:shape] && opening[:shape] != 'round')
 
         wide = opening[:to] - opening[:from]
         change = case shape
                  when 'arched' then { 'arch_rise_mm' => wide / 2 }
                  when 'half_round' then { 'arch_rise_mm' => wide / 2 }
                  when 'low_arch' then { 'arch_rise_mm' => [wide / 6, MIN_RISE].max.round }
-                 when 'rectangular' then { 'arch_rise_mm' => 0 }
+                 when 'rectangular', 'not_round' then { 'arch_rise_mm' => 0 }
                  when 'round' then { 'round' => true }
                  else raise ArgumentError, "opening_shape must be #{SHAPES.join(', ')}."
                  end
-        resized(opening, change, base).merge(id: opening[:id])
+        made = resized(opening, change, base)
+        # Nothing to change: the wall is left alone.
+        return opening if made[:shape] == opening[:shape] && (made[:rise].to_f - opening[:rise].to_f).abs <= TOL
+
+        made.merge(id: opening[:id])
       end
 
       # The arc of an opening as finely divided as the units that are put into it. Nil when it is already.
@@ -159,15 +186,30 @@ module AISketchBridge
         end
       end
 
+      def number(list)
+        list.sort_by { |o| [o[:from].round, o[:sill].round] }.each_with_index.map { |o, i| o.merge(id: "o#{i + 1}") }
+      end
+
       private
+
+      # The opening itself when nothing changes, so that its wall is left alone.
+      def sized(opening, width, height, sill, base)
+        now = { 'from_mm' => opening[:from], 'to_mm' => opening[:to], 'sill_mm' => opening[:sill], 'head_mm' => opening[:head] }
+        want = {}
+        if width
+          middle = (opening[:from] + opening[:to]) / 2
+          want.merge!('from_mm' => middle - width / 2.0, 'to_mm' => middle + width / 2.0)
+        end
+        want['sill_mm'] = sill if sill
+        want['head_mm'] = (sill || opening[:sill]) + (height || opening[:head] - opening[:sill]) if (height || sill) && opening[:shape] != 'round'
+        return opening if want.all? { |k, v| (v - now[k]).abs < 0.05 }
+
+        resized(opening, want, base)
+      end
 
       def round(value)
         r = value.round(1)
         r == r.to_i ? r.to_i : r
-      end
-
-      def number(list)
-        list.sort_by { |o| [o[:from].round, o[:sill].round] }.each_with_index.map { |o, i| o.merge(id: "o#{i + 1}") }
       end
 
       def opening(ring, kind, base)

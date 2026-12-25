@@ -137,8 +137,10 @@ module AISketchBridge
       end
 
       def request_for(choice)
-        { 'type' => choice['type'], 'hinge' => choice['hinge'], 'swing' => choice['swing'], 'open_deg' => choice['open_deg'],
-          'options' => choice['options'], 'opening_shape' => choice['opening_shape'], 'flip' => choice['flip'] }.reject { |_, v| v.nil? || v == '' }
+        choice.slice(*DoorLibrary::OPENING_KEYS).merge(
+          'type' => choice['type'], 'hinge' => choice['hinge'], 'swing' => choice['swing'], 'open_deg' => choice['open_deg'],
+          'options' => choice['options'], 'flip' => choice['flip']
+        ).reject { |_, v| v.nil? || v == '' }
       end
 
       # Plans for the missing specs, one background call after the other.
@@ -197,7 +199,7 @@ module AISketchBridge
         chosen = targets.select { |t| kind.nil? || t[:kind] == kind }
         chosen = with_same_size(scene, chosen) if data['how'] == 'same' && chosen.any? { |t| t[:wall] }
         if chosen.empty?
-          return say(skipped.empty? ? 'Chưa chọn tường hay cửa nào có ô phù hợp. Chọn trong mô hình, hoặc bấm "Bấm ô cửa trên mô hình".' : skipped.first['reason'], false)
+          return say(skipped.empty? ? 'Chưa chọn tường hay cửa nào có ô phù hợp. Tường chưa có ô thì dùng "Bấm vào mô hình" rồi bấm lên tường.' : skipped.first['reason'], false)
         end
         place(chosen, data)
       end
@@ -234,7 +236,7 @@ module AISketchBridge
         list = presets.reject { |p| p['name'] == name }
         raise ArgumentError, "Tối đa #{MAX_PRESETS} mẫu." if list.size >= MAX_PRESETS
 
-        write_json(presets_file, list << { 'name' => name }.merge(request_for(choice).reject { |k, _| k == 'flip' }))
+        write_json(presets_file, list << { 'name' => name }.merge(request_for(choice).reject { |k, _| %w[flip width_mm height_mm sill_mm].include?(k) }))
         js('setPresets', presets)
         say("Đã lưu mẫu #{name}.")
       end
@@ -287,6 +289,7 @@ module AISketchBridge
   end
 
   # Click an opening to put the chosen type in it; Shift+click takes every opening of that size.
+  # Click solid wall to cut an opening there and put the type in it, in one Undo.
   class DoorTool
     def activate
       read
@@ -319,9 +322,18 @@ module AISketchBridge
 
     def onLButtonUp(flags, x, y, view)
       found = at(x, y, view)
-      return DoorDialog.say('Bấm vào trong một ô cửa của tường thẳng.', false) unless found
+      return DoorDialog.say('Bấm vào ô cửa hoặc lên một bức tường thẳng.', false) unless found
 
-      wall, opening = found
+      wall, opening, problem = found
+      return DoorDialog.say(problem, false) if problem
+
+      if opening[:id].nil?
+        return DoorDialog.place([AISketchBridge.door_new_target(@scene, wall, opening)], DoorDialog.choice) do
+          read
+          view.invalidate
+        end
+      end
+
       unless opening[:shape] || DoorDialog.choice['opening_shape']
         return DoorDialog.say('Ô này có hình tự do, không phải chữ nhật, vòm một cung hay tròn. Chọn "Dạng ô" để đổi hình ô, rồi bấm lại.', false)
       end
@@ -340,8 +352,10 @@ module AISketchBridge
     def draw(view)
       return unless @over
 
-      wall, opening = @over
-      view.drawing_color = Sketchup::Color.new(232, 163, 61, 110)
+      wall, opening, problem = @over
+      return unless opening
+
+      view.drawing_color = problem ? Sketchup::Color.new(200, 60, 50, 110) : opening[:id] ? Sketchup::Color.new(232, 163, 61, 110) : Sketchup::Color.new(60, 140, 200, 110)
       quad = corners(wall, opening)
       view.draw(GL_POLYGON, quad)
       view.drawing_color = Sketchup::Color.new(36, 59, 74)
@@ -352,7 +366,7 @@ module AISketchBridge
 
     def getExtents
       box = Geom::BoundingBox.new
-      box.add(corners(*@over)) if @over
+      box.add(corners(*@over.first(2))) if @over && @over[1]
       box
     end
 
@@ -367,12 +381,39 @@ module AISketchBridge
 
     def at(x, y, view)
       eye, dir = view.pickray(x, y)
-      found = DoorLibrary.hit(@flat, [eye.x.to_mm, eye.y.to_mm, eye.z.to_mm], [dir.x.to_f, dir.y.to_f, dir.z.to_f])
-      found && [@scene[:walls][found[0]], found[1]]
+      found = DoorLibrary.wall_hit(@flat, [eye.x.to_mm, eye.y.to_mm, eye.z.to_mm], [dir.x.to_f, dir.y.to_f, dir.z.to_f])
+      return unless found
+
+      wall = @scene[:walls][found[0]]
+      found[1] ? [wall, found[1], nil] : [wall, *new_opening(wall, found[2])]
+    end
+
+    # The opening a click on solid wall would cut, as it will look, and why it cannot be there.
+    def new_opening(wall, along)
+      choice = DoorDialog.choice
+      size = %w[width_mm height_mm sill_mm].to_h { |k| [k, choice[k] || (choice['cut'] || {})[k]] }
+      return [nil, 'Chọn một loại cửa trong danh mục trước.'] unless size['width_mm'] && size['height_mm']
+
+      state = wall[:read][:state]
+      from = DoorLibrary.jamb_near(wall[:flat], along, size['width_mm'])
+      return [nil, "Tường này ngắn hơn ô rộng #{size['width_mm'].round}."] unless from
+
+      fresh = WallOpenings.fresh(from, size['width_mm'], size['height_mm'], size['sill_mm'], state[:base])
+      fresh = WallOpenings.adjusted(fresh, nil, nil, choice['sill_mm'], choice['opening_shape'], state[:base])
+      other = state[:openings].find { |o| fresh[:from] < o[:to] + 50 && o[:from] < fresh[:to] + 50 && fresh[:sill] < o[:head] + 50 && o[:sill] < fresh[:head] + 50 }
+      problem = if other then 'Chỗ này đè lên ô đã có. Dời chuột sang chỗ tường trống.'
+                elsif fresh[:head] > wall[:flat][:height] - 20 then "Ô cao tới #{fresh[:head].round}, tường chỉ cao #{wall[:flat][:height].round}. Nhập chiều cao ô nhỏ hơn."
+                end
+      [fresh, problem]
+    rescue ArgumentError => e
+      [nil, e.message]
     end
 
     def same?(a, b)
-      a.nil? ? b.nil? : !b.nil? && a[0].equal?(b[0]) && a[1][:id] == b[1][:id]
+      return a.nil? && b.nil? unless a && b
+
+      key = ->(o) { o && [o[:id], o[:from], o[:head]] }
+      a[0].equal?(b[0]) && key.call(a[1]) == key.call(b[1]) && a[2] == b[2]
     end
 
     def corners(wall, opening)
@@ -392,7 +433,12 @@ module AISketchBridge
     end
 
     def tell
-      Sketchup.status_text = @over ? "#{label(@over[1])}: bấm để dựng, Shift+bấm để dựng mọi ô cùng kích thước." : 'Đưa chuột vào ô cửa rồi bấm. Esc để thoát.'
+      _, opening, problem = @over
+      Sketchup.status_text = if problem then problem
+                             elsif opening.nil? then 'Đưa chuột vào ô cửa, hoặc lên tường trống để khoét ô mới. Esc để thoát.'
+                             elsif opening[:id] then "#{label(opening)}: bấm để dựng, Shift+bấm để dựng mọi ô cùng kích thước."
+                             else "Ô mới #{label(opening)}, cách đầu tường #{opening[:from].round}: bấm để khoét và dựng."
+                             end
     end
   end
 end
