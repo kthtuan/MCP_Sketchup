@@ -192,7 +192,10 @@ module AISketchBridge
     change = DoorLibrary::OPENING_KEYS.map { |k| row[k] || request[k] }
     if target[:wall]
       base = target[:wall][:read][:state][:base]
-      o = WallOpenings.adjusted(target[:opening], *change, base)
+      # Another kind of unit than before, and no sill given: a window does not stay down to the floor.
+      stand = change[2].nil? && !(old && old['type'] == type) ? request['stand'] : nil
+      o = WallOpenings.seated(target[:opening], stand, change[1], base)
+      o = WallOpenings.adjusted(o, *change, base)
       o = WallOpenings.refined(o, base) || o
       target[:opening] = o
       thickness = target[:wall][:flat][:thickness]

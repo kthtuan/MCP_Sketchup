@@ -139,7 +139,7 @@ module AISketchBridge
       def request_for(choice)
         choice.slice(*DoorLibrary::OPENING_KEYS).merge(
           'type' => choice['type'], 'hinge' => choice['hinge'], 'swing' => choice['swing'], 'open_deg' => choice['open_deg'],
-          'options' => choice['options'], 'flip' => choice['flip']
+          'options' => choice['options'], 'flip' => choice['flip'], 'stand' => choice['stand']
         ).reject { |_, v| v.nil? || v == '' }
       end
 
@@ -236,7 +236,7 @@ module AISketchBridge
         list = presets.reject { |p| p['name'] == name }
         raise ArgumentError, "Tối đa #{MAX_PRESETS} mẫu." if list.size >= MAX_PRESETS
 
-        write_json(presets_file, list << { 'name' => name }.merge(request_for(choice).reject { |k, _| %w[flip width_mm height_mm sill_mm].include?(k) }))
+        write_json(presets_file, list << { 'name' => name }.merge(request_for(choice).reject { |k, _| %w[flip stand width_mm height_mm sill_mm].include?(k) }))
         js('setPresets', presets)
         say("Đã lưu mẫu #{name}.")
       end

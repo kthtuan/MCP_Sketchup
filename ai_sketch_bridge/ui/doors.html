@@ -232,6 +232,7 @@ function choice() {
   put(out, 'opening_shape', $('opening_shape').value || (t && t.opening && ({ arched: 'arched', round: 'round', rectangular: 'rectangular' }[t.opening] || 'not_round')));
   OPENING.forEach(function (k) { put(out, k, number(k)); });
   if (t) out.cut = cutSize(t);
+  put(out, 'stand', standOf(t));
   put(out, 'hinge', $('hinge').value);
   put(out, 'swing', $('swing').value);
   put(out, 'open_deg', number('open_deg'));
@@ -239,6 +240,12 @@ function choice() {
   document.querySelectorAll('#tags select').forEach(function (s) { if (s.value !== s.dataset.tag || FILE.tag_map[s.dataset.tag]) map[s.dataset.tag] = s.value; });
   keep(out, 'tag_map', map);
   return out;
+}
+// Where a type belongs when it takes over an opening of the other kind. Glass walls and louvres made
+// 3 m and higher, and circles, go anywhere.
+function standOf(t) {
+  if (!t || t.opening === 'round') return '';
+  return t.kind === 'door' ? 'floor' : t.height_mm[1] < 3000 ? 'sill' : '';
 }
 // The usual opening of a type, for a click on solid wall when no size was typed.
 function cutSize(t) {
@@ -253,8 +260,9 @@ function cutSize(t) {
 }
 function sizes() {
   var t = typeOf(type), typed = OPENING.some(function (k) { return $(k).value !== ''; }), cut = t && cutSize(t);
-  $('sizehint').textContent = typed ? 'Ô trên tường sẽ đổi theo số đã nhập, giữ tâm ô theo bề ngang. Để trống là theo ô có sẵn.'
-    : cut ? 'Để trống là theo ô có sẵn. Bấm lên tường trống sẽ khoét ô ' + sizeText({ width_mm: cut.width_mm, height_mm: cut.height_mm, round: t.opening === 'round' }) + (cut.sill_mm ? ', bậu ' + cut.sill_mm : '') + '.' : '';
+  var stand = $('sill_mm').value !== '' ? '' : { sill: ' Ô cửa đi sẽ được xây bậu 900, giữ cao độ đỉnh ô.', floor: ' Ô cửa sổ sẽ được mở xuống sàn, giữ cao độ đỉnh ô.' }[standOf(t)] || '';
+  $('sizehint').textContent = typed ? 'Ô trên tường sẽ đổi theo số đã nhập, giữ tâm ô theo bề ngang. Để trống là theo ô có sẵn.' + stand
+    : cut ? 'Để trống là theo ô có sẵn. Bấm lên tường trống sẽ khoét ô ' + sizeText({ width_mm: cut.width_mm, height_mm: cut.height_mm, round: t.opening === 'round' }) + (cut.sill_mm ? ', bậu ' + cut.sill_mm : '') + '.' + stand : '';
   $('sizehint').hidden = !$('sizehint').textContent;
 }
 // Which openings the type can stand in, and what happens to a rectangular one.
