@@ -30,7 +30,8 @@ module AISketchBridge
 
     class << self
       # The doors of a file, from left to right. rel: its name, a hint. types: the catalogue, or [].
-      # run: the file is a row of any length, so it gives the look of a door and not its size.
+      # run: the file was drawn along a path. What is long in it is a row of any length, which gives the
+      # look of a door and not its size; single doors in it keep theirs.
       def read(faces, rel, types = [], run = false)
         found = split(faces).filter_map { |part| describe(part, rel, types, run) }
         # Signs and labels next to the doors.
@@ -66,6 +67,7 @@ module AISketchBridge
                 'opening_shape' => seen[:shape], 'measured' => box[:whole] ? 'whole' : 'frame', 'odd' => CompanyDoors.odd(box), 'sketch' => seen[:sketch],
                 'piece_mm' => box_of(part).then { |b| [*b[:min].first(2), *b[:max].first(2)].map { |v| v.round(1) } } }.compact
         # As long as this it is a row of doors, not one.
+        run = width > 3000 if run
         run ||= width > 4000 && row['leaves'] > 3 && !name.match?(WORDS[:sliding]) && !name.match?(WORDS[:folding])
         row = row.merge('style_only' => true, 'leaves' => [row['leaves'], 2].min) if run
         row.merge(suggest(seen, name, row, types))
@@ -131,7 +133,7 @@ module AISketchBridge
         pane = panes.max_by { |a, b| b - a }
         column = pane ? scan(front, 0, (pane[0] + pane[1]) / 2, height)[:glass].select { |a, b| b - a > 40 } : []
         fields = front.reject { |f| f[:glass] || spread(f, 0) < 120 || spread(f, 1) < 120 || spread(f, 1) > height * 0.8 }
-        painted = front.reject { |f| f[:glass] }.group_by { |f| [f[:look], f[:rgb]] }.max_by { |_, list| list.sum { |f| spread(f, 0) * spread(f, 1) } }
+        painted = front.select { |f| !f[:glass] && f[:rgb] }.group_by { |f| [f[:look], f[:rgb]] }.max_by { |_, list| list.sum { |f| spread(f, 0) * spread(f, 1) } }
         { glass: glass, solid: solid, sketch: sketch(rows, width), leaves: shifted ? panes.size : [meet + 1, stiles + 1, aslant].max, even: panes.map { |a, b| b - a }.then { |w| w.empty? || w.min > w.max * 0.8 }, shifted: shifted, edge: panes[0] && panes[0][0],
           panes: panes.size, pane: pane && pane[1] - pane[0],
           bars: panes.each_cons(2).any? { |a, b| b[0] - a[1] <= BAR } || column.each_cons(2).any? { |a, b| b[0] - a[1] <= BAR },
@@ -189,7 +191,11 @@ module AISketchBridge
         leaning = faces.select { |f| spread(f, 1).between?(3, 120) && spread(f, 2).between?(3, 120) && spread(f, 0) > 150 }
         at = leaning.map { |f| (f[:loops][0].map { |p| p[1] }.minmax.sum / 20).round * 10 }.uniq.sort
         run = at.slice_when { |a, b| b - a > 130 }.max_by(&:size).to_a
-        run.size >= 10 && (run.last - run.first) / height
+        return unless run.size >= 10
+
+        # A roller curtain goes from guide to guide, the slats of a louvre from stile to stile.
+        wide = leaning.map { |f| spread(f, 0) }.sort
+        { share: (run.last - run.first) / height, wide: wide[wide.size / 2] }
       end
 
       # The head of the opening: an arch gets narrower towards the top, a circle also towards the foot.
@@ -248,10 +254,13 @@ module AISketchBridge
         r > g && g >= b && r - b > 25
       end
 
+      # Slats as wide as the opening itself, and too wide for one leaf or without room for its stiles.
+      def curtain?(seen, width) = seen[:slats][:wide] > width * (width > 1100 ? 0.75 : 0.88)
+
       def door_type(seen, said, wood, row)
         arched = %w[half_round low_arch].include?(row['opening_shape'])
         leaf = row['width_mm'] / [row['leaves'], (row['width_mm'] / 1200.0).ceil].max
-        return 'roller' if said.(:roller) || (seen[:slats] && seen[:slats] > 0.7 && row['width_mm'] > 2200)
+        return 'roller' if said.(:roller) || (seen[:slats] && seen[:slats][:share] > 0.6 && (row['width_mm'] > 2200 || curtain?(seen, row['width_mm'])))
         return (if !wood then 'alu_arch' elsif seen[:glass] > 0.15 then 'wood_arch_glass' else 'wood_arch' end) if arched
         return wood ? 'wood_folding' : 'alu_folding' if said.(:folding) || (row['leaves'] > 2 && seen[:even] && !said.(:sliding) && !said.(:hinged) && !seen[:shifted] && leaf < 900)
         return 'alu_sliding' if said.(:sliding) || seen[:shifted] || (row['leaves'] > 2 && seen[:even] && !wood && !said.(:hinged))

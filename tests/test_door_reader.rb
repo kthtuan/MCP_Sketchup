@@ -68,5 +68,10 @@ check('there is no gate in the library', R.read(flat, 'Gate_FREE_002.skp', types
 half_glass = frame(0, 1800, 2200, GREY) + [[55, 95], [890, 930]].flat_map { |a, b| box(a, b, -850, 30, 8, 2147, GREY) + box(a + 15, a + 21, -780, -60, 108, 2050, [200, 220, 230], glass: true) }
 got = R.read(half_glass, 'cua nhom.skp')[0]
 check('leaves that stand open are counted, and their glass is seen', got['leaves'] == 2 && got['type'] == 'alu_door', got.reject { |k, _| k == 'sketch' })
+curtain = frame(0, 1300, 2400, GREY) + (0...30).map { |i| z = 10 + i * 76; { loops: [[[50, 40, z], [1250, 40, z], [1250, 55, z + 40], [50, 55, z + 40]]], glass: false, look: nil, rgb: GREY } } +
+          box(50, 1250, 50, 52, 0, 2340, GREY)
+check('a curtain from guide to guide is a roller door, also a narrow one', R.read(curtain, 'bo cua.skp')[0]['type'] == 'roller', R.read(curtain, 'bo cua.skp').map { |d| d['type'] })
+row = R.read(flat + flat(1500), '1 canh cua di.skp', types, true)
+check('single doors drawn along a path keep their size', row.size == 2 && row.none? { |d| d['style_only'] })
 check('nothing in an empty file', R.read([], 'x.skp') == [] && R.read(floor, 'x.skp') == [])
 puts 'door reader: OK'

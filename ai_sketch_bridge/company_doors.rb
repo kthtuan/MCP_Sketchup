@@ -175,12 +175,20 @@ module AISketchBridge
       def odd(bounds)
         size = facing(bounds)
         width, height, depth = [size[:width], size[:height], size[:depth]].map(&:round)
-        if height < 600 && [width, depth].min > height then "File này có vẻ vẽ nằm trên sàn (chỉ cao #{height} mm). Mở file, dựng đứng cửa lên rồi lưu lại."
+        if height < 600 && [width, depth].min > height then lying_message(height)
         elsif height > 6000 then "File này cao #{height} mm, có thể sai tỷ lệ hoặc gồm nhiều phần. Kiểm lại file trước khi dùng."
         elsif width > (bounds[:whole] ? 5000 : 8000) then "File này rộng #{width} mm, có thể gồm cả hàng rào hoặc nhiều mẫu đặt cạnh nhau. Nên tách riêng từng cửa."
         elsif bounds[:whole] && depth > 400 then "File này sâu #{depth} mm, cánh mở hoặc phần góc sẽ chìa ra ngoài tường."
         end
       end
+
+      # Whether a door was drawn flat on the floor. Which end is its head is for a person to say.
+      def lying?(low, high)
+        x, y, z = low.zip(high).map { |a, b| b - a }
+        z.between?(20, 700) && [x, y].min >= 700 && [x, y].min > z * 1.5
+      end
+
+      def lying_message(height) = "File này có vẻ vẽ nằm trên sàn (chỉ cao #{height.round} mm). Mở file, dựng đứng cửa lên rồi lưu lại."
 
       def presets
         folder ? shared['presets'] : []
@@ -297,10 +305,13 @@ module AISketchBridge
         box = definition.bounds
         raise 'File này trống.' if box.empty?
 
+        low, high = [box.min, box.max].map { |p| [p.x, p.y, p.z].map(&:to_mm) }
+        raise lying_message(high[2] - low[2]) if lying?(low, high)
+
         found = found && frame(found.map { |f| f[:loops][0] })
         return found if found
 
-        { min: [box.min.x, box.min.y, box.min.z].map(&:to_mm), max: [box.max.x, box.max.y, box.max.z].map(&:to_mm), whole: true }
+        { min: low, max: high, whole: true }
       end
 
       # What is in a file, read by loading it and taking it out again: its frame, and every door in it.
@@ -317,7 +328,7 @@ module AISketchBridge
 
       # Whether a file was drawn with Profile Builder: a row of any length, whose sizes mean nothing.
       def run?(definition, rel)
-        return true if plain(rel).include?('profile builder')
+        return true if plain("#{folder}/#{rel}").include?('profile builder')
 
         definition.entities.any? { |e| [e, *(e.respond_to?(:definition) ? [e.definition] : [])].any? { |x| x.attribute_dictionaries.to_a.any? { |d| d.name =~ /profile.?builder/i } } }
       end

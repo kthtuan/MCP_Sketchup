@@ -140,4 +140,5 @@ refused('a file needs its own size', /own_mm/) { C.options('options' => { 'file'
 check('the name of a file says more than its folder', C.guess_kind('4 DOOR/window_hung.skp', 2200) == 'window' && C.guess_kind('Cửa sổ/A.skp', 2200) == 'window')
 half = solid.(0, 45, 0, 100, 0, 2200) + solid.(0, 900, 0, 100, 2155, 2200) + solid.(45, 900, 30, 70, 8, 2150) + solid.(0, 900, -15, 0, 2140, 2260) + solid.(0, 900, 100, 115, 2140, 2260)
 check('a trim at the top only takes nothing from the sides', is.(C.frame(half), [0, -15, 0], [900, 115, 2200]), C.frame(half))
+check('a door drawn flat on the floor is told apart', C.lying?([0, 0, 0], [2552, 1500, 500]) && !C.lying?([0, 0, 0], [900, 900, 2200]) && !C.lying?([0, 0, 0], [1800, 600, 500]) && !C.lying?([0, 0, 0], [1500, 1500, 0]))
 puts 'company doors: OK'
