@@ -189,6 +189,8 @@ module AISketchBridge
 
     given = DoorLibrary::SETTINGS.each_with_object({}) { |k, h| h[k] = row.key?(k) ? row[k] : request[k] }
     settings = DoorLibrary.settings_for(type, given, old)
+    # A company file is as it was drawn: no hinge side or swing to choose.
+    settings = settings.slice('options') if type == CompanyDoors::TYPE
     change = DoorLibrary::OPENING_KEYS.map { |k| row[k] || request[k] }
     if target[:wall]
       base = target[:wall][:read][:state][:base]
@@ -300,7 +302,8 @@ module AISketchBridge
   def self.door_missing(model, targets)
     @door_plans ||= {}
     built = door_definitions(model)
-    specs = targets.map { |t| t[:spec] }.uniq { |s| DoorLibrary.key(s) }
+    # A company file is on this computer: nothing to ask the server.
+    specs = targets.map { |t| t[:spec] }.reject { |s| s['type'] == CompanyDoors::TYPE }.uniq { |s| DoorLibrary.key(s) }
     raise ArgumentError, "At most #{DoorLibrary::MAX_SPECS} different doors per call; this one has #{specs.size}." if specs.size > DoorLibrary::MAX_SPECS
 
     specs.reject { |s| @door_plans[DoorLibrary.key(s)] || built[DoorLibrary.key(s)] }
@@ -413,7 +416,9 @@ module AISketchBridge
       targets.each do |t|
         key = DoorLibrary.key(t[:spec])
         definition = built[key]
-        unless definition
+        if definition.nil? && t[:spec]['type'] == CompanyDoors::TYPE
+          definition = built[key] = build_company_door(model, t[:spec], map, door_kept_code(targets, t[:spec]))
+        elsif definition.nil?
           plan = (@door_plans || {}).fetch(key) { raise 'The bridge was reloaded meanwhile. Try again.' }
           definition = built[key] = build_door(model, t[:spec], plan, map, door_kept_code(targets, t[:spec]))
           code = definition.get_attribute(DOOR_DICT, 'door_code')
@@ -441,7 +446,7 @@ module AISketchBridge
     door_definitions(model).values.group_by { |d| d.get_attribute(DOOR_DICT, 'door_code') }.slice(*codes).map do |code, list|
       spec = door_record(list.first)['spec']
       { 'code' => code, 'type' => spec['type'], 'width_mm' => spec['width_mm'], 'height_mm' => spec['height_mm'],
-        **spec.slice('arch_rise_mm', 'round'), 'count_in_model' => list.sum(&:count_used_instances) }
+        **spec.slice('arch_rise_mm', 'round'), **(spec['options'] || {}).slice('file'), 'count_in_model' => list.sum(&:count_used_instances) }
     end
   end
 
@@ -458,10 +463,7 @@ module AISketchBridge
 
   def self.build_door(model, spec, plan, map, kept = nil)
     tag = DoorLibrary.unit_tag(plan['steps'])
-    records = model.definitions.map { |d| door_record(d) }.compact
-    twin = records.find { |r| DoorLibrary.code_key(r['spec']) == DoorLibrary.code_key(spec) }
-    kept = nil unless kept && kept.start_with?(tag == 'A-WINDOW' ? 'W' : 'D')
-    code = twin ? twin['code'] : kept || DoorLibrary.next_code(tag, records.map { |r| r['code'] })
+    code = door_code(model, spec, tag, kept)
     open = spec['open_deg'].to_f.positive? ? " mở #{spec['open_deg'].round}°" : ''
     definition = model.definitions.add("#{code} #{plan['title']} #{DoorLibrary.size_text(spec)}#{open}")
     made = {}
@@ -481,12 +483,24 @@ module AISketchBridge
                end
       made[step['id']] = result['group_id'] ? [result['group_id']] : result['created'].map { |c| c.is_a?(Hash) ? c['id'] : c }
     end
+    remember_door(definition, spec, code, tag)
+  ensure
+    @unit_entities = nil
+  end
+
+  # The code in the schedule: the same as an equal unit, else the one it had, else the next free one.
+  def self.door_code(model, spec, tag, kept)
+    records = model.definitions.map { |d| door_record(d) }.compact
+    twin = records.find { |r| DoorLibrary.code_key(r['spec']) == DoorLibrary.code_key(spec) }
+    kept = nil unless kept && kept.start_with?(tag == 'A-WINDOW' ? 'W' : 'D')
+    twin ? twin['code'] : kept || DoorLibrary.next_code(tag, records.map { |r| r['code'] })
+  end
+
+  def self.remember_door(definition, spec, code, tag)
     definition.set_attribute(DOOR_DICT, 'door_spec', JSON.generate(spec))
     definition.set_attribute(DOOR_DICT, 'door_code', code)
     definition.set_attribute(DOOR_DICT, 'door_tag', tag)
     definition
-  ensure
-    @unit_entities = nil
   end
 
   def self.put_door(model, target, definition, map, replaced)

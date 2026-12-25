@@ -52,6 +52,11 @@
   #msg:empty { display: none; }
   #server { padding: 8px 12px; margin-bottom: 10px; background: #fdecea; border: 1px solid #f1b9b4; border-radius: 6px; }
   #server button { margin-left: 8px; }
+  .bar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .bar span { color: #44515a; overflow-wrap: anywhere; }
+  .bar input { font: inherit; padding: 5px 8px; border: 1px solid #aab4bb; border-radius: 4px; flex: 1 1 140px; }
+  .card b { overflow-wrap: anywhere; }
+  #find[aria-pressed=true] { border-color: #1b6ca8; box-shadow: 0 0 0 2px #9cc6e6; }
   .empty { padding: 24px; text-align: center; color: #5d6a73; grid-column: 1 / -1; }
   button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #1b6ca8; outline-offset: 1px; }
 </style>
@@ -62,7 +67,7 @@
   <div class="tabs" role="tablist">
     <button role="tab" data-tab="door">Cửa đi<small></small></button>
     <button role="tab" data-tab="window">Cửa sổ, vách kính<small></small></button>
-    <button role="tab" data-tab="mine">Mẫu của tôi<small></small></button>
+    <button role="tab" data-tab="mine">Cửa công ty<small></small></button>
   </div>
 </header>
 <nav id="groups" aria-label="Nhóm loại cửa" hidden></nav>
@@ -75,19 +80,24 @@
       <label id="shapebox">Dạng ô<select id="opening_shape"><option value="">Giữ nguyên ô</option><option value="rectangular">Chữ nhật</option><option value="half_round">Vòm bán nguyệt</option><option value="low_arch">Vòm thấp</option></select></label>
       <label id="headbox">Phần vòm<select id="arch_head"><option value="">Theo mẫu</option><option value="light">Kính cố định trên vòm</option><option value="leaf">Cánh cong theo vòm</option></select></label>
       <p class="hint" id="shapehint" hidden></p>
+      <label class="own">Mẫu này cho ô rộng (mm)<input type="number" id="own_width" min="100" max="12000" step="10"></label>
+      <label class="own">Mẫu này cho ô cao (mm)<input type="number" id="own_height" min="100" max="12000" step="10"></label>
+      <label class="own">Mẫu này là<select id="own_kind"><option value="door">Cửa đi</option><option value="window">Cửa sổ, vách</option></select></label>
+      <label class="own">Khi ô khác cỡ mẫu<select id="fit"><option value="own">Sửa ô theo cửa</option><option value="stretch">Kéo cửa theo ô</option></select></label>
+      <p class="hint" id="ownhint" hidden></p>
       <label>Rộng ô (mm)<input type="number" id="width_mm" min="100" max="8000" step="10" placeholder="Theo ô"></label>
       <label>Cao ô (mm)<input type="number" id="height_mm" min="100" max="6000" step="10" placeholder="Theo ô"></label>
       <label>Cao bậu (mm)<input type="number" id="sill_mm" min="0" max="6000" step="10" placeholder="Theo ô"></label>
       <p class="hint" id="sizehint" hidden></p>
-      <label>Bản lề (nhìn từ ngoài)<select id="hinge"><option value="">Theo mẫu</option><option value="left">Bên trái</option><option value="right">Bên phải</option><option value="both">Hai bên</option></select></label>
-      <label>Hướng mở<select id="swing"><option value="">Theo mẫu</option><option value="in">Vào trong</option><option value="out">Ra ngoài</option></select></label>
+      <label class="made">Bản lề (nhìn từ ngoài)<select id="hinge"><option value="">Theo mẫu</option><option value="left">Bên trái</option><option value="right">Bên phải</option><option value="both">Hai bên</option></select></label>
+      <label class="made">Hướng mở<select id="swing"><option value="">Theo mẫu</option><option value="in">Vào trong</option><option value="out">Ra ngoài</option></select></label>
       <label id="facesbox">Nẹp cửa gỗ<select id="casing_faces"><option value="">Theo mẫu</option><option value="outside">Mặt ngoài</option><option value="inside">Mặt trong</option><option value="both">Cả hai mặt</option></select></label>
-      <label>Góc mở cánh (độ)<input type="number" id="open_deg" min="0" max="90" step="5" placeholder="0"></label>
-      <label>Số cánh<input type="number" id="leaves" min="1" max="8" placeholder="Tự tính"></label>
-      <label>Màu, vật liệu<select id="color"></select></label>
-      <label>Bề rộng khung (mm)<input type="number" id="frame_mm" min="20" max="200" placeholder="Theo mẫu"></label>
-      <label>Độ sâu khung (mm)<input type="number" id="frame_depth_mm" min="40" max="300" placeholder="Theo mẫu"></label>
-      <label>Độ dày kính (mm)<input type="number" id="glass_mm" min="4" max="40" placeholder="Theo mẫu"></label>
+      <label class="made">Góc mở cánh (độ)<input type="number" id="open_deg" min="0" max="90" step="5" placeholder="0"></label>
+      <label class="made">Số cánh<input type="number" id="leaves" min="1" max="8" placeholder="Tự tính"></label>
+      <label class="made">Màu, vật liệu<select id="color"></select></label>
+      <label class="made">Bề rộng khung (mm)<input type="number" id="frame_mm" min="20" max="200" placeholder="Theo mẫu"></label>
+      <label class="made">Độ sâu khung (mm)<input type="number" id="frame_depth_mm" min="40" max="300" placeholder="Theo mẫu"></label>
+      <label class="made">Độ dày kính (mm)<input type="number" id="glass_mm" min="4" max="40" placeholder="Theo mẫu"></label>
       <label class="check"><input type="checkbox" id="flip">Đổi mặt ngoài với mặt trong</label>
     </div>
   </fieldset>
@@ -100,6 +110,7 @@
   <div id="sel">Chưa chọn gì trong mô hình.</div>
   <div class="actions">
     <button class="act primary" id="pick">Bấm vào mô hình</button>
+    <button class="act" id="find" aria-pressed="false">Chọn cửa trong mô hình</button>
     <button class="act" id="apply">Áp cho phần đang chọn</button>
     <button class="act" id="same">Áp cho mọi ô cùng kích thước</button>
     <button class="act" id="save">Lưu mẫu</button>
@@ -108,6 +119,9 @@
 </footer>
 <script>
 var TYPES = [], FILE = { tags: [], tag_map: {}, suggested: {}, pictures: [], materials: [], presets: [] };
+var COMPANY = { folder: null, files: [], more: false }, PICTURES = {}, FROM_FILE = 'company_file';
+// The .skp of the office that is chosen: { file:, width_mm:, height_mm:, kind: } - without sizes while they are read.
+var company = null, wanted = '';
 var tab = 'door', group = '', type = null, preset = null, selection = null, shownCode = null, extra = {};
 var COLORS = {
   wood: [['Óc chó', 'KTS_Wood_Walnut', [122, 86, 58]], ['Sồi', 'KTS_Wood_Oak', [184, 146, 100]], ['Gỗ đỏ', 'KTS_Wood_Red', [118, 58, 42]],
@@ -138,8 +152,9 @@ function tooWide(t) {
   return !!t && w !== undefined && !number('leaves') && (w < t.width_mm[0] || w > t.width_mm[1]);
 }
 
-function card(id, title, note, on, pick, drop) {
-  var pic = FILE.pictures.indexOf(id) >= 0 ? el('img', { src: 'doors/' + id + '.png', alt: '' }) : el('span', { 'class': 'noimg', text: 'Chưa có hình' });
+function card(id, title, note, on, pick, drop, src) {
+  if (!src && FILE.pictures.indexOf(id) >= 0) src = 'doors/' + id + '.png';
+  var pic = src ? el('img', { src: src, alt: '' }) : el('span', { 'class': 'noimg', text: 'Chưa có hình' });
   var b = el('button', { 'class': 'card', type: 'button', 'aria-pressed': on ? 'true' : 'false' }, [pic, el('b', { text: title }), el('small', { text: note })]);
   b.onclick = pick;
   if (!drop) return b;
@@ -160,7 +175,7 @@ function renderGroups() {
     nav.appendChild(b);
   });
   document.querySelectorAll('[role=tab]').forEach(function (b) {
-    var n = b.dataset.tab === 'mine' ? FILE.presets.length : TYPES.filter(function (t) { return t.kind === b.dataset.tab; }).length;
+    var n = b.dataset.tab === 'mine' ? FILE.presets.length + COMPANY.files.length : TYPES.filter(function (t) { return t.kind === b.dataset.tab; }).length;
     b.querySelector('small').textContent = n ? ' (' + n + ')' : '';
   });
 }
@@ -170,12 +185,8 @@ function render() {
   var g = $('grid'), empty = '';
   g.innerHTML = '';
   if (tab === 'mine') {
-    FILE.presets.forEach(function (p) {
-      var t = typeOf(p.type);
-      g.appendChild(card(p.type, p.name, t ? t.vi : p.type, preset === p.name,
-        function () { preset = p.name; type = p.type; fill(p); render(); changed(); }, function () { sketchup.drop_preset(p.name); }));
-    });
-    empty = 'Chưa có mẫu nào. Chọn một loại cửa, chỉnh thông số rồi bấm "Lưu mẫu".';
+    renderCompany(g);
+    empty = '';
   } else {
     var show = GROUPS.concat([['', '']]).filter(function (x) { return !group || x[0] === group; });
     show.forEach(function (x) {
@@ -190,7 +201,72 @@ function render() {
     });
     empty = $('server').hidden ? 'Đang tải danh mục…' : 'Chưa có danh mục.';
   }
-  if (!g.children.length) g.appendChild(el('div', { 'class': 'empty', text: empty }));
+  if (!g.children.length && empty) g.appendChild(el('div', { 'class': 'empty', text: empty }));
+}
+function normal(t) { return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase(); }
+// The saved types of the office, then its .skp files, folder by folder.
+function renderCompany(g) {
+  var bar = el('div', { 'class': 'bar' }), open = el('button', { 'class': 'act', type: 'button', text: COMPANY.folder ? 'Đổi thư mục' : 'Chọn thư mục cửa .skp' });
+  open.onclick = function () { sketchup.company_folder(); };
+  bar.appendChild(el('span', { text: COMPANY.folder ? 'Thư mục: ' + COMPANY.folder : 'Chưa chọn thư mục cửa của công ty. Có thể dùng thư mục trên ổ mạng chung.' }));
+  bar.appendChild(open);
+  if (COMPANY.folder) {
+    var again = el('button', { 'class': 'act', type: 'button', text: 'Đọc lại' });
+    again.onclick = function () { sketchup.company_refresh(); };
+    bar.appendChild(again);
+  }
+  if (COMPANY.files.length > 12) {
+    var find = el('input', { type: 'search', placeholder: 'Tìm theo tên', 'aria-label': 'Tìm cửa theo tên' });
+    find.value = wanted;
+    find.oninput = function () { wanted = find.value; render(); var n = document.querySelector('.bar input'); n.focus(); n.setSelectionRange(wanted.length, wanted.length); };
+    bar.appendChild(find);
+  }
+  g.appendChild(bar);
+  function fits(name) { return !wanted || normal(name).indexOf(normal(wanted)) >= 0; }
+  var saved = FILE.presets.filter(function (p) { return fits(p.name); });
+  if (saved.length) g.appendChild(el('h2', { text: 'Mẫu thông số' }));
+  saved.forEach(function (p) {
+    var t = typeOf(p.type);
+    g.appendChild(card(p.type, p.name, (t ? t.vi : p.type) + (COMPANY.folder && !p.shared ? ', chỉ trên máy này' : ''), preset === p.name,
+      function () { preset = p.name; type = p.type; company = null; fill(p); render(); changed(); }, function () { sketchup.drop_preset(p.name); }));
+  });
+  var last = null;
+  COMPANY.files.filter(function (f) { return fits(f.file); }).forEach(function (f) {
+    if (f.group !== last) g.appendChild(el('h2', { text: last = f.group || 'File .skp' }));
+    g.appendChild(card(null, f.name, f.width_mm ? 'ô ' + f.width_mm + ' × ' + f.height_mm : '.skp', type === FROM_FILE && company && company.file === f.file,
+      function () { chooseFile({ file: f.file }); sketchup.company_file(f.file); }, null, PICTURES[f.file]));
+  });
+  if (COMPANY.more) g.appendChild(el('p', { 'class': 'hint', text: 'Thư mục còn file chưa hiện. Chọn một thư mục nhỏ hơn, chỉ chứa cửa.' }));
+  if (COMPANY.folder && !COMPANY.files.length) g.appendChild(el('div', { 'class': 'empty', text: 'Thư mục này không có file .skp nào.' }));
+  if (!COMPANY.folder && !saved.length) g.appendChild(el('div', { 'class': 'empty', text: 'Chọn thư mục để thấy cửa .skp của công ty. Hoặc chọn một loại cửa trong danh mục, chỉnh thông số rồi bấm "Lưu mẫu".' }));
+}
+// A file of the office becomes the chosen door; its sizes follow from Ruby.
+function chooseFile(f) {
+  preset = null;
+  extra = {};
+  type = FROM_FILE;
+  company = f;
+  OPENING.forEach(function (k) { $(k).value = ''; });
+  $('opening_shape').value = '';
+  $('own_width').value = f.width_mm || '';
+  $('own_height').value = f.height_mm || '';
+  $('own_kind').value = f.kind || 'door';
+  render();
+  changed();
+}
+function isFile() { return type === FROM_FILE && !!company; }
+function ready() { return !!type && (type !== FROM_FILE || !!(company && company.width_mm && company.height_mm)); }
+// The choice for a file: the opening takes its size, unless another size was typed or it is to be stretched.
+function fileChoice() {
+  var own = [company.width_mm, company.height_mm], sill = company.kind === 'window' ? 900 : 0, fixed = $('fit').value === 'own';
+  var out = { type: FROM_FILE, kind: company.kind, options: { file: company.file, own_mm: own, kind: company.kind } };
+  put(out, 'opening_shape', $('opening_shape').value);
+  put(out, 'width_mm', number('width_mm') || (fixed ? own[0] : undefined));
+  put(out, 'height_mm', number('height_mm') || (fixed ? own[1] : undefined));
+  put(out, 'sill_mm', number('sill_mm'));
+  out.cut = { width_mm: own[0], height_mm: own[1], sill_mm: sill };
+  out.stand = company.kind === 'window' ? 'sill' : 'floor';
+  return out;
 }
 // The colours that suit the type, then every material of the file.
 function colors(keep) {
@@ -226,7 +302,7 @@ function number(id) { var v = $(id).value; return v === '' ? undefined : Number(
 function put(o, k, v) { if (v === undefined || v === '') delete o[k]; else o[k] = v; }
 function keep(o, k, part) { if (Object.keys(part).length) o[k] = part; else delete o[k]; }
 function choice() {
-  var o = copy(extra), p = o.profile || {}, m = o.materials || {}, t = typeOf(type), map = {};
+  var file = isFile(), o = copy(extra), p = o.profile || {}, m = o.materials || {}, t = typeOf(type), map = {};
   var color = $('color').value ? JSON.parse($('color').value) : undefined;
   var painted = type === 'hidden' ? ['leaf'] : t && t.system === 'wood' ? ['frame', 'leaf', 'casing'] : ['frame', 'leaf'];
   put(o, 'leaves', number('leaves'));
@@ -236,15 +312,17 @@ function choice() {
   painted.forEach(function (k) { put(m, k, color); });
   keep(o, 'profile', p);
   keep(o, 'materials', m);
-  var out = { type: type, kind: t ? t.kind : null, options: o };
+  var out = file ? ready() ? fileChoice() : { type: null } : { type: type, kind: t ? t.kind : null, options: o };
   // A type made for an arch or a circle brings its opening along: a rectangular one is changed first.
-  put(out, 'opening_shape', $('opening_shape').value || (t && t.opening && ({ arched: 'arched', round: 'round', rectangular: 'rectangular' }[t.opening] || 'not_round')));
-  OPENING.forEach(function (k) { put(out, k, number(k)); });
-  if (t) out.cut = cutSize(t);
-  put(out, 'stand', standOf(t));
-  put(out, 'hinge', $('hinge').value);
-  put(out, 'swing', $('swing').value);
-  put(out, 'open_deg', number('open_deg'));
+  if (!file) put(out, 'opening_shape', $('opening_shape').value || (t && t.opening && ({ arched: 'arched', round: 'round', rectangular: 'rectangular' }[t.opening] || 'not_round')));
+  if (!file) {
+    OPENING.forEach(function (k) { put(out, k, number(k)); });
+    if (t) out.cut = cutSize(t);
+    put(out, 'stand', standOf(t));
+    put(out, 'hinge', $('hinge').value);
+    put(out, 'swing', $('swing').value);
+    put(out, 'open_deg', number('open_deg'));
+  }
   if ($('flip').checked) out.flip = true;
   document.querySelectorAll('#tags select').forEach(function (s) { if (s.value !== s.dataset.tag || FILE.tag_map[s.dataset.tag]) map[s.dataset.tag] = s.value; });
   keep(out, 'tag_map', map);
@@ -275,14 +353,21 @@ function sizes() {
   if (tooWide(t)) $('sizehint').textContent = t.vi + ' chỉ ' + widths(t) + ' mm. Nhập lại Rộng ô, chọn loại không bị mờ, hoặc nhập Số cánh nếu vẫn muốn loại này.';
   $('sizehint').className = tooWide(t) ? 'hint bad' : 'hint';
   $('sizehint').hidden = !$('sizehint').textContent;
+  var file = type === FROM_FILE;
+  document.querySelectorAll('.own').forEach(function (e) { e.hidden = !file; });
+  document.querySelectorAll('.made').forEach(function (e) { e.hidden = file; });
+  $('ownhint').hidden = !file;
+  $('ownhint').textContent = !file ? '' : !ready() ? 'Đang đọc file…'
+    : (company.measured ? 'Cỡ ' + company.width_mm + ' × ' + company.height_mm + ' là đo cả khối, gồm cả nẹp nếu có. Nhập đúng cỡ ô tường của mẫu này một lần, các máy khác sẽ dùng theo. ' : '')
+    + ($('fit').value === 'own' ? 'Ô trên tường sẽ đổi theo cỡ mẫu, cửa giữ nguyên hình.' : 'Cửa sẽ bị kéo theo ô, bề rộng khung và nẹp cũng giãn theo.');
 }
 // Which openings the type can stand in, and what happens to a rectangular one.
 function shapes() {
   var t = typeOf(type), kind = (t && t.opening) || 'rectangular', sel = $('opening_shape');
-  var can = { arched: ['', 'half_round', 'low_arch'], round: [''], rectangular: ['', 'rectangular'] }[kind] || ['', 'rectangular', 'half_round', 'low_arch'];
+  var can = type === FROM_FILE ? ['', 'rectangular', 'half_round', 'low_arch'] : { arched: ['', 'half_round', 'low_arch'], round: [''], rectangular: ['', 'rectangular'] }[kind] || ['', 'rectangular', 'half_round', 'low_arch'];
   Array.prototype.forEach.call(sel.options, function (o) { o.disabled = o.hidden = can.indexOf(o.value) < 0; });
   if (can.indexOf(sel.value) < 0) sel.value = '';
-  $('shapebox').hidden = !t || !t.opening || kind === 'round';
+  $('shapebox').hidden = type !== FROM_FILE && (!t || !t.opening || kind === 'round');
   $('headbox').hidden = !t || !/arched/.test(kind) || !t.arch_leaf || sel.value === 'rectangular';
   var text = sel.value ? 'Ô trên tường sẽ được đổi dạng trước khi dựng, giữ nguyên bề rộng và cao độ đỉnh ô.'
     : kind === 'arched' ? 'Loại này dùng cho ô vòm. Ô chữ nhật sẽ được đổi thành vòm bán nguyệt, giữ bề rộng và cao độ đỉnh ô.'
@@ -298,8 +383,10 @@ function buttons() {
   sizes();
   $('facesbox').hidden = !t || t.system !== 'wood' || type === 'hidden';
   var n = selection ? selection.doors + selection.windows + selection.filled : 0;
-  $('pick').disabled = $('save').disabled = !type;
-  $('apply').disabled = $('same').disabled = !type || !n;
+  $('pick').disabled = !ready();
+  $('save').disabled = !type || type === FROM_FILE;
+  $('apply').disabled = $('same').disabled = !ready() || !n;
+  $('find').disabled = false;
 }
 function msg(text, bad) { $('msg').textContent = text; $('msg').className = bad ? 'err' : ''; }
 function send(name, how) { var c = choice(); if (how) c.how = how; msg(''); sketchup[name](JSON.stringify(c)); }
@@ -323,6 +410,27 @@ function setFile(f) {
   render();
   buttons();
 }
+function setCompany(c) { COMPANY = c; render(); }
+function setCompanyPicture(p) {
+  PICTURES[p.file] = encodeURI('file:///' + p.picture.replace(/^\/+/, '')).replace(/#/g, '%23');
+  if (tab === 'mine') { clearTimeout(setCompanyPicture.timer); setCompanyPicture.timer = setTimeout(render, 150); }
+}
+function setCompanyInfo(f) {
+  if (type !== FROM_FILE || !company || company.file !== f.file) return;
+  chooseFile(f);
+}
+function ownChanged() {
+  if (!isFile()) return;
+  company = { file: company.file, width_mm: number('own_width'), height_mm: number('own_height'), kind: $('own_kind').value };
+  var row = COMPANY.files.find(function (f) { return f.file === company.file; });
+  if (ready()) {
+    if (row) { row.width_mm = company.width_mm; row.height_mm = company.height_mm; row.kind = company.kind; }
+    sketchup.company_info(JSON.stringify(company));
+  }
+  render();
+  changed();
+}
+function picking(on) { $('find').setAttribute('aria-pressed', on ? 'true' : 'false'); }
 function setTypes(list) { TYPES = list; $('server').hidden = true; colors(); render(); buttons(); }
 function setPresets(list) { FILE.presets = list; render(); }
 function serverError(text) {
@@ -345,7 +453,12 @@ function setSelection(s) {
   if (parts.length) text = 'Đang chọn: ' + parts.join('; ') + '.';
   if (s.code) text = 'Đang chọn cửa ' + s.code + ', ' + sizeText(s.spec) + ' mm. Đổi loại hoặc kích thước rồi bấm Áp.';
   $('sel').textContent = text;
-  if (s.code && s.code !== shownCode && typeOf(s.spec.type)) {
+  if (s.code && s.code !== shownCode && s.spec.type === FROM_FILE) {
+    var o = s.spec.options;
+    tab = 'mine';
+    $('fit').value = Math.abs(s.spec.width_mm - o.own_mm[0]) < 1 && Math.abs(s.spec.height_mm - o.own_mm[1]) < 1 ? 'own' : 'stretch';
+    chooseFile({ file: o.file, width_mm: o.own_mm[0], height_mm: o.own_mm[1], kind: o.kind || 'door' });
+  } else if (s.code && s.code !== shownCode && typeOf(s.spec.type)) {
     preset = null;
     type = s.spec.type;
     tab = typeOf(type).kind;
@@ -367,6 +480,9 @@ function flipDone() { $('flip').checked = false; }
 
 document.querySelectorAll('[role=tab]').forEach(function (b) { b.onclick = function () { tab = b.dataset.tab; render(); }; });
 ['opening_shape', 'arch_head', 'hinge', 'swing', 'open_deg', 'leaves', 'casing_faces', 'color', 'flip'].concat(SIZES, OPENING).forEach(function (id) { $(id).onchange = changed; });
+['own_width', 'own_height', 'own_kind'].forEach(function (id) { $(id).onchange = ownChanged; });
+$('fit').onchange = changed;
+$('find').onclick = function () { msg(''); sketchup.find(); };
 ['width_mm', 'leaves'].forEach(function (id) { $(id).onchange = function () { render(); changed(); }; });
 $('pick').onclick = function () { send('pick'); };
 $('apply').onclick = function () { send('apply', 'selection'); };

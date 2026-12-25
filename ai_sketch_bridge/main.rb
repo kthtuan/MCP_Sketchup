@@ -12,6 +12,7 @@ Sketchup.require('ai_sketch_bridge/wall_openings')
 Sketchup.require('ai_sketch_bridge/fit_parts')
 Sketchup.require('ai_sketch_bridge/gateway_call')
 Sketchup.require('ai_sketch_bridge/door_library')
+Sketchup.require('ai_sketch_bridge/company_doors')
 Sketchup.require('ai_sketch_bridge/door_units')
 Sketchup.require('ai_sketch_bridge/create_walls')
 Sketchup.require('ai_sketch_bridge/plan_check')
@@ -31,6 +32,7 @@ Sketchup.require('ai_sketch_bridge/power_tools')
 Sketchup.require('ai_sketch_bridge/svg_extrude')
 Sketchup.require('ai_sketch_bridge/updates')
 Sketchup.require('ai_sketch_bridge/connection_dialog')
+Sketchup.require('ai_sketch_bridge/door_picker')
 Sketchup.require('ai_sketch_bridge/door_dialog')
 Sketchup.require('ai_sketch_bridge/project')
 Sketchup.require('ai_sketch_bridge/image_crop')
@@ -55,6 +57,7 @@ module AISketchBridge
     File.expand_path('gateway_call.rb', EXTENSION_ROOT),
     File.expand_path('fit_parts.rb', EXTENSION_ROOT),
     File.expand_path('door_library.rb', EXTENSION_ROOT),
+    File.expand_path('company_doors.rb', EXTENSION_ROOT),
     File.expand_path('door_units.rb', EXTENSION_ROOT),
     File.expand_path('create_walls.rb', EXTENSION_ROOT),
     File.expand_path('plan_check.rb', EXTENSION_ROOT),
@@ -74,6 +77,7 @@ module AISketchBridge
     File.expand_path('svg_extrude.rb', EXTENSION_ROOT),
     File.expand_path('updates.rb', EXTENSION_ROOT),
     File.expand_path('connection_dialog.rb', EXTENSION_ROOT),
+    File.expand_path('door_picker.rb', EXTENSION_ROOT),
     File.expand_path('door_dialog.rb', EXTENSION_ROOT),
     File.expand_path('project.rb', EXTENSION_ROOT),
     File.expand_path('image_crop.rb', EXTENSION_ROOT),

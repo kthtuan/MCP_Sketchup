@@ -25,7 +25,11 @@ module Geom
   class Transformation
     attr_reader :axes, :at
 
-    def initialize(axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], at = [0, 0, 0]) = (@axes, @at = axes.map { |a| a.map(&:to_f) }, at.map(&:to_f))
+    def initialize(axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], at = [0, 0, 0])
+      axes, at = axes.each_slice(4).map { |c| c[0, 3] }.then { |c| [c[0, 3], c[3]] } if axes.size == 16
+      @axes, @at = axes.map { |a| a.map(&:to_f) }, at.map(&:to_f)
+    end
+    def to_a = [@axes, @at]
     def self.axes(o, x, y, z) = new([x, y, z].map { |v| [v.x, v.y, v.z] }, [o.x, o.y, o.z])
     def turn(v) = (0..2).map { |i| (0..2).sum { |k| axes[k][i] * v[k] } }
     def *(other) = Transformation.new(other.axes.map { |a| turn(a) }, turn(other.at).zip(at).map(&:sum))
@@ -138,6 +142,7 @@ require_relative '../ai_sketch_bridge/geometry'
 require_relative '../ai_sketch_bridge/extrusions'
 require_relative '../ai_sketch_bridge/wall_openings'
 require_relative '../ai_sketch_bridge/door_library'
+require_relative '../ai_sketch_bridge/company_doors'
 require_relative '../ai_sketch_bridge/door_units'
 L = AISketchBridge::DoorLibrary
 B = AISketchBridge
@@ -399,6 +404,7 @@ module Sketchup
   end
 end
 CONSTRAIN_MODIFIER_MASK = 4
+require_relative '../ai_sketch_bridge/door_picker'
 require_relative '../ai_sketch_bridge/door_dialog'
 D = B::DoorDialog
 def D.say(text, ok = true) = (@said = [text, ok]) && nil
@@ -477,6 +483,98 @@ check('and closes the unit', MODEL.log == ['Place Doors', :abort] && B.instance_
 B.server = ->(_) { raise 'The planning server did not answer in time. Try again.' }
 refused('without the server nothing starts', /did not answer/) { ask.call('all' => true, 'type' => 'hidden') }
 check('no operation was opened', MODEL.log.size == 2)
+
+# --- doors from the .skp files of an office
+require 'tmpdir'
+C = B::CompanyDoors
+office = Dir.mktmpdir
+C.home = File.join(office, 'home')
+FileUtils.mkdir_p(File.join(office, 'cua', 'Cửa sổ'))
+['cua/D01.skp', 'cua/Cửa sổ/S01.skp'].each { |f| File.write(File.join(office, f), 'x') }
+C.folder = File.join(office, 'cua')
+module Sketchup
+  def self.version = '24.0'
+  class Definitions
+    # The door of the file: 1000 x 100 x 2250 with its trim, drawn away from the origin.
+    def load(path, allow_newer: false) = find { |d| d.name == path } || add(path).tap { |d| d.size = [1000, 100, 2250] }
+  end
+end
+B.server = ->(_) { raise 'the server was asked' }
+B.instance_variable_set(:@door_plans, nil)
+file = { 'type' => 'company_file', 'kind' => 'door', 'options' => { 'file' => 'D01.skp', 'own_mm' => [900, 2200], 'kind' => 'door' }, 'cut' => { 'width_mm' => 900, 'height_mm' => 2200, 'sill_mm' => 0 }, 'stand' => 'floor' }
+yard = wall(MODEL.entities, { origin: [0, 30_000, -100], along: [1, 0], length: 6000, thickness: 200 }, [['door', 500, 1500, 0, 2300]])
+yard_tool = B::DoorTool.new
+yard_tool.send(:read)
+def view.pickray(x, z) = [Geom::Point3d.new(x, 40_000, z), Geom::Vector3d.new(0, -1, 0)]
+hit = ->(x, z, choice) { D.instance_variable_set(:@choice, choice) && yard_tool.onLButtonUp(0, x, z, view) }
+in_yard = -> { MODEL.entities.select { |e| B.door_record(e.definition)&.dig('spec', 'type') == 'company_file' } }
+hit.call(1000, 1000, file.merge('width_mm' => 900, 'height_mm' => 2200))
+unit = in_yard.call[0]
+check('a company file goes into the opening, which takes its size, without the server', unit && yard.wall[:state][:openings][0].values_at(:from, :to, :head).map(&:round) == [550, 1450, 2200], D.said)
+inner = unit.definition.entities[0]
+check('its trim reaches over the opening on both sides, it stands on the floor in the middle of the wall', close([inner.transformation.axes, inner.transformation.at], [[[1, 0, 0], [0, 1, 0], [0, 0, 1]], [-50, 50, 0]]), inner.transformation.to_a)
+check('it has a code and a tag like the others', unit.name =~ /\AD\d+\z/ && unit.layer.name == 'A-DOOR' && inner.name == "#{unit.name}_D01" && D.said[0].include?(unit.name), D.said)
+hit.call(3000, 1000, file)
+check('on solid wall it is cut in, and shares the component', in_yard.call.size == 2 && in_yard.call.map(&:definition).uniq.size == 1, D.said)
+hit.call(3000, 1000, file.merge('width_mm' => 1800))
+check('another width stretches the file for that opening only', in_yard.call.map { |e| e.definition.entities[0].transformation.axes[0][0] }.sort == [1, 2], D.said)
+B.server = ->(_) { raise 'offline' }
+hit.call(3000, 1000, file.merge('options' => file['options'].merge('file' => '../x.skp')))
+check('a file outside the folder is refused, the door stays', D.said == ['The file must be a .skp inside the company door folder.', false] && in_yard.call.size == 2, D.said)
+module UI
+  class << self
+    attr_accessor :answer
+    def inputbox(*) = answer
+  end
+end
+D.instance_variable_set(:@said, nil)
+UI.answer = false
+D.send(:save_preset, { 'type' => 'wood_flat' })
+check('Cancel in the name box says nothing', D.said.nil? && C.presets.empty?)
+UI.answer = ['Phòng ngủ']
+D.send(:save_preset, { 'type' => 'wood_flat', 'hinge' => 'left', 'width_mm' => 800 })
+check('a saved type goes to the folder of the office, without the size', C.presets == [{ 'name' => 'Phòng ngủ', 'type' => 'wood_flat', 'hinge' => 'left' }] && D.send(:presets)[0]['shared'], C.presets)
+
+# --- the picker: a door inside two groups, behind it a wall, in front of it an edge of something else
+module Sketchup
+  class Face
+    attr_reader :plane
+    def initialize(plane) = @plane = plane
+  end
+  class Edge; end
+end
+view.define_singleton_method(:pick_helper) { @helper }
+def view.helper=(h)
+  @helper = h
+end
+helper = Struct.new(:paths) do
+  def do_pick(*) = nil
+  def count = paths.size
+  def path_at(i) = paths[i]
+  def transformation_at(i) = paths[i].select { |e| e.respond_to?(:definition) }.map(&:transformation).inject(IDENTITY, :*)
+end
+floor_group = MODEL.entities.add_group
+floor_group.transformation = Geom::Transformation.new(IDENTITY.axes, [0, 0, 500])
+room = floor_group.entities.add_group
+room.transformation = Geom::Transformation.new(IDENTITY.axes, [100, 0, 0])
+deep = room.entities.add_instance(unit.definition, Geom::Transformation.new(IDENTITY.axes, [0, 35_000, 0]))
+leaf = Sketchup::Face.new([0, 1, 0, 0])
+picker = B::DoorPicker.new
+view.helper = helper.new([[yard, Sketchup::Face.new([0, 1, 0, -30_000])], [floor_group, room, deep, deep.definition.entities[0], leaf]])
+picker.onLButtonUp(0, 500, 1000, view)
+check('one click picks the door inside two groups, in front of the wall', D.picked.size == 1 && D.picked[0][:entity] == deep && D.picked[0][:parent_tr].at == [100, 0, 500], D.picked)
+view.helper = helper.new([[unit, unit.definition.entities[0], leaf]])
+picker.onLButtonUp(4, 500, 1000, view)
+check('Shift adds another', D.picked.map { |p| p[:entity] } == [deep, unit])
+picker.onLButtonUp(4, 500, 1000, view)
+check('and takes it away again', D.picked.map { |p| p[:entity] } == [deep])
+view.helper = helper.new([[unit, unit.definition.entities[0], Sketchup::Face.new([0, 1, 0, 0])], [yard, Sketchup::Face.new([0, 1, 0, -36_000])]])
+picker.onLButtonUp(0, 500, 1000, view)
+check('a door behind a wall is not picked', D.picked.map { |p| p[:entity] } == [deep] && D.said[0].include?('không có cửa'), D.said)
+check('what was picked stands in for the selection', D.send(:current, MODEL) == [deep] && B.door_selection(B.door_scene(MODEL), [deep])[:doors].map { |d| d[:entity] } == [deep])
+D.picking(false)
+check('leaving the picker forgets it', D.picked.empty?)
+FileUtils.remove_entry(office)
 
 types = [%w[hidden Cửa\ khung\ ẩn wood], %w[alu_door Cửa\ nhôm alu], %w[wood_flat Cửa\ gỗ\ phẳng wood]].map { |i, v, g| { 'id' => i, 'vi' => v, 'group' => g } }
 said = 'hidden 1200 x 2500: hidden is limited to 1000 mm in width. Types that fit 1200 x 2500: alu_door (Cửa nhôm), wood_flat (Cửa gỗ phẳng)'
