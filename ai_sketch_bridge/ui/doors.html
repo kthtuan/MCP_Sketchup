@@ -204,7 +204,7 @@ function render() {
       if (list.length && !group && x[1]) g.appendChild(el('h2', { text: x[1] }));
       list.forEach(function (t) {
         var c = card(t.id, t.vi, widths(t), !preset && type === t.id,
-          function () { if (preset || type !== t.id) extra = {}; if (type === FROM_FILE) $('opening_shape').value = ''; preset = null; type = t.id; colors(); render(); changed(); });
+          function () { if (preset || type !== t.id) { extra = {}; Object.keys(SCREEN).forEach(function (k) { $(k).value = ''; }); } if (type === FROM_FILE) $('opening_shape').value = ''; preset = null; type = t.id; colors(); render(); changed(); });
         if (tooWide(t)) { c.classList.add('off'); c.title = 'Không vừa ô rộng ' + number('width_mm'); }
         g.appendChild(c);
       });
