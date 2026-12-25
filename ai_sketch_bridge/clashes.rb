@@ -200,14 +200,24 @@ module AISketchBridge
   # Ray parity test in the part's own axes. The skewed ray avoids running along edges.
   def self.point_inside?(part, world_point)
     local = world_point.transform(part[:tr].inverse)
-    ray = [local, Geom::Vector3d.new(1, 0.3127, 0.1713)]
-    hits = part[:entity].definition.entities.grep(Sketchup::Face).count do |f|
-      hit = Geom.intersect_line_plane(ray, f.plane)
-      next false unless hit && (hit - local).dot(ray[1]).positive?
+    faces = part[:entity].definition.entities.grep(Sketchup::Face)
+    # A ray that runs through an edge or a corner cannot be counted: try another direction.
+    odd = false
+    [[1, 0.3127, 0.1713], [-0.2371, 1, 0.4139], [0.1931, -0.3719, 1]].each do |dir|
+      ray = [local, Geom::Vector3d.new(*dir)]
+      unsure = false
+      hits = faces.count do |f|
+        hit = Geom.intersect_line_plane(ray, f.plane)
+        next false unless hit && (hit - local).dot(ray[1]).positive?
 
-      f.classify_point(hit) == Sketchup::Face::PointInside
+        where = f.classify_point(hit)
+        unsure = true if where == Sketchup::Face::PointOnEdge || where == Sketchup::Face::PointOnVertex
+        where == Sketchup::Face::PointInside
+      end
+      odd = hits.odd?
+      break unless unsure
     end
-    hits.odd?
+    odd
   end
 
   def self.contained?(inner, outer)

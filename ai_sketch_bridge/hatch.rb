@@ -204,7 +204,9 @@ module AISketchBridge
   end
 
   # Fill for one material key. The section's fill applies unless the material has its own.
-  def self.section_fill_material(model, key, part, fill)
+  # scale_mm is the pattern size at 1/100; a section with another print scale gets its own copy of
+  # the hatch material, so the pattern looks the same on paper.
+  def self.section_fill_material(model, key, part, fill, scale = nil)
     spec = hatch_spec(model, key, part)
     fill = spec['fill'] if spec['fill'] && fill == 'hatch'
     return cut_fill_material(model, key, part) if fill == 'material'
@@ -217,13 +219,15 @@ module AISketchBridge
     end
 
     file = spec['image'] || hatch_file(spec['pattern'], hex_rgb(spec['background']), hex_rgb(spec['line']))
-    signature = "#{file}|#{spec['scale_mm']}"
-    name = "HATCH_#{key || 'none'}"[0, 64]
+    size = spec['scale_mm'] * (scale || 100) / 100.0
+    signature = "#{file}|#{size == spec['scale_mm'] ? spec['scale_mm'] : size}"
+    suffix = scale && scale != 100 ? format(' 1-%g', scale) : ''
+    name = "HATCH_#{key || 'none'}"[0, 64 - suffix.size] + suffix
     mat = model.materials[name] || model.materials.add(name)
     # A texture the user swapped in by hand survives until the settings change.
     if mat.get_attribute(SECTION_DICT, 'hatch_signature') != signature || !mat.texture
       mat.texture = file
-      mat.texture.size = [spec['scale_mm'].mm, spec['scale_mm'].mm]
+      mat.texture.size = [size.mm, size.mm]
       mat.set_attribute(SECTION_DICT, 'hatch_signature', signature)
       mat.set_attribute(SECTION_DICT, 'hatch_pattern', spec['image'] ? 'image' : spec['pattern'])
     end

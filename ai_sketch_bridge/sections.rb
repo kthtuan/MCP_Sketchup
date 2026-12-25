@@ -1,11 +1,14 @@
 module AISketchBridge
   # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-  %i[SECTION_DICT SECTION_TAG_PREFIX SECTION_FACE_OFFSET_MM KEY_PREFIXES KEY_SEPARATOR].each { |c| remove_const(c) if const_defined?(c, false) }
+  %i[SECTION_DICT SECTION_TAG_PREFIX SECTION_FACE_OFFSET_MM KEY_PREFIXES KEY_SEPARATOR CUT_STYLE CUT_LINE_MM CUT_LINE_DEPTH_MM].each { |c| remove_const(c) if const_defined?(c, false) }
   # Drawings for LayOut: model checks, section planes with scenes, cut faces that carry the
   # material of each m_* tag, and a KEY board of the material tags in use.
   SECTION_DICT = 'ai_sketch_bridge'
   SECTION_TAG_PREFIX = 'SF-'
   SECTION_FACE_OFFSET_MM = 0.5
+  # Pen width on paper for the drawn cut outline, and how far behind the cut the hatch sits under it.
+  CUT_LINE_MM = 0.3
+  CUT_LINE_DEPTH_MM = 2.0
   KEY_PREFIXES = %w[m_ face_ edge_].freeze
   KEY_SEPARATOR = ' · '
 
@@ -227,8 +230,9 @@ module AISketchBridge
     sections.each do |sp|
       origin, normal = plane_of(sp)
       hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| model.layers[n] }.compact
+      hidden_here = scene_hidden(model, sp)
       parts.each do |p|
-        next unless cut_visible?(p, hidden) && straddles?(p, origin, normal)
+        next unless cut_visible?(p, hidden, hidden_here) && straddles?(p, origin, normal)
         next unless solid.fetch(p[:entity]) { solid[p[:entity]] = p[:entity].manifold? }
 
         key = cut_material_key(p)
@@ -282,7 +286,8 @@ module AISketchBridge
   def self.straddles?(part, origin, normal)
     b = part[:entity].definition.bounds
     sides = (0..7).map { |i| (b.corner(i).transform(part[:tr]) - origin).dot(normal) }
-    sides.min.negative? && sides.max.positive?
+    # Inches: a part that only touches the plane is not cut.
+    sides.min < -1e-4 && sides.max > 1e-4
   end
 
   def self.cut_fill_material(model, key, part)
@@ -303,8 +308,22 @@ module AISketchBridge
   # A part is left out of the cut when it, or a group above it, is hidden or sits on a tag the
   # scene hides (hide_tags); otherwise its cut faces would show without it. Tags toggled in the
   # current view are not used, so update_section gives the same result whatever is on screen.
-  def self.cut_visible?(part, hidden_layers)
-    part[:chain].none? { |e| e.hidden? || (e.layer && hidden_layers.include?(e.layer)) }
+  def self.cut_visible?(part, hidden_layers, scene_hidden = nil)
+    part[:chain].none? do |e|
+      gone = scene_hidden ? scene_hidden[e.persistent_id] : e.hidden?
+      gone || (e.layer && hidden_layers.include?(e.layer))
+    end
+  end
+
+  # Objects the section's own scene hides, so the cut is the same whatever scene is on screen. nil
+  # when the section has no scene or its scene does not store hidden objects.
+  def self.scene_hidden(model, sp)
+    name = sp.get_attribute(SECTION_DICT, 'scene')
+    page = name && model.pages[name]
+    return nil unless page && page.respond_to?(:hidden_entities)
+    return nil if page.respond_to?(:use_hidden_objects?) && !page.use_hidden_objects?
+
+    page.hidden_entities.to_a.each_with_object({}) { |e, h| h[e.persistent_id] = true if e.respond_to?(:persistent_id) }
   end
 
   def self.section_fill_of(request, sp = nil)
@@ -314,33 +333,230 @@ module AISketchBridge
     fill
   end
 
+  # Print scale (75 for 1/75) and pen width on paper. Without a scale no outline is drawn and
+  # hatches keep their size, as before.
+  def self.section_pen(request, sp = nil)
+    scale = request.key?('scale') ? request['scale'] : (sp && sp.get_attribute(SECTION_DICT, 'scale'))
+    raise ArgumentError, 'scale must be between 1 and 2000 (75 for 1/75).' unless scale.nil? || (scale.is_a?(Numeric) && scale.between?(1, 2000))
+
+    pen = request.key?('cut_line_mm') ? request['cut_line_mm'] : (sp && sp.get_attribute(SECTION_DICT, 'cut_line_mm'))
+    raise ArgumentError, 'cut_line_mm is the pen width on paper, 0 to 2 mm.' unless pen.nil? || (pen.is_a?(Numeric) && pen.between?(0, 2))
+    raise ArgumentError, 'cut_line_mm needs scale.' if pen && pen.positive? && scale.nil?
+
+    { scale: scale&.to_f, pen: scale ? (pen || CUT_LINE_MM).to_f : 0.0 }
+  end
+
+  def self.store_section_pen(sp, pen)
+    return unless pen[:scale]
+
+    sp.set_attribute(SECTION_DICT, 'scale', pen[:scale])
+    sp.set_attribute(SECTION_DICT, 'cut_line_mm', pen[:pen])
+  end
+
+  # The part of a drawing a detail shows: two corners measured on the cut, x and y in a plan,
+  # distance along line_mm and height in a section.
+  def self.section_crop(value, origin, across, up)
+    return nil if value.nil?
+    raise ArgumentError, 'crop_mm must hold two corner points.' unless value.is_a?(Array) && value.size == 2
+
+    a, b = value.map { |p| validate_xy(p, 'crop_mm corner') }
+    min = [[a[0], b[0]].min, [a[1], b[1]].min]
+    max = [[a[0], b[0]].max, [a[1], b[1]].max]
+    raise ArgumentError, 'crop_mm must be at least 10 mm wide and high.' if max[0] - min[0] < 10 || max[1] - min[1] < 10
+
+    { 'origin' => origin.to_a.map { |n| n * 25.4 }, 'across' => across.to_a, 'up' => up.to_a, 'min' => min, 'max' => max }
+  end
+
+  def self.stored_crop(sp)
+    raw = sp.get_attribute(SECTION_DICT, 'crop')
+    raw.is_a?(String) ? (JSON.parse(raw) rescue nil) : nil
+  end
+
+  # World points are in inches, the crop in mm.
+  def self.crop_touches?(crop, points)
+    us, vs = %w[across up].map do |axis|
+      points.map { |p| (0..2).sum { |i| (p.to_a[i] * 25.4 - crop['origin'][i]) * crop[axis][i] } }
+    end
+    us.max >= crop['min'][0] && us.min <= crop['max'][0] && vs.max >= crop['min'][1] && vs.min <= crop['max'][1]
+  end
+
+  # Triangles of a band along the inner side of a closed loop of [u, v] points, mitred at the
+  # corners. The loop runs with the material on its left. width is one number, or one per side; a
+  # side of width 0 gets no band and its neighbours run straight up to it.
+  def self.outline_band(loop, width)
+    n = loop.size
+    widths = width.is_a?(Array) ? width : Array.new(n, width)
+    normals = (0...n).map do |i|
+      a = loop[i]
+      b = loop[(i + 1) % n]
+      dx = b[0] - a[0]
+      dy = b[1] - a[1]
+      len = Math.hypot(dx, dy)
+      len < 1e-9 ? [0.0, 0.0] : [-dy / len, dx / len]
+    end
+    inner = (0...n).map do |i|
+      p = normals[i - 1]
+      q = normals[i]
+      wp = widths[i - 1]
+      wq = widths[i]
+      det = p[0] * q[1] - p[1] * q[0]
+      # Two sides in one line: each keeps its own width, so a change of width is a step, not a slope.
+      if det.abs < 0.02
+        next [[p, wp], [q, wq]].map { |side, w| [loop[i][0] + side[0] * w, loop[i][1] + side[1] * w] }
+      end
+
+      move = [(wp * q[1] - wq * p[1]) / det, (p[0] * wq - q[0] * wp) / det]
+      # A sharp corner would throw the mitre far away and draw a black spike.
+      far = Math.hypot(*move)
+      limit = 1.5 * [wp, wq].max
+      k = far > limit ? limit / far : 1.0
+      [[loop[i][0] + move[0] * k, loop[i][1] + move[1] * k]] * 2
+    end
+    (0...n).select { |i| widths[i].positive? }.flat_map do |i|
+      j = (i + 1) % n
+      [[loop[i], loop[j], inner[j][0]], [loop[i], inner[j][0], inner[i][1]]]
+    end
+  end
+
+  def self.loop_area(points)
+    points.each_index.sum { |i| a = points[i - 1]; b = points[i]; a[0] * b[1] - b[0] * a[1] } / 2.0
+  end
+
+  # Mean thickness of the piece each face belongs to: faces joined through edges they share count as one.
+  def self.piece_thickness(faces)
+    out = {}
+    faces.each do |start|
+      next if out[start]
+
+      piece = [start]
+      seen = { start => true }
+      piece.each { |f| f.edges.each { |e| e.faces.each { |g| (seen[g] = true; piece << g) unless seen[g] } } }
+      rim = piece.flat_map(&:edges).select { |e| e.faces.size == 1 }.sum(&:length)
+      mean = rim.positive? ? 2.0 * piece.sum(&:area) / rim : 0.0
+      piece.each { |f| out[f] = mean }
+    end
+    out
+  end
+
+  # The cut outline as real faces, so its width follows the print scale and thin layers stay
+  # readable: the band is at most a fifth of a layer's thickness. An edge between two faces of one
+  # material (a beam cast with its slab) is hidden and gets no band; where two materials meet, each
+  # side draws half of it. The lines sit in the group of their faces and hide with it.
+  def self.add_cut_lines(model, groups, normal, width)
+    across, up, = normal.axes
+    mat = model.materials['SF_cut_line'] || model.materials.add('SF_cut_line').tap { |m| m.color = Sketchup::Color.new(0, 0, 0) }
+    all = groups.flat_map { |g| g.entities.grep(Sketchup::Face).map { |f| [g, f, f.bounds] } }
+    forward = Geom::Transformation.translation(normal.clone.tap { |v| v.length = (CUT_LINE_DEPTH_MM - SECTION_FACE_OFFSET_MM).mm }.reverse)
+    groups.sum do |grp|
+      mesh = Geom::PolygonMesh.new
+      faces = grp.entities.grep(Sketchup::Face)
+      thick = piece_thickness(faces)
+      others = all.reject { |g, _f, _b| g == grp }
+      faces.each do |f|
+        base = f.vertices.first.position
+        flat = lambda { |p| d = p - base; [d.dot(across), d.dot(up)] }
+        world = lambda { |u, v| base.offset(across, u).offset(up, v) }
+        band = [width, 0.2 * thick[f]].min
+        f.loops.each do |l|
+          verts = l.vertices
+          pts = verts.map { |v| flat.call(v.position) }
+          unless loop_area(pts).positive? == l.outer?
+            verts = verts.reverse
+            pts = pts.reverse
+          end
+          widths = verts.each_index.map do |i|
+            e = verts[i].common_edge(verts[(i + 1) % verts.size])
+            next 0.0 if e && e.faces.size > 1
+
+            a = pts[i]
+            b = pts[(i + 1) % pts.size]
+            len = Math.hypot(b[0] - a[0], b[1] - a[1])
+            next 0.0 if len < 1e-6
+
+            # A point 1 mm outside this side: in another material, the line is shared.
+            beside = world.call((a[0] + b[0]) / 2.0 + (b[1] - a[1]) / len * 1.mm, (a[1] + b[1]) / 2.0 - (b[0] - a[0]) / len * 1.mm)
+            meets = others.any? { |_g, o, box| box.contains?(beside) && o.classify_point(beside) == Sketchup::Face::PointInside }
+            meets ? band / 2.0 : band
+          end
+          outline_band(pts, widths).each do |tri|
+            mesh.add_polygon(tri.map { |u, v| world.call(u, v) }) unless loop_area(tri).abs < 1e-8
+          end
+        end
+      end
+      grp.entities.grep(Sketchup::Edge).each { |e| e.hidden = true if e.faces.size > 1 }
+      next 0 if mesh.count_polygons.zero?
+
+      lines = grp.entities.add_group
+      lines.name = 'cut lines'
+      lines.entities.add_faces_from_mesh(mesh, 0, mat, mat)
+      lines.entities.grep(Sketchup::Edge).each { |e| e.hidden = true }
+      # In front of the hatch, still behind the cut.
+      lines.transform!(forward)
+      lines.entities.grep(Sketchup::Face).size
+    end
+  end
+
+  # The cut faces of one part, left in the given entities. A face is kept when most of its area,
+  # judged by its largest triangles, lies inside the part.
+  def self.add_part_cut(entities, part, origin, normal)
+    cut_segments(part, origin, normal).each { |a, b| entities.add_line(a, b) }
+    entities.grep(Sketchup::Edge).each { |e| e.find_faces if e.valid? }
+    entities.grep(Sketchup::Face).each do |f|
+      mesh = f.mesh(0)
+      tris = mesh.polygons.map { |t| t.map { |i| mesh.point_at(i.abs) } }
+      sized = tris.map { |a, b, c| [((b - a) * (c - a)).length / 2.0, a, b, c] }.max_by(5, &:first)
+      inside = sized.sum do |area, *pts|
+        mid = Geom::Point3d.new(pts.sum(&:x) / 3.0, pts.sum(&:y) / 3.0, pts.sum(&:z) / 3.0)
+        point_inside?(part, mid) ? area : 0.0
+      end
+      f.erase! if inside * 2 <= sized.sum(&:first)
+    end
+    entities.grep(Sketchup::Edge).each { |e| e.erase! if e.valid? && e.faces.empty? }
+    entities.grep(Sketchup::Face).size
+  end
+
   def self.build_section_faces(model, sp, layer, hidden_layers = [], fill = 'hatch')
     origin, normal = plane_of(sp)
-    parts = document_parts(model).reject { |p| p[:nested] }.select { |p| cut_visible?(p, hidden_layers) }
+    hidden_here = scene_hidden(model, sp)
+    parts = document_parts(model).reject { |p| p[:nested] }.select { |p| cut_visible?(p, hidden_layers, hidden_here) }
+    pen = section_pen({}, sp)
+    crop = stored_crop(sp)
     crossing = parts.select { |p| straddles?(p, origin, normal) }
+    if crop
+      crossing = crossing.select do |p|
+        b = p[:entity].definition.bounds
+        crop_touches?(crop, (0..7).map { |i| b.corner(i).transform(p[:tr]) })
+      end
+    end
     solids, open = crossing.partition { |p| p[:entity].manifold? }
     holder = model.entities.add_group
     holder.name = "Section faces – #{sp.name}"
     holder.set_attribute(SECTION_DICT, 'section_faces', sp.persistent_id.to_s)
     holder.layer = layer
     missing = []
-    stats = solids.group_by { |p| cut_material_key(p) }.map do |key, group_parts|
+    uncut = []
+    # Parts on a tag that only some scenes of this cut hide get their own group on that tag, so
+    # their cut faces hide with them.
+    scene_tags = Array(sp.get_attribute(SECTION_DICT, 'scene_tags'))
+    by_key = solids.group_by do |p|
+      [cut_material_key(p), p[:chain].reverse.map(&:layer).find { |l| l && scene_tags.include?(l.name) }]
+    end
+    stats = by_key.map do |(key, scene_layer), group_parts|
       grp = holder.entities.add_group
       grp.name = key || 'no material'
-      group_parts.each { |p| cut_segments(p, origin, normal).each { |a, b| grp.entities.add_line(a, b) } }
-      grp.entities.grep(Sketchup::Edge).each { |e| e.find_faces if e.valid? }
-      grp.entities.grep(Sketchup::Face).each do |f|
-        mesh = f.mesh(0)
-        tri = mesh.polygons.first
-        next unless tri
-
-        pts = tri.map { |i| mesh.point_at(i.abs) }
-        mid = Geom::Point3d.new(pts.sum(&:x) / 3.0, pts.sum(&:y) / 3.0, pts.sum(&:z) / 3.0)
-        f.erase! unless group_parts.any? { |p| point_inside?(p, mid) }
+      grp.layer = scene_layer if scene_layer
+      # Each part is cut on its own first: neighbours that touch or overlap cannot spoil its faces.
+      group_parts.each do |p|
+        own = grp.entities.add_group
+        if add_part_cut(own.entities, p, origin, normal).zero?
+          uncut << p
+          own.erase! if own.valid?
+        else
+          own.explode
+        end
       end
-      grp.entities.grep(Sketchup::Edge).each { |e| e.erase! if e.valid? && e.faces.empty? }
       missing << key if key && !key_material_name(model, key)
-      mat = section_fill_material(model, key, group_parts.first, fill)
+      mat = section_fill_material(model, key, group_parts.first, fill, pen[:scale])
       grp.entities.grep(Sketchup::Face).each do |f|
         f.reverse! if f.normal.dot(normal).negative?
         f.material = mat
@@ -353,13 +569,25 @@ module AISketchBridge
       { 'material' => key || 'no material', 'fill_material' => mat.name, 'hatch' => fill == 'hatch' ? (mat.get_attribute(SECTION_DICT, 'hatch_pattern') || hatch_pattern_for(key, model)) : nil, 'faces' => faces.size, 'area_m2' => (area / 1e6).round(3), 'parts' => group_parts.size }
     end
     # Sit just behind the cut, on the side the section keeps (the side its normal points to), so the faces stay visible.
-    holder.transform!(Geom::Transformation.translation(normal.clone.tap { |v| v.length = SECTION_FACE_OFFSET_MM.mm }))
+    # With a drawn outline the hatch sits a little deeper and the outline in front of it.
+    outline = 0
+    if pen[:pen].positive?
+      groups = holder.entities.grep(Sketchup::Group).select(&:valid?)
+      outline = add_cut_lines(model, groups, normal, (pen[:pen] * pen[:scale]).mm)
+    end
+    depth = outline.positive? ? CUT_LINE_DEPTH_MM : SECTION_FACE_OFFSET_MM
+    holder.transform!(Geom::Transformation.translation(normal.clone.tap { |v| v.length = depth.mm }))
     holder.erase! if holder.entities.length.zero?
     {
       'faces_group_id' => holder.valid? ? holder.persistent_id.to_s : nil,
       'fill' => fill,
+      'scale' => pen[:scale],
+      'cut_line_mm' => outline.positive? ? pen[:pen] : nil,
       'materials' => stats.reject { |s| s['faces'].zero? },
       'missing_hatch_materials' => missing.uniq,
+      'empty_cut' => stats.all? { |s| s['faces'].zero? },
+      'solid_parts_without_faces' => uncut.size,
+      'solid_parts_without_faces_sample' => uncut.first(10).map { |p| part_label(p) },
       'open_parts_skipped' => open.size,
       'open_parts_sample' => open.first(10).map { |p| part_label(p) }
     }
@@ -413,6 +641,105 @@ module AISketchBridge
     cam
   end
 
+  # Frame the crop of a detail, whatever the shape of the SketchUp window.
+  def self.crop_camera(crop, origin, normal, aspect)
+    across, up, base = %w[across up origin].map { |k| crop[k] }
+    mid = (0..1).map { |i| (crop['min'][i] + crop['max'][i]) / 2.0 }
+    point = Geom::Point3d.new(*(0..2).map { |i| (base[i] + across[i] * mid[0] + up[i] * mid[1]).mm })
+    target = point.offset(normal, -(point - origin).dot(normal))
+    width, height = (0..1).map { |i| (crop['max'][i] - crop['min'][i]).mm }
+    size = [height, width / aspect].max * 1.05
+    cam = Sketchup::Camera.new(target.offset(normal, -[size * 2, 10_000.mm].max), target, Geom::Vector3d.new(*up))
+    cam.perspective = false
+    cam.height = size
+    cam
+  end
+
+  # More scenes on the same cut, each with its own hidden tags (layout, dimensions, doors, tiling…).
+  def self.validate_extra_scenes(model, list, name)
+    return [] if list.nil?
+    raise ArgumentError, 'extra_scenes accepts up to 12 scenes.' unless list.is_a?(Array) && list.size <= 12
+
+    taken = [name]
+    list.map do |s|
+      raise ArgumentError, 'Each extra scene is an object with name and hide_tags.' unless s.is_a?(Hash)
+
+      label = validate_visible_name(s['name'], label: 'Scene name')
+      raise ArgumentError, "A scene named '#{label}' already exists." if model.pages[label] || taken.include?(label)
+
+      taken << label
+      { name: label, hide: validate_tags(model, s['hide_tags']) }
+    end
+  end
+
+  def self.add_section_scene(model, name, layer, hide)
+    page = model.pages.add(name)
+    page.use_section_planes = true if page.respond_to?(:use_section_planes=)
+    hide.each { |l| page.set_visibility(l, false) }
+    # Each scene shows only its own cut faces.
+    model.layers.each { |l| page.set_visibility(l, l == layer) if l.name.start_with?(SECTION_TAG_PREFIX) }
+    page
+  end
+
+  CUT_STYLE = 'Section Hatch'
+
+  # Hatches need a style that shows textures, without SketchUp's flat section fill over them and,
+  # beside a drawn outline, without its thick cut line (it turns thin layers solid black).
+  def self.cut_look_ready?(model, outlined)
+    o = model.rendering_options
+    keys = o.keys
+    return false if keys.include?('SectionCutFilled') && o['SectionCutFilled']
+    return false if keys.include?('RenderMode') && [0, 1, 5].include?(o['RenderMode'])
+    return false if keys.include?('Texture') && o['Texture'] == false
+    return false if keys.include?('DisplayColorByLayer') && o['DisplayColorByLayer']
+
+    !keys.include?('SectionCutWidth') || (outlined ? o['SectionCutWidth'].to_i <= 1 : o['SectionCutWidth'].to_i >= 3)
+  end
+
+  # Puts the hatch on a style of its own that otherwise looks like the current one: changing the
+  # current style would change every scene that uses it. Ruby cannot copy a style, so one of
+  # SketchUp's own style files is loaded, renamed and given the current settings.
+  def self.use_cut_style(model, outlined)
+    return { 'style' => nil } if cut_look_ready?(model, outlined)
+
+    styles = model.styles
+    name = outlined ? "#{CUT_STYLE} - drawn cut line" : CUT_STYLE
+    options = model.rendering_options
+    unless styles[name]
+      before = styles.selected_style
+      look = options.keys.map { |k| [k, options[k]] }
+      taken = styles.map(&:name)
+      folders = [Sketchup.find_support_file('Default Styles', 'Styles'), Sketchup.find_support_file('Styles')].compact.uniq
+      files = folders.flat_map { |f| Dir.glob(File.join(f.tr('\\', '/'), '**', '*.style')).sort }
+      fresh = nil
+      loaded = files.reject { |f| taken.include?(File.basename(f, '.style')) }.first(20).any? do |f|
+        have = styles.to_a
+        styles.add_style(f, false) && (fresh = (styles.to_a - have).first)
+      end
+      unless loaded
+        styles.selected_style = before if before
+        return { 'style' => nil, 'style_warning' => 'No SketchUp style file was found, so the style was left as it is. Hatches show only in a shaded style with textures and with Section Fill off.' }
+      end
+      # Rename before selecting: update_selected_style writes the old name back to a selected style.
+      fresh.name = name
+      styles.selected_style = fresh
+      look.each do |k, v|
+        options[k] = v unless options[k] == v
+      rescue StandardError
+        next
+      end
+      styles.update_selected_style
+    end
+    styles.selected_style = styles[name]
+    unless cut_look_ready?(model, outlined)
+      { 'RenderMode' => 2, 'Texture' => true, 'DisplayColorByLayer' => false, 'SectionCutFilled' => false, 'SectionCutWidth' => outlined ? 1 : 3 }.each do |k, v|
+        options[k] = v if options.keys.include?(k)
+      end
+      styles.update_selected_style
+    end
+    { 'style' => name }
+  end
+
   def self.create_section(model, request)
     raise 'The active model changed. Call model_info again.' if request['model_token'] != model_token(model)
 
@@ -432,6 +759,7 @@ module AISketchBridge
 
       origin = Geom::Point3d.new(0, 0, (level + cut).mm)
       normal = Z_AXIS.reverse
+      crop = section_crop(request['crop_mm'], ORIGIN, X_AXIS, Y_AXIS)
       summary = "plan at #{level + cut} mm"
     else
       line = request.fetch('line_mm') { raise ArgumentError, 'Give line_mm for a section.' }
@@ -448,13 +776,16 @@ module AISketchBridge
       # A section plane keeps what lies on the side its normal points to.
       normal = look == 'left' ? left : left.reverse
       origin = Geom::Point3d.new(a[0].mm, a[1].mm, 0)
+      crop = section_crop(request['crop_mm'], origin, run.normalize, Z_AXIS)
       summary = "section along (#{a.join(', ')}) → (#{b.join(', ')}), looking #{look}"
     end
     hide = validate_tags(model, request['hide_tags'])
     faces = request.key?('faces') ? request['faces'] == true : true
     fill = section_fill_of(request)
+    pen = section_pen(request)
+    extra = validate_extra_scenes(model, request['extra_scenes'], name)
 
-    raise 'User declined in SketchUp.' unless confirm_edit("Create section '#{name}' (#{summary}) and a scene in #{model.title.empty? ? 'Untitled' : model.title}?")
+    raise 'User declined in SketchUp.' unless confirm_edit("Create section '#{name}' (#{summary}) and #{extra.empty? ? 'a scene' : "#{extra.size + 1} scenes"} in #{model.title.empty? ? 'Untitled' : model.title}?")
     check_deadline(request)
 
     model.start_operation('Create Section', true)
@@ -465,37 +796,37 @@ module AISketchBridge
       sp.set_attribute(SECTION_DICT, 'section_kind', kind)
       sp.set_attribute(SECTION_DICT, 'hide_tags', hide.map(&:name))
       sp.set_attribute(SECTION_DICT, 'fill', fill)
+      sp.set_attribute(SECTION_DICT, 'crop', JSON.generate(crop)) if crop
+      store_section_pen(sp, pen)
       layer = section_tag(model, name)
+      sp.set_attribute(SECTION_DICT, 'scene_tags', extra.flat_map { |x| x[:hide].map(&:name) }.uniq) unless extra.empty?
       result = faces ? build_section_faces(model, sp, layer, hide, fill) : {}
       sp.activate
       view = model.active_view
-      view.camera = section_camera(model, kind, origin, normal)
-      view.zoom_extents
-      view.zoom(0.9)
-      # SketchUp's own section fill paints one flat colour over the cut and hides the material faces.
-      native_fill_off = faces && model.rendering_options.keys.include?('SectionCutFilled')
-      if native_fill_off
-        model.rendering_options['SectionCutFilled'] = false
-        model.rendering_options['SectionCutWidth'] = 3 if model.rendering_options.keys.include?('SectionCutWidth') && model.rendering_options['SectionCutWidth'].to_i < 3
-        # Scenes re-apply their style, so the style must keep the change too.
-        model.styles.update_selected_style if model.styles.respond_to?(:update_selected_style)
+      if crop
+        view.camera = crop_camera(crop, origin, normal, view.vpwidth.to_f / [view.vpheight, 1].max)
+      else
+        view.camera = section_camera(model, kind, origin, normal)
+        view.zoom_extents
+        view.zoom(0.9)
       end
-      page = model.pages.add(name)
-      page.use_section_planes = true if page.respond_to?(:use_section_planes=)
-      hide.each { |l| page.set_visibility(l, false) }
-      # Each scene shows only its own cut faces.
-      model.layers.each do |l|
-        next unless l.name.start_with?(SECTION_TAG_PREFIX)
-
-        page.set_visibility(l, false) unless l == layer
-      end
-      model.pages.each { |p| p.set_visibility(layer, false) unless p == page }
+      result.merge!(use_cut_style(model, result['cut_line_mm'])) if faces
+      page = add_section_scene(model, name, layer, hide)
+      sp.set_attribute(SECTION_DICT, 'scene', name)
+      own = [page] + extra.map { |s| add_section_scene(model, s[:name], layer, hide | s[:hide]) }
+      model.pages.each { |p| p.set_visibility(layer, false) unless own.include?(p) }
+      model.pages.selected_page = page if own.size > 1
       model.commit_operation
     rescue StandardError
       model.abort_operation
       raise
     end
-    { 'section_id' => sp.persistent_id.to_s, 'scene' => page.name, 'faces_tag' => layer.name, 'native_section_fill_turned_off' => native_fill_off }.merge(result)
+    if crop
+      size = (0..1).map { |i| crop['max'][i] - crop['min'][i] }
+      result['crop_size_mm'] = size
+      result['paper_size_mm'] = size.map { |n| (n / pen[:scale]).round(1) } if pen[:scale]
+    end
+    { 'section_id' => sp.persistent_id.to_s, 'scene' => page.name, 'scenes' => own.map(&:name), 'faces_tag' => layer.name }.merge(result)
   end
 
   def self.update_section(model, request)
@@ -505,6 +836,13 @@ module AISketchBridge
     sp = find_section(model, request)
     label = sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name
     fill = section_fill_of(request, sp)
+    pen = section_pen(request, sp)
+    scenes = request['show_in_scenes']
+    unless scenes.nil?
+      raise ArgumentError, 'show_in_scenes accepts 1–64 scene names.' unless scenes.is_a?(Array) && (1..64).cover?(scenes.size)
+
+      scenes.each { |n| raise ArgumentError, "Scene not found: #{n}" unless n.is_a?(String) && model.pages[n] }
+    end
     overrides = request['hatch_overrides']
     if overrides
       raise ArgumentError, 'hatch_overrides must be an object of material names.' unless overrides.is_a?(Hash) && overrides.size <= 64
@@ -517,26 +855,61 @@ module AISketchBridge
     model.start_operation('Update Section Faces', true)
     begin
       save_hatch_overrides(model, overrides) if overrides
-      result = rebuild_section(model, sp, fill)
-      layer = section_tag(model, label)
+      store_section_pen(sp, pen)
+      result = rebuild_section(model, sp, fill, scenes)
       model.commit_operation
     rescue StandardError
       model.abort_operation
       raise
     end
-    { 'section_id' => sp.persistent_id.to_s, 'faces_tag' => layer.name }.merge(result)
+    { 'section_id' => sp.persistent_id.to_s }.merge(result)
   end
 
   # Rebuild one section's cut faces; call inside an operation.
-  def self.rebuild_section(model, sp, fill)
+  # Scenes keep showing or hiding the faces as they did, so a scene may have any name. Only a tag made
+  # here has to be hidden elsewhere: it shows in the scene named like the section or, failing that,
+  # in the scene on screen while this section is active. show_in names the scenes outright.
+  def self.rebuild_section(model, sp, fill, show_in = nil)
     label = sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name
+    id = sp.persistent_id.to_s
+    old = model.entities.grep(Sketchup::Group).find { |g| g.get_attribute(SECTION_DICT, 'section_faces') == id }
+    layer = old && old.layer.name.start_with?(SECTION_TAG_PREFIX) ? old.layer : nil
+    fresh = layer.nil? && model.layers["#{SECTION_TAG_PREFIX}#{label}"[0, 64]].nil?
+    layer ||= section_tag(model, label)
+    active = model.entities.active_section_plane == sp
+    if show_in.nil? && fresh
+      shown = model.pages[sp.name] || (active ? model.pages.selected_page : nil)
+      show_in = shown ? [shown.name] : []
+      layer.visible = active
+    end
+    if show_in && show_in.any?
+      sp.set_attribute(SECTION_DICT, 'scene', show_in.first)
+      # A section placed by hand: what its scene hides now stays out of the cut.
+      if active && sp.get_attribute(SECTION_DICT, 'hide_tags').nil? && model.pages.selected_page&.name == show_in.first
+        off = model.layers.reject { |l| (l.visible? && (l.folder.nil? || l.folder.visible?)) || l.name.start_with?(SECTION_TAG_PREFIX) }
+        sp.set_attribute(SECTION_DICT, 'hide_tags', off.map(&:name))
+      end
+    end
     erase_section_faces(model, sp)
-    layer = section_tag(model, label)
     hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| model.layers[n] }.compact
     sp.set_attribute(SECTION_DICT, 'fill', fill)
     result = build_section_faces(model, sp, layer, hidden, fill)
-    model.pages.each { |p| p.set_visibility(layer, false) unless p.name == sp.name }
+    # Only the scene on screen can take a style, and only when it is this section's own.
+    page = model.pages.selected_page
+    if active && (page.nil? || page.name == sp.get_attribute(SECTION_DICT, 'scene'))
+      look = use_cut_style(model, result['cut_line_mm'])
+      page.update(PAGE_USE_RENDERING_OPTIONS) if look['style'] && page
+      result.merge!(look)
+    end
+    model.pages.each { |p| p.set_visibility(layer, show_in.include?(p.name)) } if show_in
+    result['faces_tag'] = layer.name
+    result['shown_in_scenes'] = show_in if show_in
     result
+  end
+
+  # Section planes placed inside groups or components: their cut cannot be hatched here.
+  def self.nested_section_count(model)
+    model.definitions.sum { |d| d.count_used_instances.zero? ? 0 : d.entities.grep(Sketchup::SectionPlane).size }
   end
 
   # Sections that carry cut faces made by this extension.
