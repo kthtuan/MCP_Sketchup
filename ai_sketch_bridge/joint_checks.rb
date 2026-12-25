@@ -14,7 +14,7 @@
 module AISketchBridge
   module Joints
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TOL_MM GAP_MAX_MM HANG_MM RAIL_FLOOR_MAX_MM MIN_FACING_AREA_MM2 MAX_ROWS POST_MIN_HEIGHT_MM POST_MAX_WIDTH_MM CELL_MM END_TOUCH_MM END_OPEN_MM END_REACH_MM END_SHORT_MM BAR_MIN_MM BAR_MAX_WIDTH_MM BAR_SLENDER WALL_TAG_RE WALL_NAME_RE GLASS_RE MOLDING_RE MOVING_RE KEYS RAILING_TAG_RE RAILING_NAME_RE POST_NAME_RE HANDRAIL_NAME_RE FILL_RE SKIP_TAG_RE GREEN_TAG_RE SKIP_NAME_RE].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TOL_MM GAP_MAX_MM HANG_MM RAIL_FLOOR_MAX_MM MIN_FACING_AREA_MM2 MAX_ROWS POST_MIN_HEIGHT_MM POST_MAX_WIDTH_MM CELL_MM END_TOUCH_MM END_OPEN_MM END_REACH_MM END_SHORT_MM BAR_MIN_MM BAR_MAX_WIDTH_MM BAR_SLENDER WALL_TAG_RE WALL_NAME_RE GLASS_RE PANEL_FIELD_RE MOLDING_RE MOVING_RE KEYS RAILING_TAG_RE RAILING_NAME_RE POST_NAME_RE HANDRAIL_NAME_RE FILL_RE SKIP_TAG_RE GREEN_TAG_RE SKIP_NAME_RE].each { |c| remove_const(c) if const_defined?(c, false) }
     TOL_MM = 5.0
     GAP_MAX_MM = 50.0
     HANG_MM = 300.0
@@ -34,6 +34,8 @@ module AISketchBridge
     WALL_TAG_RE = /\AA-WALL/i
     WALL_NAME_RE = /wall|tường/i
     GLASS_RE = /glass|kính|kinh/i
+    # The raised field of a panelled leaf stands clear of the rails all round.
+    PANEL_FIELD_RE = /leaf.*field/i
     # Parts that run free on purpose: leaves, sashes, louvres, roller shutters.
     MOLDING_RE = /molding|moulding|casing|trim|cornice|phào|phao|nẹp|nep/i
     MOVING_RE = /leaf|sash|cánh|canh|louv|chớp|chop|slat|shutter|cuốn|curtain/i
@@ -304,7 +306,7 @@ module AISketchBridge
       all_grid = Grid.new(every, CELL_MM)
       every.each do |s|
         break if over.call('bar_end_open')
-        next if s[:approx] || post?(s) || fill?(s) || s[:own_name].to_s =~ GLASS_RE
+        next if s[:approx] || post?(s) || fill?(s) || s[:own_name].to_s =~ GLASS_RE || s[:own_name].to_s =~ PANEL_FIELD_RE
 
         near = nil
         ends_of(s).each do |tris, dir, key|

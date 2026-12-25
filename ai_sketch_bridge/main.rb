@@ -353,6 +353,8 @@ module AISketchBridge
     answer = { 'ok' => false, 'error' => e.message }
   ensure
     if answer
+      # After a command of 15 s or more the gateway would take this window for closed until the next beat.
+      File.utime(Time.now, Time.now, @heartbeat) if @heartbeat && File.file?(@heartbeat)
       temp_path = response_path + '.tmp'
       File.write(temp_path, JSON.generate(answer), :encoding => 'UTF-8')
       File.rename(temp_path, response_path)

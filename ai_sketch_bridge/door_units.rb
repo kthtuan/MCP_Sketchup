@@ -379,12 +379,14 @@ module AISketchBridge
       changes.each { |c| rebuild_wall(model, c[:wall][:entity], c[:wall][:parent_tr], c[:wall][:read], c[:openings], *c[:rings]) }
       built = door_definitions(model)
       replaced = []
+      @door_users = Hash.new { |h, k| h[k] = [] }
+      model.definitions.each { |d| (record = door_record(d)) && @door_users[record['code']].concat(d.instances) }
       targets.each do |t|
         key = DoorLibrary.key(t[:spec])
         definition = built[key]
         unless definition
           plan = @door_plans.fetch(key)
-          definition = built[key] = build_door(model, t[:spec], plan, map)
+          definition = built[key] = build_door(model, t[:spec], plan, map, door_kept_code(targets, t[:spec]))
           code = definition.get_attribute(DOOR_DICT, 'door_code')
           notes.concat(plan['notes'].map { |n| "#{code}: #{n}" })
         end
@@ -412,11 +414,23 @@ module AISketchBridge
     end
   end
 
-  def self.build_door(model, spec, plan, map)
+  # A unit that gets another type or size keeps its code in the schedule when every unit of that code
+  # changes with it to the same new one. Read before anything is replaced in this call.
+  def self.door_kept_code(targets, spec)
+    wanted = DoorLibrary.code_key(spec)
+    same = targets.select { |t| DoorLibrary.code_key(t[:spec]) == wanted }
+    entities = same.filter_map { |t| t[:door] && t[:door][:entity] }
+    same.filter_map { |t| t[:door] && t[:door][:record]['code'] }.uniq.find do |code|
+      targets.none? { |t| t[:door] && t[:door][:record]['code'] == code && !same.include?(t) } && (@door_users[code] - entities).empty?
+    end
+  end
+
+  def self.build_door(model, spec, plan, map, kept = nil)
     tag = DoorLibrary.unit_tag(plan['steps'])
     records = model.definitions.map { |d| door_record(d) }.compact
     twin = records.find { |r| DoorLibrary.code_key(r['spec']) == DoorLibrary.code_key(spec) }
-    code = twin ? twin['code'] : DoorLibrary.next_code(tag, records.map { |r| r['code'] })
+    kept = nil unless kept && kept.start_with?(tag == 'A-WINDOW' ? 'W' : 'D')
+    code = twin ? twin['code'] : kept || DoorLibrary.next_code(tag, records.map { |r| r['code'] })
     open = spec['open_deg'].to_f.positive? ? " mở #{spec['open_deg'].round}°" : ''
     definition = model.definitions.add("#{code} #{plan['title']} #{DoorLibrary.size_text(spec)}#{open}")
     made = {}

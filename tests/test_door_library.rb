@@ -357,7 +357,9 @@ check('the question says so', B.questions.last =~ /Openings of 1 wall get anothe
 check('the schedule names the arch and the circle', r['types'].map { |t| t.values_at('arch_rise_mm', 'round') } == [[500, nil], [nil, true]], r['types'])
 arched = MODEL.definitions.find { |d| B.door_record(d)&.dig('spec', 'type') == 'wood_arch' }.instances[0]
 circle = MODEL.definitions.find { |d| B.door_record(d)&.dig('spec', 'type') == 'round_fixed' }.instances[0]
+arch_code = arched.name
 r = ask.call('door_ids' => [id.call(arched)], 'type' => 'alu_arch')
+check('the only unit of its code keeps the code with another type', r['placements'][0]['code'] == arch_code && r['types'].size == 1, r)
 check('another type in the same arch leaves the wall alone', !r.key?('walls_redrawn') && B.door_record(arched.definition)['spec'].values_at('type', 'arch_rise_mm') == ['alu_arch', 500], r)
 gable.wall[:state] = W.read(*W.rings(gable.wall[:state], W.change(gable.wall[:state], [{ 'id' => 'o1', 'to_mm' => 1700 }, { 'id' => 'o2', 'from_mm' => 2400, 'to_mm' => 3600 }])))
 ask.call('wall_ids' => [id.call(gable)])
@@ -373,9 +375,11 @@ gable.wall[:state] = W.read([[0, 0], [1600, 0], [1600, 1800], [2000, 2600], [240
 refused('a gothic opening is refused with the way out', /free shape.*opening_shape/) { ask.call('wall_ids' => [id.call(gable)], 'type' => 'wood_arch') }
 r = ask.call('wall_ids' => [id.call(gable)], 'type' => 'wood_arch', 'opening_shape' => 'half_round')
 check('and changed when asked', r['placements'].size == 1 && at.call(gable, 0)[:shape] == 'arch')
-[arched, circle].each { |e| e.parent.entities.delete(e) if e.parent.entities.include?(e) }
+MODEL.definitions.select { |d| B.door_record(d)&.dig('spec', 'type') =~ /arch|round/ }.each do |d|
+  d.instances.dup.each { |e| [storey, *storey.entities].each { |g| g.entities.delete(e) if g.is_a?(Sketchup::Group) } && d.instances.delete(e) }
+  MODEL.definitions.remove(d)
+end
 walls.entities.delete(gable)
-MODEL.definitions.each { |d| d.entities.reject! { |e| B.door_record(e.definition) && B.door_record(e.definition)['spec']['type'] =~ /arch|round/ } if d.entities.any? { |e| e.respond_to?(:definition) } }
 
 # a door of another library in an opening
 foreign = walls.entities.add_instance(MODEL.definitions.add('Door 2D'), Geom::Transformation.new(IDENTITY.axes, [4000, 50, 900]))
