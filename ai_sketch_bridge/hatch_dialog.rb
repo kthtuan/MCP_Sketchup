@@ -6,7 +6,7 @@ module AISketchBridge
   # Extensions > AI Sketch Bridge > Section Hatch…: one row per key the sections cut (an m_* tag,
   # or a building tag with its material such as A-WALL · Concrete) plus every m_* tag in use, with
   # pattern, scale, background and line colour, fill and own image. Apply saves the settings in
-  # the .skp and rebuilds the cut faces of every section made by this extension.
+  # the .skp and builds or rebuilds the cut faces of the ticked sections, drawn by hand or by a tool.
   module HatchDialog
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
     %i[TITLE].each { |c| remove_const(c) if const_defined?(c, false) }
@@ -43,7 +43,9 @@ module AISketchBridge
 
     def self.state
       model = Sketchup.active_model
-      planes = AISketchBridge.sections_with_faces(model)
+      planes = model.entities.grep(Sketchup::SectionPlane)
+      hatched = AISketchBridge.sections_with_faces(model)
+      active = model.entities.active_section_plane
       too_large = false
       cut = begin
         AISketchBridge.section_cut_keys(model, planes)
@@ -66,8 +68,15 @@ module AISketchBridge
           'tag' => info['tag'], 'material' => info['material'], 'from_m_tag' => info['from_m_tag'],
           'parts' => info['parts'], 'cut_by' => info['sections'] }
       end
-      sections = planes.map { |sp| sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name }
+      # A section drawn by hand is ticked only while it is the active one: others may already carry
+      # hatches from another extension.
+      sections = planes.map do |sp|
+        { 'id' => sp.persistent_id.to_s, 'name' => sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name,
+          'hatched' => hatched.include?(sp), 'active' => sp == active, 'on' => hatched.include?(sp) || sp == active,
+          'scale' => sp.get_attribute(SECTION_DICT, 'scale') }
+      end
       { 'rows' => rows, 'patterns' => HATCH_PATTERNS, 'fills' => SECTION_FILLS, 'sections' => sections,
+        'nested_sections' => AISketchBridge.nested_section_count(model), 'cut_line_mm' => CUT_LINE_MM,
         'unkeyed_parts' => unkeyed, 'too_large' => too_large, 'default_fill' => saved['default_fill'] || 'hatch' }
     end
 
@@ -94,7 +103,7 @@ module AISketchBridge
       js('setImage', { 'key' => key, 'image' => dest })
     end
 
-    # data: { default_fill, rows: [{key, reset, spec:{pattern, scale_mm, background, line, fill, image}}] }
+    # data: { default_fill, section_ids, scale, cut_line_mm, rows: [{key, reset, spec:{pattern, scale_mm, background, line, fill, image}}] }
     def self.apply(data)
       model = Sketchup.active_model
       overrides = {}
@@ -104,6 +113,11 @@ module AISketchBridge
       default_fill = data['default_fill']
       raise ArgumentError, 'Unknown fill.' if default_fill && !SECTION_FILLS.include?(default_fill)
 
+      ids = Array(data['section_ids']).map(&:to_s)
+      planes = model.entities.grep(Sketchup::SectionPlane).select { |sp| ids.include?(sp.persistent_id.to_s) }
+      pen_request = data['scale'] ? { 'scale' => data['scale'], 'cut_line_mm' => data['cut_line_mm'] || CUT_LINE_MM } : {}
+      AISketchBridge.section_pen(pen_request)
+
       model.start_operation('Section Hatch', true)
       begin
         AISketchBridge.save_hatch_overrides(model, overrides)
@@ -112,17 +126,22 @@ module AISketchBridge
           s['default_fill'] = default_fill
           model.set_attribute(HATCH_SETTINGS_DICT, 'settings', JSON.generate(s))
         end
-        done = AISketchBridge.sections_with_faces(model).map do |sp|
-          AISketchBridge.rebuild_section(model, sp, default_fill || sp.get_attribute(SECTION_DICT, 'fill') || 'hatch')
-          sp.name
+        no_scene = []
+        planes.each do |sp|
+          AISketchBridge.store_section_pen(sp, AISketchBridge.section_pen(pen_request, sp))
+          result = AISketchBridge.rebuild_section(model, sp, default_fill || sp.get_attribute(SECTION_DICT, 'fill') || 'hatch')
+          no_scene << (sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name) if result['shown_in_scenes'] == [] && model.pages.count.positive?
         end
         model.commit_operation
         push_state
-        js('showDone', "Updated #{done.size} section(s). Ctrl+Z undoes it.")
+        note = no_scene.empty? ? '' : " No scene shows #{no_scene.join(', ')} yet: turn on the tag SF-<section name> in its scene and update that scene."
+        js('showDone', "Updated #{planes.size} section(s). Ctrl+Z undoes it.#{note}")
       rescue StandardError => e
         model.abort_operation
         js('showError', e.message)
       end
+    rescue ArgumentError => e
+      js('showError', e.message)
     end
   end
 

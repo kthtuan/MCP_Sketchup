@@ -75,6 +75,8 @@ jobs:
           ruby tests/test_joint_checks.rb
           ruby tests/test_opening_units.rb
           ruby tests/test_reload.rb
+          ruby tests/test_sections.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_image_crop.rb
           ruby tests/test_receipts.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

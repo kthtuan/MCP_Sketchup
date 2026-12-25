@@ -1105,7 +1105,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_section',
-      description: "Create a named section plane and a scene for it in one undoable step: kind \"plan\" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind \"section\" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane.",
+      description: "Create a named section plane and a scene for it in one undoable step: kind \"plan\" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind \"section\" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane. crop_mm makes a detail (an excerpt): two corners of the area to show, [x, y] in a plan, [distance along line_mm, height] in a section; the scene frames it and only parts in it get cut faces. scale is the print scale (75 for 1/75): it draws the cut outline as real black bands cut_line_mm wide on paper (default 0.3, thinner on thin layers, 0 for none), hides joints between parts of one material, and sizes the hatch for that scale. extra_scenes adds scenes on the same cut that hide more tags (layout, dimensions, doors, tiling).",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -1121,18 +1121,22 @@ export function buildCatalog() {
           hide_tags: { type: 'array', maxItems: 64, items: tagSchema },
           faces: { type: 'boolean' },
           fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] },
+          crop_mm: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } },
+          scale: { type: 'number', minimum: 1, maximum: 2000 },
+          cut_line_mm: { type: 'number', minimum: 0, maximum: 2 },
+          extra_scenes: { type: 'array', maxItems: 12, items: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: tagSchema, hide_tags: { type: 'array', maxItems: 64, items: tagSchema } } } },
         },
       },
       annotations: wr,
     },
     {
       name: 'update_section',
-      description: "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane. hatch_overrides: per-material settings saved in the model and used by every section, keyed like the materials list update_section returns: an m_* tag (m_brick…), or for a part without one its tag and material joined by · (A-WALL · Concrete): pattern (ansi31, ansi32, ansi33, ansi37, concrete, plaster, insulation, wood, earth, stone, glass, membrane, solid), scale_mm, background and line (#rrggbb), fill; an empty object {} resets a material to the automatic hatch. The user can set the same in Extensions > AI Sketch Bridge > Section Hatch.",
+      description: "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane. scale and cut_line_mm work as in create_section and are remembered. Scenes keep showing or hiding the cut faces as before; show_in_scenes names the only scenes that show them. hatch_overrides: per-material settings saved in the model and used by every section, keyed like the materials list update_section returns: an m_* tag (m_brick…), or for a part without one its tag and material joined by · (A-WALL · Concrete): pattern (ansi31, ansi32, ansi33, ansi37, concrete, plaster, insulation, wood, earth, stone, glass, membrane, solid), scale_mm, background and line (#rrggbb), fill; an empty object {} resets a material to the automatic hatch. The user can set the same in Extensions > AI Sketch Bridge > Section Hatch.",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
         required: ['model_token'],
-        properties: { model_token: { type: 'string' }, name: tagSchema, section_id: tagSchema, fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] }, hatch_overrides: { type: 'object', maxProperties: 64, additionalProperties: { type: 'object', additionalProperties: false, properties: { pattern: { type: 'string', enum: ['ansi31', 'ansi32', 'ansi33', 'ansi37', 'concrete', 'plaster', 'insulation', 'wood', 'earth', 'stone', 'glass', 'membrane', 'solid'] }, scale_mm: { type: 'number', minimum: 20, maximum: 5000 }, background: { type: 'string', pattern: '^#?[0-9a-fA-F]{6}$' }, line: { type: 'string', pattern: '^#?[0-9a-fA-F]{6}$' }, fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] } } } } },
+        properties: { model_token: { type: 'string' }, name: tagSchema, section_id: tagSchema, scale: { type: 'number', minimum: 1, maximum: 2000 }, cut_line_mm: { type: 'number', minimum: 0, maximum: 2 }, show_in_scenes: { type: 'array', minItems: 1, maxItems: 64, items: tagSchema }, fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] }, hatch_overrides: { type: 'object', maxProperties: 64, additionalProperties: { type: 'object', additionalProperties: false, properties: { pattern: { type: 'string', enum: ['ansi31', 'ansi32', 'ansi33', 'ansi37', 'concrete', 'plaster', 'insulation', 'wood', 'earth', 'stone', 'glass', 'membrane', 'solid'] }, scale_mm: { type: 'number', minimum: 20, maximum: 5000 }, background: { type: 'string', pattern: '^#?[0-9a-fA-F]{6}$' }, line: { type: 'string', pattern: '^#?[0-9a-fA-F]{6}$' }, fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] } } } } },
       },
       annotations: wr,
     },
@@ -1705,10 +1709,10 @@ export async function callLocalTool(tool, args) {
       payload.placements = args.placements;
     } else if (tool === 'create_section') {
       requireCond(typeof args.name === 'string' && ['plan', 'section'].includes(args.kind), 'Provide model_token, name and kind (plan or section).');
-      for (const k of ['name', 'kind', 'elevation_mm', 'cut_height_mm', 'line_mm', 'look', 'hide_tags', 'faces', 'fill']) if (k in args) payload[k] = args[k];
+      for (const k of ['name', 'kind', 'elevation_mm', 'cut_height_mm', 'line_mm', 'look', 'hide_tags', 'faces', 'fill', 'crop_mm', 'scale', 'cut_line_mm', 'extra_scenes']) if (k in args) payload[k] = args[k];
     } else if (tool === 'update_section') {
       requireCond(typeof args.name === 'string' || typeof args.section_id === 'string', 'Provide model_token and name or section_id.');
-      for (const k of ['name', 'section_id', 'fill', 'hatch_overrides']) if (k in args) payload[k] = args[k];
+      for (const k of ['name', 'section_id', 'fill', 'hatch_overrides', 'scale', 'cut_line_mm', 'show_in_scenes']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_key_board') {
       for (const k of ['prefixes', 'swatch_mm', 'text_height_mm', 'origin_mm']) if (k in args) payload[k] = args[k];
     } else if (tool === 'place_entourage') {

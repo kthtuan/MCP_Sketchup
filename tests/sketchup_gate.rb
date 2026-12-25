@@ -108,6 +108,18 @@ module AISketchBridgeGate
       # 6. A section through the arched wall.
       sec = b.create_section(model, t.merge('name' => 'Gate Section', 'kind' => 'section', 'line_mm' => [[1500, -500], [1500, 3500]], 'look' => 'left'))
       check.call('section: created', !sec.nil? && !sec.key?('error'), sec && sec.keys.first(6))
+      detail = b.create_section(model, t.merge('name' => 'Gate Detail', 'kind' => 'section', 'line_mm' => [[1500, -500], [1500, 3500]], 'look' => 'left',
+                                               'crop_mm' => [[0, 0], [1500, 1000]], 'scale' => 20, 'extra_scenes' => [{ 'name' => 'Gate Detail 2' }]))
+      check.call('section detail: outline drawn, two scenes', detail['cut_line_mm'] == 0.3 && detail['scenes'].size == 2 && detail['paper_size_mm'] == [75.0, 50.0], detail)
+      # A plane placed by hand, in a scene with another name.
+      hand = model.entities.add_section_plane([[1500.mm, 0, 0], [1, 0, 0]])
+      hand.name = 'Gate Hand'
+      hand.activate
+      model.pages.selected_page = model.pages.add('Gate Other Name')
+      first = b.update_section(model, t.merge('name' => 'Gate Hand', 'scale' => 75))
+      again = b.update_section(model, t.merge('name' => 'Gate Hand'))
+      check.call('section by hand: hatched, shown in its scene, kept on rebuild',
+                 first['shown_in_scenes'] == ['Gate Other Name'] && !again.key?('shown_in_scenes') && again['scale'] == 75 && first['materials'].any?, [first, again])
 
       # 7. Walls from a list of parts, then the model held against the plan they were built from.
       wall = ->(id, x0, x1, y0, y1) { { 'id' => id, 'type' => 'wall', 'storey' => 1, 'x_from' => x0, 'x_to' => x1, 'y_from' => y0, 'y_to' => y1 } }

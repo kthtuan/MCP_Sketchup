@@ -1,0 +1,50 @@
+# Plain-Ruby checks for the parts of sections.rb that need no SketchUp: outline bands, detail crops
+# and print-scale settings.
+require 'json'
+module AISketchBridge
+  ROOT = __dir__ unless const_defined?(:ROOT)
+end
+load File.expand_path('../ai_sketch_bridge/sections.rb', __dir__)
+
+B = AISketchBridge
+$failed = 0
+def check(name, ok, detail = nil)
+  puts "#{ok ? 'ok  ' : 'FAIL'} #{name}#{detail && !ok ? " (#{detail})" : ''}"
+  $failed += 1 unless ok
+end
+def raises?
+  yield
+  false
+rescue ArgumentError
+  true
+end
+area = ->(tris) { tris.sum { |t| B.loop_area(t).abs } }
+
+square = [[0, 0], [100, 0], [100, 100], [0, 100]]
+band = B.outline_band(square, 10)
+check('square: the band covers 100² − 80²', (area.(band) - 3600).abs < 1e-6, area.(band))
+check('square: the band stays inside', band.flatten(1).all? { |x, y| x.between?(0, 100) && y.between?(0, 100) })
+hole = square.reverse
+check('hole: the band lies outside the hole', (area.(B.outline_band(hole, 10)) - 4400).abs < 1e-6)
+check('a side shared with the same material gets no band', B.outline_band(square, 10, [1]).size == 6)
+ell = [[0, 0], [100, 0], [100, 50], [50, 50], [50, 100], [0, 100]]
+check('L shape: inner corner is filled', (area.(B.outline_band(ell, 10)) - 3600).abs < 1e-6, area.(B.outline_band(ell, 10)))
+spike = B.outline_band([[0, 0], [1000, 0], [0, 1]], 10)
+check('sharp corner: the mitre is limited', spike.flatten(1).all? { |x, y| x.abs < 1100 && y.abs < 100 })
+
+crop = B.section_crop([[3000, 2000], [1000, 0]], [0, 0, 0], [1, 0, 0], [0, 0, 1])
+check('crop: corners in any order', crop['min'] == [1000.0, 0.0] && crop['max'] == [3000.0, 2000.0])
+mm = ->(*p) { p.map { |n| n / 25.4 } }
+check('crop: a part inside is kept', B.crop_touches?(crop, [mm.(1500, 0, 100), mm.(1600, 0, 200)]))
+check('crop: a part across the whole area is kept', B.crop_touches?(crop, [mm.(-9000, 0, -9000), mm.(9000, 0, 9000)]))
+check('crop: a part above it is left out', !B.crop_touches?(crop, [mm.(1500, 0, 2100), mm.(1600, 0, 2300)]))
+check('crop: too small is refused', raises? { B.section_crop([[0, 0], [5, 500]], [0, 0, 0], [1, 0, 0], [0, 0, 1]) })
+
+check('no scale: no outline', B.section_pen({}) == { scale: nil, pen: 0.0 })
+check('scale alone uses the default pen', B.section_pen({ 'scale' => 75 }) == { scale: 75.0, pen: B::CUT_LINE_MM })
+check('cut_line_mm 0 turns the outline off', B.section_pen({ 'scale' => 75, 'cut_line_mm' => 0 })[:pen].zero?)
+check('cut_line_mm without scale is refused', raises? { B.section_pen({ 'cut_line_mm' => 0.3 }) })
+check('scale out of range is refused', raises? { B.section_pen({ 'scale' => 0 }) })
+
+abort("#{$failed} failed") if $failed.positive?
+puts 'All section checks passed.'

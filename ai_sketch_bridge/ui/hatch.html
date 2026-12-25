@@ -25,6 +25,8 @@
   .empty { padding: 30px; text-align: center; color: #6b7780; }
   #info { padding: 8px 14px; background: #fff; border-bottom: 1px solid #dde1e4; color: #3d4a53; }
   #info:empty { display: none; }
+  #sections { padding: 8px 14px; background: #fff; border-bottom: 1px solid #dde1e4; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+  #sections small { color: #6b7780; }
   button.primary { background: #E8A33D; border: 1px solid #c7861f; font-weight: 600; }
 </style>
 </head>
@@ -36,11 +38,12 @@
   </label>
 </header>
 <div id="info"></div>
+<div id="sections"></div>
 <div id="body"><div class="empty">Loading…</div></div>
 <footer>
   <span id="msg"></span>
   <button onclick="sketchup.close()">Close</button>
-  <button class="primary" onclick="apply()">Apply to all sections</button>
+  <button class="primary" onclick="apply()">Apply to ticked sections</button>
 </footer>
 <script>
 var S = null, rows = {};
@@ -64,14 +67,16 @@ function setState(state) {
   var body = document.getElementById('body');
   body.innerHTML = '';
   var n = state.sections.length;
-  var info = n ? 'Sections found: ' + n + ' (' + state.sections.join(', ') + ').' : 'Sections found: 0.';
+  var info = 'Sections found: ' + n + '.';
+  if (state.nested_sections) info += ' ' + state.nested_sections + ' more inside groups or components: move them outside to hatch them.';
   if (state.unkeyed_parts) info += ' ' + state.unkeyed_parts + ' cut part(s) have no tag or material and use the default hatch.';
   if (state.too_large) info += ' The model is too large to list what the sections cut.';
   document.getElementById('info').textContent = info;
+  drawSections(state);
   if (!state.rows.length) {
     body.appendChild(el('div', { 'class': 'empty', text: n
       ? 'No part is cut: no closed solid crosses these sections.'
-      : 'No section yet. Make one with create_section (or ask the AI for a plan or section), then open this panel again.' }));
+      : 'No section yet. Place one with the Section Plane tool, or ask the AI for a plan or section, then open this panel again.' }));
     return;
   }
   var t = el('table');
@@ -104,7 +109,24 @@ function setState(state) {
     ]));
   });
   body.appendChild(t);
-  msg(n ? n + ' section(s) will be rebuilt on Apply.' : 'No sections with cut faces yet: settings are saved and used by the next create_section.');
+  msg(n ? 'Apply draws the hatch in the ticked sections.' : 'No sections yet: settings are saved and used by the next one.');
+}
+// One tick per section plane, then the print scale used for the cut line and hatch size.
+function drawSections(state) {
+  var box = document.getElementById('sections');
+  box.innerHTML = '';
+  box.style.display = state.sections.length ? '' : 'none';
+  state.sections.forEach(function (s) {
+    var tick = el('input', { type: 'checkbox', 'data-section': s.id }); tick.checked = s.on;
+    var notes = [s.hatched ? 'hatched' : 'not hatched yet'];
+    if (s.active) notes.push('active');
+    if (s.scale) notes.push('1/' + s.scale);
+    box.appendChild(el('label', {}, [tick, document.createTextNode(' ' + s.name + ' '), el('small', { text: notes.join(', ') })]));
+  });
+  var scale = el('input', { type: 'number', id: 'scale', min: 1, max: 2000, placeholder: 'keep' });
+  var pen = el('input', { type: 'number', id: 'pen', min: 0, max: 2, step: 0.05, value: state.cut_line_mm });
+  box.appendChild(el('label', {}, [document.createTextNode('Print scale 1/ '), scale]));
+  box.appendChild(el('label', {}, [document.createTextNode('Cut line on paper (mm) '), pen]));
 }
 function describe(r) {
   var bits = [r.from_m_tag ? 'm_* tag' : (r.tag && r.material ? 'tag + material' : r.tag ? 'tag' : 'material')];
@@ -122,7 +144,10 @@ function msg(t, err) { var m = document.getElementById('msg'); m.textContent = t
 function showError(t) { msg(t, true); }
 function showDone(t) { msg(t); }
 function apply() {
-  var out = { default_fill: document.getElementById('defaultFill').value, rows: [] };
+  var out = { default_fill: document.getElementById('defaultFill').value, rows: [], section_ids: [] };
+  document.querySelectorAll('[data-section]').forEach(function (t) { if (t.checked) out.section_ids.push(t.getAttribute('data-section')); });
+  var scale = document.getElementById('scale'), pen = document.getElementById('pen');
+  if (scale && scale.value) { out.scale = Number(scale.value); out.cut_line_mm = Number(pen.value); }
   for (var k in rows) if (rows[k].touched) out.rows.push({ key: k, reset: rows[k].reset, spec: rows[k].spec });
   msg('Updating sections…');
   sketchup.apply(JSON.stringify(out));
