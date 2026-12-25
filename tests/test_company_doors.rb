@@ -110,5 +110,11 @@ arch = [0, 100].map { |y| (arc + [[1200, 0], [0, 0]]).map { |x, z| [x, y, z].map
 check('an arched frame keeps its full width', is.(C.frame(arch), [0, 0, 0], [1200, 100, 2800]), C.frame(arch))
 check('a corner unit has no single frame', C.frame(jambs.(1200, 2200, 0, 100) + turn.(jambs.(700, 2200, 0, 100))).nil?)
 check('nor has a drawing on the floor', C.frame(swing).nil?)
+under = C.frame(ring.(0, 0, 100) + ring.(50, -10, 0) + ring.(50, 100, 110))
+check('as a door it stands on the floor with its lowest trim', C.guess('Cửa đi.skp', under)['height_mm'] == 1450 && put.(C.matrix(under, [1200, 1450], { 'width_mm' => 1200, 'height_mm' => 1450, 'wall_mm' => 200 }, 'door'), [0, 0, -50])[2] == 0)
+odd = ->(x, y, z, whole = true) { C.guess('D1.skp', { min: [0, 0, 0], max: [x, y, z], whole: whole })['odd'] }
+check('a file that looks wrong says why', odd.(1300, 2552, 500) =~ /nằm/ && odd.(15_500, 400, 19_475, false) =~ /tỷ lệ/ && odd.(12_000, 300, 3150) =~ /hàng rào/ && odd.(910, 900, 2000) =~ /chìa/)
+check('an ordinary one does not', [odd.(900, 100, 2200, false), odd.(4200, 100, 2200, false), odd.(900, 200, 2200)].all?(&:nil?))
+refused('a drawing without any height', /2D/) { C.guess('window.skp', { min: [0, 0, 0], max: [1250, 900, 0], whole: true }) }
 refused('a file needs its own size', /own_mm/) { C.options('options' => { 'file' => 'a.skp' }) }
 puts 'company doors: OK'

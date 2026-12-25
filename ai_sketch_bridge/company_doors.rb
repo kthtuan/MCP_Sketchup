@@ -124,8 +124,23 @@ module AISketchBridge
         name = rel.unicode_normalize(:nfc)
         window = name.match?(WINDOW_NAME)
         window = height < 1800 if window == name.match?(DOOR_NAME)
+        # A door stands on the floor with all it has, also when its trims go round below.
+        height = bounds[:max][2] - bounds[:foot] if !window && bounds[:foot]
+        raise ArgumentError, 'File này không có khối đứng nào, có thể là bản vẽ 2D. Chọn file khác.' if width < 100 || height < 100
+
         { 'width_mm' => width.round, 'height_mm' => height.round, 'kind' => window ? 'window' : 'door', 'shape' => 'rectangular',
-          'measured' => bounds[:whole] ? 'whole' : 'frame' }
+          'measured' => bounds[:whole] ? 'whole' : 'frame', 'odd' => odd(bounds) }.compact
+      end
+
+      # What looks wrong about a file, before it goes into a wall. Nil when nothing does.
+      def odd(bounds)
+        size = facing(bounds)
+        width, height, depth = [size[:width], size[:height], size[:depth]].map(&:round)
+        if height < 600 && [width, depth].min > height then "File này có vẻ vẽ nằm trên sàn (chỉ cao #{height} mm). Mở file, dựng đứng cửa lên rồi lưu lại."
+        elsif height > 6000 then "File này cao #{height} mm, có thể sai tỷ lệ hoặc gồm nhiều phần. Kiểm lại file trước khi dùng."
+        elsif width > (bounds[:whole] ? 5000 : 8000) then "File này rộng #{width} mm, có thể gồm cả hàng rào hoặc nhiều mẫu đặt cạnh nhau. Nên tách riêng từng cửa."
+        elsif bounds[:whole] && depth > 400 then "File này sâu #{depth} mm, cánh mở hoặc phần góc sẽ chìa ra ngoài tường."
+        end
       end
 
       def presets
@@ -150,7 +165,7 @@ module AISketchBridge
       def facing(bounds)
         size = bounds[:max].zip(bounds[:min]).map { |a, b| a - b }
         turned = size[1] > size[0]
-        { turned: turned, width: turned ? size[1] : size[0], height: size[2] }
+        { turned: turned, width: turned ? size[1] : size[0], depth: turned ? size[0] : size[1], height: size[2] }
       end
 
       # The box of the frame alone, which is the opening the file is made for. Leaves that stand open,
@@ -184,7 +199,7 @@ module AISketchBridge
         below = trim.zero? ? 0 : trim_width(faces.map { |f| f.map { |x, y, z| [x, y, -z] } }, along, (from + to) / 2, depth.sum / 2, -low)
         below = 0 unless below.between?([20, trim * 0.5].max, trim * 2)
 
-        box = { min: [0.0, 0.0, low + below], max: [0.0, 0.0, top - trim] }
+        box = { min: [0.0, 0.0, low + below], max: [0.0, 0.0, top - trim], foot: low }
         box[:min][along], box[:max][along] = from + trim, to - trim
         box[:min][across], box[:max][across] = depth
         box if facing(box)[:turned] == (along == 1)
@@ -200,7 +215,7 @@ module AISketchBridge
         from = bounds[:min].zip(bounds[:max]).map { |a, b| (a + b) / 2.0 }
         to = [spec['width_mm'] / 2.0, spec['wall_mm'] / 2.0, spec['height_mm'] / 2.0]
         # A door stands on the floor; the trim of a window goes round all four sides.
-        from[2], to[2] = bounds[:min][2], 0.0 if kind == 'door'
+        from[2], to[2] = bounds[:foot] || bounds[:min][2], 0.0 if kind == 'door'
         at = (0..2).map { |i| to[i] - x[i] * from[0] - y[i] * from[1] - z[i] * from[2] }
         [*x, 0, *y, 0, *z, 0, *at, 1].map(&:to_f)
       end

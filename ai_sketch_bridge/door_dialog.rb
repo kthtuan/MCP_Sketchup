@@ -229,6 +229,9 @@ module AISketchBridge
       def company_file(rel)
         info = CompanyDoors.info(rel) || CompanyDoors.guess(rel, CompanyDoors.measure(Sketchup.active_model, rel))
         js('setCompanyInfo', info.merge('file' => rel))
+      rescue StandardError => e
+        js('setCompanyInfo', { 'file' => rel, 'failed' => e.message })
+        say(e.message, false)
       end
 
       def company_info(row)

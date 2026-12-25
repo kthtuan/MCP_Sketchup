@@ -388,8 +388,8 @@ function sizes() {
   Object.keys(SCREEN).forEach(function (k) { $(k).parentNode.hidden = file || !SCREEN[k].test(type || ''); });
   if (t && t.group === 'block') $('frame_mm').parentNode.hidden = true;
   $('ownhint').hidden = !file;
-  $('ownhint').textContent = !file ? '' : !ready() ? 'Đang đọc file…'
-    : (company.measured ? 'Cỡ ' + company.width_mm + ' × ' + company.height_mm
+  $('ownhint').textContent = !file ? '' : company.failed ? company.failed : !ready() ? 'Đang đọc file…'
+    : (company.odd ? company.odd + ' ' : '') + (company.measured ? 'Cỡ ' + company.width_mm + ' × ' + company.height_mm
       + (company.measured === 'frame' ? ' là đo theo khung cửa trong file. Nếu chưa đúng, nhập lại cỡ ô tường' : ' là đo cả khối vì không thấy rõ khung. Nhập đúng cỡ ô tường') + ' của mẫu này một lần, các máy khác sẽ dùng theo. ' : '')
     + ($('fit').value === 'own' ? 'Ô trên tường sẽ đổi theo cỡ mẫu, cửa giữ nguyên hình.' : 'Cửa sẽ bị kéo theo ô, bề rộng khung và nẹp cũng giãn theo.');
 }
@@ -442,7 +442,12 @@ function setFile(f) {
   render();
   buttons();
 }
-function setCompany(c) { COMPANY = c; render(); }
+function setCompany(c) {
+  COMPANY = c;
+  // Another folder: a file that was still being read is not there any more.
+  if (isFile() && !ready() && !c.files.some(function (f) { return f.file === company.file; })) { type = null; company = null; changed(); }
+  render();
+}
 // The file the user pointed at to show its folder.
 function companyChosen(file) {
   tab = 'mine';
