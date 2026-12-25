@@ -86,7 +86,7 @@ Bấm **Doors and Windows** trên thanh công cụ. Bảng có ba tab: **Cửa �
 - **Đặt cửa mới**: chọn loại, bấm **Bấm vào mô hình**, rồi bấm vào ô cửa. Giữ Shift khi bấm để đặt cho mọi ô cùng kích thước. Bấm lên tường trống thì plugin khoét ô và dựng cửa cùng lúc.
 - **Đổi cửa đã dựng**: bấm **Chọn cửa trong mô hình** và chọn cửa, kể cả cửa nằm trong nhiều lớp group. Đổi loại hoặc thông số rồi bấm **Áp cho phần đang chọn**.
 - **Kích thước lấy theo ô trên tường.** Khung, cánh và tay nắm không bị kéo giãn. Ô có thể là chữ nhật, vòm hoặc tròn.
-- **Cửa công ty**: chọn một file `.skp` bất kỳ để nạp cả thư mục chứa nó. File chỉ được đọc trên máy, không gửi đi.
+- **Cửa công ty**: chọn một file `.skp` bất kỳ để nạp cả thư mục chứa nó. File có nhiều cửa thì chọn từng cửa. Bấm **Dùng theo chuẩn** để dựng lại bằng loại gần nhất trong thư viện, hoặc giữ nguyên hình trong file; **Lưu mẫu** để cả công ty dùng chung. File chỉ được đọc trên máy, không gửi đi.
 
 Hình cửa trong hai tab đầu do máy chủ tính nên cần token và mạng. Máy chủ chỉ nhận loại cửa, kích thước ô và thông số, không nhận mô hình. Loại nhôm kính là mô phỏng, không phải hệ của một hãng.
 
