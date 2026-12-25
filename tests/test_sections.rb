@@ -24,6 +24,9 @@ square = [[0, 0], [100, 0], [100, 100], [0, 100]]
 band = B.outline_band(square, 10)
 check('square: the band covers 100² − 80²', (area.(band) - 3600).abs < 1e-6, area.(band))
 check('square: the band stays inside', band.flatten(1).all? { |x, y| x.between?(0, 100) && y.between?(0, 100) })
+mid_point = [[0, 0], [50, 0], [100, 0], [100, 100], [0, 100]]
+check('a point in the middle of a side changes nothing', (area.(B.outline_band(mid_point, 10)) - 3600).abs < 1e-6)
+check('a width that changes along a side steps', (area.(B.outline_band(mid_point, [5, 10, 10, 10, 10])) - 3400).abs < 1e-6)
 hole = square.reverse
 check('hole: the band lies outside the hole', (area.(B.outline_band(hole, 10)) - 4400).abs < 1e-6)
 check('a side shared with the same material gets no band', B.outline_band(square, [10, 0, 10, 10]).size == 6)

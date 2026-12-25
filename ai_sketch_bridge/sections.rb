@@ -286,7 +286,8 @@ module AISketchBridge
   def self.straddles?(part, origin, normal)
     b = part[:entity].definition.bounds
     sides = (0..7).map { |i| (b.corner(i).transform(part[:tr]) - origin).dot(normal) }
-    sides.min.negative? && sides.max.positive?
+    # Inches: a part that only touches the plane is not cut.
+    sides.min < -1e-4 && sides.max > 1e-4
   end
 
   def self.cut_fill_material(model, key, part)
@@ -309,7 +310,7 @@ module AISketchBridge
   # current view are not used, so update_section gives the same result whatever is on screen.
   def self.cut_visible?(part, hidden_layers, scene_hidden = nil)
     part[:chain].none? do |e|
-      gone = scene_hidden && e.parent.is_a?(Sketchup::Model) ? scene_hidden[e.persistent_id] : e.hidden?
+      gone = scene_hidden ? scene_hidden[e.persistent_id] : e.hidden?
       gone || (e.layer && hidden_layers.include?(e.layer))
     end
   end
@@ -399,21 +400,21 @@ module AISketchBridge
       wp = widths[i - 1]
       wq = widths[i]
       det = p[0] * q[1] - p[1] * q[0]
-      move = if det.abs < 0.02
-               w = [wp, wq].max
-               [q[0] * w, q[1] * w]
-             else
-               [(wp * q[1] - wq * p[1]) / det, (p[0] * wq - q[0] * wp) / det]
-             end
+      # Two sides in one line: each keeps its own width, so a change of width is a step, not a slope.
+      if det.abs < 0.02
+        next [[p, wp], [q, wq]].map { |side, w| [loop[i][0] + side[0] * w, loop[i][1] + side[1] * w] }
+      end
+
+      move = [(wp * q[1] - wq * p[1]) / det, (p[0] * wq - q[0] * wp) / det]
       # A sharp corner would throw the mitre far away and draw a black spike.
       far = Math.hypot(*move)
       limit = 1.5 * [wp, wq].max
       k = far > limit ? limit / far : 1.0
-      [loop[i][0] + move[0] * k, loop[i][1] + move[1] * k]
+      [[loop[i][0] + move[0] * k, loop[i][1] + move[1] * k]] * 2
     end
     (0...n).select { |i| widths[i].positive? }.flat_map do |i|
       j = (i + 1) % n
-      [[loop[i], loop[j], inner[j]], [loop[i], inner[j], inner[i]]]
+      [[loop[i], loop[j], inner[j][0]], [loop[i], inner[j][0], inner[i][1]]]
     end
   end
 
@@ -690,6 +691,7 @@ module AISketchBridge
     return false if keys.include?('SectionCutFilled') && o['SectionCutFilled']
     return false if keys.include?('RenderMode') && [0, 1, 5].include?(o['RenderMode'])
     return false if keys.include?('Texture') && o['Texture'] == false
+    return false if keys.include?('DisplayColorByLayer') && o['DisplayColorByLayer']
 
     !keys.include?('SectionCutWidth') || (outlined ? o['SectionCutWidth'].to_i <= 1 : o['SectionCutWidth'].to_i >= 3)
   end
@@ -707,28 +709,34 @@ module AISketchBridge
       before = styles.selected_style
       look = options.keys.map { |k| [k, options[k]] }
       taken = styles.map(&:name)
-      folder = Sketchup.find_support_file('Styles')
-      files = folder ? Dir.glob(File.join(folder.tr('\\', '/'), '**', '*.style')).sort : []
+      folders = [Sketchup.find_support_file('Default Styles', 'Styles'), Sketchup.find_support_file('Styles')].compact.uniq
+      files = folders.flat_map { |f| Dir.glob(File.join(f.tr('\\', '/'), '**', '*.style')).sort }
+      fresh = nil
       loaded = files.reject { |f| taken.include?(File.basename(f, '.style')) }.first(20).any? do |f|
-        count = styles.count
-        styles.add_style(f, true) && styles.count > count
+        have = styles.to_a
+        styles.add_style(f, false) && (fresh = (styles.to_a - have).first)
       end
       unless loaded
         styles.selected_style = before if before
         return { 'style' => nil, 'style_warning' => 'No SketchUp style file was found, so the style was left as it is. Hatches show only in a shaded style with textures and with Section Fill off.' }
       end
-      styles.selected_style.name = name
+      # Rename before selecting: update_selected_style writes the old name back to a selected style.
+      fresh.name = name
+      styles.selected_style = fresh
       look.each do |k, v|
         options[k] = v unless options[k] == v
       rescue StandardError
         next
       end
-      { 'RenderMode' => 2, 'Texture' => true, 'SectionCutFilled' => false, 'SectionCutWidth' => outlined ? 1 : 3 }.each do |k, v|
+      styles.update_selected_style
+    end
+    styles.selected_style = styles[name]
+    unless cut_look_ready?(model, outlined)
+      { 'RenderMode' => 2, 'Texture' => true, 'DisplayColorByLayer' => false, 'SectionCutFilled' => false, 'SectionCutWidth' => outlined ? 1 : 3 }.each do |k, v|
         options[k] = v if options.keys.include?(k)
       end
       styles.update_selected_style
     end
-    styles.selected_style = styles[name]
     { 'style' => name }
   end
 

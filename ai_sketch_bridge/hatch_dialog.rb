@@ -142,7 +142,7 @@ module AISketchBridge
         note = no_scene.empty? ? '' : " No scene shows #{no_scene.join(', ')} yet: turn on the tag SF-<section name> in its scene and update that scene."
         note += " Nothing visible is cut by #{empty.join(', ')}." unless empty.empty?
         note += " #{warnings.first}" unless warnings.empty?
-        js('showDone', "Updated #{planes.size} section(s). Ctrl+Z undoes it.#{note}")
+        js('showDone', "Updated #{planes.size} section(s). Ctrl+Z undoes it, except the style given to a scene.#{note}")
       rescue StandardError => e
         model.abort_operation
         js('showError', e.message)

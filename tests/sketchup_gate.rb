@@ -116,6 +116,7 @@ module AISketchBridgeGate
       hand = model.entities.add_section_plane([[1500.mm, 0, 0], [1, 0, 0]])
       hand.name = 'Gate Hand'
       hand.activate
+      model.styles.selected_style = model.styles.find { |x| !x.name.start_with?(b::CUT_STYLE) }
       model.rendering_options['RenderMode'] = 1
       model.styles.update_selected_style
       plain = model.pages.add('Gate Plain')
