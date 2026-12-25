@@ -25,7 +25,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials scene curves geometry extrusions wall_openings create_walls plan_check tags clashes sections approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials scene curves geometry extrusions wall_openings create_walls plan_check tags clashes hatch sections approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -111,12 +111,18 @@ module AISketchBridgeGate
       detail = b.create_section(model, t.merge('name' => 'Gate Detail', 'kind' => 'section', 'line_mm' => [[1500, -500], [1500, 3500]], 'look' => 'left',
                                                'crop_mm' => [[0, 0], [1500, 1000]], 'scale' => 20, 'extra_scenes' => [{ 'name' => 'Gate Detail 2' }]))
       check.call('section detail: outline drawn, two scenes', detail['cut_line_mm'] == 0.3 && detail['scenes'].size == 2 && detail['paper_size_mm'] == [75.0, 50.0], detail)
+      check.call('section: no solid left without a cut face', detail['solid_parts_without_faces'].zero?, detail['solid_parts_without_faces_sample'])
       # A plane placed by hand, in a scene with another name.
       hand = model.entities.add_section_plane([[1500.mm, 0, 0], [1, 0, 0]])
       hand.name = 'Gate Hand'
       hand.activate
+      model.rendering_options['RenderMode'] = 1
+      model.styles.update_selected_style
+      plain = model.pages.add('Gate Plain')
       model.pages.selected_page = model.pages.add('Gate Other Name')
       first = b.update_section(model, t.merge('name' => 'Gate Hand', 'scale' => 75))
+      check.call('section by hand: hatch gets its own style, the other scene keeps its own',
+                 model.rendering_options['RenderMode'] == 2 && plain.style != model.pages['Gate Other Name'].style && plain.rendering_options['RenderMode'] == 1, first.slice('style', 'style_warning'))
       again = b.update_section(model, t.merge('name' => 'Gate Hand'))
       check.call('section by hand: hatched, shown in its scene, kept on rebuild',
                  first['shown_in_scenes'] == ['Gate Other Name'] && !again.key?('shown_in_scenes') && again['scale'] == 75 && first['materials'].any?, [first, again])

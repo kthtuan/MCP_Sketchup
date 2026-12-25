@@ -26,11 +26,12 @@ check('square: the band covers 100² − 80²', (area.(band) - 3600).abs < 1e-6,
 check('square: the band stays inside', band.flatten(1).all? { |x, y| x.between?(0, 100) && y.between?(0, 100) })
 hole = square.reverse
 check('hole: the band lies outside the hole', (area.(B.outline_band(hole, 10)) - 4400).abs < 1e-6)
-check('a side shared with the same material gets no band', B.outline_band(square, 10, [1]).size == 6)
+check('a side shared with the same material gets no band', B.outline_band(square, [10, 0, 10, 10]).size == 6)
+check('its neighbours run straight up to it', B.outline_band(square, [10, 0, 10, 10]).flatten(1).include?([100.0, 10.0]))
 ell = [[0, 0], [100, 0], [100, 50], [50, 50], [50, 100], [0, 100]]
 check('L shape: inner corner is filled', (area.(B.outline_band(ell, 10)) - 3600).abs < 1e-6, area.(B.outline_band(ell, 10)))
 spike = B.outline_band([[0, 0], [1000, 0], [0, 1]], 10)
-check('sharp corner: the mitre is limited', spike.flatten(1).all? { |x, y| x.abs < 1100 && y.abs < 100 })
+check('sharp corner: the mitre is limited', spike.flatten(1).all? { |x, y| x.abs <= 1015 && y.abs <= 15 })
 
 crop = B.section_crop([[3000, 2000], [1000, 0]], [0, 0, 0], [1, 0, 0], [0, 0, 1])
 check('crop: corners in any order', crop['min'] == [1000.0, 0.0] && crop['max'] == [3000.0, 2000.0])

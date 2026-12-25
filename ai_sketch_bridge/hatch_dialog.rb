@@ -103,7 +103,7 @@ module AISketchBridge
       js('setImage', { 'key' => key, 'image' => dest })
     end
 
-    # data: { default_fill, section_ids, scale, cut_line_mm, rows: [{key, reset, spec:{pattern, scale_mm, background, line, fill, image}}] }
+    # data: { default_fill, sections: [{id, scale}], cut_line_mm, rows: [{key, reset, spec:{pattern, scale_mm, background, line, fill, image}}] }
     def self.apply(data)
       model = Sketchup.active_model
       overrides = {}
@@ -113,10 +113,11 @@ module AISketchBridge
       default_fill = data['default_fill']
       raise ArgumentError, 'Unknown fill.' if default_fill && !SECTION_FILLS.include?(default_fill)
 
-      ids = Array(data['section_ids']).map(&:to_s)
-      planes = model.entities.grep(Sketchup::SectionPlane).select { |sp| ids.include?(sp.persistent_id.to_s) }
-      pen_request = data['scale'] ? { 'scale' => data['scale'], 'cut_line_mm' => data['cut_line_mm'] || CUT_LINE_MM } : {}
-      AISketchBridge.section_pen(pen_request)
+      pens = Array(data['sections']).to_h do |s|
+        [s['id'].to_s, s['scale'] ? { 'scale' => s['scale'], 'cut_line_mm' => data['cut_line_mm'] || CUT_LINE_MM } : {}]
+      end
+      pens.each_value { |request| AISketchBridge.section_pen(request) }
+      planes = model.entities.grep(Sketchup::SectionPlane).select { |sp| pens.key?(sp.persistent_id.to_s) }
 
       model.start_operation('Section Hatch', true)
       begin
@@ -127,14 +128,20 @@ module AISketchBridge
           model.set_attribute(HATCH_SETTINGS_DICT, 'settings', JSON.generate(s))
         end
         no_scene = []
+        empty = []
+        warnings = []
         planes.each do |sp|
-          AISketchBridge.store_section_pen(sp, AISketchBridge.section_pen(pen_request, sp))
+          AISketchBridge.store_section_pen(sp, AISketchBridge.section_pen(pens[sp.persistent_id.to_s], sp))
           result = AISketchBridge.rebuild_section(model, sp, default_fill || sp.get_attribute(SECTION_DICT, 'fill') || 'hatch')
+          empty << sp.name if result['empty_cut']
+          warnings << result['style_warning'] if result['style_warning']
           no_scene << (sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name) if result['shown_in_scenes'] == [] && model.pages.count.positive?
         end
         model.commit_operation
         push_state
         note = no_scene.empty? ? '' : " No scene shows #{no_scene.join(', ')} yet: turn on the tag SF-<section name> in its scene and update that scene."
+        note += " Nothing visible is cut by #{empty.join(', ')}." unless empty.empty?
+        note += " #{warnings.first}" unless warnings.empty?
         js('showDone', "Updated #{planes.size} section(s). Ctrl+Z undoes it.#{note}")
       rescue StandardError => e
         model.abort_operation

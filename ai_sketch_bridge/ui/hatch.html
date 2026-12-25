@@ -111,7 +111,7 @@ function setState(state) {
   body.appendChild(t);
   msg(n ? 'Apply draws the hatch in the ticked sections.' : 'No sections yet: settings are saved and used by the next one.');
 }
-// One tick per section plane, then the print scale used for the cut line and hatch size.
+// One tick per section plane, with the print scale its cut line and hatch size follow.
 function drawSections(state) {
   var box = document.getElementById('sections');
   box.innerHTML = '';
@@ -120,12 +120,12 @@ function drawSections(state) {
     var tick = el('input', { type: 'checkbox', 'data-section': s.id }); tick.checked = s.on;
     var notes = [s.hatched ? 'hatched' : 'not hatched yet'];
     if (s.active) notes.push('active');
-    if (s.scale) notes.push('1/' + s.scale);
-    box.appendChild(el('label', {}, [tick, document.createTextNode(' ' + s.name + ' '), el('small', { text: notes.join(', ') })]));
+    var scale = el('input', { type: 'number', min: 1, max: 2000, placeholder: 'none', title: 'Print scale: 75 for 1/75', 'data-scale': s.id });
+    if (s.scale) scale.value = s.scale;
+    box.appendChild(el('span', {}, [el('label', {}, [tick, document.createTextNode(' ' + s.name + ' '), el('small', { text: notes.join(', ') })]),
+      document.createTextNode(' 1/ '), scale]));
   });
-  var scale = el('input', { type: 'number', id: 'scale', min: 1, max: 2000, placeholder: 'keep' });
   var pen = el('input', { type: 'number', id: 'pen', min: 0, max: 2, step: 0.05, value: state.cut_line_mm });
-  box.appendChild(el('label', {}, [document.createTextNode('Print scale 1/ '), scale]));
   box.appendChild(el('label', {}, [document.createTextNode('Cut line on paper (mm) '), pen]));
 }
 function describe(r) {
@@ -144,10 +144,14 @@ function msg(t, err) { var m = document.getElementById('msg'); m.textContent = t
 function showError(t) { msg(t, true); }
 function showDone(t) { msg(t); }
 function apply() {
-  var out = { default_fill: document.getElementById('defaultFill').value, rows: [], section_ids: [] };
-  document.querySelectorAll('[data-section]').forEach(function (t) { if (t.checked) out.section_ids.push(t.getAttribute('data-section')); });
-  var scale = document.getElementById('scale'), pen = document.getElementById('pen');
-  if (scale && scale.value) { out.scale = Number(scale.value); out.cut_line_mm = Number(pen.value); }
+  var out = { default_fill: document.getElementById('defaultFill').value, rows: [], sections: [] };
+  document.querySelectorAll('[data-section]').forEach(function (t) {
+    if (!t.checked) return;
+    var id = t.getAttribute('data-section'), scale = document.querySelector('[data-scale="' + id + '"]').value;
+    out.sections.push(scale ? { id: id, scale: Number(scale) } : { id: id });
+  });
+  var pen = document.getElementById('pen');
+  if (pen) out.cut_line_mm = Number(pen.value);
   for (var k in rows) if (rows[k].touched) out.rows.push({ key: k, reset: rows[k].reset, spec: rows[k].spec });
   msg('Updating sections…');
   sketchup.apply(JSON.stringify(out));
