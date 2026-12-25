@@ -165,6 +165,7 @@ const doorFields = {
   swing: { type: 'string', enum: ['in', 'out'] },
   open_deg: { type: 'number', minimum: 0, maximum: 90 },
   flip: { type: 'boolean' },
+  opening_shape: { type: 'string', enum: ['arched', 'half_round', 'low_arch', 'rectangular', 'round'] },
   options: { type: 'object', additionalProperties: true },
 };
 export const PLACE_DOORS_KEYS = ['wall_ids', 'door_ids', 'openings', 'selection', 'all', 'door_type', 'window_type', ...Object.keys(doorFields), 'tag_map', 'dry_run'];
@@ -902,7 +903,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_walls',
-      description: 'Build all walls and columns of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built.',
+      description: 'Build all walls and columns of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -930,6 +931,8 @@ export function buildCatalog() {
                 base_mm: { type: 'number' },
                 height_mm: { type: 'number' },
                 top_points_mm: { type: 'array', minItems: 2, maxItems: 40, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } },
+                arch_rise_mm: { type: 'number', minimum: 0 },
+                round: { type: 'boolean' },
                 from: { type: 'string', maxLength: 64 },
                 note: { type: 'string', maxLength: 400 },
               },
@@ -967,7 +970,7 @@ export function buildCatalog() {
     },
     {
       name: 'edit_openings',
-      description: 'Move, resize, add or remove doors and windows in a wall that is already built, without rebuilding the wall: it keeps its id, name, tag and material. Call inspect_entities on the wall first: its wall.openings lists each opening with an id and sizes in mm, from_mm/to_mm measured along the wall from start_mm, sill_mm/head_mm measured up from the bottom of the wall (sill 0 = door). In changes, give the id with only the sizes that change, or the id with remove: true, or no id to add an opening (from_mm, to_mm, head_mm, and sill_mm for a window). Works on any straight upright wall part. Door and window parts standing in the opening are not moved.',
+      description: 'Move, resize, add or remove doors and windows in a wall that is already built, without rebuilding the wall: it keeps its id, name, tag and material. Call inspect_entities on the wall first: its wall.openings lists each opening with an id and sizes in mm, from_mm/to_mm measured along the wall from start_mm, sill_mm/head_mm measured up from the bottom of the wall (sill 0 = door); arch_rise_mm is there for an arched head and round: true for a circle. In changes, give the id with only the sizes that change, or the id with remove: true, or no id to add an opening (from_mm, to_mm, head_mm, and sill_mm for a window). arch_rise_mm makes the head one arc: its height from where the arc starts to its crown at head_mm, at most half the width (= half round); 0 makes it straight again. round: true makes the opening a circle as wide as from_mm to to_mm. A half round stays half round at another width. Works on any straight upright wall part. Door and window parts standing in the opening are not moved.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -989,6 +992,8 @@ export function buildCatalog() {
                 to_mm: { type: 'number' },
                 sill_mm: { type: 'number' },
                 head_mm: { type: 'number' },
+                arch_rise_mm: { type: 'number', minimum: 0 },
+                round: { type: 'boolean' },
               },
             },
           },
@@ -1027,7 +1032,7 @@ export function buildCatalog() {
     },
     {
       name: 'place_doors',
-      description: 'Put doors and windows of the type library into the openings of walls, and change them in place later: another type, size, hinge side or options is a rebuild, never a stretch. plan_doors without openings lists the types with their size limits (needs the planning server, like every type). Choose the openings with wall_ids (every opening of these walls), openings (single ones: wall_id and opening_id as inspect_entities lists them), door_ids (units placed before), selection: true (what the user selected in SketchUp) or all: true. Give door_type and window_type for all of them, or type for one kind or one opening. The size comes from the opening itself, so openings of different sizes go in one call; equal ones share a component and a code (D1, W1). options takes the fields of plan_door_window: profile, materials, casing, leaves, handle, leaf_design... flip: true swaps outside and inside. A unit already in the opening is replaced where it stands; anything else in it is reported and left alone. After moving or resizing an opening call it again with door_ids and no type. tag_map puts parts on the tags of the company template, such as {"A-DOOR": "Doors"}; the file remembers it. dry_run: true lists the openings, their sizes and what stands in them without building. One question to the user, one Undo.',
+      description: 'Put doors and windows of the type library into the openings of walls, and change them in place later: another type, size, hinge side or options is a rebuild, never a stretch. plan_doors without openings lists the types with their size limits (needs the planning server, like every type). Choose the openings with wall_ids (every opening of these walls), openings (single ones: wall_id and opening_id as inspect_entities lists them), door_ids (units placed before), selection: true (what the user selected in SketchUp) or all: true. Give door_type and window_type for all of them, or type for one kind or one opening. The size comes from the opening itself, so openings of different sizes go in one call; equal ones share a component and a code (D1, W1). options takes the fields of plan_door_window: profile, materials, casing, leaves, handle, leaf_design... flip: true swaps outside and inside. A unit already in the opening is replaced where it stands; anything else in it is reported and left alone. Arched and round openings are read from the wall and get frame, leaves and glass on the same arc (types with opening arched or round need such an opening). opening_shape first gives the opening another shape in its own width and height: arched (keeps an arch that is there, else half_round), half_round, low_arch, rectangular, or round (a circle about its middle). After moving or resizing an opening call it again with door_ids and no type. tag_map puts parts on the tags of the company template, such as {"A-DOOR": "Doors"}; the file remembers it. dry_run: true lists the openings, their sizes and what stands in them without building. One question to the user, one Undo.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,

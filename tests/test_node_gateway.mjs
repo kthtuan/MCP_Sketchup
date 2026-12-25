@@ -652,7 +652,7 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
   const prev = process.env.AI_SKETCH_HOME;
   process.env.AI_SKETCH_HOME = home;
   try {
-    const changes = [{ id: 'o1', sill_mm: 900 }, { id: 'o2', remove: true }];
+    const changes = [{ id: 'o1', sill_mm: 900, arch_rise_mm: 450 }, { id: 'o2', remove: true }, { from_mm: 3000, to_mm: 4000, sill_mm: 900, round: true }];
     await mod.callLocalTool('edit_openings', { model_token: 'd'.repeat(32) + ':1', wall_id: '42', changes });
     assert.equal(seen[0].wall_id, '42');
     assert.deepEqual(seen[0].changes, changes);
@@ -662,7 +662,7 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
     assert.deepEqual(seen[1].views, views);
     assert.ok(seen[1].deadline - Date.now() / 1000 > 50, 'several pictures get more time');
     await assert.rejects(() => mod.callLocalTool('edit_openings', { model_token: 'd'.repeat(32) + ':1', wall_id: '42' }), /changes/);
-    const parts = [{ id: 'W1', type: 'wall', storey: 1, x_from: 0, x_to: 6000, y_from: 0, y_to: 200, from: 'measured' }, { id: 'D1', type: 'door', x_from: 900, x_to: 1800, y_from: 0, y_to: 200, in: 'W1' }];
+    const parts = [{ id: 'W1', type: 'wall', storey: 1, x_from: 0, x_to: 6000, y_from: 0, y_to: 200, from: 'measured' }, { id: 'D1', type: 'door', x_from: 900, x_to: 1800, y_from: 0, y_to: 200, in: 'W1', arch_rise_mm: 450 }];
     const storeys = [{ storey: 1, base_mm: 0, top_mm: 3300 }];
     await mod.callLocalTool('create_walls', { model_token: 'd'.repeat(32) + ':1', parts, storeys, defaults: { door_height_mm: 2200 }, origin_mm: [100, 0] });
     assert.deepEqual([seen[2].parts, seen[2].storeys, seen[2].defaults, seen[2].origin_mm], [parts, storeys, { door_height_mm: 2200 }, [100, 0]]);
@@ -671,7 +671,7 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
     await mod.callLocalTool('fit_to_part', { model_token: 'd'.repeat(32) + ':1', fits });
     assert.deepEqual(seen[3].fits, fits);
     await assert.rejects(() => mod.callLocalTool('fit_to_part', { model_token: 'd'.repeat(32) + ':1', fits: [] }), /fits/);
-    const doors = { openings: [{ wall_id: '42', opening_id: 'o1', type: 'alu_door', flip: true }], all: true, door_type: 'wood_flat', options: { profile: { frame_mm: 60 } }, tag_map: { 'A-DOOR': 'Cửa đi' } };
+    const doors = { openings: [{ wall_id: '42', opening_id: 'o1', type: 'alu_door', flip: true, opening_shape: 'half_round' }], all: true, door_type: 'wood_flat', options: { profile: { frame_mm: 60 } }, tag_map: { 'A-DOOR': 'Cửa đi' } };
     await mod.callLocalTool('place_doors', { model_token: 'd'.repeat(32) + ':1', ...doors });
     for (const k of Object.keys(doors)) assert.deepEqual(seen[4][k], doors[k]);
     assert.ok(seen[4].deadline - Date.now() / 1000 > 80, 'planning and building get more time');
