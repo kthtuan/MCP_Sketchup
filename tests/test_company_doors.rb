@@ -83,5 +83,38 @@ check('a file drawn along y is turned, not mirrored', put.call(m, [0, 0, 0]) == 
 window = { min: [0.0, 0.0, 0.0], max: [1300.0, 100.0, 1500.0] }
 check('the trim of a window goes below its opening too', put.call(C.matrix(window, [1200, 1400], { 'width_mm' => 1200, 'height_mm' => 1400, 'wall_mm' => 200 }, 'window'), [0, 0, 0]) == [-50, 50, -50])
 check('door or window by folder and name', ['Cửa sổ/A.skp', 'W1.skp', 'Vách kính.skp', "Cu\u031B\u0309a so\u0302\u0309/A.skp", 'D1.skp', 'Cửa đi/Gỗ.skp'].map { |f| C.guess(f, box)['kind'] } == %w[window window window window door door])
+check('a name that says both is settled by the height', { 'door_window_1.skp' => 2200, 'window_door.skp' => 1200, 'frame_grid.skp' => 900, 'CUANHUA.skp' => 2250, 'window_hung.skp' => 2200 }.map { |f, h| C.guess(f, { min: [0, 0, 0], max: [900, 100, h] })['kind'] } == %w[door window window door window])
+
+# The frame in a file, told from open leaves, symbols and trims. A solid is six faces of corners.
+solid = lambda do |x0, x1, y0, y1, z0, z1|
+  c = ->(*p) { p.map { |i| [[x0, x1][i & 1], [y0, y1][i >> 1 & 1], [z0, z1][i >> 2 & 1]].map(&:to_f) } }
+  [c.(0, 1, 3, 2), c.(4, 5, 7, 6), c.(0, 1, 5, 4), c.(2, 3, 7, 6), c.(0, 2, 6, 4), c.(1, 3, 7, 5)]
+end
+leaf_open = solid.(45, 85, -855, 5, 8, 2150)
+jambs = ->(w, h, y0, y1) { solid.(0, 45, y0, y1, 0, h) + solid.(w - 45, w, y0, y1, 0, h) + solid.(0, w, y0, y1, h - 45, h) }
+swing = [[[45, 5, 0], [905, 5, 0], [600, -700, 0], [45, -855, 0]].map { |p| p.map(&:to_f) }]
+is = ->(box, min, max) { box && box[:min].map(&:round) == min && box[:max].map(&:round) == max }
+box = C.frame(jambs.(900, 2200, 0, 100) + leaf_open + swing)
+check('an open leaf and its symbol are not the frame', is.(box, [0, 0, 0], [900, 100, 2200]), box)
+m = C.matrix(box, [900, 2200], spec, 'door')
+check('and the frame stands in the middle of the wall', put.(m, [0, 0, 0]) == [0, 50, 0] && put.(m, [900, 100, 2200]) == [900, 150, 2200], m)
+turn = ->(faces) { faces.map { |f| f.map { |x, y, z| [-y, x, z] } } }
+check('drawn along y, with two open leaves', is.(C.frame(turn.(jambs.(900, 2200, 0, 100) + leaf_open + solid.(815, 855, -700, 900, 8, 2150))), [-100, 0, 0], [0, 900, 2200]))
+trims = ->(y0, y1) { solid.(-60, 5, y0, y1, 0, 2260) + solid.(895, 960, y0, y1, 0, 2260) + solid.(-60, 960, y0, y1, 2195, 2260) }
+check('trims on both sides reach over the opening', is.(C.frame(jambs.(900, 2200, 0, 200) + trims.(-15, 0) + trims.(200, 215) + leaf_open), [0, -15, 0], [900, 215, 2200]))
+check('trims on one side only', is.(C.frame(jambs.(900, 2200, 0, 200) + trims.(-15, 0) + leaf_open), [0, -15, 0], [900, 200, 2200]))
+ring = ->(o, y0, y1) { solid.(-o, 1200 + o, y0, y1, -o, 45) + solid.(-o, 1200 + o, y0, y1, 1355, 1400 + o) + solid.(-o, 45, y0, y1, -o, 1400 + o) + solid.(1155, 1200 + o, y0, y1, -o, 1400 + o) }
+check('a window with trims all round', is.(C.frame(ring.(0, 0, 100) + ring.(50, -10, 0) + ring.(50, 100, 110)), [0, -10, 0], [1200, 110, 1400]))
+arc = (0..12).map { |i| [600 - 600 * Math.cos(Math::PI * i / 12), 2200 + 600 * Math.sin(Math::PI * i / 12)] }
+arch = [0, 100].map { |y| (arc + [[1200, 0], [0, 0]]).map { |x, z| [x, y, z].map(&:to_f) } } + arc.each_cons(2).map { |a, b| [[a[0], 0.0, a[1]], [b[0], 0.0, b[1]], [b[0], 100.0, b[1]], [a[0], 100.0, a[1]]] }
+check('an arched frame keeps its full width', is.(C.frame(arch), [0, 0, 0], [1200, 100, 2800]), C.frame(arch))
+check('a corner unit has no single frame', C.frame(jambs.(1200, 2200, 0, 100) + turn.(jambs.(700, 2200, 0, 100))).nil?)
+check('nor has a drawing on the floor', C.frame(swing).nil?)
+under = C.frame(ring.(0, 0, 100) + ring.(50, -10, 0) + ring.(50, 100, 110))
+check('as a door it stands on the floor with its lowest trim', C.guess('Cửa đi.skp', under)['height_mm'] == 1450 && put.(C.matrix(under, [1200, 1450], { 'width_mm' => 1200, 'height_mm' => 1450, 'wall_mm' => 200 }, 'door'), [0, 0, -50])[2] == 0)
+odd = ->(x, y, z, whole = true) { C.guess('D1.skp', { min: [0, 0, 0], max: [x, y, z], whole: whole })['odd'] }
+check('a file that looks wrong says why', odd.(1300, 2552, 500) =~ /nằm/ && odd.(15_500, 400, 19_475, false) =~ /tỷ lệ/ && odd.(12_000, 300, 3150) =~ /hàng rào/ && odd.(910, 900, 2000) =~ /chìa/)
+check('an ordinary one does not', [odd.(900, 100, 2200, false), odd.(4200, 100, 2200, false), odd.(900, 200, 2200)].all?(&:nil?))
+refused('a drawing without any height', /2D/) { C.guess('window.skp', { min: [0, 0, 0], max: [1250, 900, 0], whole: true }) }
 refused('a file needs its own size', /own_mm/) { C.options('options' => { 'file' => 'a.skp' }) }
 puts 'company doors: OK'

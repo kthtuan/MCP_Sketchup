@@ -7,7 +7,7 @@ require 'digest'
 module AISketchBridge
   module DoorLibrary
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TAG_HINTS SETTINGS OPENING_KEYS STEP_TOOLS REFUSALS SCREEN_REFUSALS SCREEN_GROUPS NOTES TYPE_RE MAX_TARGETS MAX_SPECS NEAR].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TAG_HINTS SETTINGS OPENING_KEYS STEP_TOOLS REFUSALS SCREEN_REFUSALS SCREEN_GROUPS WALL_REFUSALS NOTES TYPE_RE MAX_TARGETS MAX_SPECS NEAR].each { |c| remove_const(c) if const_defined?(c, false) }
     SETTINGS = %w[hinge swing open_deg options].freeze
     # What changes the opening in the wall before the unit is built for it.
     OPENING_KEYS = %w[width_mm height_mm sill_mm opening_shape].freeze
@@ -32,6 +32,13 @@ module AISketchBridge
       /must sit inside the wall thickness/ => 'Chiều sâu lớn hơn bề dày tường. Nhập Chiều sâu nhỏ hơn.',
       /fins touch each other|cells of the lattice are too small/ => 'Các thanh sát vào nhau. Nhập Khoảng cách lớn hơn hoặc thanh mỏng hơn.',
       /fins are too thick for this depth|blades do not fit between/ => 'Thanh không vừa chiều sâu này. Nhập thanh mỏng hơn hoặc góc xoay nhỏ hơn.'
+    }.freeze
+    # What the wall refuses.
+    WALL_REFUSALS = {
+      /\AThese openings do not fit: .*The wall is (\d+) mm long and (\d+) mm high/m =>
+        'Ô cửa vượt ra ngoài tường hoặc chồng lên ô khác; tường này dài %s, cao %s mm. Bấm vào chỗ trống rộng hơn, chọn cỡ nhỏ hơn, hoặc nhập Cao bậu thấp hơn.',
+      /must leave at least 1 mm of wall at both ends/ => 'Ô cửa vượt quá đầu tường. Bấm xa đầu tường hơn hoặc chọn cỡ nhỏ hơn.',
+      /\A.* and .* overlap\.\z/ => 'Ô cửa chồng lên ô bên cạnh. Bấm vào chỗ trống rộng hơn hoặc chọn cỡ nhỏ hơn.'
     }.freeze
     NOTES = {
       /Whole blocks leave an edge of (\d+) mm at the sides and (\d+) mm above and below\. An opening of (\d+) x (\d+) mm fits without\./ =>
@@ -175,6 +182,12 @@ module AISketchBridge
                  end
         advice += ' Muốn giữ loại này thì nhập Số cánh.' if why.match?(/in width|needs leaves/) && !SCREEN_GROUPS.include?(names.dig(id, 'group'))
         "#{names.dig(id, 'vi') || id} #{reason}; ô đang là #{width} x #{height}. #{advice}"
+      end
+
+      # What the wall refused, in the words of the window. Other messages stay as they are.
+      def wall_refusal_in_vietnamese(message)
+        WALL_REFUSALS.each { |pattern, text| (m = message.to_s.match(pattern)) && (return format(text, *m.captures)) }
+        message
       end
 
       # What the server remarks, in the words of the window. A note it does not know stays as it is.

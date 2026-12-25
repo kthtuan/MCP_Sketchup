@@ -258,7 +258,7 @@ function renderCompany(g) {
     if (f.group !== last) g.appendChild(el('h2', { text: f.group || 'File .skp' }));
     last = f.group;
     g.appendChild(card(null, f.name, f.width_mm ? 'ô ' + f.width_mm + ' × ' + f.height_mm : '.skp', type === FROM_FILE && company && company.file === f.file,
-      function () { chooseFile({ file: f.file }); sketchup.company_file(f.file); }, null, PICTURES[f.file]));
+      function () { msg(''); chooseFile({ file: f.file }); sketchup.company_file(f.file); }, null, PICTURES[f.file]));
   });
   if (COMPANY.folder && !COMPANY.files.length) g.appendChild(el('div', { 'class': 'empty', text: 'Thư mục này không có file .skp nào.' }));
   if (!COMPANY.folder && !saved.length) g.appendChild(el('div', { 'class': 'empty', text: 'Chọn file để thấy cửa .skp của công ty. Hoặc chọn một loại cửa trong danh mục, chỉnh thông số rồi bấm "Lưu mẫu".' }));
@@ -281,14 +281,15 @@ function isFile() { return type === FROM_FILE && !!company; }
 function ready() { return !!type && (type !== FROM_FILE || !!(company && company.width_mm && company.height_mm)); }
 // The choice for a file: the opening takes its size, unless another size was typed or it is to be stretched.
 function fileChoice() {
-  var own = [company.width_mm, company.height_mm], sill = company.kind === 'window' ? 900 : 0, fixed = $('fit').value === 'own';
+  var own = [company.width_mm, company.height_mm], sill = company.kind === 'window' && company.height_mm <= 1900 ? 900 : 0, fixed = $('fit').value === 'own';
   var out = { type: FROM_FILE, kind: company.kind, options: { file: company.file, own_mm: own, kind: company.kind } };
   put(out, 'opening_shape', $('opening_shape').value);
   put(out, 'width_mm', number('width_mm') || (fixed ? own[0] : undefined));
   put(out, 'height_mm', number('height_mm') || (fixed ? own[1] : undefined));
   put(out, 'sill_mm', number('sill_mm'));
   out.cut = { width_mm: own[0], height_mm: own[1], sill_mm: sill };
-  out.stand = company.kind === 'window' ? 'sill' : 'floor';
+  // A window as high as a door stands on the floor.
+  out.stand = sill ? 'sill' : 'floor';
   return out;
 }
 // The colours that suit the type, then every material of the file.
@@ -387,8 +388,9 @@ function sizes() {
   Object.keys(SCREEN).forEach(function (k) { $(k).parentNode.hidden = file || !SCREEN[k].test(type || ''); });
   if (t && t.group === 'block') $('frame_mm').parentNode.hidden = true;
   $('ownhint').hidden = !file;
-  $('ownhint').textContent = !file ? '' : !ready() ? 'Đang đọc file…'
-    : (company.measured ? 'Cỡ ' + company.width_mm + ' × ' + company.height_mm + ' là đo cả khối, gồm cả nẹp nếu có. Nhập đúng cỡ ô tường của mẫu này một lần, các máy khác sẽ dùng theo. ' : '')
+  $('ownhint').textContent = !file ? '' : company.failed ? company.failed : !ready() ? 'Đang đọc file…'
+    : (company.odd ? company.odd + ' ' : '') + (company.measured ? 'Cỡ ' + company.width_mm + ' × ' + company.height_mm
+      + (company.measured === 'frame' ? ' là đo theo khung cửa trong file. Nếu chưa đúng, nhập lại cỡ ô tường' : ' là đo cả khối vì không thấy rõ khung. Nhập đúng cỡ ô tường') + ' của mẫu này một lần, các máy khác sẽ dùng theo. ' : '')
     + ($('fit').value === 'own' ? 'Ô trên tường sẽ đổi theo cỡ mẫu, cửa giữ nguyên hình.' : 'Cửa sẽ bị kéo theo ô, bề rộng khung và nẹp cũng giãn theo.');
 }
 // Which openings the type can stand in, and what happens to a rectangular one.
@@ -440,7 +442,13 @@ function setFile(f) {
   render();
   buttons();
 }
-function setCompany(c) { COMPANY = c; render(); }
+function setCompany(c) {
+  var moved = COMPANY.folder && COMPANY.folder !== c.folder;
+  COMPANY = c;
+  // Another folder: a file chosen in the last one is not there any more.
+  if (isFile() && (moved || !ready()) && !c.files.some(function (f) { return f.file === company.file; })) { type = null; company = null; changed(); }
+  render();
+}
 // The file the user pointed at to show its folder.
 function companyChosen(file) {
   tab = 'mine';

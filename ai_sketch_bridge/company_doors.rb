@@ -9,13 +9,15 @@ require 'fileutils'
 module AISketchBridge
   module CompanyDoors
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TYPE SHAPES SHARED MAX_FILES MAX_SECONDS WINDOW_NAME].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TYPE SHAPES SHARED MAX_FILES MAX_SECONDS MAX_FACES WINDOW_NAME DOOR_NAME].each { |c| remove_const(c) if const_defined?(c, false) }
     TYPE = 'company_file'.freeze
     SHAPES = %w[rectangular half_round low_arch].freeze
     SHARED = 'ai_sketch_doors.json'.freeze
     MAX_FILES = 400
     MAX_SECONDS = 4
+    MAX_FACES = 40_000
     WINDOW_NAME = %r{window|cửa sổ|cua so|vách|vach|(\A|/)w\d|\bcs\b}i.freeze
+    DOOR_NAME = %r{door|cửa đi|cua di|(\A|/)d\d}i.freeze
 
     class << self
       # Where this computer keeps its own settings and pictures.
@@ -115,10 +117,30 @@ module AISketchBridge
         write_json(shared_file, all)
       end
 
-      # Without an answer from the office: the size of the file itself, and door or window by its name.
+      # Without an answer from the office: the size of the frame in the file, and door or window by its
+      # name. A name that says both, or neither, is settled by the height.
       def guess(rel, bounds)
         width, height = facing(bounds).values_at(:width, :height)
-        { 'width_mm' => width.round, 'height_mm' => height.round, 'kind' => rel.unicode_normalize(:nfc) =~ WINDOW_NAME ? 'window' : 'door', 'shape' => 'rectangular' }
+        name = rel.unicode_normalize(:nfc)
+        window = name.match?(WINDOW_NAME)
+        window = height < 1800 if window == name.match?(DOOR_NAME)
+        # A door stands on the floor with all it has, also when its trims go round below.
+        height = bounds[:max][2] - bounds[:foot] if !window && bounds[:foot]
+        raise ArgumentError, 'File này không có khối đứng nào, có thể là bản vẽ 2D. Chọn file khác.' if width < 100 || height < 100
+
+        { 'width_mm' => width.round, 'height_mm' => height.round, 'kind' => window ? 'window' : 'door', 'shape' => 'rectangular',
+          'measured' => bounds[:whole] ? 'whole' : 'frame', 'odd' => odd(bounds) }.compact
+      end
+
+      # What looks wrong about a file, before it goes into a wall. Nil when nothing does.
+      def odd(bounds)
+        size = facing(bounds)
+        width, height, depth = [size[:width], size[:height], size[:depth]].map(&:round)
+        if height < 600 && [width, depth].min > height then "File này có vẻ vẽ nằm trên sàn (chỉ cao #{height} mm). Mở file, dựng đứng cửa lên rồi lưu lại."
+        elsif height > 6000 then "File này cao #{height} mm, có thể sai tỷ lệ hoặc gồm nhiều phần. Kiểm lại file trước khi dùng."
+        elsif width > (bounds[:whole] ? 5000 : 8000) then "File này rộng #{width} mm, có thể gồm cả hàng rào hoặc nhiều mẫu đặt cạnh nhau. Nên tách riêng từng cửa."
+        elsif bounds[:whole] && depth > 400 then "File này sâu #{depth} mm, cánh mở hoặc phần góc sẽ chìa ra ngoài tường."
+        end
       end
 
       def presets
@@ -143,7 +165,44 @@ module AISketchBridge
       def facing(bounds)
         size = bounds[:max].zip(bounds[:min]).map { |a, b| a - b }
         turned = size[1] > size[0]
-        { turned: turned, width: turned ? size[1] : size[0], height: size[2] }
+        { turned: turned, width: turned ? size[1] : size[0], depth: turned ? size[0] : size[1], height: size[2] }
+      end
+
+      # The box of the frame alone, which is the opening the file is made for. Leaves that stand open,
+      # symbols on the floor and trims on the wall all make the file larger than that. faces: the corners
+      # of every face, [[x, y, z], ...] in mm. Nil when no frame can be told from the rest.
+      #
+      # The head of a frame tells the most: it runs along the wall, and no open leaf reaches up to it.
+      def frame(faces)
+        upright = faces.reject { |f| flat?(f) }
+        return if upright.empty?
+
+        low, top = upright.flatten(1).map { |p| p[2] }.minmax
+        bands = [10, 30, 60].map { |b| faces.flatten(1).select { |p| p[2] >= top - b } }
+        along = nil
+        head = bands.find do |points|
+          wide = [0, 1].map { |i| spread(points, i) }
+          along = wide[1] > wide[0] ? 1 : 0
+          wide[along] >= 300 && wide[along] >= wide[1 - along] * 3
+        end
+        return unless head
+
+        across = 1 - along
+        # An arch gets wider further down: then all of the file counts.
+        flat = spread(head, along) >= [spread(bands.last, along) * 0.9, spread(upright.flatten(1), along) * 0.45].max
+        from, to = (flat ? head : upright.flatten(1)).map { |p| p[along] }.minmax
+        depth = head_depth(faces, along, from, to, top) || head.map { |p| p[across] }.minmax
+        trim = flat ? trim_width(faces, along, (from + to) / 2, depth.sum / 2, top) : 0
+        trim = 0 if to - from - trim * 2 < 300
+
+        # A window has them below as well. A narrower gap there is only the air under a leaf.
+        below = trim.zero? ? 0 : trim_width(faces.map { |f| f.map { |x, y, z| [x, y, -z] } }, along, (from + to) / 2, depth.sum / 2, -low)
+        below = 0 unless below.between?([20, trim * 0.5].max, trim * 2)
+
+        box = { min: [0.0, 0.0, low + below], max: [0.0, 0.0, top - trim], foot: low }
+        box[:min][along], box[:max][along] = from + trim, to - trim
+        box[:min][across], box[:max][across] = depth
+        box if facing(box)[:turned] == (along == 1)
       end
 
       # The matrix (16 numbers, column by column, mm) that puts the file into the frame of a unit: left
@@ -156,7 +215,7 @@ module AISketchBridge
         from = bounds[:min].zip(bounds[:max]).map { |a, b| (a + b) / 2.0 }
         to = [spec['width_mm'] / 2.0, spec['wall_mm'] / 2.0, spec['height_mm'] / 2.0]
         # A door stands on the floor; the trim of a window goes round all four sides.
-        from[2], to[2] = bounds[:min][2], 0.0 if kind == 'door'
+        from[2], to[2] = bounds[:foot] || bounds[:min][2], 0.0 if kind == 'door'
         at = (0..2).map { |i| to[i] - x[i] * from[0] - y[i] * from[1] - z[i] * from[2] }
         [*x, 0, *y, 0, *z, 0, *at, 1].map(&:to_f)
       end
@@ -185,11 +244,16 @@ module AISketchBridge
         definition or raise "SketchUp không đọc được file #{rel}."
       end
 
+      # The frame in the file, or all of it when there is no telling.
       def bounds(definition)
         box = definition.bounds
         raise 'File này trống.' if box.empty?
 
-        { min: [box.min.x, box.min.y, box.min.z].map(&:to_mm), max: [box.max.x, box.max.y, box.max.z].map(&:to_mm) }
+        found = faces(definition)
+        found = found && frame(found)
+        return found if found
+
+        { min: [box.min.x, box.min.y, box.min.z].map(&:to_mm), max: [box.max.x, box.max.y, box.max.z].map(&:to_mm), whole: true }
       end
 
       # The size of a file, read by loading it and taking it out again.
@@ -203,6 +267,68 @@ module AISketchBridge
       end
 
       private
+
+      # Corners of the visible faces of a file, in mm. Nil for a file with too many to go through.
+      def faces(definition)
+        out = []
+        queue = [[definition.entities, Geom::Transformation.new]]
+        until queue.empty?
+          entities, at = queue.pop
+          entities.each do |e|
+            next if e.hidden? || (e.layer && !e.layer.visible?)
+
+            if e.is_a?(Sketchup::Face)
+              return nil if out.size >= MAX_FACES
+
+              out << e.outer_loop.vertices.map { |v| v.position.transform(at).to_a.map(&:to_mm) }
+            elsif e.respond_to?(:definition)
+              queue << [e.definition.entities, at * e.transformation]
+            end
+          end
+        end
+        out
+      end
+
+      def flat?(face) = face.map { |p| p[2] }.minmax.then { |a, b| b - a < 1 }
+      def spread(points, axis) = points.map { |p| p[axis] }.minmax.then { |a, b| b - a }
+
+      # From front to back, how deep the head is: cut at a few places, the shallowest one counts, since
+      # a leaf that stands half open may cross the others.
+      def head_depth(faces, along, from, to, top)
+        cuts = [0.1, 0.3, 0.5, 0.7, 0.9].filter_map do |share|
+          at = from + (to - from) * share
+          depths = faces.flat_map do |face|
+            face.each_with_index.filter_map do |a, i|
+              b = face[i - 1]
+              next if (a[along] < at) == (b[along] < at)
+
+              t = (at - a[along]) / (b[along] - a[along])
+              a[1 - along] + t * (b[1 - along] - a[1 - along]) if a[2] + t * (b[2] - a[2]) >= top - 150
+            end
+          end
+          depths.minmax unless depths.empty?
+        end
+        cuts.reject { |a, b| b - a < 10 }.min_by { |a, b| b - a }
+      end
+
+      # How far the trims reach over the frame: they lie before and behind the wall, so over the middle
+      # of its depth the first thing met from above is the frame itself. 0 without trims.
+      def trim_width(faces, along, middle, depth, top)
+        lying = faces.select { |f| flat?(f) && f[0][2] >= top - 200 }
+        return 0 unless lying.any? { |f| f[0][2] >= top - 1 }
+
+        met = lying.select { |f| inside?(f, along, middle, depth) }.map { |f| f[0][2] }.max
+        met && top - met > 5 ? top - met : 0
+      end
+
+      # Whether a lying face covers a point: u along the wall, v across it.
+      def inside?(face, along, u, v)
+        face.each_with_index.count do |a, i|
+          b = face[i - 1]
+          au, av, bu, bv = a[along], a[1 - along], b[along], b[1 - along]
+          (av > v) != (bv > v) && u < au + (v - av) * (bu - au) / (bv - av)
+        end.odd?
+      end
 
       def size?(value) = value.is_a?(Numeric) && value.finite? && value.between?(100, 12_000)
       def settings_file = File.join(home, 'door_folder.json')

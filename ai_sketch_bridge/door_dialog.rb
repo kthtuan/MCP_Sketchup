@@ -122,6 +122,7 @@ module AISketchBridge
       end
 
       def say(text, ok = true)
+        text = DoorLibrary.wall_refusal_in_vietnamese(text) unless ok
         js('toast', { 'ok' => ok, 'message' => text })
         Sketchup.status_text = "AI Sketch Bridge: #{text}"
         nil
@@ -226,8 +227,11 @@ module AISketchBridge
 
       # A file was chosen: the opening it is made for, from the office or measured now.
       def company_file(rel)
-        info = CompanyDoors.info(rel) || CompanyDoors.guess(rel, CompanyDoors.measure(Sketchup.active_model, rel)).merge('measured' => true)
+        info = CompanyDoors.info(rel) || CompanyDoors.guess(rel, CompanyDoors.measure(Sketchup.active_model, rel))
         js('setCompanyInfo', info.merge('file' => rel))
+      rescue StandardError => e
+        js('setCompanyInfo', { 'file' => rel, 'failed' => e.message })
+        say(e.message, false)
       end
 
       def company_info(row)
@@ -408,6 +412,9 @@ module AISketchBridge
     class SelectionWatch < Sketchup::SelectionObserver
       def onSelectionBulkChange(_selection) = DoorDialog.selection_changed
       def onSelectionCleared(_selection) = DoorDialog.selection_changed
+      # One part at a time: how other plugins and scripts select.
+      def onSelectionAdded(_selection, _entity) = DoorDialog.selection_changed
+      def onSelectionRemoved(_selection, _entity) = DoorDialog.selection_changed
     end
   end
 
