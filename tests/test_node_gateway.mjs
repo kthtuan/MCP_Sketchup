@@ -308,7 +308,7 @@ test('Every SketchUp edit prompt goes through confirm_edit; boolean always asks,
   const src = Object.fromEntries(files.map(f => [f, fs.readFileSync(new URL(f, dir), 'utf8').replace(/\r\n/g, '\n')]));
   const all = Object.values(src).join('\n');
   // Only the two toggles (auto-approve, run_ruby) and ask_user may show a raw Yes/No box.
-  const modelSrc = Object.entries(src).filter(([f]) => f !== 'updates.rb').map(([, s]) => s).join('\n');
+  const modelSrc = Object.entries(src).filter(([f]) => !['updates.rb', 'door_dialog.rb'].includes(f)).map(([, s]) => s).join('\n');
   assert.equal((modelSrc.match(/UI\.messagebox\([^\n]*MB_YESNO/g) || []).length, 3);
   // run_ruby follows auto-approve like other edits, and only runs once the user has switched it on.
   assert.match(src['power_tools.rb'], /confirm_edit\(ask, always_ask: !auto_approve_ruby\?\)/);
@@ -318,6 +318,10 @@ test('Every SketchUp edit prompt goes through confirm_edit; boolean always asks,
   const updateAsks = src['updates.rb'].split('\n').filter(l => /UI\.messagebox\([^\n]*MB_YESNO/.test(l));
   assert.equal(updateAsks.length, 1);
   assert.match(updateAsks[0], /UI\.openURL\(page\) if UI\.messagebox/);
+  // Nor does the only box of the door window: it takes a saved type out of the shared folder.
+  const doorAsks = src['door_dialog.rb'].split('\n').filter(l => /UI\.messagebox\(/.test(l));
+  assert.equal(doorAsks.length, 1);
+  assert.match(doorAsks[0], /return unless UI\.messagebox\("Xóa mẫu .*MB_YESNO\) == IDYES/);
   const promptLine = (text) => all.split('\n').find(l => l.includes(text));
   assert.match(promptLine('Run Solid Boolean'), /confirm_edit\(.*always_ask: true\)/);
   assert.match(promptLine('Delete #{matched.size}'), /confirm_edit\(.*always_ask: !run_made_all\?\(matched\)\)/);
