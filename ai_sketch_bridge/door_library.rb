@@ -7,7 +7,7 @@ require 'digest'
 module AISketchBridge
   module DoorLibrary
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TAG_HINTS SETTINGS OPENING_KEYS STEP_TOOLS REFUSALS SCREEN_REFUSALS SCREEN_GROUPS TYPE_RE MAX_TARGETS MAX_SPECS NEAR].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TAG_HINTS SETTINGS OPENING_KEYS STEP_TOOLS REFUSALS SCREEN_REFUSALS SCREEN_GROUPS NOTES TYPE_RE MAX_TARGETS MAX_SPECS NEAR].each { |c| remove_const(c) if const_defined?(c, false) }
     SETTINGS = %w[hinge swing open_deg options].freeze
     # What changes the opening in the wall before the unit is built for it.
     OPENING_KEYS = %w[width_mm height_mm sill_mm opening_shape].freeze
@@ -32,6 +32,14 @@ module AISketchBridge
       /must sit inside the wall thickness/ => 'Chiều sâu lớn hơn bề dày tường. Nhập Chiều sâu nhỏ hơn.',
       /fins touch each other|cells of the lattice are too small/ => 'Các thanh sát vào nhau. Nhập Khoảng cách lớn hơn hoặc thanh mỏng hơn.',
       /fins are too thick for this depth|blades do not fit between/ => 'Thanh không vừa chiều sâu này. Nhập thanh mỏng hơn hoặc góc xoay nhỏ hơn.'
+    }.freeze
+    NOTES = {
+      /Whole blocks leave an edge of (\d+) mm at the sides and (\d+) mm above and below\. An opening of (\d+) x (\d+) mm fits without\./ =>
+        'gạch nguyên viên còn viền trát %s mm hai bên, %s mm trên dưới; ô %s x %s thì vừa khít.',
+      /Fins longer than (\d+) mm: check the span or add a support behind them\./ => 'lam dài hơn %s mm, nên kiểm độ võng hoặc thêm thanh đỡ phía sau.',
+      /(\d+) leaves, one would be wider than (\d+) mm/ => 'chia %s cánh, vì một cánh sẽ rộng hơn %s mm.',
+      /leaves of about (\d+) mm, usual for this type is (\d+) to (\d+) mm/ => 'mỗi cánh khoảng %s mm, loại này thường từ %s đến %s mm.',
+      /fixed glass of ([\d.]+) mm above the leaves, the opening is higher than (\d+) mm/ => 'thêm ô kính cố định cao %s mm trên cánh, vì ô cao hơn %s mm.'
     }.freeze
     # The only commands a door plan may run.
     STEP_TOOLS = %w[create_extrusions create_mesh follow_me group_entities].freeze
@@ -169,11 +177,9 @@ module AISketchBridge
         "#{names.dig(id, 'vi') || id} #{reason}; ô đang là #{width} x #{height}. #{advice}"
       end
 
-      # What the server remarks about whole blocks, in the words of the window. Other notes stay as they are.
+      # What the server remarks, in the words of the window. A note it does not know stays as it is.
       def note_in_vietnamese(note)
-        note.to_s.sub(/Whole blocks leave an edge of (\d+) mm at the sides and (\d+) mm above and below\. An opening of (\d+) x (\d+) mm fits without\./) do
-          "gạch nguyên viên còn viền trát #{$1} mm hai bên, #{$2} mm trên dưới; ô #{$3} x #{$4} thì vừa khít."
-        end
+        NOTES.reduce(note.to_s) { |text, (pattern, said)| text.sub(pattern) { format(said, *Regexp.last_match.captures) } }
       end
 
       # The arguments of a step for this file: every tag by the name used here, and the parts named
