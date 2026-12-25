@@ -427,6 +427,27 @@ click.call(4800, 1500, 'type' => 'round_fixed', 'kind' => 'window', 'opening_sha
 check('a round window is cut as a circle', tool_wall.wall[:state][:openings][2].values_at(:shape, :sill, :head).then { |s, a, b| s == 'round' && (a - 1200).abs < 1 && (b - 2200).abs < 1 }, D.said)
 click.call(4800, 1500, 'type' => 'alu_window', 'kind' => 'window', 'opening_shape' => 'not_round')
 check('an ordinary window in the round opening makes it a rectangle again', tool_wall.wall[:state][:openings][2][:shape] == 'rect', D.said)
+look = ->(i) { tool_wall.wall[:state][:openings][i].values_at(:kind, :from, :to, :sill, :head).map { |v| v.is_a?(Numeric) ? v.round : v } }
+window = { 'type' => 'alu_window', 'kind' => 'window', 'opening_shape' => 'not_round', 'stand' => 'sill' }
+door = cut.merge('stand' => 'floor')
+click.call(3000, 1000, window)
+check('a window in place of a door gets a sill, the head stays', look.call(1) == ['window', 2500, 3500, 900, 2200] && tool.instance_variable_get(:@scene)[:doors].any? { |d| d[:record]['spec'].values_at('type', 'height_mm') == ['alu_window', 1300] && !d[:record]['spec']['at_floor'] }, [look.call(1), D.said])
+click.call(3000, 1500, window.merge('type' => 'wood_window'))
+check('another window leaves the opening alone', look.call(1) == ['window', 2500, 3500, 900, 2200], [look.call(1), D.said])
+click.call(3000, 1500, door)
+check('a door in place of a window goes down to the floor', look.call(1) == ['door', 2500, 3500, 0, 2200], [look.call(1), D.said])
+click.call(3000, 1000, window.merge('sill_mm' => 0))
+check('a window down to the floor when the sill is given as 0', look.call(1) == ['door', 2500, 3500, 0, 2200], [look.call(1), D.said])
+click.call(3000, 1000, window.merge('options' => { 'handle' => 'lever' }))
+check('and it stays there when only a setting changes', look.call(1) == ['door', 2500, 3500, 0, 2200], [look.call(1), D.said])
+click.call(3000, 1000, door)
+click.call(3000, 1000, window.merge('height_mm' => 1100, 'width_mm' => 1200))
+check('a height that was given is measured from the new sill', look.call(1) == ['window', 2400, 3600, 900, 2000], [look.call(1), D.said])
+click.call(900, 1000, window.reject { |k, _| k == 'stand' }.merge('type' => 'alu_fixed'))
+check('a glass wall may stand on the floor', look.call(0) == ['door', 500, 1400, 0, 2200], [look.call(0), D.said])
+click.call(4800, 1500, 'type' => 'round_fixed', 'kind' => 'window', 'opening_shape' => 'round')
+click.call(4800, 1500, door.merge('opening_shape' => 'not_round'))
+check('a door in a circle', look.call(2).then { |k, _, _, sill, head| k == 'door' && sill == 0 && (head - 2200).abs <= 1 } && tool_wall.wall[:state][:openings][2][:shape] == 'rect', [look.call(2), D.said])
 click.call(5000, 9000, cut)
 check('beside the wall nothing happens', D.said[1] == false)
 MODEL.definitions.select { |d| B.door_record(d) }.each do |d|
@@ -457,7 +478,14 @@ B.server = ->(_) { raise 'The planning server did not answer in time. Try again.
 refused('without the server nothing starts', /did not answer/) { ask.call('all' => true, 'type' => 'hidden') }
 check('no operation was opened', MODEL.log.size == 2)
 
-check('an answer of the gateway is read from its last line', B.plan_answer("(node) warning\n{\"ok\":true,\"result\":{\"kind\":\"doors\"}}\n") == { 'kind' => 'doors' })
-refused('its error is passed on', /No API token/) { B.plan_answer('{"ok":false,"error":"No API token yet."}') }
-refused('anything else is refused', /no usable answer/) { B.plan_answer('') }
+types = [%w[hidden Cửa\ khung\ ẩn wood], %w[alu_door Cửa\ nhôm alu], %w[wood_flat Cửa\ gỗ\ phẳng wood]].map { |i, v, g| { 'id' => i, 'vi' => v, 'group' => g } }
+said = 'hidden 1200 x 2500: hidden is limited to 1000 mm in width. Types that fit 1200 x 2500: alu_door (Cửa nhôm), wood_flat (Cửa gỗ phẳng)'
+check('a size that was refused, in Vietnamese', L.refusal_in_vietnamese(said, types) == 'Cửa khung ẩn chỉ rộng tối đa 1000 mm; ô đang là 1200 x 2500. Đổi kích thước ô, hoặc chọn loại vừa ô này: Cửa gỗ phẳng; Cửa nhôm. Muốn giữ loại này thì nhập Số cánh.', L.refusal_in_vietnamese(said, types))
+check('nothing fits', L.refusal_in_vietnamese('x 9000 x 2500: hidden is limited to 1000 mm in width. Types that fit 9000 x 2500: none, split the opening', types).include?('chia thành nhiều ô nhỏ hơn.'))
+check('other messages stay', L.refusal_in_vietnamese('No API token yet.', types) == 'No API token yet.')
+check('an answer of the gateway is read from its last line', B.plan_answer({ text: "(node) warning\n{\"ok\":true,\"result\":{\"kind\":\"doors\"}}\n(node) late warning\n" }) == { 'kind' => 'doors' })
+refused('its error is passed on', /No API token/) { B.plan_answer({ text: '{"ok":false,"error":"No API token yet."}' }) }
+refused('silence is told as silence', /got no answer from it/) { B.plan_answer({ text: '' }) }
+refused('other text is shown', /no usable answer: \[LOI\] boom/) { B.plan_answer({ text: "[LOI] boom\n" }) }
+refused('a Node.js that does not start is told', /could not be started: nope/) { B.plan_answer({ text: '', error: 'nope' }) }
 puts "#{$checks} checks passed"

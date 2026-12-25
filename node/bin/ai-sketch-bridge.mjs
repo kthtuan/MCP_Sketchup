@@ -6,35 +6,46 @@
 import fs from 'node:fs';
 import { main as gatewayMain } from '../lib/gateway.mjs';
 
-const rawArgs = process.argv.slice(2);
-const args = [];
-let inFile = null;
-let outFile = null;
-for (let i = 0; i < rawArgs.length; i += 1) {
-  if (rawArgs[i] === '--in-file' && i + 1 < rawArgs.length) {
-    inFile = rawArgs[++i];
-  } else if (rawArgs[i] === '--out-file' && i + 1 < rawArgs.length) {
-    outFile = rawArgs[++i];
-  } else {
-    args.push(rawArgs[i]);
+// --out-file <path>: also put everything printed, with the exit code, in that file once the command
+// is done. The SketchUp plugin reads it, because a program without a console can lose what Node prints.
+// --in-file <path>: read the arguments of --plan from that file instead of stdin.
+const args = process.argv.slice(2);
+function takeOption(name) {
+  const at = args.indexOf(name);
+  return at >= 0 && at + 1 < args.length ? args.splice(at, 2)[1] : null;
+}
+const outFile = takeOption('--out-file');
+const inFile = takeOption('--in-file');
+if (inFile) process.env.ASB_IN_FILE = inFile;
+
+let said = '';
+if (outFile) {
+  for (const stream of [process.stdout, process.stderr]) {
+    const write = stream.write.bind(stream);
+    stream.write = (chunk, ...rest) => {
+      said += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+      return write(chunk, ...rest);
+    };
+    stream.on('error', () => {}); // nobody may be listening at the other end
   }
 }
 
-if (inFile) process.env.ASB_IN_FILE = inFile;
-if (outFile) process.env.ASB_OUT_FILE = outFile;
+function finish(code) {
+  if (outFile) {
+    try {
+      // Written beside it, then renamed: whoever waits for the file never sees half of it.
+      const part = `${outFile}.part`;
+      fs.writeFileSync(part, JSON.stringify({ exit: code, text: said }), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      fs.renameSync(part, outFile);
+    } catch {}
+  }
+  if (code !== 0) process.exit(code);
+}
 
 gatewayMain(args).then(
-  (code) => {
-    if (typeof code === 'number' && code !== 0) process.exit(code);
-  },
+  (code) => finish(typeof code === 'number' ? code : 0),
   (err) => {
-    const msg = `[LOI] ${err?.message || String(err)}\n`;
-    if (outFile) {
-      try {
-        fs.writeFileSync(outFile, JSON.stringify({ ok: false, error: err?.message || String(err) }) + '\n', 'utf8');
-      } catch {}
-    }
-    process.stderr.write(msg);
-    process.exit(1);
+    process.stderr.write(`[LOI] ${err?.message || String(err)}\n`);
+    finish(1);
   }
 );

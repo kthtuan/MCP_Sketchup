@@ -10,6 +10,7 @@ Sketchup.require('ai_sketch_bridge/geometry')
 Sketchup.require('ai_sketch_bridge/extrusions')
 Sketchup.require('ai_sketch_bridge/wall_openings')
 Sketchup.require('ai_sketch_bridge/fit_parts')
+Sketchup.require('ai_sketch_bridge/gateway_call')
 Sketchup.require('ai_sketch_bridge/door_library')
 Sketchup.require('ai_sketch_bridge/door_units')
 Sketchup.require('ai_sketch_bridge/create_walls')
@@ -51,6 +52,7 @@ module AISketchBridge
     File.expand_path('geometry.rb', EXTENSION_ROOT),
     File.expand_path('extrusions.rb', EXTENSION_ROOT),
     File.expand_path('wall_openings.rb', EXTENSION_ROOT),
+    File.expand_path('gateway_call.rb', EXTENSION_ROOT),
     File.expand_path('fit_parts.rb', EXTENSION_ROOT),
     File.expand_path('door_library.rb', EXTENSION_ROOT),
     File.expand_path('door_units.rb', EXTENSION_ROOT),
@@ -79,7 +81,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.11.0'
+    '1.11.1'
   end
 
   def self.protocol_version
@@ -779,15 +781,9 @@ module AISketchBridge
       return
     end
 
-    current_hint = '(not set)'
-    begin
-      hint_out = IO.popen(cmd + ['--token-hint'], 'r', err: [:child, :out]) { |io| io.read.to_s }.strip
-      if $?.exitstatus == 0 && !hint_out.empty? && !hint_out.start_with?('[LOI]')
-        current_hint = hint_out.lines.last.to_s.strip
-      end
-    rescue StandardError
-      current_hint = '(unknown)'
-    end
+    hint = gateway_call(cmd, ['--token-hint'])
+    line = hint[:text].strip.lines.last.to_s.strip
+    current_hint = hint[:ok] && !line.empty? ? line : '(unknown)'
 
     default_action = current_hint == '(not set)' ? 'Set API Token' : 'Check Remote Status'
     prompts = ['Current API Token', 'Action', 'New API Token (only for Set API Token)']
@@ -806,26 +802,26 @@ module AISketchBridge
         UI.messagebox('Please enter an API Token.')
         return
       end
-      output = IO.popen(cmd + ['--set-token'], 'r+', err: [:child, :out]) do |io|
-        io.write(token_input + "\n")
-        io.close_write
-        io.read.to_s
-      end
+      output = gateway_said(gateway_call(cmd, ['--set-token'], secret: token_input + "\n"))
       token_input = nil
       UI.messagebox(
-        "#{output.strip}\n\nReminder: Restart your AI client (ChatGPT / Antigravity / Codex / Claude) to refresh the MCP tool list."
+        "#{output}\n\nReminder: Restart your AI client (ChatGPT / Antigravity / Codex / Claude) to refresh the MCP tool list."
       )
     when 'Clear API Token'
-      output = IO.popen(cmd + ['--clear-token'], 'r', err: [:child, :out]) { |io| io.read.to_s }
+      output = gateway_said(gateway_call(cmd, ['--clear-token']))
       UI.messagebox(
-        "#{output.strip}\n\nReminder: Restart your AI client (ChatGPT / Antigravity / Codex / Claude) to refresh the MCP tool list."
+        "#{output}\n\nReminder: Restart your AI client (ChatGPT / Antigravity / Codex / Claude) to refresh the MCP tool list."
       )
     when 'Check Remote Status'
-      output = IO.popen(cmd + ['--check'], 'r', err: [:child, :out]) { |io| io.read.to_s }
-      UI.messagebox(output.strip.empty? ? 'No output from --check.' : output.strip)
+      UI.messagebox(gateway_said(gateway_call(cmd, ['--check'])))
     end
   rescue StandardError => e
     UI.messagebox("Remote MCP settings failed: #{e.message}")
+  end
+
+  def self.gateway_said(reply)
+    text = reply[:error] || reply[:text].strip
+    text.empty? ? 'The command gave no answer.' : text
   end
 
   unless file_loaded?(__FILE__)

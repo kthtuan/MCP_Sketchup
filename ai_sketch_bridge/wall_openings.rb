@@ -4,7 +4,7 @@ module AISketchBridge
   # wall whatever tool drew it. Plain Ruby, no SketchUp calls: tests/test_wall_openings.rb.
   module WallOpenings
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TOL MIN_SIZE MIN_WALL_HEIGHT MAX_CHANGES CHANGE_KEYS SHAPES MIN_RISE ARC_FIT SAME_POINT].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TOL MIN_SIZE MIN_WALL_HEIGHT MAX_CHANGES CHANGE_KEYS SHAPES MIN_RISE ARC_FIT SAME_POINT USUAL_SILL MIN_SEATED].each { |c| remove_const(c) if const_defined?(c, false) }
     TOL = 0.5
     MIN_SIZE = 50.0
     MIN_WALL_HEIGHT = 300.0
@@ -12,6 +12,8 @@ module AISketchBridge
     CHANGE_KEYS = %w[id remove from_mm to_mm sill_mm head_mm arch_rise_mm round].freeze
     SHAPES = %w[arched half_round low_arch rectangular round].freeze
     MIN_RISE = 20.0
+    USUAL_SILL = 900.0
+    MIN_SEATED = 400.0 # lowest straight part worth keeping when an opening gets a sill
     # A corner of an arc lies on the circle within ARC_FIT; two outlines are the same within SAME_POINT.
     ARC_FIT = 1.5
     SAME_POINT = 0.3
@@ -96,6 +98,19 @@ module AISketchBridge
         opening = reshape(opening, shape, base) if shape
         # Made round about its middle, unless its lowest point was given.
         opening[:shape] == 'round' ? sized(opening, nil, nil, sill, base) : opening
+      end
+
+      # The opening for a unit that belongs on a sill or on the floor: a door opening gets a wall under
+      # it, a window opening goes down to the floor. The head stays where it is, unless height is given.
+      def seated(opening, stand, height, base)
+        sill = { 'sill' => (USUAL_SILL if opening[:kind] == 'door'), 'floor' => (0.0 if opening[:kind] == 'window') }[stand]
+        return opening unless sill
+
+        straight = reshape(opening, 'not_round', base)
+        high = height || straight[:head] - sill
+        return opening if high < straight[:rise].to_f + MIN_SEATED
+
+        sized(straight, nil, high, sill, base)
       end
 
       # The same opening with another head: half_round, low_arch, rectangular, or round about its middle.

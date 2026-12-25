@@ -46,6 +46,7 @@ jobs:
           ruby -c ai_sketch_bridge/approvals.rb
           ruby -c ai_sketch_bridge/wall_openings.rb
           ruby -c ai_sketch_bridge/fit_parts.rb
+          ruby -c ai_sketch_bridge/gateway_call.rb
           ruby -c ai_sketch_bridge/door_library.rb
           ruby -c ai_sketch_bridge/door_units.rb
           ruby -c ai_sketch_bridge/door_dialog.rb
@@ -63,6 +64,8 @@ jobs:
           ruby tests/test_drawing.rb
           ruby tests/test_plan_reader.rb
           ruby tests/test_updates.rb
+          ruby tests/test_gateway_call.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_curves.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_toolbar.rb

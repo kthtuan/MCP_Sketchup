@@ -19,6 +19,8 @@
   .grid h2 { grid-column: 1 / -1; font-size: 13px; font-weight: 600; margin: 8px 0 0; color: #44515a; }
   .grid h2:first-child { margin-top: 0; }
   .hint { grid-column: 1 / -1; margin: 0; color: #7a4d00; }
+  .hint.bad { color: #a3261b; }
+  .card.off { opacity: .4; }
   main { flex: 1; overflow: auto; padding: 12px 14px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 8px; }
   .slot { position: relative; display: grid; }
@@ -130,6 +132,11 @@ function typeOf(id) { return TYPES.find(function (t) { return t.id === id; }); }
 function groupOf(t) { return t.opening === 'arched' || t.opening === 'round' ? 'shape' : t.group || ''; }
 function ofTab() { return TYPES.filter(function (t) { return t.kind === tab; }); }
 function widths(t) { return 'rộng ' + t.width_mm[0] + '–' + t.width_mm[1]; }
+// The typed width is one the type is not made for. With the number of leaves typed as well, anything goes.
+function tooWide(t) {
+  var w = number('width_mm');
+  return !!t && w !== undefined && !number('leaves') && (w < t.width_mm[0] || w > t.width_mm[1]);
+}
 
 function card(id, title, note, on, pick, drop) {
   var pic = FILE.pictures.indexOf(id) >= 0 ? el('img', { src: 'doors/' + id + '.png', alt: '' }) : el('span', { 'class': 'noimg', text: 'Chưa có hình' });
@@ -175,8 +182,10 @@ function render() {
       var list = ofTab().filter(function (t) { return groupOf(t) === x[0]; });
       if (list.length && !group && x[1]) g.appendChild(el('h2', { text: x[1] }));
       list.forEach(function (t) {
-        g.appendChild(card(t.id, t.vi, widths(t), !preset && type === t.id,
-          function () { if (preset || type !== t.id) extra = {}; preset = null; type = t.id; colors(); render(); changed(); }));
+        var c = card(t.id, t.vi, widths(t), !preset && type === t.id,
+          function () { if (preset || type !== t.id) extra = {}; preset = null; type = t.id; colors(); render(); changed(); });
+        if (tooWide(t)) { c.classList.add('off'); c.title = 'Không vừa ô rộng ' + number('width_mm'); }
+        g.appendChild(c);
       });
     });
     empty = $('server').hidden ? 'Đang tải danh mục…' : 'Chưa có danh mục.';
@@ -232,6 +241,7 @@ function choice() {
   put(out, 'opening_shape', $('opening_shape').value || (t && t.opening && ({ arched: 'arched', round: 'round', rectangular: 'rectangular' }[t.opening] || 'not_round')));
   OPENING.forEach(function (k) { put(out, k, number(k)); });
   if (t) out.cut = cutSize(t);
+  put(out, 'stand', standOf(t));
   put(out, 'hinge', $('hinge').value);
   put(out, 'swing', $('swing').value);
   put(out, 'open_deg', number('open_deg'));
@@ -239,6 +249,12 @@ function choice() {
   document.querySelectorAll('#tags select').forEach(function (s) { if (s.value !== s.dataset.tag || FILE.tag_map[s.dataset.tag]) map[s.dataset.tag] = s.value; });
   keep(out, 'tag_map', map);
   return out;
+}
+// Where a type belongs when it takes over an opening of the other kind. Glass walls and louvres made
+// 3 m and higher, and circles, go anywhere.
+function standOf(t) {
+  if (!t || t.opening === 'round') return '';
+  return t.kind === 'door' ? 'floor' : t.height_mm[1] < 3000 ? 'sill' : '';
 }
 // The usual opening of a type, for a click on solid wall when no size was typed.
 function cutSize(t) {
@@ -253,8 +269,11 @@ function cutSize(t) {
 }
 function sizes() {
   var t = typeOf(type), typed = OPENING.some(function (k) { return $(k).value !== ''; }), cut = t && cutSize(t);
-  $('sizehint').textContent = typed ? 'Ô trên tường sẽ đổi theo số đã nhập, giữ tâm ô theo bề ngang. Để trống là theo ô có sẵn.'
-    : cut ? 'Để trống là theo ô có sẵn. Bấm lên tường trống sẽ khoét ô ' + sizeText({ width_mm: cut.width_mm, height_mm: cut.height_mm, round: t.opening === 'round' }) + (cut.sill_mm ? ', bậu ' + cut.sill_mm : '') + '.' : '';
+  var stand = $('sill_mm').value !== '' ? '' : { sill: ' Ô cửa đi sẽ được xây bậu 900, giữ cao độ đỉnh ô.', floor: ' Ô cửa sổ sẽ được mở xuống sàn, giữ cao độ đỉnh ô.' }[standOf(t)] || '';
+  $('sizehint').textContent = typed ? 'Ô trên tường sẽ đổi theo số đã nhập, giữ tâm ô theo bề ngang. Để trống là theo ô có sẵn.' + stand
+    : cut ? 'Để trống là theo ô có sẵn. Bấm lên tường trống sẽ khoét ô ' + sizeText({ width_mm: cut.width_mm, height_mm: cut.height_mm, round: t.opening === 'round' }) + (cut.sill_mm ? ', bậu ' + cut.sill_mm : '') + '.' + stand : '';
+  if (tooWide(t)) $('sizehint').textContent = t.vi + ' chỉ ' + widths(t) + ' mm. Nhập lại Rộng ô, chọn loại không bị mờ, hoặc nhập Số cánh nếu vẫn muốn loại này.';
+  $('sizehint').className = tooWide(t) ? 'hint bad' : 'hint';
   $('sizehint').hidden = !$('sizehint').textContent;
 }
 // Which openings the type can stand in, and what happens to a rectangular one.
@@ -348,6 +367,7 @@ function flipDone() { $('flip').checked = false; }
 
 document.querySelectorAll('[role=tab]').forEach(function (b) { b.onclick = function () { tab = b.dataset.tab; render(); }; });
 ['opening_shape', 'arch_head', 'hinge', 'swing', 'open_deg', 'leaves', 'casing_faces', 'color', 'flip'].concat(SIZES, OPENING).forEach(function (id) { $(id).onchange = changed; });
+['width_mm', 'leaves'].forEach(function (id) { $(id).onchange = function () { render(); changed(); }; });
 $('pick').onclick = function () { send('pick'); };
 $('apply').onclick = function () { send('apply', 'selection'); };
 $('same').onclick = function () { send('apply', 'same'); };

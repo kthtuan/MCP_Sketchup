@@ -139,7 +139,7 @@ module AISketchBridge
       def request_for(choice)
         choice.slice(*DoorLibrary::OPENING_KEYS).merge(
           'type' => choice['type'], 'hinge' => choice['hinge'], 'swing' => choice['swing'], 'open_deg' => choice['open_deg'],
-          'options' => choice['options'], 'flip' => choice['flip']
+          'options' => choice['options'], 'flip' => choice['flip'], 'stand' => choice['stand']
         ).reject { |_, v| v.nil? || v == '' }
       end
 
@@ -150,7 +150,7 @@ module AISketchBridge
         named = specs.each_with_index.to_h { |s, i| ["U#{i + 1}", s] }
         step = lambda do
           AISketchBridge.run_plan_async('plan_doors', DoorLibrary.plan_arguments(named)) do |plan, error|
-            next done.call(DoorLibrary.explain(error, named)) if error
+            next done.call(DoorLibrary.refusal_in_vietnamese(DoorLibrary.explain(error, named), known_types)) if error
 
             begin
               found = AISketchBridge.store_door_plans(named, plan)
@@ -236,7 +236,7 @@ module AISketchBridge
         list = presets.reject { |p| p['name'] == name }
         raise ArgumentError, "Tối đa #{MAX_PRESETS} mẫu." if list.size >= MAX_PRESETS
 
-        write_json(presets_file, list << { 'name' => name }.merge(request_for(choice).reject { |k, _| %w[flip width_mm height_mm sill_mm].include?(k) }))
+        write_json(presets_file, list << { 'name' => name }.merge(request_for(choice).reject { |k, _| %w[flip stand width_mm height_mm sill_mm].include?(k) }))
         js('setPresets', presets)
         say("Đã lưu mẫu #{name}.")
       end
@@ -244,6 +244,11 @@ module AISketchBridge
       def drop_preset(name)
         write_json(presets_file, presets.reject { |p| p['name'] == name })
         js('setPresets', presets)
+      end
+
+      def known_types
+        list = read_json(types_file)
+        list.is_a?(Array) ? list : []
       end
 
       def types_file = File.join(ROOT, 'door_types.json')
