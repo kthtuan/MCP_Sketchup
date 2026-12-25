@@ -9,6 +9,8 @@ module AISketchBridge
   %i[DOOR_DICT DOOR_PLAN_SECONDS].each { |c| remove_const(c) if const_defined?(c, false) }
   DOOR_DICT = 'AISketchBridge'.freeze
   DOOR_PLAN_SECONDS = 25
+  # Plans kept from before a reload may come from an older server.
+  @door_plans = nil
 
   # MCP command. The dialog uses the same parts, with the server call in the background.
   def self.place_doors(model, request)
@@ -385,7 +387,7 @@ module AISketchBridge
         key = DoorLibrary.key(t[:spec])
         definition = built[key]
         unless definition
-          plan = @door_plans.fetch(key)
+          plan = (@door_plans || {}).fetch(key) { raise 'The bridge was reloaded meanwhile. Try again.' }
           definition = built[key] = build_door(model, t[:spec], plan, map, door_kept_code(targets, t[:spec]))
           code = definition.get_attribute(DOOR_DICT, 'door_code')
           notes.concat(plan['notes'].map { |n| "#{code}: #{n}" })
@@ -396,6 +398,8 @@ module AISketchBridge
       model.commit_operation
     rescue StandardError
       model.abort_operation
+      # A plan that cannot be drawn is asked for again next time.
+      @door_plans = nil
       raise
     end
     @run_parts.record(own) unless own.empty?
