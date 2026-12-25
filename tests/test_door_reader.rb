@@ -40,7 +40,7 @@ seen = ->(faces, name = 'mau.skp') { R.read(faces, name).map { |d| d.values_at('
 check('one flat door', seen.(flat) == [['wood_flat', 1, 900, 2200]], seen.(flat))
 row = R.read(flat + pair(1200) + floor, '2 CÁNH CỬA ĐI.skp')
 check('two doors side by side, a plate under both', row.map { |d| d.values_at('type', 'leaves', 'width_mm') } == [['wood_flat', 1, 900], ['alu_door', 2, 1800]], row)
-check('each with its place in the file', row.map { |d| d['piece_mm'] } == [[0, 0, 900, 100], [1200, 0, 3000, 100]], row.map { |d| d['piece_mm'] })
+check('each with its place in the file', row.map { |d| d['piece_mm'] } == [[0, 0, 900, 100, 0, 2200], [1200, 0, 3000, 100, 0, 2200]], row.map { |d| d['piece_mm'] })
 turned = (flat + pair(1200)).map { |f| f.merge(loops: f[:loops].map { |l| l.map { |x, y, z| [-y, x, z] } }) }
 check('also drawn along y', seen.(turned) == [['wood_flat', 1, 900, 2200], ['alu_door', 2, 1800, 2200]], seen.(turned))
 check('colour of the leaf', row[0]['options']['materials']['leaf'] == { 'name' => 'Mau_7A563A', 'rgb' => BROWN })
@@ -77,5 +77,39 @@ wide = frame(0, 1150, 2400) + box(53, 1097, 30, 70, 8, 2347)
 check('a wide door without a joint has one leaf', R.read(wide, 'cua go.skp', types)[0]['leaves'] == 1, R.read(wide, 'cua go.skp', types)[0]['leaves'])
 row = R.read(flat + flat(1500), '1 canh cua di.skp', types, true)
 check('single doors drawn along a path keep their size', row.size == 2 && row.none? { |d| d['style_only'] })
+up = ->(faces, by) { faces.map { |f| f.merge(loops: f[:loops].map { |l| l.map { |x, y, z| [x, y, z + by] } }) } }
+rows = R.read(flat + flat(1500) + up.(flat, 2400) + up.(pair(1500), 2400), '3D.skp')
+check('two rows, one above the other', rows.size == 4 && rows.map { |d| d['piece_mm'].last(2) }.uniq.sort == [[0.0, 2200.0], [2400.0, 4600.0]], rows.map { |d| d['piece_mm'] })
+check('a light above a door stays with it', R.read(flat + box(0, 900, 0, 100, 2260, 2700), 'x.skp').size == 1)
+drawn = []
+R.read(flat, 'x.skp') { |_, faces, w, h| drawn = R.picture(faces, w, h, 220) }
+check('a picture from the front, near parts lighter than those behind', drawn[0..1] == [90, 220] && drawn[2].size == 220 && drawn[2][110].size == 270 && drawn[2][110][6] > drawn[2][110][135] && drawn[2][110][135] > 0, drawn[2]&.at(110))
+# Files in which every door is a group: boxes [from, low, width, height], name, what is in it.
+node = ->(x, z, w, h, name, kids = nil) { { loops: [[[x, 0, z], [x + w, 50, z + h]]], node: name, kids: kids } }
+groups = ->(list) { R.stands(list) { |n| n[:kids] || [n] }&.then { |doors, left, _| [doors.map { |d| d.map { |n| n[:node] }.join }, left.map { |n| n[:node] }] } }
+lower = [0, 787, 1752, 2580, 3159, 3950, 5360].zip([637, 795, 609, 572, 560, 1250, 686]).each_with_index.map { |(x, w), i| node.(x, 0, w, [2246, 2401][i % 2], "a#{i}") }
+upper = [0, 784, 2352, 3357, 4537, 5308].zip([610, 1294, 805, 906, 597, 565]).each_with_index.map { |(x, w), i| node.(x, 2415, w, 2100, "b#{i}") }
+floor_plane = { loops: [[[-100, -500, 0], [9000, 500, 0]]], node: 'floor' }
+check('groups of two rows, 14 mm apart, with neighbours 7 mm apart', groups.(lower + upper + [floor_plane]) == [(0..6).map { |i| "a#{i}" } + (0..5).map { |i| "b#{i}" }, ['floor']], groups.(lower + upper + [floor_plane]))
+twin = lower.dup.tap { |l| l[4] = node.(3159, 0, 572, 2401, 'a4') }
+check('two alike with a joint between them are one door', groups.(twin)[0].size == 6 && groups.(twin)[0].include?('a3a4'), groups.(twin))
+leaves = (0..3).map { |i| node.(i * 604, 0, 600, 2100, "l#{i}") }
+check('the leaves of a folding door stay together', groups.(leaves + [node.(-50, 0, 2512, 2150, 'f')]).nil? && groups.(leaves).nil?)
+bars = [node.(-50, 2100, 2950, 50, 'head'), *(0..4).map { |i| node.(-60 + i * 700, 0, 50, 2100, "m#{i}") }]
+check('so do the panes of a front', groups.((0..3).map { |i| node.(i * 700, 0, 630, 2090, "p#{i}") } + [node.(-60, 0, 2960, 2150, 'f', bars)]).nil?)
+frames = (0..4).flat_map { |i| [node.(i * 950 - 50, 0, 50, 2150, "L#{i}"), node.(i * 950 + 800, 0, 50, 2150, "R#{i}"), node.(i * 950 - 50, 2100, 900, 50, "H#{i}")] }
+check('frames that are one group go to their doors', groups.((0..4).map { |i| node.(i * 950, 0, 800, 2100, "d#{i}") } + [node.(-60, 0, 4608, 2150, 'f', frames)]) == [(0..4).map { |i| "d#{i}L#{i}R#{i}H#{i}" }, []])
+lump = node.(-60, 0, 4608, 2150, 'lump')
+shell = node.(-60, 0, 4608, 2150, 'shell', [node.(-60, 0, 4608, 2150, 'inner', frames)])
+five = (0..4).map { |i| node.(i * 950, 0, 800, 2100, "d#{i}") }
+check('a lump over several doors is no door, also inside another', groups.(five + [lump]) == [(0..4).map { |i| "d#{i}" }, []] && groups.(five + [shell])[0].size == 5 && groups.(five + [shell])[1].empty?, groups.(five + [lump]))
+dots = ->(from, to, low, high) { (0...30).flat_map { |i| (0...30).map { |j| x = from + (to - from) * i / 30; z = low + (high - low) * j / 30; { loops: [[[x, 8, z], [x + 5, 8, z], [x, 8, z + 5]]], glass: false, look: nil, rgb: [110, 70, 40] } } } }
+check('a finely modelled handle does not make a door ornate', !R.read(flat + dots.(800, 860, 1000, 1150), 'cua di.skp')[0]['ornate'])
+check('small faces all over do', R.read(flat + dots.(60, 840, 100, 2100), 'cua di.skp')[0]['ornate'])
+carved = frame(0, 1290, 2200) + box(53, 1237, 30, 70, 8, 2147) + dots.(60, 1230, 100, 2100)
+check('a carved door as wide as two leaves has two', R.read(carved, 'cua di.skp')[0]['leaves'] == 2, R.read(carved, 'cua di.skp')[0]['leaves'])
+check('one door is not cut again', R.read(flat + flat(1500), 'x.skp', [], false, single: true).size == 1)
+bars = frame(0, 805, 2110) + (0..9).flat_map { |i| x = 60 + i * 72; box(x, x + 32, 30, 60, 8, 2057) }
+check('upright bars are not the leaves of a folding door', R.read(bars, '3D.skp')[0].then { |d| d['leaves'] == 1 && d['type'] != 'wood_folding' }, R.read(bars, '3D.skp')[0])
 check('nothing in an empty file', R.read([], 'x.skp') == [] && R.read(floor, 'x.skp') == [])
 puts 'door reader: OK'

@@ -318,7 +318,7 @@ test('Every SketchUp edit prompt goes through confirm_edit; boolean always asks,
   const updateAsks = src['updates.rb'].split('\n').filter(l => /UI\.messagebox\([^\n]*MB_YESNO/.test(l));
   assert.equal(updateAsks.length, 1);
   assert.match(updateAsks[0], /UI\.openURL\(page\) if UI\.messagebox/);
-  // Nor does the only box of the door window: it takes a saved type out of the shared folder.
+  // Nor does the only box of the door window: it takes a saved sample out.
   const doorAsks = src['door_dialog.rb'].split('\n').filter(l => /UI\.messagebox\(/.test(l));
   assert.equal(doorAsks.length, 1);
   assert.match(doorAsks[0], /return unless UI\.messagebox\("Xóa mẫu .*MB_YESNO\) == IDYES/);
@@ -472,6 +472,33 @@ test('crop_image is a read-only local tool wired in every bridge', async () => {
   assert.doesNotMatch(crop, /File\.(write|delete|rename)|FileUtils\.(rm|mv|cp)/);
 });
 
+test('cover_doors is a local tool wired in every bridge, with the pictures of the doors', async () => {
+  const mod = await import('../node/lib/gateway.mjs');
+  assert.ok(mod.KNOWN_TOOLS.includes('cover_doors'));
+  assert.ok(!mod.isAllowedRemoteTool('cover_doors', { allowPattern: true }));
+  await assert.rejects(() => mod.callLocalTool('cover_doors', { covers: [] }), /1 to 60/);
+  await assert.rejects(() => mod.callLocalTool('cover_doors', { covers: [{ id: 's1', how: 'delete' }] }), /"standard" or "keep"/);
+  await assert.rejects(() => mod.callLocalTool('cover_doors', { covers: [{ id: 's1', how: 'keep', file: 'x' }] }), /Unknown field of a cover: file/);
+  await assert.rejects(() => mod.callLocalTool('cover_doors', { path: 'x' }), /Unknown cover_doors argument/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'covers-'));
+  try {
+    const png = path.join(dir, 'a.png');
+    fs.writeFileSync(png, 'PNG');
+    const got = mod.coverPictures({ waiting: [{ id: 's1', name: 'A', picture: png }, { id: 's2', name: 'B', picture: path.join(dir, 'gone.png') }, { id: 's3', name: 'C', picture: path.join(dir, 'x.txt') }] });
+    assert.deepEqual(got, [{ type: 'text', text: 's1: A' }, { type: 'image', data: Buffer.from('PNG').toString('base64'), mimeType: 'image/png' }]);
+    assert.deepEqual(mod.coverPictures({ results: [] }), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(read('ai_sketch_bridge/main.rb'), /when 'cover_doors'/);
+  const py = read('sketchup_mcp_bridge.py');
+  const cs = read('windows/Bridge.cs');
+  assert.match(py, /def cover_doors\(/);
+  assert.match(cs, /name = "cover_doors"/);
+  for (const text of [py, cs]) assert.ok(text.includes(mod.COVER_DOORS_DESCRIPTION));
+});
+
 test('model_info warns when the AI app runs an older gateway than the plugin', () => {
   assert.equal(gatewayNotice(null), null);
   assert.equal(gatewayNotice({ extension_version: '1.8.1', tools: ['model_info', 'create_section'] }), null);
@@ -554,7 +581,8 @@ test('write receipts: request ids, timeout wording and the read-only lookup', as
   assert.equal(info.inputSchema.properties.receipt_id.pattern, '^[0-9a-f]{32}$');
   assert.equal(info.annotations.readOnlyHint, true);
   for (const t of catalog) {
-    const edit = t.annotations.readOnlyHint === false;
+    // cover_doors writes samples, not the model: a door that is done does not wait any more, so nothing is made twice.
+    const edit = t.annotations.readOnlyHint === false && t.name !== 'cover_doors';
     assert.equal(Boolean(t.inputSchema.properties.request_id), edit, `${t.name} request_id`);
   }
   await assert.rejects(() => mod.callLocalTool('model_info', { receipt_id: 'ABC' }), /32 lowercase hex/);
@@ -608,9 +636,9 @@ test('write receipts: request ids, timeout wording and the read-only lookup', as
   assert.match(py, /def model_info\(receipt_id/);
   assert.match(cs, /static string EditTimeoutMessage\(/);
   assert.match(cs, /payload\["request_id"\] = requestId/);
-  // Every Ruby edit tool is journalled.
+  // Every Ruby tool that edits the model is journalled.
   const rubyEdits = read('ai_sketch_bridge/receipts.rb').match(/EDIT_TOOLS = %w\[([^\]]+)\]/)[1].split(/\s+/).filter(Boolean).sort();
-  const gatewayEdits = catalog.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name);
+  const gatewayEdits = catalog.filter((t) => t.annotations.readOnlyHint === false && t.name !== 'cover_doors').map((t) => t.name);
   for (const t of gatewayEdits) assert.ok(rubyEdits.includes(t), `${t} is journalled`);
 });
 

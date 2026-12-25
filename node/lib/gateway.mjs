@@ -154,6 +154,7 @@ export const KNOWN_TOOLS = [
   'save_project',
   'read_project',
   'crop_image',
+  'cover_doors',
 ];
 
 
@@ -270,12 +271,61 @@ export const CROP_IMAGE_SCHEMA = {
     region: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number', minimum: 0, maximum: 1 } },
   },
 };
+// cover_doors: company drawings that become samples of the door library.
+export const COVER_DOORS_DESCRIPTION =
+  'Turn the doors a company has as .skp drawings into finished samples of the door library. The user puts doors aside for you in SketchUp (Doors and Windows, tab Cửa công ty, button Nhờ AI). Without covers: lists the doors that wait, each with its id, the size, leaves and type the plugin read, and picture (seen from the front) and picture_3d: look at the pictures. With covers: decides about each. how standard rebuilds it with a type of plan_doors (call plan_doors without openings for the list), so every setting stays editable: give type and options (leaves, materials, profile, ...) as in place_doors. how keep saves the drawing itself, cut out and cleaned: for lattices, carvings and whatever no type matches. Set name, kind, width_mm, height_mm or opening_shape where the plugin read them wrong; width and height are the wall opening. Writes only to the sample folder; the original files and the model are not changed. The user places the samples from the library window.';
+export const COVER_DOORS_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    covers: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 60,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'how'],
+        properties: {
+          id: { type: 'string', pattern: '^s[0-9]{1,6}$' },
+          how: { type: 'string', enum: ['standard', 'keep'] },
+          name: { type: 'string', minLength: 1, maxLength: 60 },
+          kind: { type: 'string', enum: ['door', 'window'] },
+          width_mm: { type: 'number', minimum: 100, maximum: 12000 },
+          height_mm: { type: 'number', minimum: 100, maximum: 12000 },
+          opening_shape: { type: 'string', enum: ['rectangular', 'half_round', 'low_arch', 'round'] },
+          type: { type: 'string', pattern: '^[a-z][a-z0-9_]{1,40}$' },
+          options: { type: 'object' },
+        },
+      },
+    },
+  },
+};
+const COVER_KEYS = Object.keys(COVER_DOORS_SCHEMA.properties.covers.items.properties);
+const MAX_PICTURES = 12;
+const MAX_PICTURE_BYTES = 400000;
+// The front pictures of the doors that wait, for AI apps that cannot open files of this computer.
+export function coverPictures(values) {
+  const out = [];
+  for (const row of Array.isArray(values?.waiting) ? values.waiting : []) {
+    if (out.length >= MAX_PICTURES * 2) break;
+    try {
+      if (typeof row.picture !== 'string' || !/\.png$/i.test(row.picture) || fs.statSync(row.picture).size > MAX_PICTURE_BYTES) continue;
+      out.push({ type: 'text', text: `${row.id}: ${row.name}` }, { type: 'image', data: fs.readFileSync(row.picture).toString('base64'), mimeType: 'image/png' });
+    } catch {
+      // The numbers are still there without the picture.
+    }
+  }
+  return out;
+}
 const CROP_IMAGE_PATTERN = /\.(png|jpe?g|bmp|tiff?|webp)$/i;
 export const MAX_PROJECT_RECORD_BYTES = 65536;
 export const MAX_REQUEST_BYTES = 131072;
 const PROJECT_IMAGE_PATTERN = /\.(png|jpe?g|webp|pdf)$/i;
 
+// cover_doors writes to the folder of the samples, never to the model, so it needs no model_token.
 const READ_ONLY_TOOLS = new Set([
+  'cover_doors',
   'model_info',
   'list_materials',
   'list_entities',
@@ -1195,6 +1245,12 @@ export function buildCatalog() {
       annotations: ro,
     },
     {
+      name: 'cover_doors',
+      description: COVER_DOORS_DESCRIPTION,
+      inputSchema: COVER_DOORS_SCHEMA,
+      annotations: wr,
+    },
+    {
       name: 'read_project',
       description: READ_PROJECT_DESCRIPTION,
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -1542,6 +1598,17 @@ export async function callLocalTool(tool, args) {
     requireCond(Object.keys(args).length === 0, 'Invalid tool arguments.');
   }
 
+  if (tool === 'cover_doors') {
+    for (const k of Object.keys(args)) requireCond(k === 'covers', `Unknown cover_doors argument: ${k}`);
+    if ('covers' in args) {
+      requireCond(Array.isArray(args.covers) && args.covers.length >= 1 && args.covers.length <= 60, 'covers must list 1 to 60 doors.');
+      for (const c of args.covers) {
+        requireCond(c && typeof c === 'object' && typeof c.id === 'string' && ['standard', 'keep'].includes(c.how), 'Every cover needs id and how: "standard" or "keep".');
+        for (const k of Object.keys(c)) requireCond(COVER_KEYS.includes(k), `Unknown field of a cover: ${k}`);
+      }
+    }
+  }
+
   if (tool === 'crop_image') {
     for (const k of Object.keys(args)) requireCond(['path', 'region'].includes(k), `Unknown crop_image argument: ${k}`);
     requireCond(typeof args.path === 'string' && args.path.trim().length > 0 && args.path.length <= 1024 && !/[\x00-\x1f]/.test(args.path), 'Provide path: the full path of an image file.');
@@ -1588,7 +1655,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' || tool === 'place_doors' ? 90 : tool === 'read_project' ? 30 : tool === 'crop_image' ? 60 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' || tool === 'place_doors' ? 90 : tool === 'read_project' ? 30 : tool === 'crop_image' || tool === 'cover_doors' ? 60 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -1608,6 +1675,8 @@ export async function callLocalTool(tool, args) {
       for (const k of ['target_ids', 'tolerance_mm', 'limit']) if (k in args) payload[k] = args[k];
     } else if (tool === 'check_model') {
       if ('limit' in args) payload.limit = args.limit;
+    } else if (tool === 'cover_doors') {
+      if ('covers' in args) payload.covers = args.covers;
     } else if (tool === 'crop_image') {
       for (const k of ['path', 'region']) if (k in args) payload[k] = args[k];
     } else if (tool === 'read_drawing') {
@@ -2045,7 +2114,7 @@ export function createStdioHandler({
           try {
             const values = await localCaller(tool, args);
             const result = {
-              content: [{ type: 'text', text: JSON.stringify(values) }],
+              content: [{ type: 'text', text: JSON.stringify(values) }, ...(tool === 'cover_doors' ? coverPictures(values) : [])],
               isError: false,
             };
             if (protocol === '2025-06-18' || protocol === '2025-11-25') result.structuredContent = values;

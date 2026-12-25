@@ -86,7 +86,7 @@ Bấm **Doors and Windows** trên thanh công cụ. Bảng có ba tab: **Cửa �
 - **Đặt cửa mới**: chọn loại, bấm **Bấm vào mô hình**, rồi bấm vào ô cửa. Giữ Shift khi bấm để đặt cho mọi ô cùng kích thước. Bấm lên tường trống thì plugin khoét ô và dựng cửa cùng lúc.
 - **Đổi cửa đã dựng**: bấm **Chọn cửa trong mô hình** và chọn cửa, kể cả cửa nằm trong nhiều lớp group. Đổi loại hoặc thông số rồi bấm **Áp cho phần đang chọn**.
 - **Kích thước lấy theo ô trên tường.** Khung, cánh và tay nắm không bị kéo giãn. Ô có thể là chữ nhật, vòm hoặc tròn.
-- **Cửa công ty**: chọn một file `.skp` bất kỳ để nạp cả thư mục chứa nó. File có nhiều cửa thì chọn từng cửa. Bấm **Dùng theo chuẩn** để dựng lại bằng loại gần nhất trong thư viện, hoặc giữ nguyên hình trong file; **Lưu mẫu** để cả công ty dùng chung. File chỉ được đọc trên máy, không gửi đi.
+- **Cửa công ty**: chỉ hiện các mẫu đã chuyển xong, sẵn sàng đặt. Bấm **Nạp từ file .skp…** để mở bảng bên phải và chọn một file bất kỳ; file có nhiều cửa được tách ra từng cửa. Chuyển bằng plugin (**Dùng theo chuẩn** dựng lại bằng loại gần nhất, **Giữ nguyên hình** cắt riêng và làm sạch), hoặc **Nhờ AI xem**: ứng dụng AI đang kết nối xem hình rồi chuyển bằng `cover_doors`. File gốc chỉ được đọc trên máy; chỉ khi bấm Nhờ AI thì hình của các mẫu đó mới gửi cho ứng dụng AI. **Đổi nơi lưu** sang ổ mạng để cả công ty dùng chung mẫu.
 
 Hình cửa trong hai tab đầu do máy chủ tính nên cần token và mạng. Máy chủ chỉ nhận loại cửa, kích thước ô và thông số, không nhận mô hình. Loại nhôm kính là mô phỏng, không phải hệ của một hãng.
 
@@ -105,7 +105,7 @@ Trong LayOut, đặt khung nhìn ở chế độ **Hybrid** hoặc **Raster**; c
 
 ## Công cụ MCP
 
-Plugin có **36 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs). Cách dùng và giới hạn của từng công cụ: [Công cụ MCP](https://github.com/kthtuan/MCP_Sketchup/wiki/Cong-cu-MCP).
+Plugin có **37 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs). Cách dùng và giới hạn của từng công cụ: [Công cụ MCP](https://github.com/kthtuan/MCP_Sketchup/wiki/Cong-cu-MCP).
 
 | Công việc | Công cụ |
 | --- | --- |
@@ -117,6 +117,7 @@ Plugin có **36 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gate
 | Chỉnh sửa | `edit_openings`, `place_doors`, `fit_to_part`, `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Tổ chức mô hình và thư viện | `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
 | Hồ sơ dự án và đọc ảnh | `save_project`, `read_project`, `crop_image` |
+| Mẫu cửa của công ty | `cover_doors` |
 | Script Ruby (tắt sẵn) | `run_ruby` |
 
 Bốn điểm nên biết trước khi giao việc cho AI:

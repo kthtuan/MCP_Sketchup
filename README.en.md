@@ -65,14 +65,14 @@ When you work on a real project, save a copy and keep the confirmation for each 
 ## Main features
 
 - **DXF to walls.** `read_drawing` reads ASCII DXF files up to 64 MB and returns a draft of straight walls, doors, windows, columns and room names. You check the draft, then `create_walls` builds the walls and columns in one step. It does not read PDF, DWG or binary DXF; save a DWG as ASCII DXF first. [Guide](https://github.com/kthtuan/MCP_Sketchup/wiki/DXF-to-model)
-- **Door library.** Wood, aluminium, glass and steel doors, windows, arched and round openings, glass blocks, breeze blocks and decorative fins, sized to the wall opening. You can also load a folder of your own `.skp` doors and keep them as drawn, or rebuild them from the closest type in the library. [Guide](https://github.com/kthtuan/MCP_Sketchup/wiki/Door-library)
+- **Door library.** Wood, aluminium, glass and steel doors, windows, arched and round openings, glass blocks, breeze blocks and decorative fins, sized to the wall opening. You can also load your own `.skp` doors: a file with many doors is split, and each becomes a sample, kept as drawn or rebuilt from the closest type in the library, by the plugin or by your AI app. [Guide](https://github.com/kthtuan/MCP_Sketchup/wiki/Door-library)
 - **Hatched sections.** Real cut faces with a hatch for each material, for scenes and LayOut. Set LayOut viewports to **Hybrid** or **Raster**; Vector loses the hatch. [Guide](https://github.com/kthtuan/MCP_Sketchup/wiki/Sections-and-hatching)
 - **Model checks.** `check_model` finds open solids, missing tags, open joints and differences from the plan that was built. `check_clashes` finds parts that run into each other.
 - **Project record.** `save_project` keeps dimensions, assumptions, your answers and progress inside the `.skp`, so another chat can continue with `read_project`. [Guide](https://github.com/kthtuan/MCP_Sketchup/wiki/Safety-and-project-record)
 
 ## MCP tools
 
-The extension has **36 local tools** in the [Node.js server](node/lib/gateway.mjs). What each one does: [MCP tools](https://github.com/kthtuan/MCP_Sketchup/wiki/MCP-tools).
+The extension has **37 local tools** in the [Node.js server](node/lib/gateway.mjs). What each one does: [MCP tools](https://github.com/kthtuan/MCP_Sketchup/wiki/MCP-tools).
 
 | Task | Tools |
 | --- | --- |
@@ -84,6 +84,7 @@ The extension has **36 local tools** in the [Node.js server](node/lib/gateway.mj
 | Edit | `edit_openings`, `place_doors`, `fit_to_part`, `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Organise the model | `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
 | Project record and images | `save_project`, `read_project`, `crop_image` |
+| Company door samples | `cover_doors` |
 | Ruby scripts (off by default) | `run_ruby` |
 
 `run_ruby` runs with all of your own permissions, and SketchUp cannot isolate it. Approve only code you understand. If you have allowed it, scripts run without asking for the first 30 minutes of **Auto-approve**.
@@ -92,7 +93,7 @@ The extension has **36 local tools** in the [Node.js server](node/lib/gateway.mj
 
 Local tools need no token, except `place_doors` with a built-in door type. The built-in door types and the `plan_*` planning tools run on a server and need a token and an internet connection. Paste the token in **AI Connection**, then restart the AI app.
 
-- DXF files and your own `.skp` doors are read on your computer.
+- DXF files and your own `.skp` doors are read on your computer. Pictures of doors reach your AI app only when you ask it to look at them.
 - The door server receives the door type, opening size and settings, not the model.
 - Your AI app may send tool results, model information and captured views to its provider. Check that you may share client data before you use it.
 - Do not post tokens, API keys, personal configuration files or confidential drawings in Issues.

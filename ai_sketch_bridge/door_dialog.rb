@@ -7,10 +7,13 @@ module AISketchBridge
   # selected doors. The server is asked in the background; the click or button is the user's yes.
   module DoorDialog
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TITLE SELECTION_DELAY MAX_PRESETS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TITLE SELECTION_DELAY WIDTH RAW_WIDTH ASK].each { |c| remove_const(c) if const_defined?(c, false) }
     TITLE = 'Thư viện cửa'.freeze
     SELECTION_DELAY = 0.4
-    MAX_PRESETS = 60
+    WIDTH = 560
+    # How much the panel with the files that are not finished yet adds to the window.
+    RAW_WIDTH = 520
+    ASK = 'Dùng AI Sketch Bridge: gọi cover_doors, xem hình các mẫu cửa đang chờ rồi chuyển từng mẫu về chuẩn.'.freeze
 
     class << self
       def open
@@ -19,7 +22,7 @@ module AISketchBridge
           return
         end
         @dialog = UI::HtmlDialog.new(dialog_title: TITLE, preferences_key: 'AISketchBridge_Doors', scrollable: true, resizable: true,
-                                     width: 560, height: 760, min_width: 420, min_height: 420, style: UI::HtmlDialog::STYLE_DIALOG)
+                                     width: WIDTH, height: 760, min_width: 420, min_height: 420, style: UI::HtmlDialog::STYLE_DIALOG)
         @dialog.add_action_callback('ready') { |_c| guard { start } }
         @dialog.add_action_callback('choose') { |_c, json| guard { @choice = JSON.parse(json) } }
         @dialog.add_action_callback('pick') { |_c, json| guard { pick(JSON.parse(json)) } }
@@ -31,7 +34,11 @@ module AISketchBridge
         @dialog.add_action_callback('company_up') { |_c| guard { use_folder(CompanyDoors.above) } }
         @dialog.add_action_callback('company_refresh') { |_c| guard { push_company } }
         @dialog.add_action_callback('company_file') { |_c, rel| guard { company_file(rel) } }
-        @dialog.add_action_callback('company_info') { |_c, json| guard { company_info(JSON.parse(json)) } }
+        @dialog.add_action_callback('raw_panel') { |_c, on| guard { raw_panel(on) } }
+        @dialog.add_action_callback('cover') { |_c, json| guard { cover(JSON.parse(json)) } }
+        @dialog.add_action_callback('ask_ai') { |_c, json| guard { ask_ai(JSON.parse(json)) } }
+        @dialog.add_action_callback('drop_waiting') { |_c, id| guard { drop_waiting(id) } }
+        @dialog.add_action_callback('samples_folder') { |_c| guard { samples_folder } }
         @dialog.add_action_callback('drop_preset') { |_c, name| guard { drop_preset(name) } }
         @dialog.add_action_callback('connection') { |_c| ConnectionDialog.open }
         @dialog.set_on_closed { closed }
@@ -128,6 +135,18 @@ module AISketchBridge
         nil
       end
 
+      def known_types
+        list = read_json(types_file)
+        list.is_a?(Array) ? list : []
+      end
+
+      # After an AI app decided about the doors that waited.
+      def samples_changed
+        return unless visible?
+
+        push_samples
+      end
+
       def selection_changed
         return unless visible?
 
@@ -163,6 +182,9 @@ module AISketchBridge
                         'materials' => model.materials.map(&:name).sort, 'presets' => presets })
         cached = read_json(types_file)
         js('setTypes', cached) if cached.is_a?(Array) && !cached.empty?
+        # SketchUp keeps the size of a window that was closed with the panel open; the page starts without it.
+        raw_panel(false) if CompanyDoors.setting('raw_open')
+        guard { push_samples }
         guard { push_company } if CompanyDoors.folder
         push_selection
         find_doors if model.selection.empty? && model.active_path.nil?
@@ -205,7 +227,7 @@ module AISketchBridge
         stop_pictures
         list = CompanyDoors.files
         js('setCompany', { 'folder' => CompanyDoors.folder, 'files' => list['files'], 'others' => list['others'], 'more' => list['more'], 'up' => !CompanyDoors.above.nil? })
-        js('setPresets', presets)
+        push_samples
         left = list['files'].partition { |f| !f['other'] }.flatten.map { |f| f['file'] }
         @picture_timer = UI.start_timer(0.05, true) do
           rel = left.shift
@@ -225,20 +247,114 @@ module AISketchBridge
         @picture_timer = nil
       end
 
-      # A file was chosen: the opening it is made for, from the office or measured now.
-      def company_file(rel)
-        found = CompanyDoors.study(Sketchup.active_model, rel, known_types)
-        # Several doors are told apart by what was read; for one, what the office says of it comes first.
-        info = found[:doors].size > 1 ? found[:doors][0].slice('width_mm', 'height_mm', 'kind') : CompanyDoors.info(rel) || CompanyDoors.guess(rel, found[:bounds])
-        js('setCompanyInfo', info.merge('file' => rel, 'doors' => found[:doors]))
-      rescue StandardError => e
-        js('setCompanyInfo', { 'file' => rel, 'failed' => e.message })
-        say(e.message, false)
+      # The finished samples, where they are kept, and the doors that wait for an AI app.
+      def push_samples
+        js('setPresets', presets)
+        js('setSamples', { 'folder' => DoorSamples.folder, 'ask' => ASK,
+                           'waiting' => DoorSamples.waiting.map { |r| r.slice('id', 'name', 'picture', 'from', 'width_mm', 'height_mm') } })
       end
 
-      def company_info(row)
-        CompanyDoors.remember(row['file'], row['width_mm'], row['height_mm'], row['kind'], row['shape'])
-        say("Đã ghi kích thước ô của mẫu #{File.basename(row['file'], '.*')} cho cả công ty.")
+      # The panel with the files of the office opens beside the window, which grows and shrinks with it.
+      def raw_panel(on)
+        return unless @dialog.respond_to?(:get_size)
+
+        width, height = @dialog.get_size
+        @dialog.set_size([width + (on ? RAW_WIDTH : -RAW_WIDTH), WIDTH].max, height)
+        CompanyDoors.remember_setting('raw_open', on || nil)
+      end
+
+      # A file was chosen: the doors in it, as far as they can be told.
+      def company_file(rel)
+        js('setRaw', { 'file' => rel, 'path' => CompanyDoors.path(rel), 'doors' => CompanyDoors.study(Sketchup.active_model, rel, known_types) })
+      rescue StandardError => e
+        js('setRaw', { 'file' => rel, 'failed' => e.message })
+      end
+
+      # Way 1: the plugin turns doors of a file into samples, from one loading of it.
+      def cover(data)
+        each_door(data, 'Đã chuyển') { |rel, row, cut| cover_door(rel, row, cut) }
+      end
+
+      # Way 2: doors are put aside with their pictures for an AI app, which decides through cover_doors.
+      def ask_ai(data)
+        each_door(data, 'Đang chờ AI') { |rel, row, cut| put_aside(rel, row, cut) }
+      end
+
+      def each_door(data, done)
+        return say('Đang chuyển mẫu khác, chờ một chút.', false) if @covering
+
+        rel, rows = data.values_at('file', 'items')
+        @covering = true
+        js('coverProgress', { 'at' => 1, 'of' => rows.size })
+        # After the window has shown that it is at work: a large file takes a while.
+        UI.start_timer(0.1, false) do
+          guard do
+            failed = []
+            begin
+              AISketchBridge.cut_door_samples(Sketchup.active_model, rel) do |cut|
+                rows.each_with_index do |row, i|
+                  js('coverProgress', { 'at' => i + 1, 'of' => rows.size })
+                  yield rel, row, cut
+                rescue StandardError => e
+                  failed << "#{row['name']}: #{e.message}"
+                end
+              end
+            ensure
+              @covering = false
+              js('coverProgress', nil)
+              push_samples
+            end
+            text = "#{done} #{rows.size - failed.size}/#{rows.size} mẫu."
+            failed.empty? ? say(text) : say("#{text} #{failed.first(3).join(' ')}", false)
+          end
+        end
+      end
+
+      def cover_door(rel, row, cut)
+        from = { 'file' => CompanyDoors.path(rel), 'piece' => row['piece_mm'] }
+        name = DoorSamples.free_name(row['name'], from)
+        sample = if row['how'] == 'standard'
+                   DoorSamples.standard(row, name, 'plugin')
+                 else
+                   file = DoorSamples.file_name(name)
+                   out = File.join(DoorSamples.folder, file)
+                   cut.call(row['piece_mm'], out)
+                   FileUtils.cp(row['picture'], out.sub(/\.skp\z/, '.png')) if row['picture'] && File.file?(row['picture'])
+                   DoorSamples.kept(row, name, file, 'plugin')
+                 end
+        DoorSamples.add(sample.merge('from' => from))
+        DoorSamples.waiting.each { |r| DoorSamples.done_waiting(r['id']) if r['from'] == from }
+        CompanyDoors.remember(rel, *row.values_at('width_mm', 'height_mm', 'kind', 'opening_shape')) if row['edited'] && row['only']
+      end
+
+      def put_aside(rel, row, cut)
+        from = { 'file' => CompanyDoors.path(rel), 'piece' => row['piece_mm'] }
+        file = "#{DoorSamples::WAITING}/#{Digest::SHA256.hexdigest(from.inspect)[0, 12]}.skp"
+        out = File.join(DoorSamples.folder, file)
+        drawn, solid = [out.sub(/\.skp\z/, '.png'), out.sub(/\.skp\z/, '-3d.png')]
+        cut.call(row['piece_mm'], out) do |copy|
+          front = nil
+          DoorReader.read(CompanyDoors.faces(copy, CompanyDoors::MAX_DOOR) || [], rel) { |_, *f| front ||= f }
+          File.binwrite(drawn, AISketchBridge.png_bytes(*DoorReader.picture(*front, 900))) if front
+        end
+        Sketchup.save_thumbnail(out, solid)
+        shown = { 'picture' => drawn, 'picture_3d' => solid }.select { |_, f| File.file?(f) }
+        DoorSamples.wait_for(row.reject { |k, _| %w[how edited only picture].include?(k) }.merge('file' => DoorSamples::HERE + file, 'from' => from, **shown))
+      end
+
+      def drop_waiting(id)
+        DoorSamples.done_waiting(id)
+        push_samples
+      end
+
+      # Where the samples go: a folder of the network serves the whole office.
+      def samples_folder
+        path = UI.select_directory(title: 'Chọn thư mục lưu mẫu cửa, dùng chung thì chọn trên ổ mạng', directory: File.directory?(DoorSamples.folder) ? DoorSamples.folder : '')
+        return unless path.is_a?(String) && !path.empty?
+
+        DoorSamples.folder = path
+        push_samples
+        say("Mẫu cửa từ nay lưu ở #{DoorSamples.folder}.")
       end
 
       def request_for(choice)
@@ -327,10 +443,10 @@ module AISketchBridge
         js('setSelection', state)
       end
 
-      # Those of the office first, then those kept on this computer only.
+      # The finished samples, then what older versions saved beside the files or on this computer only.
       def presets
-        office = CompanyDoors.presets.map { |p| p.merge('shared' => true) }
-        office + own_presets.reject { |p| office.any? { |o| o['name'] == p['name'] } }
+        own = DoorSamples.list.map { |p| (picture = DoorSamples.picture(p)) ? p.merge('picture' => picture) : p }
+        (CompanyDoors.presets + own_presets).each_with_object(own) { |p, list| list << p unless list.any? { |o| o['name'] == p['name'] } }
       end
 
       def own_presets
@@ -346,32 +462,28 @@ module AISketchBridge
         name = answer ? answer.first.to_s.strip[0, 60] : ''
         return if name.empty?
 
-        shared = !CompanyDoors.folder.nil?
-        list = (shared ? CompanyDoors.presets : own_presets).reject { |p| p['name'] == name }
-        raise ArgumentError, "Tối đa #{MAX_PRESETS} mẫu." if list.size >= MAX_PRESETS
-
-        list << { 'name' => name }.merge(request_for(choice).reject { |k, _| %w[flip stand width_mm height_mm sill_mm].include?(k) })
+        sample = { 'name' => DoorSamples.tidy(name) }.merge(request_for(choice).reject { |k, _| %w[flip stand width_mm height_mm sill_mm].include?(k) })
         # The size the type was taken from, for new openings.
-        list.last['sample'] = choice['sample'] if choice['sample'].is_a?(Hash)
-        shared ? CompanyDoors.presets = list : write_json(presets_file, list)
-        js('setPresets', presets)
-        say(shared ? "Đã lưu mẫu #{name} vào thư mục của công ty." : "Đã lưu mẫu #{name} trên máy này.")
+        sample['sample'] = choice['sample'] if choice['sample'].is_a?(Hash)
+        DoorSamples.add(sample)
+        push_samples
+        say("Đã lưu mẫu #{name}.")
       end
 
       def drop_preset(name)
-        if CompanyDoors.presets.any? { |p| p['name'] == name }
-          return unless UI.messagebox("Xóa mẫu #{name} trong thư mục chung của công ty? Mọi máy sẽ mất mẫu này.", MB_YESNO) == IDYES
+        sample = DoorSamples.find(name)
+        shared = !sample && CompanyDoors.presets.any? { |p| p['name'] == name }
+        more = if shared then 'Mẫu này nằm trong thư mục chung của công ty, mọi máy sẽ mất nó.'
+               elsif sample&.dig('options', 'file') then 'File .skp đã cắt riêng cũng bị xóa. File gốc và cửa đã dựng trong mô hình vẫn còn.'
+               else 'Cửa đã dựng trong mô hình vẫn còn.'
+               end
+        return unless UI.messagebox("Xóa mẫu #{name}? #{more}", MB_YESNO) == IDYES
 
-          CompanyDoors.presets = CompanyDoors.presets.reject { |p| p['name'] == name }
-        else
-          write_json(presets_file, own_presets.reject { |p| p['name'] == name })
+        if sample then DoorSamples.drop(name)
+        elsif shared then CompanyDoors.presets = CompanyDoors.presets.reject { |p| p['name'] == name }
+        else write_json(presets_file, own_presets.reject { |p| p['name'] == name })
         end
-        js('setPresets', presets)
-      end
-
-      def known_types
-        list = read_json(types_file)
-        list.is_a?(Array) ? list : []
+        push_samples
       end
 
       def types_file = File.join(ROOT, 'door_types.json')

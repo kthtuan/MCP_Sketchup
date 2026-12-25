@@ -143,6 +143,7 @@ require_relative '../ai_sketch_bridge/extrusions'
 require_relative '../ai_sketch_bridge/wall_openings'
 require_relative '../ai_sketch_bridge/door_library'
 require_relative '../ai_sketch_bridge/company_doors'
+require_relative '../ai_sketch_bridge/door_samples'
 require_relative '../ai_sketch_bridge/door_units'
 L = AISketchBridge::DoorLibrary
 B = AISketchBridge
@@ -538,10 +539,10 @@ end
 D.instance_variable_set(:@said, nil)
 UI.answer = false
 D.send(:save_preset, { 'type' => 'wood_flat' })
-check('Cancel in the name box says nothing', D.said.nil? && C.presets.empty?)
+check('Cancel in the name box says nothing', D.said.nil? && B::DoorSamples.list.empty?)
 UI.answer = ['Phòng ngủ']
 D.send(:save_preset, { 'type' => 'wood_flat', 'hinge' => 'left', 'width_mm' => 800 })
-check('a saved type goes to the folder of the office, without the size', C.presets == [{ 'name' => 'Phòng ngủ', 'type' => 'wood_flat', 'hinge' => 'left' }] && D.send(:presets)[0]['shared'], C.presets)
+check('a saved type goes to the finished samples, without the size, and nothing to the folder of the files', B::DoorSamples.list == [{ 'name' => 'Phòng ngủ', 'type' => 'wood_flat', 'hinge' => 'left' }] && C.presets.empty? && D.send(:presets).map { |p| p['name'] } == ['Phòng ngủ'], B::DoorSamples.list)
 
 # --- the picker: a door inside two groups, behind it a wall, in front of it an edge of something else
 module Sketchup
