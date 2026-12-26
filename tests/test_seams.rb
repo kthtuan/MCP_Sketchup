@@ -39,6 +39,10 @@ check('the inner corner where another wall stands against the column keeps its l
 half = S.find([column, wall, part('t', 0, -2000, 0, 200, 0, 1200)])
 check('above that wall the line is a seam again') { half['c45'] == [[1200.0, 3000.0]] && half['w01'] == [[1200.0, 3000.0]] }
 
+paint = ->(p) { p.merge(faces: p[:faces].map { |f| f.merge(skin: true) }) }
+check('a line under paint is a seam as well') { S.find([column, wall, paint.(part('p', 0, -5, 0, 2000, 0, 3000, 'White'))])['c45'] == [[0.0, 3000.0]] }
+check('also where one sheet of paint ends and the next begins') { S.find([part('u', 0, 0, 3000, 200, 200, 6000), column, paint.(part('p', 0, -5, 0, 200, 0, 3000, 'White')), paint.(part('q', 0, -5, 3000, 200, 0, 6000, 'White'))])['c15'] == [[0.0, 200.0]] }
+
 # The same storey twice, the slab lies on the upper one only.
 low, high = [0, 3000].map { |z| part('c', 0, 0, z, 200, 200, z + 3000) }
 check('a line of a copied storey is a seam only where it is one in every copy') { !S.find([low, high, part('s', -500, 0, 6000, 900, 900, 6100)]).key?('c04') }

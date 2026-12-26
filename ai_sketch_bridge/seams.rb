@@ -11,7 +11,7 @@ module AISketchBridge
     SHORT = 2.0  # mm, a stretch or a rest shorter than this is not told apart
 
     class << self
-      # parts: [{ faces: [{ normal: [x, y, z], rings: [outer, *holes] of points, look: anything }], edges: [{ id:, a:, b:, faces: [index into faces] }] }]
+      # parts: [{ faces: [{ normal: [x, y, z], rings: [outer, *holes] of points, look: anything, skin: true for a finish }], edges: [{ id:, a:, b:, faces: [index into faces] }] }]
       # Returns { id => [[from, to], ...] }, in mm from a, of the edges with a seam. An id that comes several times (a copied
       # storey) has a seam only where all of its copies have one.
       def find(parts)
@@ -51,10 +51,11 @@ module AISketchBridge
         key = plane_key(n, edge[:a])
         around = []
         cells(near) { |c| [-1, 0, 1].each { |s| around.concat(planes.fetch(key[0..2] + [key[3] + s] + c, [])) } }
-        # A third part that stands against this plane beside the edge covers it: the line is an inner corner, not a seam.
+        # A part that stands against this plane beside the edge covers it: the line is an inner corner, not a seam. A finish
+        # over both sides is no corner, and thin paint would let the line shine through.
         shut = []
         cells(near) { |c| back = plane_key(n.map(&:-@), edge[:a]); [-1, 0, 1].each { |s| shut.concat(planes.fetch(back[0..2] + [back[3] + s] + c, [])) } }
-        shut = shut.uniq(&:object_id).flat_map { |i, other, _| i != own && on_plane?(other, edge[:a], n) ? [STEP, -STEP].flat_map { |h| spans(other[:rings].map { |r| r.map(&flat) }, h) } : [] }
+        shut = shut.uniq(&:object_id).flat_map { |_, other, _| !other[:skin] && on_plane?(other, edge[:a], n) ? [STEP, -STEP].flat_map { |h| spans(other[:rings].map { |r| r.map(&flat) }, h) } : [] }
         found = around.uniq(&:object_id).flat_map do |i, other, room|
           next [] if i == own || other[:look] != face[:look] || dot(other[:normal], n) < 0.99999
           next [] if near.zip(room).any? { |(lo, hi), (from, to)| lo > to + 1 || hi < from - 1 }
@@ -195,10 +196,11 @@ module AISketchBridge
     tr = part[:tr]
     at = ->(v) { p = v.position.transform(tr); [p.x.to_mm, p.y.to_mm, p.z.to_mm] }
     around = part[:chain].reverse.map(&:material).compact.first
+    skin = part[:chain].any? { |g| [g.layer&.name, g.name].compact.any? { |n| n.start_with?('A-FINISH') } }
     ents = part[:entity].definition.entities
     faces = ents.grep(Sketchup::Face)
     where = faces.each_with_index.to_h { |f, i| [f.entityID, i] }
-    { faces: faces.map { |f| { normal: f.normal.transform(tr).normalize.to_a, rings: [f.outer_loop, *f.loops.reject(&:outer?)].map { |l| l.vertices.map(&at) }, look: (f.material || around)&.name } },
+    { faces: faces.map { |f| { normal: f.normal.transform(tr).normalize.to_a, rings: [f.outer_loop, *f.loops.reject(&:outer?)].map { |l| l.vertices.map(&at) }, look: (f.material || around)&.name, skin: skin } },
       edges: ents.grep(Sketchup::Edge).reject(&:soft?).map { |e| { id: e.entityID, a: at.(e.start), b: at.(e.end), faces: e.faces.map { |f| where[f.entityID] } } } }
   end
 end
