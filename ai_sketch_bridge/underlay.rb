@@ -26,6 +26,7 @@ module AISketchBridge
       /\AWalls that touch nothing, possibly furniture or a fence: (.+)\.\z/ => 'Tường không nối với đâu, có thể là đồ đạc: \1.',
       /\A(\d+) curved wall lines.*/m => 'Có \1 nét tường cong chưa đọc được.',
       /\AAbout ([\d.]+) m of wall lines run at another angle.*/m => 'Khoảng \1 m nét tường xiên chưa đọc được.',
+      /\A(\d+) pieces of wall are drawn dashed and were not read: ([^;.]+(?:\.\.[^;.]+)*).*/m => '\1 đoạn tường, vách vẽ nét đứt chưa đọc, đoạn đầu ở \2. Có thể là vách của tầng trên.',
       /\ANo layer name says wall\..*were used: (.+)\. Confirm.*/m => 'Không lớp nào mang tên tường, đã lấy lớp \1.',
       /\AOnly the first (\d+) parts.*/m => 'Chỉ đọc \1 cấu kiện đầu. Phóng to vào một mặt bằng rồi đọc lại.'
     }.freeze

@@ -195,6 +195,20 @@ module AISketchBridgeGate
       p2.build(model, doc, 'replace')
       check.call('2D plan: the drawing is kept in the file', p2.stored(model, p2::KEY) == doc)
 
+      # A storey copied upwards is the user's: a wall that moves in the plan moves in the storey it was drawn in only.
+      level = group.call(p2::HOUSE).entities.grep(Sketchup::Group).first
+      ups = [3000, 6000].map { |z| level.parent.entities.add_instance(level.definition, Geom::Transformation.translation([0, 0, z.mm]) * level.transformation) }
+      walls_in = ->(g) { b.collect_instances_with_tr(g.definition.entities).map(&:first).select { |e| e.name.start_with?('Gate_P') }.map { |e| [e.name, e.bounds.width.to_mm.round] }.sort }
+      was = walls_in.call(ups[0])
+      doc['parts'][1]['x_to'] = 60_250
+      moved = p2.build(model, doc, 'live')
+      check.call('2D plan: a changed wall leaves the copied storeys alone', moved[:drawn] == 1 && ups.all? { |g| walls_in.call(g) == was }, [was, ups.map { |g| walls_in.call(g) }])
+      check.call('2D plan: and is there once in its own storey', walls_in.call(level).count { |n, _| n == 'Gate_PW2' } == 1 && walls_in.call(level).include?(['Gate_PW2', 250]), walls_in.call(level))
+      check.call('2D plan: nothing counts as changed by hand after that', p2.build(model, doc).values_at(:drawn, :erased) == [0, 0])
+      doc['parts'] << { 'id' => 'Gate_PC1', 'type' => 'column', 'kind' => 'Cột', 'storey' => 1, 'x_from' => 63_000, 'x_to' => 63_300, 'y_from' => 2000, 'y_to' => 2300 }
+      check.call('2D plan: a new column stays out of the copies', p2.build(model, doc, 'live')[:drawn] == 1 && ups.all? { |g| walls_in.call(g) == was } && find.call('Gate_PC1').size == 1)
+      ups.each(&:erase!)
+
       # 10. No sample runs into another.
       cl = b.check_clashes(model, t)
       check.call('no clashes between samples', cl['clash_count'].zero?, cl['clashes']&.map { |c| [c['a']['path'], c['b']['path']] })

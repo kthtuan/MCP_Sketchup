@@ -41,6 +41,11 @@ module AISketchBridge
         write(model, kept + entries)
       end
 
+      # Parts that became other entities when their group was parted from its copies: { id => entity }.
+      def renew(model, house, ids)
+        write(model, stored(model).each { |e| e['entity'] = ids[e['id']] if e['house'] == house && ids[e['id']] })
+      end
+
       # The 2D plan took these parts out of the house.
       def forget(model, house, ids)
         write(model, stored(model).reject { |e| e['house'] == house && ids.include?(e['id']) })

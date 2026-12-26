@@ -346,6 +346,18 @@ module AISketchBridge
         solid_lines(flat[:segs].select { |s| layers[s.layer] && !(swings.any? && (leaf.(s.a, s.b) || leaf.(s.b, s.a))) })
       end
 
+      # Pieces of wall drawn dashed on a wall layer: walls of a floor above, or an office that dashes its concrete.
+      # They are not read as walls, but they are said.
+      def dashed_walls(flat, layers, walls)
+        lines = flat[:segs].select { |s| layers[s.layer] }
+        dashed = lines.select(&:dashed)
+        return [] if dashed.empty? || solid_lines(lines).size == lines.size
+
+        find_walls(dashed).map(&:rect).reject do |r|
+          walls.any? { |w| (o = w.rect) && [r[2], o[2]].min - [r[0], o[0]].max > 0 && [r[3], o[3]].min - [r[1], o[1]].max > 0 && [r[2], o[2]].min - [r[0], o[0]].max >= (r[2] - r[0]) * 0.8 && [r[3], o[3]].min - [r[1], o[1]].max >= (r[3] - r[1]) * 0.8 }
+        end
+      end
+
       def solid_lines(segs)
         solid = segs.reject(&:dashed)
         solid.size * 2 >= segs.size ? solid : segs
@@ -852,6 +864,11 @@ module AISketchBridge
         end
         columns.each_with_index { |b, n| parts << { 'id' => "#{prefix}C#{n + 1}", 'type' => 'column', 'storey' => storey, 'from' => 'measured' }.merge(place.(b)) }
 
+        above = dashed_walls(flat, wall_layers, walls).map(&place)
+        if above.any?
+          where = above.first(40).map { |p| "x #{p['x_from']}..#{p['x_to']} y #{p['y_from']}..#{p['y_to']}" }.join('; ')
+          notes << "#{above.size} pieces of wall are drawn dashed and were not read: #{where}. Ask the user whether they stand on this floor or only above it, and add those that do."
+        end
         curved = raw[:curved].values.sum
         notes << "#{curved} curved wall lines were found. Curved walls are not read yet: ask the user or draw them by hand." if curved.positive?
         slanted = slanted_length(flat[:segs].select { |s| wall_layers[s.layer] })

@@ -920,6 +920,8 @@ function propose(data) {
   bars(); side(); draw(); say((data.title ? 'Đã đọc xong' : 'AI đề xuất thay đổi') + ', xem nét đứt trên bản vẽ.');
 }
 function take(data) {
+  var had = {}; doc.parts.forEach(function (p) { had[p.id] = 1; });
+  var more = data.doc.parts.filter(function (p) { return !had[p.id]; }); if (more.length && !more.some(here)) floor = more[0].storey;
   keep(); offer = null; doc = ready(data.doc); start = null; id('typed').hidden = true;
   if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (s) { return s.storey === floor; })) floor = doc.storeys[0].storey;
   fetchAll(); bars(); if (data.built) { side(); draw(); say('AI vừa sửa bản vẽ. Hoàn tác để lấy lại bản trước.'); } else { say('Đã nhận đề xuất.'); changed(); }

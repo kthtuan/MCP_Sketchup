@@ -107,9 +107,10 @@ module AISketchBridge
 
       # id => what is different now, for parts the last build drew.
       def changed_by_hand(model, rows)
+        homes = homes(model, rows)
         rows.each_with_object({}) do |entry, out|
           entity = model.find_entity_by_persistent_id(entry['entity'].to_i)
-          tr = entity && axes_of(entity)
+          tr = entity && homes[entity.parent]&.last
           next out[entry['id']] = 'đã bị xóa hoặc đưa ra khỏi nhóm' unless tr
 
           box = AISketchBridge.world_bounds_mm(entity, tr)
@@ -120,20 +121,70 @@ module AISketchBridge
         end
       end
 
-      # The axes a part is drawn in, seen from the house: moving the whole house changes nothing. nil outside the house.
-      # Only the groups around the part are read, so a stroke costs the same in a small and a large model.
-      def axes_of(entity)
-        tr = IDENTITY
-        up = entity.parent
-        while up.is_a?(Sketchup::ComponentDefinition)
-          around = up.instances.first
-          return nil unless around
-          return tr if around.name == HOUSE && around.parent.is_a?(Sketchup::Model)
+      # Where the groups that hold parts stand: { definition => [groups from the house down, axes seen from the house] }.
+      # Moving the whole house changes nothing. A storey the user copied shares its definition with the copies: the one
+      # whose parts lie where they were drawn is the drawing, the others are the user's.
+      # Only the groups around the parts are read, so a stroke costs the same in a small and a large model.
+      def homes(model, rows)
+        parts = rows.filter_map { |e| (g = model.find_entity_by_persistent_id(e['entity'].to_i)) && [e, g] }
+        seen = {}.compare_by_identity
+        parts.group_by { |_, g| g.parent }.each_with_object({}.compare_by_identity) do |(around, list), out|
+          next unless around.is_a?(Sketchup::ComponentDefinition)
 
-          tr = around.transformation * tr
-          up = around.parent
+          found = routes(around, seen)
+          found = [found.max_by { |_, tr| list.first(5).count { |e, g| lies_there?(e, g, tr) } }] if found.size > 1
+          out[around] = found[0] if found.any?
         end
-        nil
+      end
+
+      def routes(around, seen)
+        seen[around] ||= around.instances.flat_map do |g|
+          next g.name == HOUSE ? [[[g], IDENTITY]] : [] if g.parent.is_a?(Sketchup::Model)
+
+          routes(g.parent, seen).map { |chain, tr| [chain + [g], tr * g.transformation] }
+        end
+      end
+
+      def lies_there?(entry, entity, tr)
+        box = AISketchBridge.world_bounds_mm(entity, tr)
+        PlanCheck.differences(entry, { box: box['min'] + box['max'], openings: nil }).empty?
+      end
+
+      # Drawing into a group that has copies would change the copies. The groups of the drawing that a build touches get
+      # definitions of their own first; their parts are new entities then, so the plan is told. Inside the operation.
+      # Returns the entities to draw into by group path.
+      def part_from_copies(model, rows, ids, paths)
+        at = rows.filter_map { |e| (g = model.find_entity_by_persistent_id(e['entity'].to_i)) && [e, g] }.group_by { |_, g| g.parent }
+        levels = paths.map { |path| path[0, 2] }
+        into = {}
+        ours = homes(model, rows).map do |around, (chain, _)|
+          mine = at[around]
+          { names: chain.map(&:name), like: chain.map { |g| [g.name, g.transformation.to_a] }, top: chain[0], shared: chain.any? { |g| g.definition.instances.size > 1 },
+            touched: mine.any? { |e, _| ids.include?(e['id']) }, leaf: chain[-1], parts: mine.map { |e, g| [e, g.name, g.transformation.to_a] } }
+        end
+        levels |= ours.select { |h| h[:touched] }.map { |h| h[:names][0, 2] }
+        whole = ours.any? { |h| h[:top].definition.instances.size > 1 }
+        moved = {}
+        ours.each do |h|
+          if h[:shared] && (whole || h[:touched] || levels.include?(h[:names][0, 2]))
+            h[:leaf] = h[:like].drop(1).reduce(own(h[:top])) { |g, (name, tr)| own(same_one(g.entities.grep(Sketchup::Group), name, tr)) }
+            kids = h[:leaf].entities.select { |k| k.is_a?(Sketchup::Group) || k.is_a?(Sketchup::ComponentInstance) }.group_by(&:name)
+            h[:parts].each { |e, name, tr| (k = same_one(kids[name] || [], name, tr)) && moved[e['id']] = k.persistent_id.to_s }
+          end
+          into[h[:names]] ||= h[:leaf].entities
+        end
+        rows.each { |e| e['entity'] = moved[e['id']] if moved[e['id']] }
+        PlanCheck.renew(model, HOUSE, moved) if moved.any?
+        into
+      end
+
+      def own(group)
+        group.make_unique if group.definition.instances.size > 1
+        group
+      end
+
+      def same_one(list, name, axes)
+        list.select { |g| g.name == name }.min_by { |g| g.transformation.to_a.zip(axes).sum { |a, b| (a - b).abs } }
       end
 
       # Returns { changed: } when the user has to choose first, or { drawn:, erased:, kept:, notes: }.
@@ -160,11 +211,12 @@ module AISketchBridge
         return { drawn: 0, erased: 0, kept: changed.keys, notes: notes, open: [], unsaved: true }.merge(asked) if live && todo[:draw].empty? && todo[:erase].empty?
 
         specs = AISketchBridge.structure_specs(list.select { |b| todo[:draw].include?(b[:id]) }, [HOUSE])
-        old = rows.select { |e| todo[:erase].include?(e['id']) }.to_h { |e| [e['id'], model.find_entity_by_persistent_id(e['entity'].to_i)] }.compact
         model.start_operation('Build 2D Plan', true)
         begin
+          into = part_from_copies(model, rows, todo[:erase], specs.map(&:last).uniq)
+          old = rows.select { |e| todo[:erase].include?(e['id']) }.to_h { |e| [e['id'], model.find_entity_by_persistent_id(e['entity'].to_i)] }.compact
           made = specs.group_by { |_, _, path| path }.flat_map do |path, some|
-            target = AISketchBridge.resolve_parent_path_entities(model, path)
+            target = into[path] || AISketchBridge.resolve_parent_path_entities(model, path)
             some.map { |b, spec, _| [b, AISketchBridge.extrude_group(model, target, spec, []), spec] }
           end
           # A colour put on the whole part stays on the part that replaces it.

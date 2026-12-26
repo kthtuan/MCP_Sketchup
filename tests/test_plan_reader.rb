@@ -403,6 +403,14 @@ draw(sheet)
 r = R.recognise(sheet.doc)
 check('plans without any text get no floors', r['plans'].size == 2 && r['plans'].none? { |p| p.key?('storeys') || p.key?('origin_mm') } && r['next_step'].include?('DXF'), r.inspect[0, 400])
 
+# Concrete walls of the tower above, dashed in the plan of the shop floor.
+sheet = Sheet.new
+draw(sheet)
+[[1000, 7000, 1300, 9600], [5600, 7000, 5900, 9600]].each { |a, b, c, d| sheet.poly('VACH KHUAT', [[a, b], [c, b], [c, d], [a, d]]) }
+r = R.recognise(sheet.doc)
+said = r['check'].grep(/drawn dashed/)
+check('dashed walls are not read but said', r['counts']['wall'] == 6 && said.size == 1 && said[0].start_with?('2 pieces') && said[0].include?('x 1000..1300 y 7000..9600'), [r['counts'], r['check']].inspect)
+
 # More parts than one answer holds.
 sheet = Sheet.new
 (0..15).each { |i| sheet.poly('TUONG', [[0, i * 2000], [30_200, i * 2000], [30_200, i * 2000 + 200], [0, i * 2000 + 200]]) }
