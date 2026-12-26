@@ -1,0 +1,319 @@
+require 'json'
+require 'open3'
+require 'securerandom'
+require 'tmpdir'
+
+module AISketchBridge
+  # A drawing under the sheet of the 2D plan panel: DXF, DWG, PDF, PNG or JPG. DXF and DWG come in as lines, which the
+  # pencil snaps to and PlanReader can read walls and doors from; a PDF page and an image come in as a picture.
+  # Only the path, the place and the scale are kept in the .skp. tests/test_underlay.rb.
+  module Underlay
+    # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+    %i[LINES PICTURES MAX_SEGMENTS MAX_TEXTS MAX_PICTURE ARC_STEP CHUNK PDF_PIXELS PDF_SCRIPT CHECKS].each { |c| remove_const(c) if const_defined?(c, false) }
+    LINES = %w[.dxf .dwg].freeze
+    PICTURES = { '.png' => 'image/png', '.jpg' => 'image/jpeg', '.jpeg' => 'image/jpeg' }.freeze
+    MAX_SEGMENTS = 300_000
+    MAX_TEXTS = 5000
+    MAX_PICTURE = 40 * 1024 * 1024
+    ARC_STEP = 10.0 # degrees
+    CHUNK = 60_000  # numbers of one message to the panel
+    PDF_PIXELS = 6000
+    PDF_SCRIPT = File.expand_path('ui/pdf_page.ps1', __dir__)
+    # What PlanReader could not settle, as the panel says it. Other lines of its check are for AI clients.
+    CHECKS = {
+      /\ABreak of (\d+) mm in a wall at x (-?\d+)\.\.(-?\d+), y (-?\d+)\.\.(-?\d+).*/m => 'Tường hở \1 mm ở X \2 đến \3, Y \4 đến \5, chưa thấy cửa.',
+      /\AOpenings read from unclear lines: (.+)\.\z/ => 'Cửa đọc từ nét chưa rõ: \1.',
+      /\AWalls that touch nothing, possibly furniture or a fence: (.+)\.\z/ => 'Tường không nối với đâu, có thể là đồ đạc: \1.',
+      /\A(\d+) curved wall lines.*/m => 'Có \1 nét tường cong chưa đọc được.',
+      /\AAbout ([\d.]+) m of wall lines run at another angle.*/m => 'Khoảng \1 m nét tường xiên chưa đọc được.',
+      /\ANo layer name says wall\..*were used: (.+)\. Confirm.*/m => 'Không lớp nào mang tên tường, em lấy lớp \1.',
+      /\AOnly the first (\d+) parts.*/m => 'Chỉ đọc \1 cấu kiện đầu. Phóng to vào một mặt bằng rồi đọc lại.'
+    }.freeze
+
+    class << self
+      def path_of(value)
+        raise ArgumentError, 'Chưa có đường dẫn file lót.' unless value.is_a?(String) && value.size.between?(1, 1024) && !value.match?(/[\x00-\x1f]/)
+
+        full = File.expand_path(value)
+        raise ArgumentError, 'Bản lót nhận file DXF, DWG, PDF, PNG hoặc JPG.' unless (LINES + PICTURES.keys + ['.pdf']).include?(File.extname(full).downcase)
+        raise ArgumentError, "Không thấy file #{File.basename(full)}." unless File.file?(full)
+
+        full
+      end
+
+      # A path that came with the .skp may name a computer elsewhere: Windows would sign in there just to look.
+      def elsewhere?(path)
+        path.to_s.tr('\\', '/').start_with?('//')
+      end
+
+      # { kind: 'lines', base:, box:, layers:, texts: } or { kind: 'picture', data:, paper: mm of paper per pixel, pages: }
+      def open(model, path, page = 1)
+        path = path_of(path)
+        type = File.extname(path).downcase
+        return lines(drawing(model, path)) if LINES.include?(type)
+        return pdf(path, page) if type == '.pdf'
+
+        picture(path, PICTURES[type])
+      end
+
+      # The file as Drawing reads a DXF, so everything that works on a DXF works on a DWG.
+      def drawing(model, path)
+        return Drawing.load(Drawing.validate_path(path)) if File.extname(path).casecmp('.dxf').zero?
+
+        stat = File.stat(path)
+        key = [path, stat.size, stat.mtime.to_f]
+        return @dwg[:doc] if @dwg && @dwg[:key] == key
+
+        doc = import(model, path)
+        doc[:file] = { 'name' => File.basename(path), 'bytes' => stat.size }
+        @dwg = { key: key, doc: doc }
+        doc
+      end
+
+      # SketchUp reads the DWG into a definition of its own; taking the step back leaves the model as it was.
+      def import(model, path)
+        model.start_operation('Read DWG', true)
+        begin
+          found = model.definitions.import(path)
+          raise ArgumentError, "SketchUp không đọc được #{File.basename(path)}. Lưu thành DXF rồi chọn lại." unless found
+
+          from_definition(model, found)
+        ensure
+          model.abort_operation
+        end
+      end
+
+      def from_definition(model, top)
+        doc = { header: {}, layers: {}, blocks: {}, entities: [], block_bbox: {}, scale: 1.0, unit_name: 'mm' }
+        model.layers.each { |l| doc[:layers][l.name] = { color: l.visible? ? 7 : -7, flags: 0 } }
+        todo = [[top, doc[:entities]]]
+        until todo.empty?
+          definition, out = todo.pop
+          seen = {}
+          definition.entities.each do |e|
+            case e
+            when Sketchup::Edge
+              curve = e.curve
+              if curve.is_a?(Sketchup::ArcCurve) && curve.circular?
+                out << arc(curve, layer_name(e)) unless seen[curve.entityID]
+                seen[curve.entityID] = true
+              else
+                a, b = [e.start, e.end].map { |v| flat(v.position) }
+                out << { type: 'LINE', layer: layer_name(e), p: a + b }
+              end
+            when Sketchup::Group, Sketchup::ComponentInstance
+              name = e.definition.name
+              unless doc[:blocks].key?(name)
+                doc[:blocks][name] = { name: name, base: [0.0, 0.0], entities: [] }
+                todo << [e.definition, doc[:blocks][name][:entities]]
+              end
+              out << insert(name, layer_name(e), e.transformation.to_a)
+            end
+          end
+        end
+        doc
+      end
+
+      # Column-major 4x4 matrix, lengths in inches.
+      def insert(name, layer, m)
+        w = m[15].zero? ? 1.0 : m[15]
+        sx = Math.hypot(m[0], m[1]) / w
+        sy = Math.hypot(m[4], m[5]) / w
+        sy = -sy if m[0] * m[5] - m[1] * m[4] < 0
+        { type: 'INSERT', layer: layer, name: name, p: [m[12] / w * 25.4, m[13] / w * 25.4], sx: sx, sy: sy,
+          rot: Math.atan2(m[1], m[0]) * 180 / Math::PI, has_attribs: false, attribs: {} }
+      end
+
+      def lines(doc)
+        layers = {}
+        texts = []
+        count = 0
+        box = nil
+        each_line(doc) do |layer, pts, text|
+          if text
+            texts << [text[0], *pts[0], *text[1..]] if texts.size < MAX_TEXTS
+            next
+          end
+          count += pts.size - 1
+          raise ArgumentError, "Bản vẽ có hơn #{MAX_SEGMENTS} nét. Tách riêng mặt bằng cần lót ra một file rồi chọn lại." if count > MAX_SEGMENTS
+
+          (layers[layer] ||= []) << pts
+          box = Drawing.merge_bbox(box, Drawing.bbox_of(pts))
+        end
+        raise ArgumentError, 'File này không có nét nào đọc được.' unless box
+
+        # Measured from the corner of the drawing: far from zero the picture would lose its millimetres.
+        s = doc[:scale]
+        x, y = box[0, 2]
+        put = ->(p) { [((p[0] - x) * s).round(1), ((p[1] - y) * s).round(1)] }
+        { 'kind' => 'lines', 'base' => [x * s, y * s].map { |v| v.round(1) }, 'size' => put.(box[2, 2]),
+          'layers' => layers.sort_by { |n, _| n.downcase }.map do |name, all|
+            { 'name' => name, 'off' => hidden?(doc, name), 'segs' => all.flat_map { |pts| pts.map(&put).each_cons(2).flat_map { |a, b| a + b } } }
+          end,
+          'texts' => texts.map { |t, px, py, h, rot, mid, layer| [t, *put.([px, py]), (h * s).round(1), rot.round(1), mid, layer] } }
+      end
+
+      # The same drawing in pieces a message to the panel can carry.
+      def pieces(sheet)
+        return [sheet] unless sheet['kind'] == 'lines'
+
+        head = sheet.merge('layers' => sheet['layers'].map { |l| l.merge('segs' => []) })
+        [head] + sheet['layers'].each_with_index.flat_map { |l, i| l['segs'].each_slice(CHUNK).map { |part| { 'layer' => i, 'segs' => part } } }
+      end
+
+      # What PlanReader finds, as changes for PlanEdit. sizes: heights of doors and windows, which no plan shows.
+      def walls(model, item, plan, region, sizes)
+        doc = drawing(model, path_of(item['path']))
+        x, y, mm = item.values_at('x', 'y', 'mm').map(&:to_f)
+        low, high = [region[0, 2], region[2, 2]].map { |p| [(p[0] - x) / mm, (p[1] - y) / mm] }
+        found = PlanReader.recognise(doc, 'region' => { 'min_mm' => low, 'max_mm' => high }, 'origin_mm' => [-x, -y], 'storey' => item['storey'])
+        raise ArgumentError, 'Không thấy cặp nét tường nào trong phần đang nhìn. Kéo bản vẽ cho mặt bằng nằm gọn trong khung rồi đọc lại.' if found['parts'].nil?
+
+        ratio = found['mm_per_unit'] / doc[:scale]
+        raise ArgumentError, "Theo bề dày tường thì bản lót phải phóng #{(ratio / mm).round(3)} lần. Bấm Chỉnh tỷ lệ rồi đọc lại." if (ratio / mm - 1).abs > 0.01
+        raise ArgumentError, "Bản lót xoay nghiêng #{found['turned_deg'].abs.round(1)} độ. Xoay thẳng trong file gốc rồi chọn lại." if found['turned_deg'].abs > 0.05
+
+        ids = {}
+        add = fresh(found['parts'], plan, item['storey'], ids).map do |p|
+          p = p.slice(*PlanEdit::PART_KEYS)
+          p['type'] = 'door' if p['type'] == 'opening'
+          p['type'] == 'wall' || p['type'] == 'column' ? p : sizes.fetch(p['type']).merge(p)
+        end
+        raise ArgumentError, 'Phần đang nhìn không có tường hay cửa nào mới.' if add.empty?
+
+        [add, found['check'].filter_map { |t| said(t, ids) }]
+      end
+
+      # Only what is not on the sheet yet, under ids that are free.
+      def fresh(parts, plan, storey, ids)
+        here = plan['parts'].select { |p| p['storey'] == storey }
+        used = (plan['parts'] + plan['grids']).to_h { |p| [p['id'], true] }
+        gone = {}
+        parts.filter_map do |p|
+          if gone[p['in']] || here.any? { |q| q['type'] == p['type'] && covers?(q, p) }
+            gone[p['id']] = true
+            next
+          end
+          id = p['id']
+          stem = id[/\A.*?(?=\d+\z)/] || id
+          n = id[/\d+\z/].to_i
+          n += 1 while used["#{stem}#{n}"]
+          used["#{stem}#{n}"] = true
+          ids[id] = "#{stem}#{n}"
+          p.merge('id' => ids[id]).merge(p['in'] ? { 'in' => ids[p['in']] } : {})
+        end
+      end
+
+      def covers?(a, b)
+        wide = [a['x_to'], b['x_to']].min - [a['x_from'], b['x_from']].max
+        deep = [a['y_to'], b['y_to']].min - [a['y_from'], b['y_from']].max
+        wide.positive? && deep.positive? && wide * deep > (b['x_to'] - b['x_from']) * (b['y_to'] - b['y_from']) * 0.5
+      end
+
+      def said(text, ids = {})
+        rule = CHECKS.find { |from, _| text.match?(from) }
+        rule && text.sub(*rule).gsub(/\b(?:F\d+_)?[WDSC]\d+\b/) { |id| ids[id] || id }
+      end
+
+      private
+
+      def layer_name(entity)
+        entity.layer.name
+      end
+
+      def flat(point)
+        [point.x.to_f * 25.4, point.y.to_f * 25.4]
+      end
+
+      def arc(curve, layer)
+        c = flat(curve.center)
+        first = Math.atan2(curve.xaxis.y, curve.xaxis.x) * 180 / Math::PI
+        a0, a1 = curve.start_angle * 180 / Math::PI, curve.end_angle * 180 / Math::PI
+        r = curve.radius.to_f * 25.4
+        return { type: 'CIRCLE', layer: layer, c: c, r: r } if (a1 - a0).abs > 359.9
+
+        # Seen from below, the angles run the other way.
+        a0, a1 = curve.normal.z < 0 ? [first - a1, first - a0] : [first + a0, first + a1]
+        { type: 'ARC', layer: layer, c: c, r: r, a0: a0, a1: a1 }
+      end
+
+      def hidden?(doc, name)
+        l = doc[:layers][name]
+        !l.nil? && (l[:color].to_i.negative? || l[:flags].to_i.anybits?(1))
+      end
+
+      # Yields the layer and the points of every line, block contents included, and texts as [text, height, turn, middle, layer].
+      def each_line(doc, &out)
+        walk = lambda do |ents, chain, parent|
+          tp = ->(p) { chain.reverse.reduce(p) { |q, ins| Drawing.transform_point(q, ins, ins[:base]) } }
+          ents.each do |e|
+            layer = e[:layer] == '0' && parent ? parent : e[:layer]
+            case e[:type]
+            when 'LINE' then out.call(layer, [e[:p][0, 2], e[:p][2, 2]].map(&tp), nil)
+            when 'POLYLINE' then out.call(layer, polyline(e).map(&tp), nil) if e[:pts].size > 1
+            when 'CIRCLE' then out.call(layer, turn(e, 0.0, 360.0).map(&tp), nil)
+            when 'ARC' then out.call(layer, turn(e, e[:a0], e[:a0] + (e[:a1] - e[:a0]) % 360.0).map(&tp), nil)
+            when 'TEXT'
+              size = chain.reduce(1.0) { |k, ins| k * ins[:sy].abs }
+              next if e[:text].to_s.empty? || !e[:h].to_f.positive?
+
+              out.call(layer, [tp.(e[:p])], [e[:text][0, 120], e[:h] * size, e[:rot].to_f + chain.sum { |ins| ins[:rot] }, e[:middle] ? 1 : 0, layer])
+            when 'INSERT', 'DIMENSION'
+              block = doc[:blocks][e[:type] == 'INSERT' ? e[:name] : e[:block]]
+              next if block.nil? || chain.size >= Drawing::MAX_BLOCK_DEPTH
+
+              # The picture of a dimension is a block drawn in place.
+              step = e[:type] == 'INSERT' ? e.merge(base: block[:base]) : { p: [0.0, 0.0], sx: 1.0, sy: 1.0, rot: 0.0, base: [0.0, 0.0] }
+              walk.call(block[:entities], chain + [step], layer)
+            end
+          end
+        end
+        walk.call(doc[:entities], [], nil)
+      end
+
+      def turn(e, from, to)
+        n = [((to - from) / ARC_STEP).ceil, 1].max
+        (0..n).map { |i| a = (from + (to - from) * i / n) * Math::PI / 180; [e[:c][0] + e[:r] * Math.cos(a), e[:c][1] + e[:r] * Math.sin(a)] }
+      end
+
+      def polyline(e)
+        pts = e[:pts]
+        return pts if pts.size < 2
+
+        ends = e[:closed] && pts.size > 2 ? pts + [pts[0]] : pts
+        ends.each_cons(2).with_index.reduce([ends[0]]) do |out, ((a, b), i)|
+          bulge = e[:bulges][i].to_f
+          next out << b if bulge.abs < 0.01
+
+          k = (1.0 / bulge - bulge) / 4.0
+          c = [(a[0] + b[0]) / 2 - (b[1] - a[1]) * k, (a[1] + b[1]) / 2 + (b[0] - a[0]) * k]
+          from = Math.atan2(a[1] - c[1], a[0] - c[0]) * 180 / Math::PI
+          out + turn({ c: c, r: Math.hypot(a[0] - c[0], a[1] - c[1]) }, from, from + Math.atan(bulge) * 720 / Math::PI)[1..]
+        end
+      end
+
+      def picture(path, mime, more = {})
+        raise ArgumentError, 'Ảnh lót nặng quá 40 MB.' if File.size(path) > MAX_PICTURE
+
+        { 'kind' => 'picture', 'data' => "data:#{mime};base64,#{[File.binread(path)].pack('m0')}" }.merge(more)
+      end
+
+      # One page as a picture, drawn by Windows itself.
+      def pdf(path, page)
+        raise ArgumentError, 'Trên Mac, xuất trang PDF ra PNG rồi chọn ảnh đó.' unless Gem.win_platform?
+
+        stem = File.join(Dir.tmpdir, "asb_#{SecureRandom.hex(12)}")
+        env = { 'ASB_PDF' => path, 'ASB_PAGE' => page.to_i.to_s, 'ASB_PIXELS' => PDF_PIXELS.to_s, 'ASB_OUT' => stem }
+        Open3.capture2e(env, 'powershell.exe', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', PDF_SCRIPT, stdin_data: '')
+        told = File.file?("#{stem}.json") ? JSON.parse(File.read("#{stem}.json", encoding: 'UTF-8')) : {}
+        unless told['width'] && File.size?("#{stem}.png")
+          raise ArgumentError, told['error'] == 'password' ? 'PDF này có mật khẩu.' : 'Windows không mở được PDF này. Xuất trang cần lót ra PNG rồi chọn ảnh.'
+        end
+
+        picture("#{stem}.png", 'image/png', 'paper' => told['paper_mm'].to_f / told['width'], 'pages' => told['pages'], 'page' => told['page'])
+      ensure
+        %w[png json].each { |e| File.delete("#{stem}.#{e}") if stem && File.file?("#{stem}.#{e}") }
+      end
+    end
+  end
+end

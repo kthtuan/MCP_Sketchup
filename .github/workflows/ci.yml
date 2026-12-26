@@ -57,6 +57,7 @@ jobs:
           ruby -c ai_sketch_bridge/structure_fit.rb
           ruby -c ai_sketch_bridge/plan2d.rb
           ruby -c ai_sketch_bridge/plan_edit.rb
+          ruby -c ai_sketch_bridge/underlay.rb
           ruby -c ai_sketch_bridge/create_walls.rb
           ruby -c ai_sketch_bridge/plan_check.rb
           ruby -c ai_sketch_bridge/views.rb
@@ -96,6 +97,7 @@ jobs:
           ruby tests/test_structure_fit.rb
           ruby tests/test_plan2d.rb
           ruby tests/test_plan_edit.rb
+          ruby tests/test_underlay.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_create_walls.rb
           ruby tests/test_plan_check.rb

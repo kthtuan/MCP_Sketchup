@@ -7,7 +7,7 @@ module AISketchBridge
   # Reading and comparing are plain Ruby: tests/test_plan2d.rb.
   module Plan2d
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[Watcher KEY BUILT_KEY HOUSE TITLE PANEL_KEYS TYPES_PREF WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[Watcher KEY BUILT_KEY HOUSE TITLE PANEL_KEYS TYPES_PREF UNDER_PREF WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
     KEY = 'plan2d'
     BUILT_KEY = 'plan2d_built'
     HOUSE = 'PLAN-2D'
@@ -15,6 +15,7 @@ module AISketchBridge
     # Only the panel uses these keys of a part.
     PANEL_KEYS = %w[kind].freeze
     TYPES_PREF = 'plan_types_file'
+    UNDER_PREF = 'plan_underlay_folder'
     # The messages of the drawing tools as the panel says them.
     WORDS = {
       /starts below slab (\S+) and runs through it\. .*?as a wall of its own\./ => 'bắt đầu dưới sàn \1 và chạy xuyên sàn. Cho tường bắt đầu từ mặt sàn, phần dưới vẽ thành tường riêng.',
@@ -189,6 +190,9 @@ module AISketchBridge
         doc = current(model)
         rows = PlanCheck.stored(model).select { |e| e['house'] == HOUSE }
         out = { 'plan' => doc && doc.slice('storeys', 'grids', 'types', 'parts'), 'group' => HOUSE, 'panel_open' => visible? }
+        # origin_mm places what read_drawing finds in a DXF on the same spot as the panel does.
+        under = ((doc && doc['under']) || []).map { |u| u.slice('storey', 'path', 'page').merge('origin_mm' => [-u['x'], -u['y']], 'scaled_by' => u['mm']) }
+        out['underlays'] = under if under.any?
         by_hand = changed_by_hand(model, rows)
         out['changed_in_3d'] = by_hand if by_hand.any?
         out['proposal'] = @proposal.slice('status', 'note', 'added', 'changed', 'removed') if @proposal && @proposal['model'] == model.object_id
@@ -234,6 +238,9 @@ module AISketchBridge
         @dialog.add_action_callback('accept') { |_c, json| guard { accept(JSON.parse(json)) } }
         @dialog.add_action_callback('decline') { |_c| @proposal['status'] = 'declined' if @proposal }
         @dialog.add_action_callback('save_types') { |_c, json| guard { save_types(JSON.parse(json)) } }
+        @dialog.add_action_callback('pick_under') { |_c| guard { pick_under } }
+        @dialog.add_action_callback('load_under') { |_c, path, page, asked| guard { load_under(path, page.to_i, asked) } }
+        @dialog.add_action_callback('read_under') { |_c, json| guard { read_under(JSON.parse(json)) } }
         @dialog.add_action_callback('load_types') { |_c, json| guard { load_types(JSON.parse(json)) } }
         @dialog.set_on_closed { keep_drawing }
         @dialog.set_file(File.join(EXTENSION_ROOT, 'ui', 'plan.html'))
@@ -284,7 +291,7 @@ module AISketchBridge
       def push_proposal
         return unless @proposal && @proposal['status'] == 'waiting' && @proposal['model'] == @model.object_id
 
-        js('propose', @proposal.slice('note', 'doc', 'added', 'changed', 'removed'))
+        js('propose', @proposal.slice('title', 'note', 'doc', 'added', 'changed', 'removed'))
       end
 
       # Merged again with what the user has drawn since the AI sent it.
@@ -302,6 +309,67 @@ module AISketchBridge
         model.start_operation('Save 2D Plan', true)
         store(model, KEY, doc)
         model.commit_operation
+      end
+
+      # ---- the drawing under the sheet
+      def pick_under
+        same_model?
+        at = Sketchup.read_default('AISketchBridge', UNDER_PREF, '').to_s
+        path = UI.openpanel('Chọn bản vẽ lót', File.directory?(at) ? at : '', 'Bản vẽ|*.dxf;*.dwg;*.pdf;*.png;*.jpg;*.jpeg||')
+        return unless path
+
+        path = path.tr('\\', '/')
+        Sketchup.write_default('AISketchBridge', UNDER_PREF, File.dirname(path))
+        send_under(path, 1, true)
+      end
+
+      # asked: the user pressed the button for a file on another computer.
+      def load_under(path, page, asked)
+        return js('noUnder', { 'path' => path, 'page' => page, 'ask' => true }) if Underlay.elsewhere?(path) && !asked
+
+        send_under(path, page, false)
+      rescue ArgumentError => e
+        js('noUnder', { 'path' => path, 'page' => page, 'why' => e.message })
+      end
+
+      def send_under(path, page, fresh)
+        head, *rest = Underlay.pieces(Underlay.open(@model, path, page))
+        about = { 'path' => path, 'page' => page, 'name' => File.basename(path) }
+        js('underStart', head.merge(about))
+        rest.each { |piece| js('underMore', piece.merge(about)) }
+        js('underDone', about.merge('fresh' => fresh))
+      end
+
+      # Walls, doors, windows and columns read from the lines under the part of the sheet that shows.
+      # They wait dashed, like the changes of an AI client.
+      def read_under(request)
+        same_model?
+        doc = request['doc']
+        item = (doc['under'] || []).find { |u| u['storey'] == request['storey'] }
+        raise ArgumentError, 'Tầng này chưa có bản vẽ lót.' unless item
+
+        add, unclear = Underlay.walls(@model, item, doc, request['region'], request['sizes'])
+        left_out = []
+        begin
+          merged, did = PlanEdit.merge(doc, { 'add' => add })
+          bodies(merged)
+        rescue ArgumentError => e
+          # One door on a column must not cost the user the whole floor.
+          bad = add.select { |p| p['type'] != 'wall' && e.message.match?(/(?<![\w-])#{Regexp.escape(p['id'])}(?![\w-])/) }.map { |p| p['id'] }
+          raise if bad.empty?
+
+          left_out |= bad
+          add = add.reject { |p| bad.include?(p['id']) }
+          raise if add.empty?
+          retry
+        end
+        count = add.group_by { |p| p['type'] }.transform_values(&:size)
+        named = { 'wall' => 'tường', 'column' => 'cột', 'door' => 'cửa đi', 'window' => 'cửa sổ' }
+        notes = ["Đọc được #{named.filter_map { |k, v| "#{count[k]} #{v}" if count[k] }.join(', ')}."]
+        notes << 'Mặt bằng không ghi chiều cao nên cửa lấy cao, bậu của loại đang chọn. Xem lại sau khi nhận.' if count['door'] || count['window']
+        notes << "Chưa đặt được #{left_out.join(', ')}, cần vẽ tay." if left_out.any?
+        @proposal = { 'status' => 'waiting', 'title' => 'Đọc từ bản vẽ lót', 'note' => (notes + unclear.first(6)).join(' '), 'ops' => { 'add' => add }, 'doc' => merged, 'model' => @model.object_id }.merge(did)
+        push_proposal
       end
 
       # ---- the types of the company: one .json file, on a shared drive if they like

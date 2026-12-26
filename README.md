@@ -49,7 +49,7 @@ Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở ca
 | ![Load Tag Template](ai_sketch_bridge/ui/icons/tags_24.png) **Load Tag Template** | Nạp bộ tag IFC4 có sẵn hoặc template công ty (`.xlsx`, `.csv`, `.json`), tạo vật liệu `m_*` còn thiếu. |
 | ![Section Hatch](ai_sketch_bridge/ui/icons/hatch_24.png) **Section Hatch** | Chọn mẫu hatch, tỷ lệ và màu cho từng vật liệu trên mặt cắt rồi dựng lại các mặt cắt đã chọn. |
 | ![Doors and Windows](ai_sketch_bridge/ui/icons/doors_24.png) **Doors and Windows** | Mở **Thư viện cửa**: chọn loại cửa rồi bấm vào ô trên tường, hoặc đổi loại cửa đã dựng. Các loại có sẵn cần token máy chủ; cửa `.skp` của công ty thì không. |
-| ![2D Plan](ai_sketch_bridge/ui/icons/plan_24.png) **2D Plan** | Mở **Bảng vẽ 2D**: vẽ tường, cột, dầm, sàn, cửa trên mặt bằng, SketchUp hiện 3D theo từng nét (tắt **3D theo nét vẽ** thì bấm **Dựng 3D**). Chỉ dựng lại khối đã đổi; khối đã sửa tay trong 3D thì hỏi trước. |
+| ![2D Plan](ai_sketch_bridge/ui/icons/plan_24.png) **2D Plan** | Mở **Bảng vẽ 2D**: vẽ tường, cột, dầm, sàn, cửa trên mặt bằng, SketchUp hiện 3D theo từng nét (tắt **3D theo nét vẽ** thì bấm **Dựng 3D**). Chỉ dựng lại khối đã đổi; khối đã sửa tay trong 3D thì hỏi trước. **Bản vẽ lót** nhận DXF, DWG, PDF, PNG, JPG: nét vẽ bắt vào nét DXF, DWG, và **Đọc tường, cửa** dựng nháp từ các nét đó. |
 | ![Start](ai_sketch_bridge/ui/icons/start_24.png) **Start** | Kết nối ứng dụng AI với mô hình đang mở. |
 | ![Stop](ai_sketch_bridge/ui/icons/stop_24.png) **Stop** | Ngắt kết nối và tắt tự động duyệt. |
 | ![Reload](ai_sketch_bridge/ui/icons/reload_24.png) **Reload** | Khởi động lại kết nối khi AI không nhận được phản hồi. |

@@ -25,6 +25,7 @@ Sketchup.require('ai_sketch_bridge/views')
 Sketchup.require('ai_sketch_bridge/tags')
 Sketchup.require('ai_sketch_bridge/drawing')
 Sketchup.require('ai_sketch_bridge/plan_reader')
+Sketchup.require('ai_sketch_bridge/underlay')
 Sketchup.require('ai_sketch_bridge/clashes')
 Sketchup.require('ai_sketch_bridge/hatch')
 Sketchup.require('ai_sketch_bridge/sections')
@@ -75,6 +76,7 @@ module AISketchBridge
     File.expand_path('tags.rb', EXTENSION_ROOT),
     File.expand_path('drawing.rb', EXTENSION_ROOT),
     File.expand_path('plan_reader.rb', EXTENSION_ROOT),
+    File.expand_path('underlay.rb', EXTENSION_ROOT),
     File.expand_path('clashes.rb', EXTENSION_ROOT),
     File.expand_path('hatch.rb', EXTENSION_ROOT),
     File.expand_path('sections.rb', EXTENSION_ROOT),
