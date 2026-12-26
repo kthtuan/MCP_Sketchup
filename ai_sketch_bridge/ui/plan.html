@@ -582,9 +582,9 @@ function sectionButtons(s, p, data) {
 // Section planes that were already in the file, now lines and frames here.
 function sectionsTaken(data) {
   var last = null, got = 0; if (data.list.length) keep();
+  // Undo in SketchUp may have cut the link of one that is here already: it comes in again, so the old one goes.
+  ['cuts', 'frames'].forEach(function (k) { doc[k] = doc[k].filter(function (q) { return data.linked.indexOf(q.id) >= 0 || !data.list.some(function (r) { return r.title === q.title; }); }); });
   data.list.forEach(function (r) {
-    // Undo in SketchUp may have cut the link of one that is here already.
-    ['cuts', 'frames'].forEach(function (k) { doc[k] = doc[k].filter(function (q) { return q.title !== r.title; }); });
     if (r.size) {
       var f = doc.storeys.filter(function (q) { return q.base_mm < r.z; }).sort(function (a, b) { return b.base_mm - a.base_mm; })[0]; if (!f || r.z - f.base_mm > 10000) { data.skipped++; return; }
       got++; doc.frames.push(last = { id: r.id, name: r.title, title: r.title, storey: f.storey, at: r.at, size: r.size, angle: r.angle, cut: round(r.z - f.base_mm), scale: r.scale || 100 }); if (r.own) { last.own = true; if (!r.cropped) last.was = placed(last); } if (r.scene && r.own) last.scene = r.scene;

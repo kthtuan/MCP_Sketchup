@@ -533,6 +533,7 @@ module AISketchBridge
         result = old ? move_cut(old, page, ask, !chosen.nil?) : AISketchBridge.create_section(@model, ask, panel_cut: line['id'])
         page ||= @model.pages[name]
         (@cut_pages ||= {})[[@model.object_id, line['id']]] = page
+        scene_names
         text = result['empty_cut'] ? "#{name} không cắt qua khối nào." : "Đã cắt #{name}.#{" Scene #{page.name} đã cập nhật." if page}"
         text += " #{result['open_parts_skipped']} khối hở không tô hatch được." if result['open_parts_skipped'].to_i.positive?
         js('told', { 'text' => text, 'bad' => result['empty_cut'] == true })
@@ -630,27 +631,34 @@ module AISketchBridge
         planes = @model.entities.grep(Sketchup::SectionPlane).reject { |s| known.include?(s.get_attribute(SECTION_DICT, 'panel_cut')) }
         raise ArgumentError, planes.empty? ? 'Không có section nào khác trong file. Section nằm trong group thì chưa lấy được.' : 'File chưa có mô hình.' if planes.empty? || corners.empty?
 
-        names = @model.entities.grep(Sketchup::SectionPlane).map(&:name)
+        all = @model.entities.grep(Sketchup::SectionPlane)
+        linked = all.filter_map { |s| s.get_attribute(SECTION_DICT, 'panel_cut') }
+        # The panel tells sections apart by name: the second one of a name gets a number, in SketchUp as well.
+        taken = (all - planes).map(&:name)
+        names = all.map(&:name)
         rows = planes.each_with_index.filter_map do |sp, i|
           row = section_row(sp, corners, back)
           next unless row
 
           title = sp.name
           title = (1..).lazy.map { |n| "Section #{n}" }.find { |n| !names.include?(n) } if title.empty?
+          title = (2..).lazy.map { |n| "#{sp.name} #{n}" }.find { |n| !names.include?(n) } if taken.include?(title)
           names << title
+          taken << title
           [sp, row.merge('id' => "#{row['size'] ? 'VIEW' : 'CUT'}-#{(Time.now.to_f * 1000).to_i.to_s(36)}#{i}", 'title' => title, 'scale' => sp.get_attribute(SECTION_DICT, 'scale'),
                          'own' => sp.get_attribute(SECTION_DICT, 'section_kind').nil? || nil, 'scene' => scene_of(sp, title)).compact]
         end
         if rows.any?
           @model.start_operation('Link Sections', true)
           rows.each do |sp, row|
+            sp.name = row['title'] if !sp.name.empty? && sp.name != row['title']
             sp.set_attribute(SECTION_DICT, 'panel_cut', row['id'])
             sp.set_attribute(SECTION_DICT, 'own', true) if row['own']
           end
           @model.commit_operation
         end
         scene_names
-        js('sectionsTaken', { 'list' => rows.map(&:last), 'skipped' => planes.size - rows.size })
+        js('sectionsTaken', { 'list' => rows.map(&:last), 'skipped' => planes.size - rows.size, 'linked' => linked })
       end
 
       # SketchUp does not tell which section a scene shows, so it is found by name, else the user picks it in the panel.
