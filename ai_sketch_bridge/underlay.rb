@@ -85,7 +85,7 @@ module AISketchBridge
 
         store = File.join(Dir.tmpdir, 'asb-dwg')
         FileUtils.mkdir_p(store)
-        kept = File.join(store, "#{Digest::SHA256.hexdigest([path, stat.size, stat.mtime.to_f].join('|'))[0, 32]}.dxf")
+        kept = File.join(store, "#{Digest::SHA256.hexdigest([path, stat.size, stat.mtime.to_i].join('|'))[0, 32]}.dxf")
         unless File.size?(kept)
           Dir.mktmpdir('asb-', store) do |work|
             to_dxf(console, path, work)
