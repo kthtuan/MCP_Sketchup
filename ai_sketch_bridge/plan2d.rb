@@ -204,6 +204,7 @@ module AISketchBridge
         under = ((doc && doc['under']) || []).map { |u| u.slice('storey', 'path', 'page', 'title').merge('origin_mm' => [-u['x'], -u['y']], 'scaled_by' => u['mm']) }
         out['underlays'] = under if under.any?
         out['section_lines'] = doc['cuts'] if doc && doc['cuts'].is_a?(Array) && doc['cuts'].any?
+        out['plan_frames'] = doc['frames'] if doc && doc['frames'].is_a?(Array) && doc['frames'].any?
         by_hand = changed_by_hand(model, rows)
         out['changed_in_3d'] = by_hand if by_hand.any?
         out['proposal'] = @proposal.slice('status', 'note', 'added', 'changed', 'removed', 'underlays') if @proposal && @proposal['model'] == model.object_id
@@ -259,6 +260,7 @@ module AISketchBridge
         @dialog.add_action_callback('find_plans') { |_c, path| guard { find_plans(path, true) } }
         @dialog.add_action_callback('lay_out') { |_c, json| guard { lay_out(JSON.parse(json)) } }
         @dialog.add_action_callback('cut') { |_c, json| guard { cut(JSON.parse(json)) } }
+        @dialog.add_action_callback('take_sections') { |_c, json| guard { take_sections(JSON.parse(json)) } }
         @dialog.add_action_callback('cut_scene') { |_c, id| guard { cut_scene(id) } }
         @dialog.add_action_callback('drop_cut') { |_c, id| guard { drop_cut(id) } }
         @dialog.add_action_callback('uncut') { |_c| guard { uncut } }
@@ -507,49 +509,87 @@ module AISketchBridge
       end
 
       # ---- section lines
-      # A line of the panel becomes a section plane with hatched faces; pressed again it moves there. Its scene is a button of its own.
+      # A line or a frame of the panel becomes a section plane with hatched faces; pressed again it moves there. Its scene is
+      # a button of its own.
       def cut(line)
         same_model?
-        house = @model.entities.grep(Sketchup::Group).find { |g| g.name == HOUSE }
-        raise ArgumentError, 'Chưa có 3D để cắt. Bấm Dựng 3D trước.' unless house
+        house = house_group
+        raise ArgumentError, 'Chưa có 3D để cắt. Bấm Dựng 3D trước.' unless house || line['title']
 
         AISketchBridge.ensure_root_editing_context(@model)
         # The house may have been moved or turned in SketchUp.
-        a, b = line.values_at('a', 'b').map { |p| Geom::Point3d.new(p[0].mm, p[1].mm, 0).transform(house.transformation).to_a.first(2).map { |v| v * 25.4 } }
+        ask = cut_request(line, house ? house.transformation : Geom::Transformation.new)
         planes = @model.entities.grep(Sketchup::SectionPlane)
-        old = planes.find { |s| s.get_attribute(SECTION_DICT, 'panel_cut') == line['id'] }
-        name = "Mặt cắt #{line['name']}-#{line['name']}"
+        old = section_of(line['id'])
+        name = line['title'] || (line['size'] ? line['name'] : "Mặt cắt #{line['name']}-#{line['name']}")
         page = cut_page(line['id'], old)
-        raise ArgumentError, "Trong file đã có section hoặc scene khác tên #{name}. Đổi tên đường cắt này." if planes.any? { |s| s != old && s.name == name } || (@model.pages[name] && (old.nil? || @model.pages[name] != page))
+        taken = @model.pages[name] && (old.nil? || @model.pages[name] != page) && !line['title']
+        raise ArgumentError, "Trong file đã có section hoặc scene khác tên #{name}. Đổi tên ở đây." if planes.any? { |s| s != old && s.name == name } || taken
 
         @before_cut ||= { camera: copy_of(@model.active_view.camera), style: @model.styles.selected_style }
-        result = old ? move_cut(old, page, a, b, line['look'], name) : AISketchBridge.create_section(@model, { 'model_token' => AISketchBridge.model_token(@model), 'deadline' => Time.now.to_f + 60, 'name' => name, 'kind' => 'section', 'line_mm' => [a, b], 'look' => line['look'] }, panel_cut: line['id'])
-        (@cut_pages ||= {})[[@model.object_id, line['id']]] = @model.pages[name]
-        text = result['empty_cut'] ? "#{name} không cắt qua khối nào." : "Đã cắt #{name}.#{' Scene cùng tên đã cập nhật.' if @model.pages[name]}"
+        ask.update('model_token' => AISketchBridge.model_token(@model), 'deadline' => Time.now.to_f + 60, 'name' => name)
+        result = old ? move_cut(old, page, ask, !line['title'].nil?) : AISketchBridge.create_section(@model, ask, panel_cut: line['id'])
+        page = @model.pages[name] || page
+        (@cut_pages ||= {})[[@model.object_id, line['id']]] = page
+        text = result['empty_cut'] ? "#{name} không cắt qua khối nào." : "Đã cắt #{name}.#{" Scene #{page.name} đã cập nhật." if page}"
         text += " #{result['open_parts_skipped']} khối hở không tô hatch được." if result['open_parts_skipped'].to_i.positive?
         js('told', { 'text' => text, 'bad' => result['empty_cut'] == true })
+      end
+
+      def house_group
+        @model.entities.grep(Sketchup::Group).find { |g| g.name == HOUSE }
+      end
+
+      # What create_section takes, for a line ({a, b, look, low, high}) or a frame ({at, size, angle, base, cut}) of the panel.
+      def cut_request(line, move)
+        place = ->(x, y, z) { Geom::Point3d.new(x.mm, y.mm, z.mm).transform(move).to_a.map { |v| v * 25.4 } }
+        out = line['scale'] ? { 'scale' => line['scale'] } : {}
+        if line['size']
+          x, y, z = place.call(*line['at'], line['base'] + line['cut'])
+          turned = Geom::Vector3d.new(Math.cos(line['angle'] * Math::PI / 180), Math.sin(line['angle'] * Math::PI / 180), 0).transform(move)
+          half = line['size'].map { |n| n / 2.0 }
+          return out.merge('kind' => 'plan', 'elevation_mm' => z - line['cut'], 'cut_height_mm' => line['cut'], 'rotate_deg' => (Math.atan2(turned.y, turned.x) * 180 / Math::PI).round(4),
+                           'crop_mm' => [[x - half[0], y - half[1]], [x + half[0], y + half[1]]])
+        end
+        a, b = line.values_at('a', 'b').map { |p| place.call(p[0], p[1], 0) }
+        out.update('kind' => 'section', 'line_mm' => [a.first(2), b.first(2)], 'look' => line['look'])
+        out['crop_mm'] = [[0, line['low'] + a[2]], [Math.hypot(b[0] - a[0], b[1] - a[1]), line['high'] + a[2]]] if line['low'] && line['high']
+        out
       end
 
       # The scene of a section line. Undo gives a section its old name back, not its scene, so the scene is kept in mind.
       def cut_page(id, plane)
         known = (@cut_pages || {})[[@model.object_id, id]]
         known = nil unless known && known.valid? && @model.pages.include?(known)
-        known || (plane && @model.pages[plane.get_attribute(SECTION_DICT, 'scene').to_s])
+        known || (plane && (@model.pages[plane.get_attribute(SECTION_DICT, 'scene').to_s] || @model.pages[plane.name]))
       end
 
-      def move_cut(plane, page, a, b, look, name)
-        origin, normal, = AISketchBridge.section_line(a, b, look)
+      # own_scene: the plane was there before the panel took it, so its scene keeps its name.
+      def move_cut(plane, page, ask, own_scene)
+        name = ask['name']
+        if ask['kind'] == 'plan'
+          origin = Geom::Point3d.new(0, 0, (ask['elevation_mm'] + ask['cut_height_mm']).mm)
+          normal = Z_AXIS.reverse
+          crop = AISketchBridge.section_crop(ask['crop_mm'], ORIGIN, X_AXIS, Y_AXIS, ask['rotate_deg'])
+        else
+          origin, normal, along = AISketchBridge.section_line(*ask['line_mm'], ask['look'])
+          crop = AISketchBridge.section_crop(ask['crop_mm'], origin, along, Z_AXIS)
+        end
         @model.start_operation('Move Section', true)
         begin
           plane.set_plane([origin, normal])
           plane.name = name
-          plane.set_attribute(SECTION_DICT, 'scene', name)
+          plane.set_attribute(SECTION_DICT, 'scene', own_scene && page ? page.name : name)
+          AISketchBridge.store_crop(plane, crop)
+          AISketchBridge.store_section_pen(plane, AISketchBridge.section_pen(ask, plane))
           faces = @model.entities.grep(Sketchup::Group).find { |g| g.get_attribute(SECTION_DICT, 'section_faces') == plane.persistent_id.to_s }
           tag = "#{SECTION_TAG_PREFIX}#{name}"[0, 64]
           faces.layer.name = tag if faces && faces.layer.name.start_with?(SECTION_TAG_PREFIX) && @model.layers[tag].nil?
           plane.activate
-          result = AISketchBridge.rebuild_section(@model, plane, AISketchBridge.section_fill_of({}, plane))
-          cut_tags.each { |l| l.visible = l.name == result['faces_tag'] }
+          # Hatched for the first time: only in its own scene, never in the scene that happens to be on screen.
+          shown = faces ? nil : [page&.name].compact
+          result = AISketchBridge.rebuild_section(@model, plane, AISketchBridge.section_fill_of({}, plane), shown)
+          AISketchBridge.show_only_tag(@model, result['faces_tag'])
           @model.commit_operation
         rescue StandardError
           @model.abort_operation
@@ -557,16 +597,73 @@ module AISketchBridge
         end
         # Outside of the step: a scene must not hold what Undo can take away.
         AISketchBridge.use_cut_style(@model, result['cut_line_mm'])
-        view = @model.active_view
-        view.camera = AISketchBridge.section_camera(@model, 'section', origin, normal)
-        view.zoom_extents
-        view.zoom(0.9)
+        AISketchBridge.aim_section(@model, plane)
         if page
-          page.name = name if page.name != name
-          page.update(PAGE_USE_CAMERA | PAGE_USE_SECTION_PLANES)
+          page.name = name if page.name != name && !own_scene
+          # Without a crop the scene of the user keeps its own view.
+          page.update(own_scene && crop.nil? ? PAGE_USE_SECTION_PLANES : PAGE_USE_CAMERA | PAGE_USE_SECTION_PLANES)
           AISketchBridge.watch_section(@model, plane, [page])
         end
         result
+      end
+
+      # Section planes already in the file come into the panel as lines and frames, so they can be moved, cropped and hatched
+      # there. known: the ids the panel has.
+      def take_sections(known)
+        same_model?
+        house = house_group
+        back = house ? house.transformation.inverse : Geom::Transformation.new
+        box = Geom::BoundingBox.new
+        (house ? [house] : @model.entities.reject { |e| e.is_a?(Sketchup::SectionPlane) || e.get_attribute(SECTION_DICT, 'section_faces') }).each { |e| box.add(e.bounds) }
+        planes = @model.entities.grep(Sketchup::SectionPlane).reject { |s| known.include?(s.get_attribute(SECTION_DICT, 'panel_cut')) }
+        raise ArgumentError, planes.empty? ? 'Không có section nào khác trong file. Section nằm trong group thì chưa lấy được.' : 'File chưa có mô hình.' if planes.empty? || box.empty?
+
+        names = @model.entities.grep(Sketchup::SectionPlane).map(&:name)
+        rows = planes.each_with_index.filter_map do |sp, i|
+          row = section_row(sp, box, back)
+          next unless row
+
+          title = sp.name
+          title = (1..).lazy.map { |n| "Section #{n}" }.find { |n| !names.include?(n) } if title.empty?
+          names << title
+          [sp, row.merge('id' => "#{row['size'] ? 'VIEW' : 'CUT'}-#{(Time.now.to_f * 1000).to_i.to_s(36)}#{i}", 'title' => title, 'scale' => sp.get_attribute(SECTION_DICT, 'scale')).compact]
+        end
+        if rows.any?
+          @model.start_operation('Link Sections', true)
+          rows.each { |sp, row| sp.set_attribute(SECTION_DICT, 'panel_cut', row['id']) }
+          @model.commit_operation
+        end
+        js('sectionsTaken', { 'list' => rows.map(&:last), 'skipped' => planes.size - rows.size })
+      end
+
+      # nil for a plane that slopes or looks up.
+      def section_row(plane, box, back)
+        origin, normal = AISketchBridge.plane_of(plane)
+        crop = AISketchBridge.stored_crop(plane)
+        mm = ->(p) { p.transform(back).to_a.map { |v| (v * 25.4).round(1) } }
+        if normal.z < -0.999
+          across = crop ? Geom::Vector3d.new(*crop['across']) : X_AXIS.transform(back.inverse)
+          up = crop ? Geom::Vector3d.new(*crop['up']) : Z_AXIS.cross(across)
+          spans = crop ? (0..1).map { |i| [crop['min'][i].mm, crop['max'][i].mm] } : [across, up].map { |v| spread(box, ORIGIN, v, 1000.mm) }
+          mid = spans.map { |low, high| (low + high) / 2 }
+          at = mm.call(Geom::Point3d.new(across.x * mid[0] + up.x * mid[1], across.y * mid[0] + up.y * mid[1], origin.z))
+          turned = across.transform(back)
+          return { 'at' => at.first(2), 'z' => at[2], 'size' => spans.map { |low, high| ((high - low) * 25.4).round(1) }, 'angle' => (Math.atan2(turned.y, turned.x) * 180 / Math::PI).round(1) }
+        end
+        return nil if normal.z.abs > 0.001
+
+        along = crop ? Geom::Vector3d.new(*crop['across']) : Geom::Vector3d.new(normal.y, -normal.x, 0)
+        from = crop ? Geom::Point3d.new(*crop['origin'].map(&:mm)) : origin
+        low, high = crop ? [crop['min'][0].mm, crop['max'][0].mm] : spread(box, from, along, 500.mm)
+        a, b = [low, high].map { |n| mm.call(from.offset(along, n)) }
+        out = { 'a' => a.first(2), 'b' => b.first(2), 'look' => (along.x * normal.y - along.y * normal.x).positive? ? 'left' : 'right' }
+        out.update('low' => (crop['min'][1] + a[2]).round(1), 'high' => (crop['max'][1] + a[2]).round(1)) if crop
+        out
+      end
+
+      def spread(box, from, along, more)
+        ends = (0..7).map { |i| (box.corner(i) - from).dot(along) }
+        [ends.min - more, ends.max + more]
       end
 
       # A scene for LayOut, once the section stays. Only for the section on screen: the scene takes the view as it is.

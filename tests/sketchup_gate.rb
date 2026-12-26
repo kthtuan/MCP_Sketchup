@@ -128,6 +128,15 @@ module AISketchBridgeGate
       check.call('section by hand: hatched, shown in its scene, kept on rebuild',
                  first['shown_in_scenes'] == ['Gate Other Name'] && !again.key?('shown_in_scenes') && again['scale'] == 75 && first['materials'].any?, [first, again])
 
+      # Cropping a plane that is already there, and a plan turned upright on its crop.
+      tight = b.update_section(model, t.merge('name' => 'Gate Hand', 'crop_mm' => [[0, 0], [1500, 1000]]))
+      check.call('section by hand: cropped, its scene reframed', tight['paper_size_mm'] == [20.0, 13.3] && tight['scene_reframed'] == 'Gate Other Name' && !model.active_view.camera.perspective?, tight)
+      wide = b.update_section(model, t.merge('name' => 'Gate Hand', 'crop_mm' => []))
+      check.call('section by hand: crop taken away', !wide.key?('crop_size_mm') && hand.get_attribute(b::SECTION_DICT, 'crop').nil?, wide)
+      turned = b.create_section(model, t.merge('name' => 'Gate Turned Plan', 'kind' => 'plan', 'elevation_mm' => 0, 'crop_mm' => [[0, 0], [3000, 1000]], 'rotate_deg' => 90, 'scale' => 50))
+      camera = model.active_view.camera
+      check.call('plan: turned 90 degrees, west is up, centred on the crop', turned['paper_size_mm'] == [60.0, 20.0] && camera.up.samedirection?([-1, 0, 0]) && camera.target.distance([1500.mm, 500.mm, 1200.mm]) < 1.mm, [camera.up.to_a, camera.target.to_a, turned])
+
       # 7. Walls from a list of parts, then the model held against the plan they were built from.
       wall = ->(id, x0, x1, y0, y1) { { 'id' => id, 'type' => 'wall', 'storey' => 1, 'x_from' => x0, 'x_to' => x1, 'y_from' => y0, 'y_to' => y1 } }
       house = b.create_walls(model, t.merge('parent_group' => 'Gate_House', 'origin_mm' => [10_000, 0], 'storeys' => [{ 'storey' => 1, 'base_mm' => 0, 'top_mm' => 3000 }], 'parts' => [
