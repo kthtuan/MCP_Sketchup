@@ -563,26 +563,38 @@ function frameSide(s, p) {
   s.appendChild(el('p', { 'class': 'muted', text: 'Cạnh có tên khung là phía trên của bản vẽ. Xoay khung chỉ xoay góc nhìn, mô hình đứng yên.' }));
   sectionButtons(s, p, Object.assign({ base: doc.storeys.find(function (f) { return f.storey === p.storey; }).base_mm }, p));
 }
+var scenes = [];
+function sceneNames(list) { scenes = list; if (picked) side(); }
+function placed(p) { return JSON.stringify([p.at, p.size, p.angle]); }
 function sectionButtons(s, p, data) {
   if (!inSketchUp) return;
-  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Cắt trong SketchUp', onclick: function () { say('Đang cắt...'); sketchup.cut(JSON.stringify(data)); } }), el('button', { text: 'Tạo scene', onclick: function () { sketchup.cut_scene(p.id); } }), el('button', { text: 'Hiện lại cả nhà', onclick: function () { sketchup.uncut(); say(''); } }), el('button', { text: 'Xóa section', onclick: function () { sketchup.drop_cut(p.id); } })]));
+  if (p.own) {
+    var sel = el('select', { 'aria-label': 'Scene', onchange: function () { keep(); if (sel.value) p.scene = sel.value; else delete p.scene; changed(); } }); sel.appendChild(el('option', { value: '', text: 'Chưa có' }));
+    scenes.forEach(function (n) { sel.appendChild(el('option', { value: n, text: n, selected: n === p.scene ? '' : false })); });
+    s.appendChild(el('label', { 'class': 'row' }, [el('span', { text: 'Scene' }), sel]));
+    s.appendChild(el('p', { 'class': 'muted', text: 'Section này có sẵn trong file. Chọn scene đang dùng nó để hatch hiện trong scene đó.' }));
+  }
+  if (p.was && p.was === placed(p)) data = Object.assign({ keep_view: true }, data);
+  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Cắt trong SketchUp', onclick: function () { say('Đang cắt...'); sketchup.cut(JSON.stringify(data)); } }), el('button', { text: 'Tạo scene', onclick: function () { sketchup.cut_scene(p.id); } }), el('button', { text: 'Hiện lại cả nhà', onclick: function () { sketchup.uncut(); say(''); } }), el('button', { text: p.own ? 'Gỡ hatch' : 'Xóa section', onclick: function () { sketchup.drop_cut(p.id); } })]));
   s.appendChild(el('p', { 'class': 'muted', text: 'SketchUp đặt section đúng chỗ này và tô hatch. Sửa nhà, dời hoặc đổi khung rồi thì bấm lại để cập nhật.' }));
-  s.appendChild(el('p', { 'class': 'muted', text: 'Tạo scene khi mặt cắt đã chốt, để đưa sang LayOut. Có scene rồi thì đừng Ctrl+Z lùi qua lúc cắt: SketchUp 2025 có thể không lưu được file. Muốn bỏ thì bấm Xóa section.' }));
+  s.appendChild(el('p', { 'class': 'muted', text: 'Tạo scene khi mặt cắt đã chốt, để đưa sang LayOut. Có scene rồi thì đừng Ctrl+Z lùi qua lúc cắt: SketchUp 2025 có thể không lưu được file. Muốn bỏ thì bấm ' + (p.own ? 'Gỡ hatch.' : 'Xóa section.') }));
 }
 // Section planes that were already in the file, now lines and frames here.
 function sectionsTaken(data) {
-  var last = null, before = doc.cuts.length + doc.frames.length; if (data.list.length) keep();
+  var last = null, got = 0; if (data.list.length) keep();
   data.list.forEach(function (r) {
+    // Undo in SketchUp may have cut the link of one that is here already.
+    ['cuts', 'frames'].forEach(function (k) { doc[k] = doc[k].filter(function (q) { return q.title !== r.title; }); });
     if (r.size) {
       var f = doc.storeys.filter(function (q) { return q.base_mm < r.z; }).sort(function (a, b) { return b.base_mm - a.base_mm; })[0]; if (!f || r.z - f.base_mm > 10000) { data.skipped++; return; }
-      doc.frames.push(last = { id: r.id, name: r.title, title: r.title, storey: f.storey, at: r.at, size: r.size, angle: r.angle, cut: round(r.z - f.base_mm), scale: r.scale || 100 });
+      got++; doc.frames.push(last = { id: r.id, name: r.title, title: r.title, storey: f.storey, at: r.at, size: r.size, angle: r.angle, cut: round(r.z - f.base_mm), scale: r.scale || 100 }); if (r.own) { last.own = true; if (!r.cropped) last.was = placed(last); } if (r.scene && r.own) last.scene = r.scene;
     } else {
       var n = 0; while (doc.cuts.some(function (q) { return q.name === letter(n); })) n++; var c = { id: r.id, name: letter(n), title: r.title, a: r.a, b: r.b, look: r.look };
-      ['low', 'high', 'scale'].forEach(function (k) { if (r[k] != null) c[k] = r[k]; }); doc.cuts.push(last = c);
+      ['low', 'high', 'scale', 'own'].concat(r.own ? 'scene' : []).forEach(function (k) { if (r[k] != null) c[k] = r[k]; }); got++; doc.cuts.push(last = c);
     }
   });
   if (last) { if (last.size) floor = last.storey; use('select'); picked = last.id; changed(); } else if (data.list.length) past.pop();
-  say('Đã lấy ' + (doc.cuts.length + doc.frames.length - before) + ' section vào bảng.' + (data.skipped ? ' Bỏ qua ' + data.skipped + ' section nghiêng, nhìn lên hoặc nằm dưới tầng thấp nhất.' : ''), !last);
+  say('Đã lấy ' + got + ' section vào bảng.' + (data.skipped ? ' Bỏ qua ' + data.skipped + ' section nghiêng, nhìn lên hoặc nằm dưới tầng thấp nhất.' : ''), !last);
 }
 function gridSide(s, p) {
   s.appendChild(el('h2', { text: 'Trục ' + p.id }));
