@@ -697,8 +697,10 @@ document.addEventListener('keydown', function (e) {
   if (e.key === 'Delete' && picked) return remove(find(picked));
   // By the place of the key: Vietnamese typing turns some letters into others.
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.code === 'KeyR' && tool === 'wall') return turnRect(!rect);
-  if (KEYS[e.code]) { marks = null; return use(KEYS[e.code]); }
+  // What such typing sends itself may have no place at all, only the letter: W comes as ư.
+  var place = e.code || 'Key' + ({ 'ư': 'W', 'đ': 'D' }[e.key.toLowerCase()] || e.key.toUpperCase());
+  if (place === 'KeyR' && tool === 'wall') return turnRect(!rect);
+  if (KEYS[place]) { marks = null; return use(KEYS[place]); }
   var to = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key], q = to && tool === 'select' && !drag && picked && find(picked);
   if (q && !q.size && !q.look) { e.preventDefault(); keep(); var by = e.shiftKey ? 100 : 10; move(q, to[0] * by, to[1] * by, JSON.parse(JSON.stringify(q))); changed(); }
 });
