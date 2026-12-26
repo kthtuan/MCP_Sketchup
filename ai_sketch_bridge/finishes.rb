@@ -310,6 +310,7 @@ module AISketchBridge
         made.select! { |p| overlap?([p[:at][along], p[:at][2], p[:at][along] + p[:outer].map(&:first).max, p[:at][2] + p[:outer].map(&:last).max], [wall[:box][along], [low, wall[:box][2]].min, *wall[:box].values_at(along + 3, 5)]) } if f['whole']
         raise ArgumentError, 'nothing of this face is free.' if made.empty?
 
+        out[:notes] << 'A facade thinner than 10 mm lets the edges of columns and beams behind it show as dots from afar. Make it 15 mm.' if f['whole'] && thick < 10
         made.each_with_index do |p, i|
           out[:pieces] << p.merge(name: "#{f['id']}#{".#{i + 1}" if i.positive?}", layer: 'walls', storey: level, tag: tag, material: f['material'])
         end

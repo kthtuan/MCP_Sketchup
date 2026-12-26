@@ -113,6 +113,9 @@ check('a facade from below the floor covers the edge of the slab') { box(by.(foo
 plinth = F.read([], [{ 'id' => 'P', 'storey' => 'LVL-01', 'wall' => 'W1', 'side' => 'front', 'base_mm' => -400, 'height_mm' => 400 }.merge(stone)], FACADE + up, two)
 check('and the strip below the floor alone') { box(by.(plinth, 'P')).values_at(2, 5) == [-400, 0] }
 
+thin = F.read([], [{ 'id' => 'F', 'storey' => 'LVL-01', 'wall' => 'W1', 'side' => 'front' }.merge(stone, 'thick_mm' => 5)], FACADE, two)
+check('a thin facade is reported') { thin[:notes].size == 1 && sides[:notes].empty? }
+
 # An L-shaped house: the wing goes back at x = 6000, a wall is half outside and half in a room, a beam runs on over the wing.
 ell = [solid('A', 'wall', 0, 6000, 0, 200, 0, 3000), solid('B', 'wall', 0, 200, 200, 8000, 0, 3000), solid('C', 'wall', 5800, 6000, 200, 8000, 0, 2700), solid('D', 'wall', 6000, 9000, 4000, 4200, 0, 2700),
        solid('E', 'wall', 0, 9000, 8000, 8200, 0, 3000), solid('G', 'wall', 8800, 9000, 4200, 8000, 0, 3000), solid('BE', 'beam', 5800, 6000, 200, 8000, 2700, 3000), solid('BF', 'beam', 6000, 9000, 4000, 4200, 2700, 3000)]
