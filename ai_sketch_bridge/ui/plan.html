@@ -524,7 +524,7 @@ cv.addEventListener('pointerdown', function (e) {
   finish();
 });
 // SketchUp builds up to a kilometre from its zero. A whole sheet of plans reaches further, its single plans do not.
-function tooFar(pt) { return (Math.abs(pt.x) > 990000 || Math.abs(pt.y) > 990000) && (say(underOf(floor) && !underOf(floor).clip ? 'Chỗ này quá xa gốc nên không dựng được 3D. Bấm Xếp các mặt bằng ở bên phải trước, mặt bằng sẽ về gốc.' : 'Chỗ này cách gốc hơn 1 km, SketchUp không dựng được 3D. Vẽ gần gốc X, Y hơn.', true), true); }
+function tooFar(pt) { return (Math.abs(pt.x) > 990000 || Math.abs(pt.y) > 990000) && (say(underOf(floor) && !underOf(floor).clip ? 'Chỗ này quá xa gốc nên không dựng được 3D. Xếp các mặt bằng vào từng tầng ở bên phải trước, mặt bằng sẽ về gốc.' : 'Chỗ này cách gốc hơn 1 km, SketchUp không dựng được 3D. Vẽ gần gốc X, Y hơn.', true), true); }
 function begin(pt) {
   if (tooFar(pt)) return;
   typed = ''; id('typed').hidden = true;
@@ -978,8 +978,11 @@ function placeUnder(h, d) {
     var b = underBox(); view.s = Math.min((cv.clientWidth - 120) / (b.x_to - b.x_from), (cv.clientHeight - 120) / (b.y_to - b.y_from)); view.x = b.x_from - 60 / view.s; view.y = b.y_to + 60 / view.s;
   }
   if ((doc.under || []).filter(reprint).length) changed();
+  // Opened again with nothing drawn yet: the drawing arrives after the sheet did.
+  if (!d.fresh && view.x === opened && sheetOf(underOf(floor)) === h && !doc.parts.some(here)) whole();
   side(); draw();
 }
+var opened = null;
 function load(file) { if (!file) return; var r = new FileReader(); r.onload = function () { underStart({ kind: 'picture', data: r.result }); underDone({ path: file.name, name: file.name, page: 1, fresh: true }); }; r.readAsDataURL(file); }
 function shiftUnder() { var u = underOf(floor), m = marks; marks = null; keep(); u.x = round(u.x + m[1].x - m[0].x); u.y = round(u.y + m[1].y - m[0].y); say('Đã dời bản lót.'); changed(); }
 function scale() {
@@ -1037,7 +1040,7 @@ id('look').addEventListener('pointerup', function () { id('look').onpointermove 
 
 // ---- called by SketchUp
 function companyTypes(types) { company = types; }
-function setPlan(data) { doc = ready(data); past = []; floor = doc.storeys[0].storey; picked = null; bars(); side(); whole(); fetchAll(); }
+function setPlan(data) { doc = ready(data); past = []; floor = doc.storeys[0].storey; picked = null; bars(); side(); whole(); opened = view.x; fetchAll(); }
 function drawn(text) { if (text) say(text, true); }
 // SketchUp went back or forward one step. Grid lines, section lines and new types show only here, so they stay.
 function follow(data) {

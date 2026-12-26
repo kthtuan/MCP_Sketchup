@@ -54,10 +54,22 @@ module AISketchBridge
       def open(model, path, page = 1)
         path = path_of(path)
         type = File.extname(path).downcase
-        return lines(drawing(model, path)) if LINES.include?(type)
+        return read_once(model, path, 'lines') { |doc| lines(doc) } if LINES.include?(type)
         return pdf(path, page) if type == '.pdf'
 
         picture(path, PICTURES[type])
+      end
+
+      # What the block makes of a drawing, kept beside the drawing itself when that took long to read. A panel that is
+      # opened again then needs neither. What SketchUp read of a DWG is not kept: AutoCAD may do better next time.
+      def read_once(model, path, part)
+        stat = File.stat(path)
+        found = Drawing.recall(path, stat, part)
+        return found if found
+
+        found = yield(drawing(model, path))
+        Drawing.keep(path, stat, part, found) if File.size?(Drawing.kept_at(path, stat, 'drawing'))
+        found
       end
 
       # The file as Drawing reads a DXF, so everything that works on a DXF works on a DWG.
@@ -266,17 +278,19 @@ module AISketchBridge
 
       # The floor plans of a file, kept until another file is looked at.
       def plans(model, path)
-        doc = drawing(model, path_of(path))
-        return @plans[:found] if @plans && @plans[:doc].equal?(doc)
+        path = path_of(path)
+        stat = File.stat(path)
+        key = [path, stat.size, stat.mtime.to_f]
+        return @plans[:found] if @plans && @plans[:key] == key
 
         begin
-          found = SheetPlans.find(doc)
+          found = read_once(model, path, 'plans') { |doc| SheetPlans.find(doc).merge(texts: text?(doc)) }
         rescue ArgumentError => e
           raise unless e.message.start_with?('More than')
 
           raise ArgumentError, 'Bản vẽ quá nhiều nét nên chưa tách được các mặt bằng. Xóa các bản vẽ không cần trong file CAD rồi chọn lại.'
         end
-        @plans = { doc: doc, found: found }
+        @plans = { key: key, found: found }
         found
       end
 
@@ -288,7 +302,7 @@ module AISketchBridge
       def plan_list(model, path)
         found = plans(model, path)
         # Without a single text the order on the sheet is no ground for a guess.
-        blind = found[:plans].size > 1 && !text?(@plans[:doc])
+        blind = found[:plans].size > 1 && !found[:texts]
         floors, named = blind ? [{}, false] : SheetPlans.storeys(found[:plans])
         labels = SheetPlans.labels(found[:plans], floors)
         { 'named' => named, 'blind' => blind, 'plans' => found[:plans].map { |p| { 'title' => p.title, 'size' => [p.box[2] - p.box[0], p.box[3] - p.box[1]].map(&:round), 'floors' => labels[p] || '', 'clip' => p.region.values_at('min_mm', 'max_mm').flatten } } }
@@ -449,8 +463,8 @@ module AISketchBridge
 
       # Yields the layer and the points of every line, block contents included, and texts as [text, height, turn, middle, layer].
       def each_line(doc, &out)
-        walk = lambda do |ents, chain, parent|
-          tp = ->(p) { chain.reverse.reduce(p) { |q, ins| Drawing.transform_point(q, ins, ins[:base]) } }
+        walk = lambda do |ents, chain, move, parent|
+          tp = Drawing.mover(move)
           ents.each do |e|
             layer = e[:layer] == '0' && parent ? parent : e[:layer]
             case e[:type]
@@ -468,12 +482,12 @@ module AISketchBridge
               next if block.nil? || chain.size >= Drawing::MAX_BLOCK_DEPTH
 
               # The picture of a dimension is a block drawn in place.
-              step = e[:type] == 'INSERT' ? e.merge(base: block[:base]) : { p: [0.0, 0.0], sx: 1.0, sy: 1.0, rot: 0.0, base: [0.0, 0.0] }
-              walk.call(block[:entities], chain + [step], layer)
+              here = e[:type] == 'DIMENSION'
+              walk.call(block[:entities], chain + [here ? { sy: 1.0, rot: 0.0 } : e], here ? move : Drawing.moving(move, e, block[:base]), layer)
             end
           end
         end
-        walk.call(doc[:entities], [], nil)
+        walk.call(doc[:entities], [], nil, nil)
       end
 
       def turn(e, from, to)

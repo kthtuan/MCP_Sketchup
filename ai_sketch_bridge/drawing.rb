@@ -18,7 +18,7 @@ module AISketchBridge
     MAX_FILE_BYTES = 64 * 1024 * 1024
     SWEEP_EVERY = 150_000 # entities
     STORE = 'asb-drawings' # folder for drawings that took long to read, under the temporary files of the user
-    STORED = 4
+    STORED = 12 # files, up to three of one drawing: what was read, its lines for the panel, its plans
     MAX_ENTITIES = 2000
     DEFAULT_LIMIT = 500
     MAX_POLY_POINTS = 512
@@ -93,25 +93,30 @@ module AISketchBridge
       # The result of the block, kept on disk while the file stays as it is: opening the panel again in another session
       # reads a large drawing in a moment.
       def stored(path, stat)
-        folder = File.join(Dir.tmpdir, STORE)
-        kept = File.join(folder, "#{Digest::SHA256.hexdigest([path, stat.size, stat.mtime.to_i, AISketchBridge.respond_to?(:extension_version) ? AISketchBridge.extension_version : 0].join('|'))[0, 32]}.bin")
-        begin
-          if File.size?(kept)
-            FileUtils.touch(kept)
-            return Marshal.load(File.binread(kept))
-          end
-        rescue ArgumentError, TypeError, SystemCallError
-          nil # cut short: read again
-        end
-        doc = yield
-        begin
-          FileUtils.mkdir_p(folder)
-          File.binwrite(kept, Marshal.dump(doc)) if doc
-          Dir.glob(File.join(folder, '*.bin')).sort_by { |f| -File.mtime(f).to_f }.drop(STORED).each { |f| File.delete(f) }
-        rescue SystemCallError
-          nil # a full disk is no reason not to show the drawing
-        end
-        doc
+        recall(path, stat, 'drawing') || yield.tap { |doc| keep(path, stat, 'drawing', doc) if doc }
+      end
+
+      def kept_at(path, stat, part)
+        File.join(Dir.tmpdir, STORE, "#{Digest::SHA256.hexdigest([path, stat.size, stat.mtime.to_i, AISketchBridge.respond_to?(:extension_version) ? AISketchBridge.extension_version : 0].join('|'))[0, 32]}-#{part}.bin")
+      end
+
+      def recall(path, stat, part)
+        kept = kept_at(path, stat, part)
+        return unless File.size?(kept)
+
+        FileUtils.touch(kept)
+        Marshal.load(File.binread(kept))
+      rescue ArgumentError, TypeError, SystemCallError
+        nil # cut short: read again
+      end
+
+      def keep(path, stat, part, what)
+        kept = kept_at(path, stat, part)
+        FileUtils.mkdir_p(File.dirname(kept))
+        File.binwrite(kept, Marshal.dump(what))
+        Dir.glob(File.join(File.dirname(kept), '*.bin')).sort_by { |f| -File.mtime(f).to_f }.drop(STORED).each { |f| File.delete(f) }
+      rescue SystemCallError
+        nil # a full disk is no reason not to show the drawing
       end
 
       def clear_cache
@@ -498,6 +503,27 @@ module AISketchBridge
         [ins[:p][0] + x * Math.cos(a) - y * Math.sin(a), ins[:p][1] + x * Math.sin(a) + y * Math.cos(a)]
       end
 
+      # What an insert does to a point of its block, as six numbers, after which outer is done: [a, b, c, d, e, f] with
+      # x = a x + b y + c, y = d x + e y + f. nil moves nothing. Worked out once per insert, not once per point.
+      def moving(outer, ins, base)
+        t = ins[:rot] * Math::PI / 180.0
+        a, b = ins[:sx] * Math.cos(t), -ins[:sy] * Math.sin(t)
+        d, e = ins[:sx] * Math.sin(t), ins[:sy] * Math.cos(t)
+        c, f = ins[:p][0] - a * base[0] - b * base[1], ins[:p][1] - d * base[0] - e * base[1]
+        return [a, b, c, d, e, f] unless outer
+
+        oa, ob, oc, od, oe, of = outer
+        [oa * a + ob * d, oa * b + ob * e, oa * c + ob * f + oc, od * a + oe * d, od * b + oe * e, od * c + oe * f + of]
+      end
+
+      # The step from points of a block to points of the sheet, for what moving gives.
+      def mover(m)
+        return ->(pt) { pt } unless m
+
+        a, b, c, d, e, f = m
+        ->(pt) { x, y = pt; [a * x + b * y + c, d * x + e * y + f] }
+      end
+
       def entity_points(ent)
         case ent[:type]
         when 'LINE' then [ent[:p][0, 2], ent[:p][2, 2]]
@@ -516,6 +542,10 @@ module AISketchBridge
       def bbox_of(points)
         return nil if points.nil? || points.empty?
 
+        if points.size == 2
+          (ax, ay), (bx, by) = points
+          return [ax < bx ? ax : bx, ay < by ? ay : by, ax > bx ? ax : bx, ay > by ? ay : by]
+        end
         xs = points.map(&:first)
         ys = points.map(&:last)
         [xs.min, ys.min, xs.max, ys.max]

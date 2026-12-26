@@ -151,6 +151,13 @@ Dir.mktmpdir do |dir|
   check('a DWG keeps its texts by way of AutoCAD') { U.plan_list(nil, dwg)['plans'].map { |p| p['floors'] } == ['Tầng 1', 'Tầng 2'] }
   U.instance_variable_set(:@dwg, nil)
   check('and is not converted twice') { U.drawing(nil, dwg)[:file]['name'] == 'nha.dwg' && runs == 1 }
+  U.open(nil, dwg)
+  %i[@dwg @plans].each { |v| U.instance_variable_set(v, nil) }
+  U.define_singleton_method(:drawing) { |*| raise 'not needed again' }
+  check('opened again it needs neither AutoCAD nor the drawing') { U.open(nil, dwg)['kind'] == 'lines' && U.plan_list(nil, dwg)['plans'].map { |p| p['floors'] } == ['Tầng 1', 'Tầng 2'] }
+  U.singleton_class.send(:remove_method, :drawing)
+  load File.expand_path('../ai_sketch_bridge/underlay.rb', __dir__)
+  U.define_singleton_method(:autocad) { 'C:/accoreconsole.exe' }
   File.binwrite(dwg, "AC1032 #{dir}")
   U.define_singleton_method(:to_dxf) { |*| nil }
   U.define_singleton_method(:import) { |*| { entities: [], blocks: {}, scale: 1.0 } }
@@ -168,6 +175,13 @@ Dir.mktmpdir do |dir|
     got.zip([254, 100, 354, 0]).all? { |a, b| (a - b).abs < 1e-6 }
   end
   p = [[0, 0], [200, 0], [200, 400], [0, 400], [900, 0]].each_with_index.map { |q, i| [i, q] }
+  turned = [[[300.0, 40.0], 90.0, 1.0, 1.0], [[-20.0, 5.0], 33.0, -1.5, 0.5]].map { |q, a, sx, sy| { p: q, rot: a, sx: sx, sy: sy } }
+  check('a block within a block lands where two steps take it') do
+    d = AISketchBridge::Drawing
+    one = d.mover(d.moving(d.moving(nil, turned[0], [7, 9]), turned[1], [3, 4])).([11, 13])
+    two = d.transform_point(d.transform_point([11, 13], turned[1], [3, 4]), turned[0], [7, 9])
+    one.zip(two).all? { |a, b| (a - b).abs < 1e-6 }
+  end
   loose = [[0, 1], [2, 1], [2, 3], [3, 0]].map { |i, j| ['COT', p[i], p[j]] } + [['COT', p[4], [9, [900, 900]]], ['TUONG', p[0], p[1]]]
   out = U.outlines(loose)
   check('loose edges of a DWG become an outline again') { out.map { |e| [e[:type], e[:layer]] } == [%w[POLYLINE COT], %w[LINE COT], %w[LINE TUONG]] && out[0][:pts] == [[0, 0], [200, 0], [200, 400], [0, 400]] }
