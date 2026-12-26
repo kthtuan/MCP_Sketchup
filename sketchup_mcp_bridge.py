@@ -548,8 +548,7 @@ def read_drawing(
     layer_roles: dict[str, list[str]] | None = None,
     storey: int | None = None,
 ) -> dict:
-    """Read a DXF (ASCII) or DWG drawing on this computer (read-only; a DWG comes without its texts and
-    dimensions, so prefer a DXF when there is one).
+    """Read a DXF (ASCII) or DWG drawing on this computer (read-only; a DWG keeps its texts and dimensions only when AutoCAD is installed there, which the plugin then uses by itself; otherwise prefer a DXF).
 
     mode "recognize" is the first step for a floor plan: it finds walls, doors, windows, columns and
     room names by itself and returns them as a draft in mm, with a list of everything to check with the

@@ -437,8 +437,18 @@ module AISketchBridge
 
         path = path.tr('\\', '/')
         Sketchup.write_default('AISketchBridge', UNDER_PREF, File.dirname(path))
-        send_under(path, 1, true)
-        find_plans(path, false) if Underlay::LINES.include?(File.extname(path).downcase)
+        slowly(path) do
+          send_under(path, 1, true)
+          find_plans(path, false) if Underlay::LINES.include?(File.extname(path).downcase)
+        end
+      end
+
+      # SketchUp stands still while a drawing is read, so the panel says first what it is waiting for.
+      def slowly(path)
+        return yield unless Underlay::LINES.include?(File.extname(path).downcase)
+
+        js('say', File.extname(path).casecmp('.dwg').zero? && Underlay.autocad ? 'Đang nhờ AutoCAD đọc file DWG để giữ chữ. File lớn có thể mất một hai phút, SketchUp sẽ đứng yên.' : 'Đang đọc bản vẽ, SketchUp có thể đứng yên một lúc...')
+        UI.start_timer(0.1, false) { guard { yield } }
       end
 
       # A file with the plans of several floors: the panel lists them. asked: the user wants to see the list again.
@@ -455,16 +465,19 @@ module AISketchBridge
 
       def lay_out(request)
         same_model?
-        js('plansPlaced', { 'path' => request['path'], 'list' => Underlay.lay_out(@model, request['path'], request['floors'], request['parts']) })
+        js('plansPlaced', Underlay.lay_out(@model, *request.values_at('path', 'rows', 'doc')).merge('path' => request['path']))
       end
 
       # asked: the user pressed the button for a file on another computer.
       def load_under(path, page, asked)
         return js('noUnder', { 'path' => path, 'page' => page, 'ask' => true }) if Underlay.elsewhere?(path) && !asked
 
-        send_under(path, page, false)
-      rescue ArgumentError => e
-        js('noUnder', { 'path' => path, 'page' => page, 'why' => e.message })
+        slowly(path) do
+          send_under(path, page, false)
+          js('say', '')
+        rescue ArgumentError => e
+          js('noUnder', { 'path' => path, 'page' => page, 'why' => e.message })
+        end
       end
 
       def send_under(path, page, fresh)

@@ -1,3 +1,5 @@
+require 'digest'
+require 'fileutils'
 require 'json'
 require 'securerandom'
 require 'tmpdir'
@@ -8,7 +10,7 @@ module AISketchBridge
   # Only the path, the place and the scale are kept in the .skp. tests/test_underlay.rb.
   module Underlay
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[LINES PICTURES MAX_SEGMENTS DETAILS MAX_TEXTS MAX_PICTURE ARC_STEP END_GAP CHUNK PDF_PIXELS CHECKS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[LINES PICTURES MAX_SEGMENTS DETAILS MAX_TEXTS MAX_PICTURE ARC_STEP END_GAP CHUNK PDF_PIXELS CONSOLE_SECONDS KEPT_DXF MAX_DXF CHECKS].each { |c| remove_const(c) if const_defined?(c, false) }
     END_GAP = 10 # mm of wall beside a door at the end of its wall
     LINES = %w[.dxf .dwg].freeze
     PICTURES = { '.png' => 'image/png', '.jpg' => 'image/jpeg', '.jpeg' => 'image/jpeg' }.freeze
@@ -19,6 +21,9 @@ module AISketchBridge
     ARC_STEP = 10.0 # degrees
     CHUNK = 60_000  # numbers of one message to the panel
     PDF_PIXELS = 6000
+    CONSOLE_SECONDS = 75 # an AI client waits two minutes for the whole answer
+    KEPT_DXF = 3
+    MAX_DXF = 200 * 1024 * 1024
     # What PlanReader could not settle, as the panel says it. Other lines of its check are for AI clients.
     CHECKS = {
       /\ABreak of (\d+) mm in a wall at x (-?\d+)\.\.(-?\d+), y (-?\d+)\.\.(-?\d+).*/m => 'Tường hở \1 mm ở X \2 đến \3, Y \4 đến \5, chưa thấy cửa.',
@@ -66,10 +71,46 @@ module AISketchBridge
         key = [path, stat.size, stat.mtime.to_f]
         return @dwg[:doc] if @dwg && @dwg[:key] == key
 
-        doc = import(model, path)
+        doc = by_autocad(path, stat) || import(model, path)
         doc[:file] = { 'name' => File.basename(path), 'bytes' => stat.size }
         @dwg = { key: key, doc: doc }
         doc
+      end
+
+      # SketchUp drops every text of a DWG, and with them the names of the plans. AutoCAD on the same computer keeps
+      # them, so it writes a DXF first. nil without AutoCAD, or when that fails: SketchUp reads the file then.
+      def by_autocad(path, stat)
+        console = autocad
+        return unless console
+
+        store = File.join(Dir.tmpdir, 'asb-dwg')
+        FileUtils.mkdir_p(store)
+        kept = File.join(store, "#{Digest::SHA256.hexdigest([path, stat.size, stat.mtime.to_f].join('|'))[0, 32]}.dxf")
+        unless File.size?(kept)
+          Dir.mktmpdir('asb-', store) do |work|
+            to_dxf(console, path, work)
+            FileUtils.mv(File.join(work, 'sheet.dxf'), kept) if File.size?(File.join(work, 'sheet.dxf'))
+          end
+        end
+        return unless File.size?(kept)&.<=(MAX_DXF)
+
+        FileUtils.touch(kept)
+        Dir.glob(File.join(store, '*.dxf')).sort_by { |f| -File.mtime(f).to_f }.drop(KEPT_DXF).each { |f| File.delete(f) }
+        Drawing.parse(File.binread(kept))
+      rescue ArgumentError, SystemCallError
+        nil
+      end
+
+      # The AutoCAD without a window, of the newest version installed.
+      def autocad
+        return unless Gem.win_platform?
+
+        roots = ENV.values_at('ProgramW6432', 'ProgramFiles').compact.uniq.map { |r| r.tr('\\', '/') }
+        roots.flat_map { |r| Dir.glob("#{r}/Autodesk/AutoCAD*/accoreconsole.exe") }.max_by { |f| f[/AutoCAD[^\/]*?(\d{4})/, 1].to_i }
+      end
+
+      def to_dxf(console, path, work)
+        run_hidden({ 'ASB_CONSOLE' => console, 'ASB_DWG' => path, 'ASB_WORK' => work, 'ASB_SECONDS' => CONSOLE_SECONDS.to_s }, script('dwg_to_dxf.ps1'))
       end
 
       # SketchUp reads the DWG into a definition of its own; taking the step back leaves the model as it was.
@@ -239,21 +280,44 @@ module AISketchBridge
         # Without a single text the order on the sheet is no ground for a guess.
         blind = found[:plans].size > 1 && !text?(@plans[:doc])
         floors, named = blind ? [{}, false] : SheetPlans.storeys(found[:plans])
-        { 'named' => named, 'blind' => blind, 'plans' => found[:plans].map { |p| { 'title' => p.title, 'size' => [p.box[2] - p.box[0], p.box[3] - p.box[1]].map(&:round), 'storeys' => floors[p] || [], 'clip' => p.region.values_at('min_mm', 'max_mm').flatten } } }
+        labels = SheetPlans.labels(found[:plans], floors)
+        { 'named' => named, 'blind' => blind, 'plans' => found[:plans].map { |p| { 'title' => p.title, 'size' => [p.box[2] - p.box[0], p.box[3] - p.box[1]].map(&:round), 'floors' => labels[p] || '', 'clip' => p.region.values_at('min_mm', 'max_mm').flatten } } }
       end
 
-      # floors: [[storey, number of the plan in the list], ...] as the user left them. Returns one underlay per storey.
-      def lay_out(model, path, floors, parts)
+      # rows: [{ 'floors' => what the user wrote ("Hầm B2", "5-33"), 'clip' => the part of the file }, ...], doc: the panel as it is.
+      # Returns the storeys the panel needs and one underlay per storey, or the row that is wrong and why.
+      def lay_out(model, path, rows, doc)
         found = plans(model, path)
         raise ArgumentError, "Bản vẽ xoay nghiêng #{found[:turn].abs.round(1)} độ. Xoay thẳng trong file gốc rồi chọn lại." if found[:turn].abs > 0.05
 
-        chosen = floors.map { |storey, i| [storey, found[:plans].fetch(i)] }
-        below = parts.group_by { |p| p['storey'] }.transform_values { |list| SheetPlans.of_parts(list) }.compact
+        taken = {}
+        rows.each_with_index do |row, i|
+          floors = SheetPlans.read_floors(row['floors'])
+          return { 'row' => i, 'why' => "Không hiểu \"#{row['floors']}\". Ghi như Hầm B1, Trệt, Tầng 2, 5-33, Mái, hoặc để trống." } unless floors
+
+          floors.each do |f|
+            return { 'row' => i, 'why' => "#{SheetPlans.floor_name(f)} đang có hai mặt bằng (số #{taken[f] + 1} và #{i + 1})." } if taken[f]
+
+            taken[f] = i
+          end
+        end
+        raise ArgumentError, 'Ghi tầng cho ít nhất một mặt bằng.' if taken.empty?
+
+        storeys, at = SheetPlans.stack(taken.keys, doc['storeys'], fresh?(doc, path))
+        drawn = rows.map { |row| found[:plans].find { |p| p.region.values_at('min_mm', 'max_mm').flatten == row['clip'] } || SheetPlans.marked(found, row['clip']) }
+        chosen = taken.map { |f, i| [at[f], drawn[i]] }.sort_by(&:first)
+        below = doc['parts'].group_by { |p| p['storey'] }.transform_values { |list| SheetPlans.of_parts(list) }.compact
         spots = SheetPlans.place(chosen, below)
-        chosen.sort_by(&:first).map do |storey, plan|
+        list = chosen.map do |storey, plan|
           (x, y), sure = spots[plan]
           { 'storey' => storey, 'x' => x.round(1), 'y' => y.round(1), 'mm' => found[:ratio], 'clip' => plan.region.values_at('min_mm', 'max_mm').flatten, 'title' => plan.title, 'sure' => sure }
         end
+        { 'storeys' => storeys, 'list' => list }
+      end
+
+      # Nothing hangs on the storeys of the panel yet, so they may be numbered anew.
+      def fresh?(doc, path)
+        doc['parts'].empty? && (doc['frames'] || []).empty? && (doc['under'] || []).all? { |u| u['path'] == path && !u['clip'] }
       end
 
       # A door that reaches the end of its wall would be refused, and the whole floor with it: it gives up the last
@@ -439,13 +503,17 @@ module AISketchBridge
         nil
       end
 
+      def script(name)
+        "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"#{File.join(EXTENSION_ROOT, 'ui', name).tr('/', '\\')}\""
+      end
+
       # One page as a picture, drawn by Windows itself.
       def pdf(path, page)
         raise ArgumentError, 'Trên Mac, xuất trang PDF ra PNG rồi chọn ảnh đó.' unless Gem.win_platform?
 
         stem = File.join(Dir.tmpdir, "asb_#{SecureRandom.hex(12)}")
         run_hidden({ 'ASB_PDF' => path, 'ASB_PAGE' => page.to_i.to_s, 'ASB_PIXELS' => PDF_PIXELS.to_s, 'ASB_OUT' => stem },
-                   "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"#{File.join(EXTENSION_ROOT, 'ui', 'pdf_page.ps1').tr('/', '\\')}\"")
+                   script('pdf_page.ps1'))
         told = File.file?("#{stem}.json") ? JSON.parse(File.read("#{stem}.json", encoding: 'UTF-8')) : {}
         unless told['width'] && File.size?("#{stem}.png")
           raise ArgumentError, told['error'] == 'password' ? 'PDF này có mật khẩu.' : 'Windows không mở được PDF này. Xuất trang cần lót ra PNG rồi chọn ảnh.'

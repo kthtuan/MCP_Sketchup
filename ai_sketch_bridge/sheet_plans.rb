@@ -6,7 +6,7 @@ module AISketchBridge
   # tests/test_sheet_plans.rb. Everything here is a suggestion the user or the AI client can change.
   module SheetPlans
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[NOT_FLOORS EXTRA FALSE_FRIENDS NUMBER TITLE_REACH BIN NEAR ENOUGH CLEAR SCATTER Plan].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[NOT_FLOORS EXTRA FALSE_FRIENDS NUMBER TITLE_REACH BIN NEAR ENOUGH CLEAR SCATTER SLAB HIGH Plan].each { |c| remove_const(c) if const_defined?(c, false) }
     # Words of titles, without accents. A drawing of these is no floor plan.
     NOT_FLOORS = /MAT (DUNG|CAT|BEN)|CHI TIET|TRICH DOAN|PHOI CANH|SO DO|ELEVATION|SECTION|DETAIL/
     # A plan of a floor, but not the one that shows its walls and doors best.
@@ -20,6 +20,8 @@ module AISketchBridge
     NEAR = 30.0          # mm, walls and columns this close lie over one another
     ENOUGH = 0.4         # share of the smaller plan that has to fit
     SCATTER = 100_000.0  # mm, the pieces of a floor that holds little more than columns lie this near its title
+    SLAB = 120.0         # mm between the walls of two storeys
+    HIGH = 3480.0        # mm, walls of a storey nobody gave a height
     CLEAR = 0.9          # a second place that fits nearly as well makes the first a guess
 
     # box, walls and columns in mm of the sheet, title as written, floors: ranks from the title (0 = ground floor).
@@ -36,7 +38,8 @@ module AISketchBridge
         turn = PlanReader.main_angle(raw[:segs].select { |s| layers[s.layer] })
         flat = PlanReader.square(raw, scale, turn)
         walls = PlanReader.find_walls(PlanReader.wall_lines(flat, layers))
-        { plans: walls.empty? ? [] : of_sheet(walls, flat, doc[:scale] / scale, turn), ratio: scale / doc[:scale], turn: turn }
+        { plans: walls.empty? ? [] : of_sheet(walls, flat, doc[:scale] / scale, turn), ratio: scale / doc[:scale], turn: turn,
+          walls: walls.map(&:rect), columns: PlanReader.find_columns(flat) }
       end
 
       # The plans among walls that PlanReader has found already.
@@ -108,6 +111,80 @@ module AISketchBridge
         out
       end
 
+      # What each plan is called in the list of the panel: { plan => "Tầng 5-33" }. floors: as storeys gives them.
+      def labels(plans, floors)
+        told = []
+        guess = floors.keys.none? { |p| p.floors.any? }
+        floors.to_h do |p, numbers|
+          own = guess ? numbers : p.floors - told
+          told += own
+          [p, label(own)]
+        end.compare_by_identity
+      end
+
+      def label(floors)
+        up, other = floors.sort.partition { |f| f.is_a?(Integer) && f.between?(1, 89) }
+        runs = up.slice_when { |a, b| b != a + 1 }.map { |r| r.size > 1 ? "#{r[0]}-#{r[-1]}" : r[0].to_s }
+        (other.map { |f| floor_name(f) } + (runs.any? ? ["Tầng #{runs.join(', ')}"] : [])).join(', ')
+      end
+
+      def floor_name(floor)
+        { 0 => 'Trệt', 0.5 => 'Lửng', 90 => 'Sân thượng', 99 => 'Mái' }[floor] || (floor.negative? ? "Hầm B#{-floor}" : "Tầng #{floor}")
+      end
+
+      # What the user wrote as floors, ranks as in floors: "Hầm B2", "B1", "Tầng 4", "4", "5-33", "2, 4". [] for a plan that is not
+      # used, nil for what is no floor.
+      def read_floors(text)
+        words = plain(text).strip
+        return [] if words.empty? || words.match?(/\ABO( QUA)?\z|\A-\z/)
+
+        words.split(/[,;]/).map(&:strip).reject(&:empty?).reduce([[], nil]) do |(out, name), part|
+          name = 'HAM' if part.match?(/\bHAM\b|BASEMENT|\AB\s*\d/)
+          name = 'TANG' if part.match?(/\b(TANG|LAU)\b|\A[TL]\s*\d/)
+          low, high = part.match(/\A(?:(?:TANG|LAU|HAM|BASEMENT|LEVEL|FLOOR)\s*)?(?:[BTFL]\s*)?(\d{1,2})(?:\s*(?:-|DEN|TO)\s*(?:TANG|LAU|HAM)?\s*[BTFL]?\s*(\d{1,2}))?\z/)&.captures
+          if low
+            numbers = [low, high || low].map(&:to_i).minmax
+            return nil unless numbers[0] >= 1 && numbers[1] <= 60
+
+            found = (numbers[0]..numbers[1]).map { |n| name == 'HAM' ? -n : n }
+          else
+            # A word that stands for one floor. "Tầng ABC" and "Phòng 2" are none.
+            found = part.match?(/\d/) ? [] : floors(part)
+          end
+          return nil if found.empty?
+
+          [out | found, name]
+        end.first
+      end
+
+      # The storeys the panel needs for these floors, from the lowest up, and which number each floor has there:
+      # [storeys, { floor => storey }]. fresh: nothing is drawn, so numbers start again at the lowest. Else what is there
+      # keeps its number and level, and only what is missing comes in.
+      def stack(floors, storeys, fresh)
+        known = {}
+        storeys.each { |s| f = read_floors(s['name']) and f.size == 1 and known[f[0]] ||= s }
+        fresh &&= known.size == storeys.size
+        known = {} if fresh && floors.include?(0) && !known.key?(0)
+        all = floors | known.keys
+        ground = all.include?(0)
+        rank = ->(f) { f == 0.5 && !ground ? 1.5 : f }
+        whole = all.select { |f| f.is_a?(Integer) && f < 90 }
+        whole << (ground ? 0 : 1) if whole.any? { |f| f > (ground ? 0 : 1) } || whole.any?(&:negative?)
+        all |= (whole.min..whole.max).to_a - (ground ? [] : [0]) if fresh && whole.any?
+        order = all.sort_by(&rank)
+        return renumbered(order, known) if fresh
+
+        list = storeys.map(&:dup)
+        order.each { |f| known[f] ||= between(list, order.select { |q| known[q] }, known, f, rank) }
+        [list.sort_by { |s| s['base_mm'] }, floors.to_h { |f| [f, known[f]['storey']] }]
+      end
+
+      # A part of the sheet the user marked by hand, as a plan.
+      def marked(found, clip)
+        box = clip.map { |v| v * found[:ratio] }
+        Plan.new(box, *%i[walls columns].map { |k| found[k].select { |r| inside?(r, box) } }, nil, [], false, { 'min_mm' => clip[0, 2], 'max_mm' => clip[2, 2] })
+      end
+
       # How far plan has to move to lie over base, and how sure that is: [[dx, dy], sure].
       def shift(base, plan)
         moves = column_moves(base, plan) + wall_moves(base, plan)
@@ -175,6 +252,44 @@ module AISketchBridge
       end
 
       private
+
+      # Storeys 1, 2, 3 from the lowest. The first floor above ground keeps its level, basements go down from it.
+      def renumbered(order, known)
+        raise ArgumentError, 'Bảng 2D giữ tối đa 60 tầng, kể cả hầm.' if order.size > 60
+
+        zero = order.index { |f| f >= 0 } || order.size
+        high = ->(f) { known[f] ? known[f]['top_mm'] - known[f]['base_mm'] : HIGH }
+        list = Array.new(order.size)
+        top = nil
+        (zero...order.size).each do |i|
+          base = known[order[i]]&.fetch('base_mm')
+          base = top ? top + SLAB : 0.0 if base.nil? || (top && base < top)
+          list[i] = [base, top = base + high.(order[i])]
+        end
+        over = list[zero]&.first || 0.0
+        (zero - 1).downto(0) { |i| t = over - SLAB; list[i] = [over = t - high.(order[i]), t] }
+        out = order.each_with_index.map { |f, i| { 'storey' => i + 1, 'name' => known[f] ? known[f]['name'] : floor_name(f), 'base_mm' => list[i][0], 'top_mm' => list[i][1] } }
+        [out, order.each_with_index.to_h { |f, i| [f, i + 1] }]
+      end
+
+      # A storey for a floor the panel does not have, put into list next to its neighbours.
+      def between(list, there, known, floor, rank)
+        under = there.select { |f| rank.(f) < rank.(floor) }.max_by(&rank)
+        over = there.select { |f| rank.(f) > rank.(floor) }.min_by(&rank)
+        under = known[under] if under
+        over = known[over] if over
+        under ||= list.max_by { |s| s['base_mm'] } unless over
+        base = under ? under['top_mm'] + SLAB : over['base_mm'] - SLAB - HIGH
+        top = over ? [over['base_mm'] - SLAB, base + HIGH].min : base + HIGH
+        raise ArgumentError, "Giữa #{under['name']} và #{over['name']} không còn chỗ cho #{floor_name(floor)}. Sửa cao độ hai tầng này trước." if top - base < 300
+
+        used = list.map { |s| s['storey'] }
+        number = ((used.max + 1)..60).first || (1..60).find { |n| !used.include?(n) }
+        raise ArgumentError, 'Bảng 2D giữ tối đa 60 tầng, kể cả hầm.' unless number
+
+        list << (made = { 'storey' => number, 'name' => floor_name(floor), 'base_mm' => base, 'top_mm' => top })
+        made
+      end
 
       # A car park or a shop floor has cores and columns far apart and no wall that ties them together. Its pieces are
       # brought together under the title that no plan has taken: each goes to the nearest title below it (or above it,

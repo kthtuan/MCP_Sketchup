@@ -51,7 +51,7 @@ module AISketchBridge
         mode == 'summary' ? summary(doc) : extract(doc, request)
       end
 
-      # A DWG is read by SketchUp itself, which leaves its texts and dimensions out.
+      # A DWG goes through AutoCAD when it is installed. Else SketchUp reads it, which leaves its texts and dimensions out.
       def open_file(path)
         return load(validate_path(path)) unless path.is_a?(String) && File.extname(path.strip).casecmp('.dwg').zero?
 

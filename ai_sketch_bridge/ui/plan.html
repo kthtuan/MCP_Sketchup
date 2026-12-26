@@ -27,7 +27,7 @@
   #kinds label { display: block; margin-bottom: 4px; color: #5d6a73; }
   #kinds select { width: 100%; padding: 4px 2px; border: 1px solid #aab4bb; border-radius: 4px; background: #fff; }
   #kinds button { width: 100%; margin-top: 6px; }
-  aside { width: 262px; overflow: auto; border-left: 1px solid #d3d9dd; padding: 10px 12px; }
+  aside { width: 290px; overflow: auto; border-left: 1px solid #d3d9dd; padding: 10px 12px; }
   aside h2 { font-size: 13px; margin: 14px 0 6px; }
   aside h2:first-child { margin-top: 0; }
   .row { display: grid; grid-template-columns: 1fr 128px; align-items: center; gap: 6px; margin: 5px 0; }
@@ -38,9 +38,17 @@
   .muted { color: #5d6a73; margin: 6px 0; line-height: 1.4; }
   @media (max-width: 700px) { #room { flex-direction: column; } nav { width: auto; border-right: 0; border-bottom: 1px solid #d3d9dd; } #tools { display: flex; flex-wrap: wrap; } #tools button { width: auto; } #sheet { min-height: 160px; } aside { width: auto; height: 38%; border-left: 0; border-top: 1px solid #d3d9dd; } }
   footer { display: flex; align-items: center; gap: 4px; padding: 6px 10px; background: #fff; border-top: 1px solid #d3d9dd; }
-  footer .gap { flex: 1; }
-  #say { color: #3d4a53; }
-  #say.bad { color: #a3261b; }
+  #floors { display: flex; gap: 4px; min-width: 0; overflow-x: auto; }
+  #floors button { flex: none; }
+  #say { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); padding: 7px 14px; border-radius: 6px; background: #243B4A; color: #fff; text-align: center; line-height: 1.4; pointer-events: none; }
+  #say.bad { background: #a3261b; font-weight: 600; }
+  #begin { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); width: 330px; max-width: calc(100% - 24px); padding: 18px 20px; background: #fff; border: 1px solid #d3d9dd; border-radius: 8px; box-shadow: 0 4px 18px rgba(31,42,51,.12); text-align: center; }
+  #begin b { font-size: 15px; }
+  #begin button { width: 100%; margin-top: 8px; padding: 9px; }
+  .floor { margin: 0 -6px 4px; padding: 6px; border: 1px solid transparent; border-radius: 6px; }
+  .floor.wrong { border-color: #a3261b; background: #fdf0ee; }
+  .floor .bad { margin: 4px 0 0; color: #a3261b; }
+  p.bad { color: #a3261b; }
   #typed { position: absolute; pointer-events: none; padding: 2px 6px; background: #243B4A; color: #fff; border-radius: 3px; }
   #look { position: absolute; right: 10px; bottom: 10px; width: 300px; height: 220px; background: #eef1f3; border: 1px solid #aab4bb; border-radius: 6px; overflow: hidden; }
   #look span { position: absolute; left: 8px; top: 5px; color: #3d4a53; }
@@ -61,10 +69,12 @@
     <div id="kinds"><label for="kind">Loại</label><select id="kind"></select><button id="editKind">Sửa loại</button></div>
   </nav>
   <div id="sheet"><canvas id="c" tabindex="0" aria-label="Mặt bằng"></canvas><div id="typed" hidden></div>
+    <div id="begin" hidden><b>Tầng này chưa có gì</b><button id="beginDraw" class="main">Vẽ tường ngay trên bảng</button><button id="beginUnder">Nạp bản vẽ DWG, DXF, PDF để vẽ theo</button></div>
+    <div id="say" role="status" hidden></div>
     <div id="look" hidden><canvas id="v"></canvas><span>Xem thử 3D (kéo để xoay)</span></div></div>
   <aside id="side"></aside>
 </div>
-<footer><div id="floors" role="tablist" aria-label="Tầng"></div><button id="addFloor" title="Thêm tầng">+</button><span class="gap"></span><span id="say" role="status"></span></footer>
+<footer><div id="floors" role="tablist" aria-label="Tầng"></div><button id="addFloor" title="Thêm tầng">+</button></footer>
 <script>
 'use strict';
 // One list of parts in mm, the same that create_walls takes: the panel draws it, SketchUp builds it, AI reads it.
@@ -97,7 +107,7 @@ function ready(data) {
   return out;
 }
 var doc = starter(), floor = 1, tool = 'select', chosen = { wall: 'Tường 200', column: 'Cột 200x200', beam: 'Dầm 200x400', slab: 'Sàn 120', door: 'Cửa 900x2200', window: 'Sổ 1200x1400' };
-var picked = null, start = null, mouse = null, typed = '', past = [], drag = null, sheets = {}, marks = null, spin = 0.7;
+var picked = null, start = null, mouse = null, typed = '', past = [], drag = null, sheets = {}, marks = null, pressed = null, spin = 0.7;
 var cv = document.getElementById('c'), g = cv.getContext('2d'), view = { x: -1500, y: 7500, s: 0.06 };
 function id(n) { return document.getElementById(n); }
 function el(tag, attrs, kids) {
@@ -106,7 +116,10 @@ function el(tag, attrs, kids) {
   (kids || []).forEach(function (k) { e.appendChild(k); });
   return e;
 }
-function say(text, bad) { var s = id('say'); s.textContent = text || ''; s.className = bad ? 'bad' : ''; }
+// The bar on the sheet: what just happened, else what to do with the tool in hand.
+var HINTS = { wall: 'Bấm điểm đầu rồi điểm cuối của tường, hoặc giữ chuột kéo.', beam: 'Bấm điểm đầu rồi điểm cuối, hoặc giữ chuột kéo. Dầm vẽ ở đây đỡ nền của tầng này.', slab: 'Bấm hai góc đối diện, hoặc giữ chuột kéo. Sàn vẽ ở đây là nền của tầng này.',
+  column: 'Bấm chỗ đặt cột.', door: 'Bấm lên một bức tường để đặt cửa đi.', window: 'Bấm lên một bức tường để đặt cửa sổ.', grid: 'Bấm để đặt trục đứng, giữ Alt để đặt trục ngang.', cut: 'Bấm hai điểm để vẽ đường cắt.', frame: 'Bấm hai góc của vùng muốn thấy trên bản vẽ.' };
+function say(text, bad) { var s = id('say'); s.textContent = text || HINTS[tool] || ''; s.className = bad ? 'bad' : ''; s.hidden = !s.textContent; }
 function type(p) { return (doc.types[p.type] || []).find(function (t) { return t.id === p.kind; }); }
 function here(p) { return p.storey === floor; }
 function find(i) { return doc.parts.find(function (p) { return p.id === i; }) || doc.grids.concat(doc.cuts, doc.frames).find(function (p) { return p.id === i; }); }
@@ -328,6 +341,7 @@ function shapeOf(p, fill, stroke, width, dash) {
 function line(x1, y1, x2, y2, color, width, dash) { g.setLineDash(dash || []); g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.strokeStyle = color; g.lineWidth = width || 1; g.stroke(); g.setLineDash([]); }
 function size() { var d = window.devicePixelRatio || 1; cv.width = cv.clientWidth * d; cv.height = cv.clientHeight * d; g.setTransform(d, 0, 0, d, 0, 0); draw(); }
 function draw() {
+  id('begin').hidden = tool !== 'select' || !!offer || !!underOf(floor) || doc.parts.some(here) || doc.grids.length > 0 || doc.cuts.length > 0;
   var W = cv.clientWidth, H = cv.clientHeight, parts = doc.parts.filter(here);
   g.clearRect(0, 0, W, H);
   for (var step = 1000; step * view.s < 14; step *= 5);
@@ -364,6 +378,7 @@ function draw() {
   if (offer) offerDraw();
   plansDraw();
   if (start && mouse) preview();
+  if (marks && marks.plan && marks.length === 1 && mouse) box({ x_from: Math.min(marks[0].x, mouse.x), x_to: Math.max(marks[0].x, mouse.x), y_from: Math.min(marks[0].y, mouse.y), y_to: Math.max(marks[0].y, mouse.y) }, 'rgba(232,163,61,.2)', '#C7861F', 1.5);
   if (marks) marks.forEach(function (m) { g.beginPath(); g.arc(sx(m.x), sy(m.y), 5, 0, 7); g.strokeStyle = '#a3261b'; g.lineWidth = 2; g.stroke(); });
   if (mouse && mouse.snap && tool !== 'select') { g.strokeStyle = '#C7861F'; g.lineWidth = 1.5; g.strokeRect(sx(mouse.x) - 4, sy(mouse.y) - 4, 8, 8); }
   look();
@@ -434,8 +449,10 @@ cv.addEventListener('pointerdown', function (e) {
   cv.focus(); cv.setPointerCapture(e.pointerId);
   if (e.button === 1 || e.button === 2 || e.shiftKey) { drag = { pan: true, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; return; }
   var raw = at(e), pt = snap(raw);
+  if (marks && marks.plan) { marks.push(raw); pressed = { x: e.clientX, y: e.clientY }; if (marks.length === 2) { pressed = null; markPlan(); } return draw(); }
   if (marks) { marks.push(marks.length && marks.move ? pt : underEnd(raw, 12 / view.s) || raw); if (marks.length === 2) { if (marks.move) shiftUnder(); else scale(); } else if (marks.move) say('Bấm nơi điểm đó phải nằm, ví dụ góc tường hoặc giao trục đã vẽ.'); return draw(); }
   if (tool === 'select') {
+    var n = planAt(raw); if (n >= 0) { drag = { pan: true, plan: n, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; return; }
     var h = handleAt(raw); if (h) { var o = find(picked); drag = { p: o, from: JSON.parse(JSON.stringify(o)), at: raw, handle: h, doc: JSON.stringify(doc) }; return; }
     var p = hit(raw); picked = p ? p.id : null;
     if (p) drag = { p: p, from: Object.assign({}, p), at: raw, doc: JSON.stringify(doc) }; else drag = { pan: true, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
@@ -444,7 +461,7 @@ cv.addEventListener('pointerdown', function (e) {
   if (tool === 'grid') { keep(); picked = addGrid(pt, !e.altKey).id; say('Giữ Alt khi bấm để đặt trục ngang.'); return changed(); }
   if (tool === 'column') { keep(); picked = addBox('column', pt).id; return changed(); }
   if (tool === 'door' || tool === 'window') { keep(); var o = addOpening(tool, raw); if (o) { picked = o.id; say(''); changed(); } else past.pop(); return; }
-  if (!start) { start = pt; mouse = pt; typed = ''; say(tool === 'slab' || tool === 'frame' ? 'Bấm góc đối diện.' : 'Bấm điểm cuối, hoặc gõ chiều dài rồi Enter. Esc để dừng.'); return draw(); }
+  if (!start) { start = pt; mouse = pt; pressed = { x: e.clientX, y: e.clientY }; typed = ''; say(tool === 'slab' || tool === 'frame' ? 'Bấm góc đối diện.' : 'Bấm điểm cuối, hoặc gõ chiều dài rồi Enter. Esc để dừng.'); return draw(); }
   finish();
 });
 cv.addEventListener('pointermove', function (e) {
@@ -455,9 +472,15 @@ cv.addEventListener('pointermove', function (e) {
     if (drag.moved || Math.hypot(dx, dy) * view.s > 3) { drag.moved = true; if (drag.handle) pull(drag, raw); else move(drag.p, dx, dy, drag.from); side(); draw(); }
     return;
   }
-  mouse = snap(raw); draw();
+  mouse = marks && marks.plan ? raw : snap(raw); draw();
 });
-cv.addEventListener('pointerup', function () { var d = drag; drag = null; if (d && d.moved) { past.push(d.doc); changed(); } });
+cv.addEventListener('pointerup', function (e) {
+  var d = drag, p = pressed; drag = pressed = null; if (d && d.moved) { past.push(d.doc); changed(); }
+  if (d && d.plan >= 0 && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) { var box = document.querySelectorAll('.floor input')[d.plan]; if (box) { box.focus(); box.select(); } }
+  // Held and pulled: the line ends where the button is let go. Two clicks do the same.
+  if (p && start && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 12) { mouse = snap(at(e)); finish(); if (start) { start = null; id('typed').hidden = true; if (id('say').className !== 'bad') say(''); draw(); } }
+  if (p && marks && marks.length === 1 && marks.plan && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 12) { marks.push(at(e)); markPlan(); draw(); }
+});
 cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 cv.addEventListener('wheel', function (e) {
   e.preventDefault(); var p = at(e), k = Math.exp(-e.deltaY * 0.0015), s = Math.min(Math.max(view.s * k, 0.004), 2);
@@ -490,7 +513,7 @@ function hit(pt) {
 }
 
 // ---- bars and the side panel
-function use(name) { tool = name; start = null; typed = ''; id('typed').hidden = true; if (name !== 'select') picked = null; bars(); side(); draw(); say(name === 'grid' ? 'Bấm để đặt trục đứng, giữ Alt để đặt trục ngang.' : name === 'beam' || name === 'slab' ? 'Dầm, sàn vẽ ở đây là phần đỡ nền của tầng này.' : name === 'cut' ? 'Bấm hai điểm để vẽ đường cắt.' : name === 'frame' ? 'Bấm hai góc của vùng muốn thấy trên bản vẽ.' : ''); }
+function use(name) { tool = name; start = null; typed = ''; id('typed').hidden = true; if (name !== 'select') picked = null; bars(); side(); draw(); say(''); }
 function bars() {
   var box = id('tools'); box.innerHTML = '';
   Object.keys(NAMES).forEach(function (n) {
@@ -499,16 +522,20 @@ function bars() {
   var list = doc.types[tool], sel = id('kind'); sel.innerHTML = ''; id('kinds').hidden = !list;
   (list || []).forEach(function (t) { sel.appendChild(el('option', { value: t.id, text: t.name, selected: chosen[tool] === t.id ? '' : false })); });
   var tabs = id('floors'); tabs.innerHTML = '';
-  doc.storeys.forEach(function (s) { tabs.appendChild(el('button', { role: 'tab', text: s.name || 'Tầng ' + s.storey, 'aria-selected': s.storey === floor, onclick: function () { floor = s.storey; picked = null; start = null; bars(); side(); draw(); } })); tabs.appendChild(document.createTextNode(' ')); });
+  doc.storeys.forEach(function (s) { tabs.appendChild(el('button', { role: 'tab', text: s.name || 'Tầng ' + s.storey, 'aria-selected': s.storey === floor, onclick: function () { floor = s.storey; picked = null; start = null; bars(); side(); draw(); } })); });
+  var on = tabs.querySelector('[aria-selected=true]'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 function field(label, value, set, more) {
   var input = el('input', Object.assign({ type: typeof value === 'string' ? 'text' : 'number', value: value == null ? '' : typeof value === 'number' ? round(value) : value, 'aria-label': label }, more || {}));
   input.addEventListener('change', function () { var v = input.type === 'number' ? (input.value === '' ? null : Number(input.value)) : input.value.trim(); keep(); var why = set(v); if (why) { past.pop(); say(why, true); side(); } else { say(''); changed(); bars(); } });
   return el('label', { 'class': 'row' }, [el('span', { text: label }), input]);
 }
+var unfolded = {};
 function side() {
-  var s = id('side'), p = picked && find(picked); s.innerHTML = '';
+  var s = id('side'), p = picked && find(picked), u = underOf(floor), h = sheetOf(u); s.innerHTML = '';
   if (offer) offerSide(s);
+  // Sorting the plans of a file comes before anything else on this floor.
+  if (!p && h && h.plans && !offer) return underSide(s);
   if (p) return p.look ? cutSide(s, p) : p.size ? frameSide(s, p) : p.axis ? gridSide(s, p) : partSide(s, p);
   var f = doc.storeys.find(function (q) { return q.storey === floor; });
   s.appendChild(el('h2', { text: 'Tầng đang vẽ' }));
@@ -518,16 +545,14 @@ function side() {
   s.appendChild(el('p', { 'class': 'muted', text: 'Có sàn hoặc dầm phía trên thì tường tự dừng dưới sàn, dầm.' }));
   s.appendChild(el('h2', { text: 'Trong tầng này' }));
   var n = {}; doc.parts.filter(here).forEach(function (q) { n[q.type] = (n[q.type] || 0) + 1; });
-  s.appendChild(el('p', { 'class': 'muted', text: Object.keys(n).map(function (k) { return n[k] + ' ' + (NAMES[k] || k).toLowerCase(); }).join(', ') || 'Chưa có gì. Chọn Tường rồi bấm hai điểm để vẽ.' }));
-  if (inSketchUp) {
-    s.appendChild(el('h2', { text: 'Bộ loại cấu kiện' }));
-    s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Lưu bộ loại', onclick: function () { sketchup.save_types(JSON.stringify(doc.types)); } }), el('button', { text: 'Nạp bộ loại', onclick: function () { sketchup.load_types(JSON.stringify(doc.types)); } })]));
-    s.appendChild(el('p', { 'class': 'muted', text: 'Lưu trên ổ mạng thì cả công ty dùng chung một bộ.' }));
-    s.appendChild(el('h2', { text: 'Section có sẵn' }));
-    s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Lấy section trong file', onclick: function () { sketchup.take_sections(JSON.stringify(doc.cuts.concat(doc.frames).map(function (q) { return q.id; }))); } })]));
-    s.appendChild(el('p', { 'class': 'muted', text: 'Section đã đặt trong SketchUp thành đường cắt và khung ở đây, để tô hatch, crop và cập nhật.' }));
-  }
+  s.appendChild(el('p', { 'class': 'muted', text: Object.keys(n).map(function (k) { return n[k] + ' ' + (NAMES[k] || k).toLowerCase(); }).join(', ') || 'Chưa có gì. Chọn một công cụ bên trái để vẽ.' }));
   underSide(s);
+  if (!inSketchUp) return;
+  function more(title, kids) { var d = el('details', { ontoggle: function () { unfolded[title] = d.open; }, open: unfolded[title] ? '' : false }, [el('summary', { text: title })].concat(kids)); s.appendChild(d); }
+  more('Bộ loại cấu kiện', [el('div', { 'class': 'buttons' }, [el('button', { text: 'Lưu bộ loại', onclick: function () { sketchup.save_types(JSON.stringify(doc.types)); } }), el('button', { text: 'Nạp bộ loại', onclick: function () { sketchup.load_types(JSON.stringify(doc.types)); } })]),
+    el('p', { 'class': 'muted', text: 'Lưu trên ổ mạng thì cả công ty dùng chung một bộ.' })]);
+  more('Section có sẵn', [el('div', { 'class': 'buttons' }, [el('button', { text: 'Lấy section trong file', onclick: function () { sketchup.take_sections(JSON.stringify(doc.cuts.concat(doc.frames).map(function (q) { return q.id; }))); } })]),
+    el('p', { 'class': 'muted', text: 'Section đã đặt trong SketchUp thành đường cắt và khung ở đây, để tô hatch, crop và cập nhật.' })]);
 }
 function cutSide(s, p) {
   s.appendChild(el('h2', { text: p.title || 'Mặt cắt ' + p.name + '-' + p.name }));
@@ -641,8 +666,9 @@ id('addFloor').onclick = function () {
   keep(); floor = addStorey(); picked = null; bars(); changed();
 };
 function addStorey() {
-  var l = doc.storeys[doc.storeys.length - 1], n = l.storey + 1, high = l.top_mm - l.base_mm;
-  doc.storeys.push({ storey: n, name: 'Tầng ' + n, base_mm: l.top_mm + 120, top_mm: l.top_mm + 120 + high }); return n;
+  // Basements that came in later have numbers above those of the floors over them.
+  var l = doc.storeys[doc.storeys.length - 1], n = Math.max.apply(0, doc.storeys.map(function (f) { return f.storey; })) + 1, high = l.top_mm - l.base_mm, last = /^Tầng (\d+)$/.exec(l.name || '');
+  doc.storeys.push({ storey: n, name: 'Tầng ' + (last ? +last[1] + 1 : n), base_mm: l.top_mm + 120, top_mm: l.top_mm + 120 + high }); return n;
 }
 id('build').onclick = function () {
   if (inSketchUp) { say('Đang dựng...'); clearTimeout(waiting); return sketchup.build(JSON.stringify(doc), ''); }
@@ -733,7 +759,8 @@ function pickUnder() {
   if (inSketchUp) return sketchup.pick_under();
   var pick = el('input', { type: 'file', accept: 'image/png,image/jpeg', onchange: function () { load(pick.files[0]); } }); pick.click();
 }
-id('loadUnder').onclick = pickUnder;
+id('loadUnder').onclick = id('beginUnder').onclick = pickUnder;
+id('beginDraw').onclick = function () { use('wall'); cv.focus(); };
 function underSide(s) {
   var u = underOf(floor), h = sheetOf(u), ready = h && h.ready;
   s.appendChild(el('h2', { text: 'Bản vẽ lót' }));
@@ -765,45 +792,51 @@ function underSide(s) {
   s.appendChild(all);
 }
 // The plans of a file with several floors: which one goes to which floor, guessed from the titles.
-function plansFound(d) { var h = sheets[d.path + '#1']; if (!h) return; h.plans = h.found = d.plans.map(function (p) { p.to = p.storeys.join(', '); return p; }); h.named = d.named; h.blind = d.blind; picked = null; side(); draw(); say('Tìm thấy ' + d.plans.length + ' mặt bằng, chọn tầng ở bên phải.'); }
-function floorsOf(text) { var out = []; String(text).split(/[,;\s]+/).forEach(function (t) { var m = t.match(/^(\d+)(?:-(\d+))?$/); if (m) for (var i = +m[1]; i <= Math.min(+(m[2] || m[1]), 60); i++) out.push(i); else if (t) out.push(NaN); }); return out; }
+function plansFound(d) { var h = sheets[d.path + '#1']; if (!h) return; h.plans = h.found = d.plans.map(function (p) { p.to = p.floors; return p; }); h.named = d.named; h.blind = d.blind; picked = null; use('select'); say('Tìm thấy ' + d.plans.length + ' mặt bằng. Kiểm tên tầng ở bên phải rồi bấm Xếp vào các tầng.'); }
 function plansSide(s, u, h) {
-  s.appendChild(el('h2', { text: 'File có ' + h.plans.length + ' mặt bằng' }));
-  s.appendChild(el('p', { 'class': 'muted', text: (h.blind ? 'File DWG nạp vào không có chữ nên không biết mặt bằng nào là tầng nào, có thể còn thiếu mặt bằng. Nên lưu cả file thành DXF rồi nạp lại, hoặc tự ghi tầng. ' : h.named ? 'Tầng đoán theo tên bản vẽ. ' : 'File không có tên tầng, đang đoán theo thứ tự trên bản vẽ. ') + 'Ghi 2-4 nếu một mặt bằng dùng cho nhiều tầng, để trống nếu không dùng.' }));
-  var blank = h.plans.filter(function (p) { return !p.title && !p.storeys.length; }).length; if (h.named && blank) s.appendChild(el('p', { 'class': 'bad', text: blank + ' mặt bằng không thấy tên, kiểm lại trước khi xếp.' }));
+  s.appendChild(el('h2', { text: 'Mặt bằng nào là tầng nào?' }));
+  s.appendChild(el('p', { 'class': 'muted', text: (h.blind ? 'File DWG này nạp vào không còn chữ nên chưa biết tầng, có thể sót mặt bằng. Lưu cả file thành DXF rồi nạp lại thì tên tầng tự điền. Hoặc ghi tay: ' : h.named ? 'Đã điền theo tên bản vẽ. ' : 'File không có tên tầng, đang điền theo thứ tự trên bản vẽ. ') + 'Ghi như Hầm B1, Trệt, Tầng 2, 5-33, Mái. Để trống thì bỏ qua.' }));
+  var blank = h.plans.filter(function (p) { return !p.title && !p.own && !p.floors; }).length; if (h.named && blank) s.appendChild(el('p', { 'class': 'bad', text: blank + ' mặt bằng không thấy tên, kiểm lại trước khi xếp.' }));
   h.plans.forEach(function (p, i) {
-    var name = (i + 1) + '. ' + (p.title || 'Không tên'), box = el('input', { type: 'text', value: p.to, 'aria-label': 'Tầng của ' + name, placeholder: 'bỏ qua', onchange: function () { p.to = box.value; } });
+    var name = (i + 1) + '. ' + (p.title || (p.own ? 'Khoanh tay' : 'Không tên')), box = el('input', { type: 'text', value: p.to, 'aria-label': 'Tầng của ' + name, placeholder: 'bỏ qua', onchange: function () { p.to = box.value; }, oninput: function () { if (h.wrong && h.wrong.row === i) { h.wrong = null; say(''); var row = box.closest('.floor'); row.classList.remove('wrong'); row.querySelector('.bad').remove(); draw(); } } });
     box.addEventListener('focus', function () { h.look = i; draw(); }); box.addEventListener('blur', function () { h.look = null; draw(); });
-    s.appendChild(el('label', { 'class': 'row' }, [el('span', { text: name + ' (' + (p.size[0] / 1000).toFixed(1) + ' x ' + (p.size[1] / 1000).toFixed(1) + ' m)' }), box]));
+    var wrong = h.wrong && h.wrong.row === i;
+    s.appendChild(el('div', { 'class': 'floor' + (wrong ? ' wrong' : '') }, [el('label', { 'class': 'row' }, [el('span', { text: name + ' (' + (p.size[0] / 1000).toFixed(1) + ' x ' + (p.size[1] / 1000).toFixed(1) + ' m)' }), box])].concat(wrong ? el('p', { 'class': 'bad', text: h.wrong.why }) : [])));
   });
   s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Xếp vào các tầng', onclick: function () {
-    var floors = [], twice = null, bad = false;
-    h.plans.forEach(function (p, i) { floorsOf(p.to).forEach(function (n) { if (!(n >= 1 && n <= 60)) bad = true; if (floors.some(function (f) { return f[0] === n; })) twice = n; floors.push([n, i]); }); });
-    if (bad) return say('Tầng là số từ 1 đến 60, ví dụ 1 hoặc 2-4.', true);
-    if (twice) return say('Tầng ' + twice + ' đang có hai mặt bằng.', true);
-    if (!floors.length) return say('Ghi số tầng cho ít nhất một mặt bằng.', true);
-    sketchup.lay_out(JSON.stringify({ path: u.path, floors: floors, parts: doc.parts }));
-  } }), el('button', { text: 'Để sau', onclick: function () { h.plans = null; side(); draw(); } })]));
+    h.wrong = null; sketchup.lay_out(JSON.stringify({ path: u.path, rows: h.plans.map(function (p) { return { floors: p.to, clip: p.clip }; }), doc: doc }));
+  } }), el('button', { text: 'Thêm mặt bằng bị sót', onclick: function () { marks = []; marks.plan = true; say('Kéo một khung quanh mặt bằng bị sót, lấy đủ tường và cột.'); } }), el('button', { text: 'Để sau', onclick: function () { h.plans = null; marks = null; say(''); side(); draw(); } })]));
+}
+function planBox(u, p) { return { x_from: u.x + p.clip[0] * u.mm, x_to: u.x + p.clip[2] * u.mm, y_from: u.y + p.clip[1] * u.mm, y_to: u.y + p.clip[3] * u.mm }; }
+function planAt(pt) { var u = underOf(floor), h = sheetOf(u); if (!h || !h.plans) return -1; return h.plans.findIndex(function (p) { var q = planBox(u, p); return pt.x > q.x_from && pt.x < q.x_to && pt.y > q.y_from && pt.y < q.y_to; }); }
+// The corners the user marked, in the file's own millimetres, as one more plan of the list.
+function markPlan() {
+  var u = underOf(floor), h = sheetOf(u), m = marks; marks = null; if (!h || !h.plans) return;
+  var x = [m[0].x, m[1].x].sort(function (a, b) { return a - b; }), y = [m[0].y, m[1].y].sort(function (a, b) { return a - b; });
+  if (x[1] - x[0] < 1000 || y[1] - y[0] < 1000) return say('Khung quá nhỏ. Bấm Thêm mặt bằng bị sót rồi kéo lại.', true);
+  h.plans.push({ own: true, to: '', size: [x[1] - x[0], y[1] - y[0]], clip: [(x[0] - u.x) / u.mm, (y[0] - u.y) / u.mm, (x[1] - u.x) / u.mm, (y[1] - u.y) / u.mm].map(round) });
+  side(); say('Đã thêm mặt bằng số ' + h.plans.length + '. Ghi tên tầng cho nó ở bên phải.'); var all = document.querySelectorAll('.floor input'); all[all.length - 1].focus();
 }
 // The numbers of the list on the sheet, so that each plan is found again.
 function plansDraw() {
   var u = underOf(floor), h = sheetOf(u); if (!h || !h.plans) return;
   h.plans.forEach(function (p, i) {
-    var q = { x_from: u.x + p.clip[0] * u.mm, x_to: u.x + p.clip[2] * u.mm, y_from: u.y + p.clip[1] * u.mm, y_to: u.y + p.clip[3] * u.mm }, on = h.look === i;
+    var q = planBox(u, p), on = h.look === i || (h.wrong && h.wrong.row === i);
     box(q, on ? 'rgba(232,163,61,.15)' : null, '#C7861F', on ? 2.5 : 1.2, [7, 4]); g.beginPath(); g.arc(sx(q.x_from), sy(q.y_to), 12, 0, 7); g.fillStyle = '#C7861F'; g.fill(); text(String(i + 1), sx(q.x_from), sy(q.y_to), '#fff', 'center');
   });
 }
 function plansPlaced(d) {
-  var h = sheets[d.path + '#1'], old = underOf(floor) || {}; keep(); if (h) h.plans = null;
+  var h = sheets[d.path + '#1'], old = underOf(floor) || {};
+  if (d.why) { if (h) h.wrong = d; side(); draw(); say('Mặt bằng số ' + (d.row + 1) + ': ' + d.why, true); var wrong = document.querySelector('.floor.wrong'); if (wrong) wrong.scrollIntoView({ block: 'center' }); return; }
+  keep(); if (h) h.plans = null; doc.storeys = d.storeys;
   d.list.forEach(function (p) {
-    for (var l = doc.storeys[doc.storeys.length - 1]; l.storey < p.storey; l = doc.storeys[doc.storeys.length - 1]) addStorey();
     var u = { storey: p.storey, path: d.path, name: old.name || d.path.split('/').pop(), page: 1, x: p.x, y: p.y, mm: p.mm, clip: p.clip, off: (old.off || []).slice() }; if (p.title) u.title = p.title;
     doc.under = (doc.under || []).filter(function (q) { return q.storey !== p.storey; }).concat(u);
   });
   // The whole file no longer lies under a floor that got no plan of it.
   doc.under = doc.under.filter(function (q) { return q.clip || q.path !== d.path; });
-  floor = d.list[0].storey; var weak = d.list.filter(function (p) { return !p.sure; }).map(function (p) { return p.storey; });
-  bars(); changed(); whole(); say('Đã xếp ' + d.list.length + ' tầng.' + (weak.length ? ' Tầng ' + weak.join(', ') + ' khớp yếu, xem lại và bấm Dời nếu lệch.' : ' Kiểm lại cao độ từng tầng.'), weak.length > 0);
+  floor = d.list[0].storey; var weak = d.list.filter(function (p) { return !p.sure; }).map(function (p) { return doc.storeys.find(function (f) { return f.storey === p.storey; }).name; });
+  bars(); changed(); whole(); say('Đã xếp ' + d.list.length + ' tầng.' + (weak.length ? ' ' + weak.join(', ') + ' khớp yếu, xem lại và bấm Dời nếu lệch.' : ' Kiểm lại cao độ từng tầng, rồi bấm Đọc tường, cửa.'), weak.length > 0);
 }
 function readUnder(floors) {
   var d = type({ type: 'door', kind: chosen.door }), w = type({ type: 'window', kind: chosen.window });

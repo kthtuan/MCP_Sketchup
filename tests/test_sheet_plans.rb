@@ -137,4 +137,31 @@ cores.each { |r| big.rect('TUONG', r, [100_000, 0]) }
 big.out.concat([0, 'TEXT', 8, 'CHU', 10, 112_000, 20, -4000, 40, 1200, 1, 'MẶT BẰNG HẦM B1'], [0, 'TEXT', 8, 'CHU', 10, 160_000, 20, -4000, 40, 300, 1, 'MẶT BẰNG HẦM B1'])
 floors = SP.find(big.doc)[:plans].map { |p| [p.floors, (p.box[2] - p.box[0]).round] }
 check('the scattered cores of a car park are one plan under its title', floors) { floors.map(&:first).sort == [[-1], [2]] && floors.to_h[[-1]].between?(33_000, 41_000) }
+
+# What a user writes beside a plan.
+{ 'Hầm B2' => [-2], 'B1' => [-1], 'Tầng hầm' => [-1], 'hầm 1-2' => [-2, -1], 'Hầm B2, B1' => [-2, -1], 'Tầng 4' => [4], '4' => [4], 'T4' => [4], 'Tầng 5-33' => (5..33).to_a, '5 - 7' => [5, 6, 7], 'tầng 2 đến tầng 4' => [2, 3, 4],
+  '2, 4' => [2, 4], 'Hầm B1, Tầng 1' => [-1, 1], 'Trệt' => [0], 'lửng' => [0.5], 'Mái' => [99], 'sân thượng' => [90], '' => [], 'bỏ qua' => [], 'Phòng 3' => nil, 'abc' => nil, '0' => nil, '61' => nil, '1.5' => nil }.each do |text, want|
+  check("written as #{text.inspect}: #{want.inspect}", SP.read_floors(text)) { SP.read_floors(text)&.sort == want }
+end
+check('floors are written back the same way') { SP.label([5, 6, 7, 9]) == 'Tầng 5-7, 9' && SP.label([-2]) == 'Hầm B2' && [[-2, 0, 0.5, 99], [4, 5]].all? { |f| SP.read_floors(SP.label(f)).sort == f } }
+
+def floor(n, name, base, top)
+  { 'storey' => n, 'name' => name, 'base_mm' => base, 'top_mm' => top }
+end
+
+new = [floor(1, 'Tầng 1', 0, 3480), floor(2, 'Tầng 2', 3600, 6880)]
+stack, at = SP.stack([-2, -1, 1, 4, *5..33, 99], new, true)
+check('a tower with two basements', stack.first(4)) { stack.size == 36 && stack.map { |s| s['storey'] } == (1..36).to_a && at.values_at(-2, 1, 33, 99) == [1, 3, 35, 36] && stack[2]['base_mm'] == 0 && stack[0]['base_mm'] == -7200 }
+check('every storey stands on the one below') { stack.each_cons(2).all? { |a, b| b['base_mm'] - a['top_mm'] == 120 } }
+stack, at = SP.stack([0, 0.5, 1], new, true)
+check('ground floor and mezzanine') { stack.map { |s| s['name'] } == %w[Trệt Lửng Tầng\ 1] && at == { 0 => 1, 0.5 => 2, 1 => 3 } }
+stack, at = SP.stack([-1, 2, 3], new, false)
+check('what is drawn keeps its number and level', stack) { stack.map { |s| s.values_at('storey', 'name', 'base_mm') } == [[3, 'Hầm B1', -3600.0], [1, 'Tầng 1', 0], [2, 'Tầng 2', 3600], [4, 'Tầng 3', 7000.0]] && at == { -1 => 3, 2 => 2, 3 => 4 } }
+begin
+  SP.stack([0.5], new, false)
+  raise 'FAILED: no room'
+rescue ArgumentError => e
+  check('no room between two floors is said') { e.message.include?('Tầng 1 và Tầng 2') }
+end
+
 puts 'sheet plans: OK'
