@@ -126,15 +126,15 @@ end
 B = AISketchBridge
 items = UI::Toolbar.last.items
 buttons = items.compact
-check(buttons.map(&:name) == ['AI Connection', 'Load Tag Template', 'Section Hatch', 'Doors and Windows', 'Start bridge', 'Stop bridge', 'Reload bridge', 'Auto-approve AI edits'], 'Button order')
+check(buttons.map(&:name) == ['AI Connection', 'Load Tag Template', 'Section Hatch', 'Doors and Windows', '2D Plan', 'Start bridge', 'Stop bridge', 'Reload bridge', 'Auto-approve AI edits'], 'Button order')
 check(AISketchBridge::ConnectionDialog.dropped, 'The old chat API key is cleared on load')
 check(!UI::Menu.actions.key?('Open AI Chat...') && UI::Menu.actions.key?('AI Connection...'), 'Menu has AI Connection, not the chat')
 check(items.count(nil) == 2, 'Two separators')
 buttons.each { |b| [b.small_icon, b.large_icon].each { |f| check(File.file?(f), "Missing icon #{f}") } }
-%w[connect tags hatch doors start stop reload auto].each do |k|
+%w[connect tags hatch doors plan start stop reload auto].each do |k|
   ["#{k}.svg", "#{k}_24.png", "#{k}_32.png"].each { |f| check(File.file?(File.expand_path("../ai_sketch_bridge/ui/icons/#{f}", __dir__)), "Missing #{f}") }
 end
-_connect, _tags, _hatch, _doors, start, stop, reload, auto = buttons
+_connect, _tags, _hatch, _doors, _plan, start, stop, reload, auto = buttons
 
 check(start.state == MF_ENABLED && stop.state == MF_GRAYED, 'Stopped: only Start is live')
 start.press

@@ -19,6 +19,7 @@ Sketchup.require('ai_sketch_bridge/door_units')
 Sketchup.require('ai_sketch_bridge/structure_fit')
 Sketchup.require('ai_sketch_bridge/create_walls')
 Sketchup.require('ai_sketch_bridge/plan_check')
+Sketchup.require('ai_sketch_bridge/plan2d')
 Sketchup.require('ai_sketch_bridge/views')
 Sketchup.require('ai_sketch_bridge/tags')
 Sketchup.require('ai_sketch_bridge/drawing')
@@ -67,6 +68,7 @@ module AISketchBridge
     File.expand_path('structure_fit.rb', EXTENSION_ROOT),
     File.expand_path('create_walls.rb', EXTENSION_ROOT),
     File.expand_path('plan_check.rb', EXTENSION_ROOT),
+    File.expand_path('plan2d.rb', EXTENSION_ROOT),
     File.expand_path('views.rb', EXTENSION_ROOT),
     File.expand_path('tags.rb', EXTENSION_ROOT),
     File.expand_path('drawing.rb', EXTENSION_ROOT),
@@ -844,6 +846,7 @@ module AISketchBridge
     menu.add_item('Load Tag Template...') { load_tag_template_dialog }
     menu.add_item('Section Hatch...') { open_section_hatch }
     menu.add_item('Doors and Windows...') { DoorDialog.open }
+    menu.add_item('2D Plan...') { Plan2d.open }
     menu.add_separator
     menu.add_item('Start bridge') { start }
     menu.add_item('Stop bridge') { stop }
@@ -865,6 +868,7 @@ module AISketchBridge
     tags_cmd = toolbar_command('Load Tag Template', 'tags', 'Load the IFC4 tag set or your office template, and create missing m_* materials.') { load_tag_template_dialog }
     hatch_cmd = toolbar_command('Section Hatch', 'hatch', 'Choose the hatch pattern, scale and colours of each m_* material in section cuts, then rebuild all sections.') { open_section_hatch }
     doors_cmd = toolbar_command('Doors and Windows', 'doors', 'Pick a door or window type and click the wall openings; change the type of doors already there.') { DoorDialog.open }
+    plan_cmd = toolbar_command('2D Plan', 'plan', 'Draw walls, columns, beams, slabs and openings in plan and build them in 3D.') { Plan2d.open }
     start_cmd = toolbar_command('Start bridge', 'start', 'Let AI clients on this computer reach this SketchUp window.') { start_from_toolbar }
     start_cmd.set_validation_proc { running? ? MF_GRAYED : MF_ENABLED }
     stop_cmd = toolbar_command('Stop bridge', 'stop', 'Disconnect AI clients and turn auto-approve off.') { stop_from_toolbar }
@@ -877,6 +881,7 @@ module AISketchBridge
     toolbar.add_item(tags_cmd)
     toolbar.add_item(hatch_cmd)
     toolbar.add_item(doors_cmd)
+    toolbar.add_item(plan_cmd)
     toolbar.add_separator
     [start_cmd, stop_cmd, reload_cmd].each { |cmd| toolbar.add_item(cmd) }
     toolbar.add_separator

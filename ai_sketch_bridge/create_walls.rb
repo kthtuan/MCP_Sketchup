@@ -229,18 +229,7 @@ module AISketchBridge
       raise ArgumentError, 'origin_mm must be [x, y] in mm.'
     end
     plan = WallPlan.read(request['parts'], request['storeys'], request['defaults'], origin, fit: request['fit'])
-    tags = { 'wall' => 'A-WALL', 'column' => 'S-COLUMN', 'beam' => 'S-BEAM', 'slab' => 'S-SLAB' }.to_h { |type, tag| [type, request["#{type}_tag"] || tag] }
-    problems = []
-    specs = plan[:bodies].map do |b|
-      profile = { 'name' => b[:id], 'plane' => b[:plane], 'origin_mm' => b[:origin], 'points_mm' => b[:outer], 'holes_mm' => b[:holes], 'depth_mm' => b[:depth], 'tag' => tags[b[:type]] }
-      profile['material'] = request["#{b[:type]}_material"] if request["#{b[:type]}_material"]
-      path = validate_parent_path(nil, parent + [b[:level], tags[b[:type]]])
-      [b, extrusion_spec(profile), path]
-    rescue StandardError => e
-      problems << "#{b[:id]}: #{b[:openings].any? ? "openings #{b[:openings].join(', ')} overlap or leave the wall. " : ''}#{e.message}"
-      nil
-    end
-    raise ArgumentError, "Nothing was drawn. Correct these first: #{problems.first(20).join(' ')}" if problems.any?
+    specs = structure_specs(plan[:bodies], parent, request)
 
     # Two versions of one wall in one place are never wanted: say so instead of drawing over it.
     # Everything is measured in the axes of the parent group, so a house that was moved or turned stays its own frame.
@@ -274,9 +263,7 @@ module AISketchBridge
         target = resolve_parent_path_entities(model, path)
         list.each { |b, spec, _| made << [b, extrude_group(model, target, spec, []), spec] }
       end
-      PlanCheck.remember(model, made.map do |b, group, spec|
-        { 'id' => b[:id], 'entity' => group.persistent_id.to_s, 'house' => parent.first, 'origin' => origin, 'box' => spec_box(spec, in_house).flatten.map { |v| v.round(1) }, 'openings' => PlanCheck.openings(b[:rows]) }
-      end)
+      PlanCheck.remember(model, made.map { |b, group, spec| structure_entry(b, group, spec, parent.first, origin, in_house) })
       model.commit_operation
     rescue StandardError
       model.abort_operation
@@ -298,6 +285,29 @@ module AISketchBridge
       'split' => plan[:split], 'to_look_at' => plan[:notes], 'built' => built,
       'not_solid' => made.reject { |_, g, _| g.manifold? }.map { |b, _, _| b[:id] }, 'off_size' => off, 'not_built' => plan[:skipped],
       'next_step' => 'created lists the entity ids in the order of built. Show the user a picture, run check_clashes, then build the units inside the openings. edit_openings changes a single opening later. The plan is kept in the model: check_model compares every part and opening with it again. split names the pieces of walls and beams cut at columns and deeper beams; use those ids from now on. to_look_at lists places where parts still overlap or a slab ends over a beam.' }.merge(moved)
+  end
+
+  # What each body of a WallPlan is drawn from: [body, extrusion spec, group path]. request may name other tags and materials.
+  def self.structure_specs(bodies, parent, request = {})
+    tags = { 'wall' => 'A-WALL', 'column' => 'S-COLUMN', 'beam' => 'S-BEAM', 'slab' => 'S-SLAB' }.to_h { |type, tag| [type, request["#{type}_tag"] || tag] }
+    problems = []
+    specs = bodies.map do |b|
+      profile = { 'name' => b[:id], 'plane' => b[:plane], 'origin_mm' => b[:origin], 'points_mm' => b[:outer], 'holes_mm' => b[:holes], 'depth_mm' => b[:depth], 'tag' => tags[b[:type]] }
+      profile['material'] = request["#{b[:type]}_material"] if request["#{b[:type]}_material"]
+      path = validate_parent_path(nil, parent + [b[:level], tags[b[:type]]])
+      [b, extrusion_spec(profile), path]
+    rescue StandardError => e
+      problems << "#{b[:id]}: #{b[:openings].any? ? "openings #{b[:openings].join(', ')} overlap or leave the wall. " : ''}#{e.message}"
+      nil
+    end
+    raise ArgumentError, "Nothing was drawn. Correct these first: #{problems.first(20).join(' ')}" if problems.any?
+
+    specs
+  end
+
+  # The row PlanCheck keeps for a part that was drawn.
+  def self.structure_entry(body, group, spec, house, origin, frame = nil)
+    { 'id' => body[:id], 'entity' => group.persistent_id.to_s, 'house' => house, 'origin' => origin, 'box' => spec_box(spec, frame).flatten.map { |v| v.round(1) }, 'openings' => PlanCheck.openings(body[:rows]) }
   end
 
   # Corners of what a spec will draw; walls and columns are never rotated.

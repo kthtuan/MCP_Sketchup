@@ -420,7 +420,7 @@ id('addFloor').onclick = function () {
   doc.storeys.push({ storey: n, name: 'Tầng ' + n, base_mm: l.top_mm + 120, top_mm: l.top_mm + 120 + high }); floor = n; picked = null; bars(); changed();
 };
 id('build').onclick = function () {
-  if (inSketchUp) { say('Đang dựng...'); return sketchup.build(JSON.stringify(doc)); }
+  if (inSketchUp) { say('Đang dựng...'); return sketchup.build(JSON.stringify(doc), ''); }
   id('look').hidden = !id('look').hidden; draw();
 };
 function whole() {
@@ -485,7 +485,20 @@ id('look').addEventListener('pointerup', function () { id('look').onpointermove 
 
 // ---- called by SketchUp
 function setPlan(data) { if (data) doc = data; past = []; floor = doc.storeys[0].storey; picked = null; bars(); side(); whole(); }
-function told(text, bad) { say(text, bad); }
+function told(data) { say(data.text, data.bad); if (!data.bad) side(); }
+// Parts changed by hand in 3D: nothing is drawn until the user says which side counts.
+function askChanged(list) {
+  var s = id('side'); s.innerHTML = ''; picked = null; draw(); say('Chưa dựng gì. Chọn cách xử lý ở bảng bên phải.');
+  s.appendChild(el('h2', { text: list.length + ' khối đã sửa tay trong 3D' }));
+  list.slice(0, 30).forEach(function (r) { s.appendChild(el('p', { 'class': 'muted', text: r.id + ': ' + r.what })); });
+  if (list.length > 30) s.appendChild(el('p', { 'class': 'muted', text: 'và ' + (list.length - 30) + ' khối nữa.' }));
+  function go(mode) { return function () { say('Đang dựng...'); sketchup.build(JSON.stringify(doc), mode); }; }
+  s.appendChild(el('div', { 'class': 'buttons' }, [
+    el('button', { 'class': 'main', text: 'Giữ các khối này', onclick: go('keep') }),
+    el('button', { text: 'Dựng lại theo bảng', onclick: go('replace') }),
+    el('button', { text: 'Thôi', onclick: function () { say(''); side(); } })]));
+  s.appendChild(el('p', { 'class': 'muted', text: 'Giữ: chỉ dựng phần còn lại. Dựng lại: phần sửa tay của các khối này sẽ mất, Ctrl+Z trong SketchUp để lấy lại.' }));
+}
 window.addEventListener('resize', size);
 bars(); side(); size();
 if (inSketchUp) sketchup.ready(); else {

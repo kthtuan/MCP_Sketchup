@@ -25,7 +25,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials scene curves geometry extrusions wall_openings structure_fit create_walls plan_check tags clashes hatch sections approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials scene curves geometry extrusions wall_openings structure_fit create_walls plan_check plan2d tags clashes hatch sections approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -142,7 +142,7 @@ module AISketchBridgeGate
       plan = AISketchBridge::PlanCheck.check(model)
       check.call('walls: a house moved and turned still matches', plan['pass'] == 3 && plan['moved_as_a_whole'], plan)
 
-      # 8. Columns, beams, a slab with a stair hole and walls in one call: no part may overlap another (checked in 9).
+      # 8. Columns, beams, a slab with a stair hole and walls in one call: no part may overlap another (checked in 10).
       up = { 'storey' => 2 }
       frame = b.create_walls(model, t.merge('parent_group' => 'Gate_Frame', 'origin_mm' => [40_000, 0],
                                             'storeys' => [{ 'storey' => 1, 'base_mm' => 0, 'top_mm' => 3480 }, { 'storey' => 2, 'base_mm' => 3600, 'top_mm' => 6900 }], 'parts' => [
@@ -158,7 +158,27 @@ module AISketchBridgeGate
       plan = AISketchBridge::PlanCheck.check(model)
       check.call('structure: matches its plan', plan['fail_count'].zero? && plan['missing_count'].zero? && !plan['openings_not_read'], plan)
 
-      # 9. No sample runs into another.
+      # 9. The 2D plan: build, change one door, then a part moved by hand in 3D is asked about before anything is drawn.
+      p2 = AISketchBridge::Plan2d
+      doc = { 'version' => 1, 'types' => {}, 'grids' => [], 'storeys' => [{ 'storey' => 1, 'name' => 'Tầng 1', 'base_mm' => 0, 'top_mm' => 3000 }],
+              'parts' => [wall.call('Gate_PW1', 60_000, 65_000, 0, 200).merge('kind' => 'Tường 200'), wall.call('Gate_PW2', 60_000, 60_200, 200, 4000).merge('kind' => 'Tường 200'),
+                          { 'id' => 'Gate_PD1', 'type' => 'door', 'kind' => 'Cửa', 'storey' => 1, 'x_from' => 61_000, 'x_to' => 61_900, 'y_from' => 0, 'y_to' => 200, 'in' => 'Gate_PW1', 'height_mm' => 2200 }] }
+      one = p2.build(model, doc)
+      check.call('2D plan: built as closed solids', one[:drawn] == 2 && one[:open].empty?, one)
+      check.call('2D plan: nothing to do the second time', p2.build(model, doc).values_at(:drawn, :erased) == [0, 0])
+      doc['parts'][2]['x_to'] = 62_000
+      two = p2.build(model, doc)
+      find = ->(name) { b.collect_instances_with_tr(model.entities).map(&:first).select { |e| e.name == name } }
+      check.call('2D plan: a wider door draws only its wall', two[:drawn] == 1 && find.call('Gate_PW1').size == 1, two)
+      find.call('Gate_PW2').first.transform!(Geom::Transformation.translation([0, 500.mm, 0]))
+      doc['parts'][1]['x_to'] = 60_300
+      asked = p2.build(model, doc)
+      check.call('2D plan: a wall moved by hand is asked about', asked[:changed]&.map { |c| c['id'] } == ['Gate_PW2'], asked)
+      check.call('2D plan: kept on request', p2.build(model, doc, 'keep')[:kept] == 1 && find.call('Gate_PW2').first.bounds.width.to_mm.round == 200)
+      check.call('2D plan: drawn again on request', p2.build(model, doc, 'replace')[:drawn] == 1 && find.call('Gate_PW2').map { |e| e.bounds.width.to_mm.round } == [300])
+      check.call('2D plan: the drawing is kept in the file', p2.stored(model, p2::KEY) == doc)
+
+      # 10. No sample runs into another.
       cl = b.check_clashes(model, t)
       check.call('no clashes between samples', cl['clash_count'].zero?, cl['clashes']&.map { |c| [c['a']['path'], c['b']['path']] })
       check.call('clash check measured solids', cl['method'] == 'solid_intersection', cl['method'])
