@@ -5,7 +5,7 @@ module AISketchBridge
   module WallPlan
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
     %i[MAX_PARTS SOLIDS OPENINGS PART_KEYS STOREY_KEYS DEFAULT_KEYS MAX_PROBLEMS].each { |c| remove_const(c) if const_defined?(c, false) }
-    MAX_PARTS = 400
+    MAX_PARTS = 400 # in one call
     SOLIDS = %w[wall column beam slab].freeze
     OPENINGS = %w[door window opening].freeze
     PART_KEYS = %w[id type storey x_from x_to y_from y_to in base_mm height_mm top_points_mm arch_rise_mm round top_mm points_mm holes_mm from note].freeze
@@ -16,8 +16,9 @@ module AISketchBridge
     class << self
       # Returns { bodies: [...], skipped: [...], split: {}, notes: [] }. Each body is one part ready to extrude.
       # fit: make the parts meet without overlapping (StructureFit); by default when there is a beam or slab.
-      def read(parts, storeys, defaults, origin, fit: nil)
-        raise ArgumentError, "Provide 1-#{MAX_PARTS} parts." unless parts.is_a?(Array) && (1..MAX_PARTS).cover?(parts.size)
+      # most: how many parts are taken; the 2D plan holds whole buildings.
+      def read(parts, storeys, defaults, origin, fit: nil, most: MAX_PARTS)
+        raise ArgumentError, "Provide 1-#{most} parts." unless parts.is_a?(Array) && (1..most).cover?(parts.size)
 
         floors = floors(storeys)
         defaults = sizes(defaults || {}, DEFAULT_KEYS, 'defaults')

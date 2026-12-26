@@ -573,7 +573,7 @@ def read_drawing(
                        ("layer_roles", layer_roles), ("storey", storey)):
         if value is not None:
             payload[key] = value
-    return exchange("read_drawing", 60, **payload)
+    return exchange("read_drawing", 120, **payload)
 
 
 CROP_IMAGE_PATTERN = re.compile(r"\.(png|jpe?g|bmp|tiff?|webp)$", re.IGNORECASE)
@@ -685,6 +685,23 @@ class PlanRegion(BaseModel):
     max_mm: tuple[float, float]
 
 
+class PlanLayerRoles(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    wall: list[str] | None = Field(default=None, max_length=64)
+    door: list[str] | None = Field(default=None, max_length=64)
+    window: list[str] | None = Field(default=None, max_length=64)
+    column: list[str] | None = Field(default=None, max_length=64)
+    ignore: list[str] | None = Field(default=None, max_length=64)
+
+
+class PlanRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    door_height_mm: float = Field(gt=0)
+    window_height_mm: float = Field(gt=0)
+    window_sill_mm: float = Field(ge=0)
+    layer_roles: PlanLayerRoles | None = None
+
+
 class PlanUnderlay(BaseModel):
     model_config = ConfigDict(extra="forbid")
     storey: int = Field(ge=1, le=60)
@@ -694,12 +711,13 @@ class PlanUnderlay(BaseModel):
     origin_mm: tuple[float, float] | None = None
     region_mm: PlanRegion | None = None
     scaled_by: float | None = Field(default=None, gt=0)
+    read: PlanRead | None = None
 
 
 @mcp.tool()
-def read_plan2d() -> dict:
-    """Read the drawing of the 2D plan panel (Extensions > AI Sketch Bridge > 2D Plan) as the user sees it now: plan holds storeys (base_mm, top_mm), grids (grid lines), types (element types with their sizes) and parts (walls, columns, beams, slabs, doors and windows in plan, in mm); null when nothing is drawn yet. changed_in_3d names parts the user changed by hand in the model since they were built. underlays are the drawings the user put under a storey: give read_drawing a .dxf path with its origin_mm and the result lies in the same place as the plan. proposal tells whether the user accepted or declined the last edit_plan2d. Read-only."""
-    return exchange("read_plan2d", 30)
+def read_plan2d(storey: int | None = Field(default=None, ge=1, le=60)) -> dict:
+    """Read the drawing of the 2D plan panel (Extensions > AI Sketch Bridge > 2D Plan) as the user sees it now: plan holds storeys (base_mm, top_mm), grids (grid lines), types (element types with their sizes) and parts (walls, columns, beams, slabs, doors and windows in plan, in mm); null when nothing is drawn yet. changed_in_3d names parts the user changed by hand in the model since they were built. underlays are the drawings the user put under a storey: give read_drawing a .dxf path with its origin_mm and the result lies in the same place as the plan. proposal tells whether the user accepted or declined the last edit_plan2d.A drawing of more than 400 parts comes as parts_per_storey; call again with storey for the parts of one storey. Read-only."""
+    return exchange("read_plan2d", 30, **({} if storey is None else {"storey": storey}))
 
 
 @mcp.tool()
@@ -714,7 +732,7 @@ def edit_plan2d(
     note: str | None = Field(default=None, max_length=400),
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Change the drawing of the 2D plan panel, which the user draws in as well, so both of you work on one plan and SketchUp follows it. The changes show dashed in the panel until the user takes them; with auto-approve on they are drawn at once. Use this instead of create_walls when read_plan2d returns a plan. add takes new parts with the same fields as create_walls (types wall, column, beam, slab, door, window), change takes an id with only the fields that change, remove takes ids of parts or grid lines; a wall takes its doors with it. storeys and grids add new ones or replace those with the same number or id. underlays puts a drawing file under a storey for the user to see and draw over: path, page of a PDF with its print_scale (100 for 1:100), or for a DXF or DWG the origin_mm, region_mm and scaled_by of that plan from read_drawing recognize. A door or window needs in, its ends along the wall and height_mm, a window base_mm too. Walls that meet should touch, not cross: end one at the face of the other. Beams and slabs of a storey carry its floor. note tells the user in one or two sentences what changes. Do not guess sizes the user has not given."""
+    """Change the drawing of the 2D plan panel, which the user draws in as well, so both of you work on one plan and SketchUp follows it. The changes show dashed in the panel until the user takes them; with auto-approve on they are drawn at once. Use this instead of create_walls when read_plan2d returns a plan. add takes new parts with the same fields as create_walls (types wall, column, beam, slab, door, window), change takes an id with only the fields that change, remove takes ids of parts or grid lines; a wall takes its doors with it. storeys and grids add new ones or replace those with the same number or id. underlays puts a drawing file under a storey for the user to see and draw over: path, page of a PDF with its print_scale (100 for 1:100), or for a DXF or DWG the origin_mm, region_mm and scaled_by of that plan from read_drawing recognize. With read, for a DXF or DWG, the plugin reads the walls, columns, doors and windows of that plan by itself and adds them all, so do not copy them into add: give door_height_mm, window_height_mm and window_sill_mm as the user says, layer_roles when a layer name is unclear (as in read_drawing). The answer has their number per storey, left_out and check to go through with the user. A tower floor of a thousand parts takes up to a minute, so send one storey per call. Floors that are all alike: read one, build it, and after the user has checked it copy its storey group upwards with clone_entities. A door or window needs in, its ends along the wall and height_mm, a window base_mm too. Walls that meet should touch, not cross: end one at the face of the other. Beams and slabs of a storey carry its floor. note tells the user in one or two sentences what changes. Do not guess sizes the user has not given."""
     payload: dict = {"model_token": model_token}
     for key, items in {"storeys": storeys, "grids": grids, "underlays": underlays, "add": add, "change": change}.items():
         if items is not None:
@@ -725,7 +743,7 @@ def edit_plan2d(
         raise ValueError("Give at least one of storeys, grids, underlays, add, change, remove.")
     if note is not None:
         payload["note"] = note
-    return exchange("edit_plan2d", 45, request_id=request_id, **payload)
+    return exchange("edit_plan2d", 120, request_id=request_id, **payload)
 
 
 @mcp.tool()

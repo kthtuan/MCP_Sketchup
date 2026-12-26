@@ -10,7 +10,7 @@
 # explained by a crossing wall, a column, a door or a window; what is left over is reported.
 module AISketchBridge
   module PlanReader
-    %i[MIN_THICK MAX_THICK MIN_OPENING MAX_OPENING SNAP TOUCH PLAN_GAP MAX_SEGMENTS MAX_WALLS MAX_PARTS FAR WORDS DASHED_TYPE DASHED_LAYER ROLES Seg Arc Mark Wall Opening].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[MIN_THICK MAX_THICK MIN_OPENING MAX_OPENING SNAP TOUCH PLAN_GAP MAX_SEGMENTS MAX_WALLS MAX_PARTS MAX_COLUMN SEAT FAR WORDS DASHED_TYPE DASHED_LAYER NO_NAME ROLES Seg Arc Mark Wall Opening].each { |c| remove_const(c) if const_defined?(c, false) }
     MIN_THICK = 60.0
     MAX_THICK = 500.0
     MIN_OPENING = 400.0
@@ -20,7 +20,9 @@ module AISketchBridge
     PLAN_GAP = 2500.0   # mm, wall groups further apart are separate drawings
     MAX_SEGMENTS = 120_000
     MAX_WALLS = 1500    # more than this is a sheet of many plans or hatching
-    MAX_PARTS = 200
+    MAX_PARTS = 200     # in an answer to an AI client
+    MAX_COLUMN = 3000.0 # mm, on a layer for columns; elsewhere a long outline is a piece of wall
+    SEAT = 100.0        # mm a window frame may reach into the wall beside it
     FAR = 10_000.0      # mm, an origin further outside the walls belongs to another plan
 
     # Words in layer and block names, without accents. Longer words are tried first.
@@ -36,10 +38,12 @@ module AISketchBridge
     # Dashed lines show what is above or hidden (beams, eaves, axes), never a wall, a door or glass.
     DASHED_TYPE = /HIDDEN|DASH|KHUAT|CENTER|PHANTOM|DOT|DIVIDE|ACAD_ISO(?!01)/
     DASHED_LAYER = /KHUAT|HIDDEN|HIDE|DASH/
+    # Blocks AutoCAD names itself: A$C and hexadecimal digits, *U and a number. CD or CS in there means nothing.
+    NO_NAME = /\A(?:.*[$|])?(?:A\$C\h+|\*[A-Z]\d+)(?:_\d+)*\z/i
     ROLES = %w[wall door window column ignore].freeze
 
     Seg = Struct.new(:a, :b, :role, :layer, :dashed, :mark)
-    Arc = Struct.new(:c, :r, :p, :q, :m, :role, :mark)
+    Arc = Struct.new(:c, :r, :p, :q, :m, :role, :mark, :layer)
     # One door or window symbol (a block or a closed outline): its box on the squared plan.
     Mark = Struct.new(:box, :role, :radius) do
       def span(axis)
@@ -75,8 +79,7 @@ module AISketchBridge
         mapping = layer_mapping(request['layer_roles'])
         region = Drawing.validate_region(request['region'])&.map { |v| v / doc[:scale] }
         raw = collect(doc, region, mapping)
-        raise ArgumentError, "More than #{MAX_SEGMENTS} lines here. Give a region around one floor plan." if raw[:segs].size > MAX_SEGMENTS
-
+        thin_out(raw, doc[:scale])
         notes = []
         wall_layers = choose_wall_layers(raw, doc[:scale], notes)
         scale = choose_scale(raw, wall_layers, doc, notes)
@@ -92,6 +95,13 @@ module AISketchBridge
 
         groups = plan_groups(walls)
         if groups.size > 1 && !request['region']
+          # A DWG comes without its texts. The order on the sheet would name floors that are not there, and pieces of a
+          # car park that only its title ties together are missing.
+          if flat[:texts].empty?
+            plans = SheetPlans.of_sheet(walls, flat, doc[:scale] / scale, turn).map { |p| { 'title' => nil, 'size_mm' => [p.box[2] - p.box[0], p.box[3] - p.box[1]].map(&:round), 'region_mm' => p.region, 'columns' => p.columns.size } }
+            return { 'status' => 'choose_region', 'plans' => plans, 'storeys_from' => 'nothing: the file came without texts',
+                     'next_step' => 'The file came without any text, as every DWG does, so nothing says which plan is which floor, and plans may be missing. Do not go by their order. Ask the user to save the whole drawing as DXF (AutoCAD: SAVEAS, DXF) and read that; or to name the floor of each plan here.' }
+          end
           plans, named = SheetPlans.entries(SheetPlans.of_sheet(walls, flat, doc[:scale] / scale, turn), doc[:scale] / scale, turn)
           return { 'status' => 'choose_region', 'plans' => plans, 'storeys_from' => named ? 'titles' : 'the order on the sheet',
                    'next_step' => 'The file holds several plans. storeys says which floor each one seems to be, origin_mm lays them over one another by shared columns and walls. Tell the user what you take each plan for; ask when storeys_from is the order on the sheet or lines_up is a guess. A plan without storeys has a title that names no floor (a section, wiring) or no title at all: say so to the user instead of leaving it out silently. Then either put them under the 2D plan panel with underlays of edit_plan2d, or call again once per floor with its region_mm as region, its storey number and its origin_mm.' }
@@ -103,7 +113,11 @@ module AISketchBridge
         flat[:frames], flat[:symbols] = symbols.partition { |_, m| elevation?(m) }.map(&:to_h)
         drawn = flat[:segs].reject { |g| g.dashed || flat[:frames].key?(g.mark) }
         flat[:marks] = drawn.select { |g| %i[door window opening].include?(g.role) }
-        flat[:other] = drawn.reject { |g| wall_layers[g.layer] && walls.size > 300 }
+        # Glass runs along an axis from jamb to jamb; the short strokes of furniture would only cost time.
+        flat[:other] = drawn.reject do |g|
+          dx, dy = (g.b[0] - g.a[0]).abs, (g.b[1] - g.a[1]).abs
+          [dx, dy].min >= 1 || [dx, dy].max < MIN_OPENING - 2 * TOUCH || (wall_layers[g.layer] && walls.size > 300)
+        end
         columns = find_columns(flat)
         walls, loose = explain_breaks(walls, flat, columns, notes)
         symbols_in_solid_walls(walls, flat)
@@ -132,6 +146,8 @@ module AISketchBridge
 
       # Role of a layer or block name: whole words first, then words written together (TUONG200, CUA SO).
       def role_of(name)
+        return nil if name.to_s.match?(NO_NAME)
+
         text = plain(name.to_s.split(/[$|]/).last)
         words = text.split(/[^A-Z]+/).reject(&:empty?)
         joined = words.each_cons(2).map(&:join)
@@ -206,7 +222,32 @@ module AISketchBridge
           end
         end
         walk.call(doc[:entities], [], nil, nil, nil)
+        seen_from_above(out, doc[:scale], dashed)
         out
+      end
+
+      # Some offices draw everything below the cut on a layer called KHUAT, doors and glass included. A layer with door
+      # swings is no layer of hidden lines.
+      def seen_from_above(raw, scale, dashed)
+        swings = raw[:arcs].select do |a|
+          next unless dashed[a.layer] && (a.r * scale).between?(550, 1300)
+
+          chord = Math.hypot(a.p[0] - a.q[0], a.p[1] - a.q[1])
+          chord.between?(a.r * 1.2, a.r * 1.6) && Math.hypot(a.m[0] - a.p[0], a.m[1] - a.p[1]) < a.r
+        end
+        solid = swings.group_by(&:layer).select { |_, list| list.size >= 3 }
+        raw[:segs].each { |g| g.dashed = false if g.dashed && solid.key?(g.layer) } if solid.any?
+      end
+
+      # Furniture, fittings and equipment are most of the lines of a large drawing. Where layers say which lines are
+      # walls, the short strokes that no name explains are left out before the drawing counts as too large.
+      def thin_out(raw, scale)
+        return if raw[:segs].size <= MAX_SEGMENTS
+
+        if raw[:segs].any? { |g| g.role == :wall }
+          raw[:segs].select! { |g| g.role || Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]) * scale >= MIN_OPENING - 2 * TOUCH }
+        end
+        raise ArgumentError, "More than #{MAX_SEGMENTS} lines here. Give a region around one floor plan." if raw[:segs].size > MAX_SEGMENTS
       end
 
       def add_seg(out, a, b, role, layer, inside, dashed, mark)
@@ -216,7 +257,7 @@ module AISketchBridge
       def add_arc(out, c, p, q, m, role, layer, inside, mark)
         return if role == :ignore || !inside.([c, p, q])
 
-        out[:arcs] << Arc.new(c, Math.hypot(p[0] - c[0], p[1] - c[1]), p, q, m, role, mark)
+        out[:arcs] << Arc.new(c, Math.hypot(p[0] - c[0], p[1] - c[1]), p, q, m, role, mark, layer)
         out[:curved][layer] += 1 if role == :wall
       end
 
@@ -285,7 +326,7 @@ module AISketchBridge
         co, si = Math.cos(a) * scale, Math.sin(a) * scale
         f = ->(p) { [p[0] * co - p[1] * si, p[0] * si + p[1] * co] }
         { segs: raw[:segs].map { |s| Seg.new(f.(s.a), f.(s.b), s.role, s.layer, s.dashed, s.mark) },
-          arcs: raw[:arcs].map { |r| Arc.new(f.(r.c), r.r * scale, f.(r.p), f.(r.q), f.(r.m), r.role, r.mark) },
+          arcs: raw[:arcs].map { |r| Arc.new(f.(r.c), r.r * scale, f.(r.p), f.(r.q), f.(r.m), r.role, r.mark, r.layer) },
           texts: raw[:texts].map { |t, p, h, l| [t, f.(p), h * scale, l] },
           shapes: raw[:shapes].map { |pts, role| [pts.map(&f), role] } }
       end
@@ -304,6 +345,48 @@ module AISketchBridge
           (x - 1..x + 1).any? { |i| (y - 1..y + 1).any? { |j| swings.key?([i, j]) && swings[[i, j]].any? { |a| close.(from, a.c) && (close.(to, a.p) || close.(to, a.q)) } } }
         end
         solid_lines(flat[:segs].select { |s| layers[s.layer] && !(swings.any? && (leaf.(s.a, s.b) || leaf.(s.b, s.a))) })
+      end
+
+      # Pieces of wall drawn dashed on a wall layer: walls of a floor above, or an office that dashes its concrete.
+      # They are not read as walls, but they are said.
+      def dashed_walls(flat, layers, walls)
+        lines = flat[:segs].select { |s| layers[s.layer] }
+        dashed = lines.select(&:dashed)
+        return [] if dashed.empty? || solid_lines(lines).size == lines.size
+
+        found = join(find_walls(dashed), []).select { |w| w.length >= 400 }.sort_by { |w| -w.length }.map(&:rect)
+        found.reject do |r|
+          walls.any? { |w| (o = w.rect) && [r[2], o[2]].min - [r[0], o[0]].max > 0 && [r[3], o[3]].min - [r[1], o[1]].max > 0 && [r[2], o[2]].min - [r[0], o[0]].max >= (r[2] - r[0]) * 0.8 && [r[3], o[3]].min - [r[1], o[1]].max >= (r[3] - r[1]) * 0.8 }
+        end
+      end
+
+      # Windows that stand in no wall: a narrow frame with its glass, in front of the facade or between two bays. Which
+      # wall holds them is for the user to say. Boxes on the squared plan, the widest first.
+      def lone_windows(flat, layers, walls)
+        lines = flat[:segs].filter_map do |g|
+          next if g.dashed || layers[g.layer] || %i[door column].include?(g.role)
+
+          axis = (g.a[1] - g.b[1]).abs < 1 ? :x : (g.a[0] - g.b[0]).abs < 1 ? :y : next
+          i, j = axis == :x ? [0, 1] : [1, 0]
+          s, e = [g.a[i], g.b[i]].minmax
+          [axis, s, e, g.a[j]] if (e - s).between?(600, 6000)
+        end.uniq
+        glass = lines.group_by { |axis, s, e, _| [axis, ((s + e) / 1000).round] }
+        lines.group_by { |axis, s, e, _| [axis, s.round, e.round] }.values.flat_map do |list|
+          list.sort_by(&:last).each_cons(2).to_a.concat(list.sort_by(&:last).each_cons(3).map { |a, _, c| [a, c] }).filter_map do |a, b|
+            axis, s, e, lo = a
+            hi = b[3]
+            next unless (hi - lo).between?(80, 260)
+
+            at = ((s + e) / 1000).round
+            near = [at - 1, at, at + 1].flat_map { |k| glass[[axis, k]] || [] }.select { |_, p, q, v| p.between?(s - 1, s + 80) && q.between?(e - 80, e + 1) && v.between?(lo - 260, hi + 260) }.map(&:last).uniq
+            inside = near.count { |v| v.between?(lo + 5, hi - 5) }
+            # More strokes beside it: steps, louvres, shelves.
+            next unless inside.between?(1, 2) && near.size == inside + 2
+
+            axis == :x ? [s, lo, e, hi] : [lo, s, hi, e]
+          end
+        end.uniq.reject { |r| walls.any? { |w| (o = w.rect) && [r[2], o[2]].min - [r[0], o[0]].max > 20 && [r[3], o[3]].min - [r[1], o[1]].max > 20 } }.sort_by { |r| -[r[2] - r[0], r[3] - r[1]].max }
       end
 
       def solid_lines(segs)
@@ -417,6 +500,13 @@ module AISketchBridge
       # ----------------------------------------------------- drawings on one sheet
 
       def plan_groups(walls)
+        boxes = islands(walls)
+        big = boxes.map { |b| (b[2] - b[0]) * (b[3] - b[1]) }.max
+        boxes.select { |b| (b[2] - b[0]) * (b[3] - b[1]) >= big * 0.15 && [b[2] - b[0], b[3] - b[1]].min > 1500 }.sort_by { |b| [b[0], b[1]] }
+      end
+
+      # The boxes of walls that stand together.
+      def islands(walls)
         boxes = walls.map(&:rect)
         loop do
           merged = []
@@ -428,8 +518,7 @@ module AISketchBridge
           boxes = merged
           break if done
         end
-        big = boxes.map { |b| (b[2] - b[0]) * (b[3] - b[1]) }.max
-        boxes.select { |b| (b[2] - b[0]) * (b[3] - b[1]) >= big * 0.15 && [b[2] - b[0], b[3] - b[1]].min > 1500 }.sort_by { |b| [b[0], b[1]] }
+        boxes
       end
 
       # file_mm: region_mm uses the unit written in the file, like mode summary does, even when that unit is wrong.
@@ -452,7 +541,8 @@ module AISketchBridge
         flat[:shapes].filter_map do |pts, role|
           box = Drawing.bbox_of(pts)
           w, d = box[2] - box[0], box[3] - box[1]
-          next unless w.between?(80, 1500) && d.between?(80, 1500)
+          most = role == :column ? MAX_COLUMN : 1500
+          next unless w.between?(80, most) && d.between?(80, most)
           next if role == :wall && (own || [w, d].max > [w, d].min * 2.5)
 
           box
@@ -634,8 +724,8 @@ module AISketchBridge
         return Opening.new(glass ? 'window' : 'door', s, e, nil, nil, nil, false) if near.any?
 
         # Thin lines of an unnamed layer inside the wall, from side to side: glass. Lines on the faces
-        # only are a floor edge or a beam.
-        pane = flat[:other].select { |g| (g.a[j] - g.b[j]).abs < 1 && g.a[j].between?(wall.lo + 5, wall.hi - 5) && [g.a[i], g.b[i]].min <= s + TOUCH && [g.a[i], g.b[i]].max.between?(e - TOUCH, e + TOUCH) && [g.a[i], g.b[i]].min >= s - TOUCH }
+        # only are a floor edge or a beam. The frame may sit a little in the wall.
+        pane = flat[:other].select { |g| (g.a[j] - g.b[j]).abs < 1 && g.a[j].between?(wall.lo + 5, wall.hi - 5) && [g.a[i], g.b[i]].min.between?(s - SEAT, s + TOUCH) && [g.a[i], g.b[i]].max.between?(e - TOUCH, e + SEAT) }
         pane.size >= 1 ? Opening.new('window', s, e, nil, nil, nil, false) : nil
       end
 
@@ -666,7 +756,7 @@ module AISketchBridge
       def reach_on(wall, cross, posts, flat, all)
         stop = (cross.select { |c| c.s - TOUCH <= wall.lo && c.e + TOUCH >= wall.hi || c.s.between?(wall.lo - TOUCH, wall.hi + TOUCH) || c.e.between?(wall.lo - TOUCH, wall.hi + TOUCH) }.map(&:lo) +
           posts.select { |p| p[0] <= wall.hi && p[1] >= wall.lo }.map { |p| p[2] }).select { |v| v > wall.e + MIN_OPENING }.min
-        return unless stop && !built_there?(wall, wall.e, stop, all) && (hit = evidence(wall.e, stop, wall, flat))
+        return unless stop && stop - wall.e <= MAX_OPENING && !built_there?(wall, wall.e, stop, all) && (hit = evidence(wall.e, stop, wall, flat))
 
         wall.openings << hit
         wall.e = stop
@@ -675,7 +765,7 @@ module AISketchBridge
       def reach_back(wall, cross, posts, flat, all)
         stop = (cross.select { |c| c.s - TOUCH <= wall.lo && c.e + TOUCH >= wall.hi || c.s.between?(wall.lo - TOUCH, wall.hi + TOUCH) || c.e.between?(wall.lo - TOUCH, wall.hi + TOUCH) }.map(&:hi) +
           posts.select { |p| p[0] <= wall.hi && p[1] >= wall.lo }.map { |p| p[3] }).select { |v| v < wall.s - MIN_OPENING }.max
-        return unless stop && !built_there?(wall, stop, wall.s, all) && (hit = evidence(stop, wall.s, wall, flat))
+        return unless stop && wall.s - stop <= MAX_OPENING && !built_there?(wall, stop, wall.s, all) && (hit = evidence(stop, wall.s, wall, flat))
 
         wall.openings.unshift(hit)
         wall.s = stop
@@ -791,7 +881,9 @@ module AISketchBridge
         walls.each do |w|
           w.openings.each do |o|
             id = o.kind == 'door' ? "#{prefix}D#{doors += 1}" : "#{prefix}S#{windows += 1}"
-            rect = w.axis == :x ? [o.s, w.lo, o.e, w.hi] : [w.lo, o.s, w.hi, o.e]
+            # create_walls refuses an opening that reaches the end of its wall. The panel sees to that itself.
+            s, e = request['all'] ? [o.s, o.e] : [[o.s, w.s + 2].max, [o.e, w.e - 2].min]
+            rect = w.axis == :x ? [s, w.lo, e, w.hi] : [w.lo, s, w.hi, e]
             parts << { 'id' => id, 'type' => o.kind, 'storey' => storey, 'in' => w.id, 'from' => 'measured' }.merge(place.(rect))
             detail = { 'id' => id, 'width_mm' => (o.e - o.s).round }
             detail['hinge'] = { 'start' => w.axis == :x ? 'left' : 'front', 'end' => w.axis == :x ? 'right' : 'back', 'both' => 'both sides' }[o.hinge] if o.hinge
@@ -803,6 +895,17 @@ module AISketchBridge
         end
         columns.each_with_index { |b, n| parts << { 'id' => "#{prefix}C#{n + 1}", 'type' => 'column', 'storey' => storey, 'from' => 'measured' }.merge(place.(b)) }
 
+        above = dashed_walls(flat, wall_layers, walls).map(&place)
+        if above.any?
+          where = above.first(100).map { |p| "x #{p['x_from']}..#{p['x_to']} y #{p['y_from']}..#{p['y_to']}" }.join('; ')
+          notes << "#{above.size} pieces of wall are drawn dashed and were not read: #{where}. Ask the user whether they stand on this floor or only above it, and add those that do."
+        end
+        reach = [box[0] - 1500, box[1] - 1500, box[2] + 1500, box[3] + 1500] # bays stand out from the facade
+        lone = lone_windows(flat, wall_layers, walls).select { |r| touch?(r, reach) }.map(&place)
+        if lone.any?
+          where = lone.first(100).map { |p| "x #{p['x_from']}..#{p['x_to']} y #{p['y_from']}..#{p['y_to']}" }.join('; ')
+          notes << "#{lone.size} window frames stand in no wall and were not read: #{where}. Show them to the user and ask which wall holds each; then add that wall and the window."
+        end
         curved = raw[:curved].values.sum
         notes << "#{curved} curved wall lines were found. Curved walls are not read yet: ask the user or draw them by hand." if curved.positive?
         slanted = slanted_length(flat[:segs].select { |s| wall_layers[s.layer] })
@@ -820,7 +923,8 @@ module AISketchBridge
         notes << "Walls that touch nothing, possibly furniture or a fence: #{alone.map(&:id).first(20).join(', ')}." if alone.any?
         guessed = details.select { |d| d['guess'] }.map { |d| d['id'] }
         notes << "Openings read from unclear lines: #{guessed.first(30).join(', ')}." if guessed.any?
-        notes << "Only the first #{MAX_PARTS} parts are listed. Give a smaller region." if parts.size > MAX_PARTS
+        listed = request['all'] ? parts : parts.first(MAX_PARTS)
+        notes << "Only the first #{MAX_PARTS} of #{parts.size} parts are listed. To draw the whole floor without copying it, put the file under the 2D plan with underlays of edit_plan2d and give read there; else give a smaller region." if listed.size < parts.size
         origin = unturn([ox, oy], turn).map { |v| v.round(1) }
         if given && (ox < box[0] - FAR || ox > box[2] + FAR || oy < box[1] - FAR || oy > box[3] + FAR)
           notes << "origin_mm #{origin} is far from this plan, whose own corner is #{unturn(box[0, 2], turn).map { |v| v.round(1) }}. Every plan of a sheet has its own origin_mm: give the point of this plan that lies above the origin of storey 1."
@@ -836,7 +940,7 @@ module AISketchBridge
           'counts' => %w[wall door window column].to_h { |t| [t, parts.count { |p| p['type'] == t }] },
           'plan_project' => { 'sources' => ['dxf'], 'front_mm' => (box[2] - box[0]).round, 'front_from' => 'measured', 'depth_mm' => (box[3] - box[1]).round, 'depth_from' => 'measured',
                               'no_dimension_rows' => true, 'counts' => %w[door window column].map { |t| { 'storey' => storey, 'type' => t, 'count' => parts.count { |p| p['type'] == t } } } },
-          'parts' => parts.first(MAX_PARTS), 'openings' => details, 'rooms' => rooms(flat, box, ox, oy),
+          'parts' => listed, 'openings' => details, 'rooms' => rooms(flat, box, ox, oy),
           'layers' => layer_report(raw, wall_layers), 'check' => notes,
           'next_step' => 'Show the user the counts, sizes and every line of check, and correct the draft with the answers. x runs from the left, y from the bottom of the drawing, both from origin_mm. If remote tool plan_project is available call it with the fields of plan_project plus parts, wall_mm and the levels the user gives; build only after the user agrees, then pass all walls, doors, windows and columns to create_walls in one call.'
         }

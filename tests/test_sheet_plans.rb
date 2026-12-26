@@ -18,7 +18,7 @@ end
 
 { 'MẶT BẰNG TẦNG TRỆT' => [0], 'MẶT BẰNG LẦU 1' => [1], 'Mặt bằng tầng 3' => [3], 'MẶT BẰNG TẦNG 2-4 ĐIỂN HÌNH' => [2, 3, 4], 'MB LẦU 2, 3 VÀ 5' => [2, 3, 5], 'MẶT BẰNG LẦU 2 ĐẾN LẦU 4' => [2, 3, 4],
   'TẦNG LỬNG' => [0.5], 'TẦNG HẦM' => [-1], 'MẶT BẰNG LÁT GẠCH TẦNG HẦM 3' => [-3], 'HẦM 1-2' => [-1, -2], 'TẦNG ĐIỂN HÌNH TẦNG 4-6,8-9' => [4, 5, 6, 8, 9], 'MẶT BẰNG MÁI' => [99], 'SÂN THƯỢNG' => [90], 'MẶT BẰNG TẦNG HAI' => [2], 'GROUND FLOOR PLAN' => [0], '2ND FLOOR' => [2], 'PHÒNG NGỦ' => [],
-  'MẶT BẰNG TẦNG 1 THƯƠNG MẠI' => [1], 'MAT BANG TANG 1 THUONG MAI' => [1], 'TẦNG 2 CỐT +3.600' => [2], 'TẦNG 1 (DIỆN TÍCH 120M2)' => [1], 'TẦNG 2 (+3.600)' => [2], 'TẦNG 3 - TL 1:100' => [3] }.each do |title, want|
+  'MẶT BẰNG HẦM B2' => [-2], 'MẶT BẰNG TẦNG ĐIỂN HÌNH T5-T19' => (5..19).to_a, 'MẶT BẰNG TẦNG 1 THƯƠNG MẠI' => [1], 'MAT BANG TANG 1 THUONG MAI' => [1], 'TẦNG 2 CỐT +3.600' => [2], 'TẦNG 1 (DIỆN TÍCH 120M2)' => [1], 'TẦNG 2 (+3.600)' => [2], 'TẦNG 3 - TL 1:100' => [3] }.each do |title, want|
   check("#{title}: #{want.join(', ')}", words(title)) { words(title) == want }
 end
 
@@ -76,7 +76,7 @@ s.plan([20_000, 0], FIRST, [], nil)
 got, named, = placed(s)
 check('without columns the walls do it; without titles the order is a guess', got) { !named && got.map { |r| r[2] } == [[0.0, 0.0], [-20_000.0, 0.0]] }
 
-{ 'TẦNG 2 CỐT +3.600' => false, 'TẦNG 1 (DIỆN TÍCH 120M2)' => false, 'MẶT BẰNG CỘT TẦNG 2' => true, 'MẶT BẰNG ĐIỆN TẦNG 1' => true, 'MAT BANG DIEN TANG 1' => true }.each do |title, extra|
+{ 'TẦNG 2 CỐT +3.600' => false, 'TẦNG 1 (DIỆN TÍCH 120M2)' => false, 'MẶT BẰNG CỘT TẦNG 2' => true, 'MẶT BẰNG ĐIỆN TẦNG 1' => true, 'MẶT BẰNG TẦNG ĐIỂN HÌNH 2-4' => false, 'MẶT BẰNG ĐIỆN TẦNG ĐIỂN HÌNH' => true, 'MAT BANG DIEN TANG 1' => true }.each do |title, extra|
   check("#{title}: #{extra ? 'not a wall plan' : 'a wall plan'}") { SP.plain(title).match?(SP::EXTRA) == extra }
 end
 
@@ -128,4 +128,13 @@ s.plan([40_000, 5000], FIRST, [], 'TẦNG 2')
 got, = placed(s, 1 => SP.of_parts(parts))
 check('walls that are drawn already are the measure', got) { got.map { |r| r[2] } == [[-19_300.0, -5300.0], [-39_300.0, -5300.0]] }
 check('the region goes around one plan') { found[:plans].none? { |p| p.region.nil? } && found[:plans][0].region['max_mm'][0] < 40_000 }
+# A car park is a few cores and columns far apart, with its name in large letters below; the title block says it again.
+big = Sheet.new
+house = GROUND.map { |a, b, c, d| [a * 4, b * 4, a * 4 + (c - a) * 4, b * 4 + (d - b > 200 ? (d - b) * 4 : d - b)] }.map { |a, b, c, d| c - a == 800 ? [a, b, a + 200, d] : [a, b, c, d] }
+big.plan([0, 0], house, [], 'MẶT BẰNG TẦNG 2')
+cores = [[0, 0], [28_000, 0], [0, 24_000], [28_000, 24_000]].flat_map { |x, y| [[x, y, x + 5000, y + 200], [x, y + 200, x + 200, y + 4800], [x + 4800, y + 200, x + 5000, y + 4800], [x, y + 4800, x + 5000, y + 5000]] }
+cores.each { |r| big.rect('TUONG', r, [100_000, 0]) }
+big.out.concat([0, 'TEXT', 8, 'CHU', 10, 112_000, 20, -4000, 40, 1200, 1, 'MẶT BẰNG HẦM B1'], [0, 'TEXT', 8, 'CHU', 10, 160_000, 20, -4000, 40, 300, 1, 'MẶT BẰNG HẦM B1'])
+floors = SP.find(big.doc)[:plans].map { |p| [p.floors, (p.box[2] - p.box[0]).round] }
+check('the scattered cores of a car park are one plan under its title', floors) { floors.map(&:first).sort == [[-1], [2]] && floors.to_h[[-1]].between?(33_000, 41_000) }
 puts 'sheet plans: OK'

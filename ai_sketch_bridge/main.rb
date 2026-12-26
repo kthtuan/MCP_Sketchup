@@ -99,7 +99,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.19.0'
+    '1.20.0'
   end
 
   def self.protocol_version
@@ -647,7 +647,7 @@ module AISketchBridge
       DoorDialog.samples_changed if request['covers']
       answer
     when 'read_plan2d'
-      Plan2d.read(model)
+      Plan2d.read(model, request['storey'])
     when 'edit_plan2d'
       edit_plan2d(model, request)
     when 'read_project'

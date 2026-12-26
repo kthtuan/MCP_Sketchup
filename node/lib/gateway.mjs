@@ -326,9 +326,9 @@ export const MAX_REQUEST_BYTES = 131072;
 const PROJECT_IMAGE_PATTERN = /\.(png|jpe?g|webp|pdf)$/i;
 
 export const READ_PLAN2D_DESCRIPTION =
-  "Read the drawing of the 2D plan panel (Extensions > AI Sketch Bridge > 2D Plan) as the user sees it now: plan holds storeys (base_mm, top_mm), grids (grid lines), types (element types with their sizes) and parts (walls, columns, beams, slabs, doors and windows in plan, in mm); null when nothing is drawn yet. changed_in_3d names parts the user changed by hand in the model since they were built. underlays are the drawings the user put under a storey: give read_drawing a .dxf path with its origin_mm and the result lies in the same place as the plan. proposal tells whether the user accepted or declined the last edit_plan2d. Read-only.";
+  "Read the drawing of the 2D plan panel (Extensions > AI Sketch Bridge > 2D Plan) as the user sees it now: plan holds storeys (base_mm, top_mm), grids (grid lines), types (element types with their sizes) and parts (walls, columns, beams, slabs, doors and windows in plan, in mm); null when nothing is drawn yet. changed_in_3d names parts the user changed by hand in the model since they were built. underlays are the drawings the user put under a storey: give read_drawing a .dxf path with its origin_mm and the result lies in the same place as the plan. proposal tells whether the user accepted or declined the last edit_plan2d.A drawing of more than 400 parts comes as parts_per_storey; call again with storey for the parts of one storey. Read-only.";
 export const EDIT_PLAN2D_DESCRIPTION =
-  "Change the drawing of the 2D plan panel, which the user draws in as well, so both of you work on one plan and SketchUp follows it. The changes show dashed in the panel until the user takes them; with auto-approve on they are drawn at once. Use this instead of create_walls when read_plan2d returns a plan. add takes new parts with the same fields as create_walls (types wall, column, beam, slab, door, window), change takes an id with only the fields that change, remove takes ids of parts or grid lines; a wall takes its doors with it. storeys and grids add new ones or replace those with the same number or id. underlays puts a drawing file under a storey for the user to see and draw over: path, page of a PDF with its print_scale (100 for 1:100), or for a DXF or DWG the origin_mm, region_mm and scaled_by of that plan from read_drawing recognize. A door or window needs in, its ends along the wall and height_mm, a window base_mm too. Walls that meet should touch, not cross: end one at the face of the other. Beams and slabs of a storey carry its floor. note tells the user in one or two sentences what changes. Do not guess sizes the user has not given.";
+  "Change the drawing of the 2D plan panel, which the user draws in as well, so both of you work on one plan and SketchUp follows it. The changes show dashed in the panel until the user takes them; with auto-approve on they are drawn at once. Use this instead of create_walls when read_plan2d returns a plan. add takes new parts with the same fields as create_walls (types wall, column, beam, slab, door, window), change takes an id with only the fields that change, remove takes ids of parts or grid lines; a wall takes its doors with it. storeys and grids add new ones or replace those with the same number or id. underlays puts a drawing file under a storey for the user to see and draw over: path, page of a PDF with its print_scale (100 for 1:100), or for a DXF or DWG the origin_mm, region_mm and scaled_by of that plan from read_drawing recognize. With read, for a DXF or DWG, the plugin reads the walls, columns, doors and windows of that plan by itself and adds them all, so do not copy them into add: give door_height_mm, window_height_mm and window_sill_mm as the user says, layer_roles when a layer name is unclear (as in read_drawing). The answer has their number per storey, left_out and check to go through with the user. A tower floor of a thousand parts takes up to a minute, so send one storey per call. Floors that are all alike: read one, build it, and after the user has checked it copy its storey group upwards with clone_entities. A door or window needs in, its ends along the wall and height_mm, a window base_mm too. Walls that meet should touch, not cross: end one at the face of the other. Beams and slabs of a storey carry its floor. note tells the user in one or two sentences what changes. Do not guess sizes the user has not given.";
 const EDIT_PLAN2D_LISTS = ['storeys', 'grids', 'underlays', 'add', 'change', 'remove'];
 const planPoint = { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } };
 const planId = { type: 'string', minLength: 1, maxLength: 64 };
@@ -391,6 +391,17 @@ export const EDIT_PLAN2D_SCHEMA = {
           origin_mm: planPoint,
           region_mm: { type: 'object', additionalProperties: false, required: ['min_mm', 'max_mm'], properties: { min_mm: planPoint, max_mm: planPoint } },
           scaled_by: { type: 'number', exclusiveMinimum: 0 },
+          read: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['door_height_mm', 'window_height_mm', 'window_sill_mm'],
+            properties: {
+              door_height_mm: { type: 'number', exclusiveMinimum: 0 },
+              window_height_mm: { type: 'number', exclusiveMinimum: 0 },
+              window_sill_mm: { type: 'number', minimum: 0 },
+              layer_roles: READ_DRAWING_SCHEMA.properties.layer_roles,
+            },
+          },
         },
       },
     },
@@ -1341,7 +1352,7 @@ export function buildCatalog() {
     {
       name: 'read_plan2d',
       description: READ_PLAN2D_DESCRIPTION,
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      inputSchema: { type: 'object', properties: { storey: { type: 'integer', minimum: 1, maximum: 60 } }, additionalProperties: false },
       annotations: ro,
     },
     {
@@ -1694,8 +1705,11 @@ export async function callLocalTool(tool, args) {
     requireCond(typeof args.request_id === 'string' && REQUEST_ID_PATTERN.test(args.request_id), 'request_id must be 32 lowercase hex characters, as named in the timeout error.');
   }
 
-  if (tool === 'read_project' || tool === 'read_plan2d') {
+  if (tool === 'read_project') {
     requireCond(Object.keys(args).length === 0, 'Invalid tool arguments.');
+  }
+  if (tool === 'read_plan2d') {
+    requireCond(Object.keys(args).every((k) => k === 'storey') && (!('storey' in args) || (Number.isInteger(args.storey) && args.storey >= 1 && args.storey <= 60)), 'Invalid tool arguments.');
   }
 
   if (tool === 'cover_doors') {
@@ -1755,7 +1769,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' || tool === 'place_doors' ? 90 : tool === 'read_project' || tool === 'read_plan2d' ? 30 : tool === 'crop_image' || tool === 'cover_doors' ? 60 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' || tool === 'edit_plan2d' || tool === 'read_drawing' ? 120 : tool === 'save_project' || tool === 'place_doors' ? 90 : tool === 'read_project' || tool === 'read_plan2d' ? 30 : tool === 'crop_image' || tool === 'cover_doors' ? 60 : edit ? 45 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -1779,6 +1793,8 @@ export async function callLocalTool(tool, args) {
       if ('covers' in args) payload.covers = args.covers;
     } else if (tool === 'crop_image') {
       for (const k of ['path', 'region']) if (k in args) payload[k] = args[k];
+    } else if (tool === 'read_plan2d') {
+      if ('storey' in args) payload.storey = args.storey;
     } else if (tool === 'read_drawing') {
       for (const k of READ_DRAWING_KEYS) if (k in args) payload[k] = args[k];
     } else if (tool === 'model_info') {
