@@ -21,7 +21,7 @@ flat = P.spec({ 'kind' => 'tile', 'size_mm' => [300, 600], 'joint_mm' => 20 }, [
 check('one repeat covers whole tiles with their joints', P.repeat_mm(flat)) { P.count(flat) == [6, 4] && P.repeat_mm(flat) == [1920, 2480] }
 rows = P.pixels(flat)
 wide, high = rows[0].size / 3, rows.size
-check('the picture has the shape of the repeat', [wide, high]) { (wide / high.to_f - 1920 / 2480.0).abs < 0.01 && high <= 810 && rows.all? { |r| r.size == wide * 3 } }
+check('the picture has the shape of the repeat', [wide, high]) { (wide / high.to_f - 1920 / 2480.0).abs < 0.01 && high <= 1010 && rows.all? { |r| r.size == wide * 3 } }
 # Joints along the bottom row of tiles: a run of dark pixels at the start of every tile.
 mid = rows[high - high / 8]
 starts = (0...wide).select { |x| mid[x * 3] < 130 && mid[(x - 1) % wide * 3] >= 130 }

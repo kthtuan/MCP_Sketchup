@@ -4,10 +4,12 @@ module AISketchBridge
   # What to show is worked out in plain Ruby: tests/test_scene_set.rb.
   module SceneSet
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[SIDES CORNERS MAX_CUTS EDGE PAPER].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[SIDES CORNERS MAX_CUTS EDGE PAPER DAYLIGHT].each { |c| remove_const(c) if const_defined?(c, false) }
     SIDES = { 'front' => ['MĐ trước', [0, -1, 0]], 'back' => ['MĐ sau', [0, 1, 0]], 'left' => ['MĐ trái', [-1, 0, 0]], 'right' => ['MĐ phải', [1, 0, 0]] }.freeze
     CORNERS = { 'front_right' => ['PC trước phải', [1, -1.4, 0.5]], 'front_left' => ['PC trước trái', [-1, -1.4, 0.5]], 'back_right' => ['PC sau phải', [1, 1.4, 0.5]], 'back_left' => ['PC sau trái', [-1, 1.4, 0.5]] }.freeze
     PAPER = { 'DrawHorizon' => false, 'DrawGround' => false, 'DisplaySectionPlanes' => false }.freeze # look of the flat scenes
+    # A room cut open lies in the dark otherwise: light from above on every face, without cast shadows.
+    DAYLIGHT = { 'UseSunForAllShading' => true, 'Light' => 80, 'Dark' => 60, 'DisplayShadows' => false }.freeze
     MAX_CUTS = 20
     EDGE = 1500.0 # mm of paper left around the house
 
@@ -214,9 +216,16 @@ module AISketchBridge
     looks[:flat].call
     flat = add_section_scene(model, view[:name], view[:layer], [])
     tags.call(flat, :flat)
+    # The pattern of the floors would lie under the lines and texts of the drawing.
+    paved = model.layers['A-FINISH-FLOOR']
+    flat.set_visibility(paved, false) if paved && view[:kind] == 'plan'
     looks[:deep].call
     aim_deep(model.active_view, sp, box)
+    before = [*SceneSet::DAYLIGHT.keys, 'ShadowTime'].to_h { |k| [k, model.shadow_info[k]] }
+    SceneSet::DAYLIGHT.each { |k, v| model.shadow_info[k] = v }
+    model.shadow_info['ShadowTime'] = Time.utc(Time.now.year, 6, 21, 11)
     deep = add_section_scene(model, view[:pair], view[:layer], [])
+    before.each { |k, v| model.shadow_info[k] = v }
     tags.call(deep, :deep)
     watch_section(model, sp, [flat, deep])
   end

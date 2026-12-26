@@ -66,6 +66,19 @@ module AISketchBridge
         end
       end
 
+      # SketchUp lays a texture from the origin of the group, on a face that looks to +y or -x towards what is the left of
+      # somebody standing before it. The origin goes to that person's left end, so that the first tile there is a whole one.
+      def from_left(piece)
+        return piece unless piece[:from_end]
+
+        along = piece[:plane] == 'XZ' ? 0 : 1
+        long = piece[:outer].map(&:first).max
+        back = ->(ring) { ring.map { |u, z| [u - long, z] } }
+        at = piece[:at].dup
+        at[along] += long
+        piece.merge(at: at, outer: back.(piece[:outer]), holes: piece[:holes].map(&back))
+      end
+
       private
 
       def attempt(item, problems)
@@ -423,7 +436,7 @@ module AISketchBridge
           spot[axis] = u
           spot[across] = near
           shift = ->(ring) { ring.map { |p| [p[0] - u, p[1] - z] } }
-          { at: spot, plane: axis.zero? ? 'XZ' : 'YZ', outer: shift.(part[:outer]), holes: part[:holes].map(&shift), depth: thick, area: part[:area] }
+          { at: spot, plane: axis.zero? ? 'XZ' : 'YZ', outer: shift.(part[:outer]), holes: part[:holes].map(&shift), depth: thick, area: part[:area], from_end: way.positive? == axis.zero? }
         end
       end
 
@@ -539,6 +552,7 @@ module AISketchBridge
     tags = { 'floor' => 'A-FINISH-FLOOR', 'walls' => 'A-FINISH-WALL', 'ceiling' => 'A-FINISH-CEILING' }
     names = model.layers.map(&:name)
     specs = plan[:pieces].map do |p|
+      p = FinishPlan.from_left(p)
       # A company template may number its tags otherwise.
       tag = names.include?(p[:tag]) ? p[:tag] : names.select { |n| n.start_with?(p[:tag]) }.min || p[:tag]
       spec = extrusion_spec({ 'name' => p[:name], 'plane' => p[:plane], 'origin_mm' => [0, 0, 0], 'points_mm' => p[:outer], 'holes_mm' => p[:holes], 'depth_mm' => p[:depth], 'tag' => tag }.merge(p[:material] ? { 'material' => p[:material] } : {}))

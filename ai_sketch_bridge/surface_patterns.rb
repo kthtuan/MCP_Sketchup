@@ -9,12 +9,12 @@ module AISketchBridge
     %i[KINDS KEYS BONDS MAX_PX].each { |c| remove_const(c) if const_defined?(c, false) }
     KEYS = %w[kind size_mm joint_mm joint_rgb bond turn].freeze
     BONDS = { 'grid' => 1, 'half' => 2, 'third' => 3 }.freeze # rows until the joints are over each other again
-    MAX_PX = 800
+    MAX_PX = 1000
     # size: usual piece in mm, along the row and across it; tone: how far pieces differ in lightness, of 255.
     KINDS = {
       'tile' => { size: [600, 600], joint: 2, bond: 'grid', rgb: [226, 222, 214], tone: 3 },
       'brick' => { size: [220, 60], joint: 10, bond: 'half', rgb: [168, 88, 64], tone: 16 },
-      'stone' => { size: [600, 300], joint: 3, bond: 'half', rgb: [150, 146, 140], tone: 10 },
+      'stone' => { size: [600, 300], joint: 3, bond: 'half', rgb: [150, 146, 140], tone: 5 },
       'wood' => { size: [1200, 120], joint: 1, bond: 'third', rgb: [170, 124, 82], tone: 12 },
       'roof' => { size: [300, 340], joint: 4, bond: 'half', rgb: [150, 72, 56], tone: 10 }
     }.freeze
@@ -47,7 +47,7 @@ module AISketchBridge
       def count(spec)
         w, h = module_mm(spec)
         rows = BONDS[spec[:bond]]
-        long = 2400.0
+        long = spec[:kind] == 'stone' ? 3600.0 : 2400.0
         [(long / w).round.clamp(2, 6), ((long / h / rows).round * rows).clamp(rows * 2, 12)]
       end
 
@@ -77,6 +77,8 @@ module AISketchBridge
         # A whole number of pixels to each piece keeps the joints even.
         wide, high = mm.map { |v| [(v * scale).round, 4].max }
         gap = [wide, high].zip(mm).map { |px, v| spec[:joint] * px / v.to_f }
+        # A fine joint is drawn a pixel wide, or it would fade away.
+        gap = gap.map { |v| [v, 1.0].max } if spec[:joint].positive?
         step = BONDS[spec[:bond]]
         random = Random.new(7)
         tone = KINDS[spec[:kind]][:tone]
@@ -95,7 +97,7 @@ module AISketchBridge
             col, px = ((x + shift) % (wide * cols)).divmod(wide)
             piece = pieces[row][col]
             light = piece[:tone] + grain(spec[:kind], noise, piece, px, py, wide, high)
-            # How much of this pixel is joint; one narrower than a pixel only darkens it a little.
+            # How much of this pixel is joint.
             share = px <= gap[0] ? [joint_share(px, gap[0]), across].max : across
             rest = 1 - share
             line << ((red + light) * rest + dark[0] * share).round.clamp(0, 255) << ((green + light) * rest + dark[1] * share).round.clamp(0, 255) << ((blue + light) * rest + dark[2] * share).round.clamp(0, 255)
@@ -117,7 +119,7 @@ module AISketchBridge
         when 'wood'
           (smooth(noise, piece[:u] + x / 60.0, piece[:v] + y / 2.5) - 0.5) * 34 + (smooth(noise, piece[:v] + x / 14.0, piece[:u] + y / 1.2) - 0.5) * 12
         when 'stone'
-          (smooth(noise, piece[:u] + x / 22.0, piece[:v] + y / 22.0) - 0.5) * 26 + (noise[((y + piece[:v]) % 256) * 256 + (x + piece[:u]) % 256] - 0.5) * 16
+          (smooth(noise, piece[:u] + x / 9.0, piece[:v] + y / 9.0) - 0.5) * 9 + (noise[((y + piece[:v]) % 256) * 256 + (x + piece[:u]) % 256] - 0.5) * 20
         when 'brick'
           (smooth(noise, piece[:u] + x / 5.0, piece[:v] + y / 5.0) - 0.5) * 24
         when 'roof'

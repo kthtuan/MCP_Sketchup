@@ -85,7 +85,7 @@ module AISketchBridge
       raise ArgumentError, 'material requires at least one of name, rgb, texture, or pattern.'
     end
 
-    { name: name, rgb: rgb, texture_path: texture_path, size_mm: size_mm, alpha: alpha }
+    { name: name, rgb: rgb, texture_path: texture_path, size_mm: size_mm, alpha: alpha, pattern: !spec['pattern'].nil? }
   end
 
   def self.apply_material_spec(model, entity, mat_spec)
@@ -116,6 +116,29 @@ module AISketchBridge
 
     mat.alpha = mat_spec[:alpha] unless mat_spec[:alpha].nil?
     entity.material = mat
+    lay_on_slopes(entity, mat, mat_spec[:pattern] ? mat_spec[:size_mm] : nil)
+  end
+
+  # On a slope the group's origin says nothing: every slope of a roof gets whole pieces from its own eave. Upright and level
+  # faces take the material of the group, so that painting the group still changes them.
+  def self.lay_on_slopes(entity, mat, size)
+    return unless entity.respond_to?(:definition)
+
+    entity.definition.entities.grep(Sketchup::Face).each do |f|
+      if size && f.normal.z.abs.between?(0.02, 0.98)
+        right = Z_AXIS.cross(f.normal).normalize
+        up = f.normal.cross(right).normalize
+        ends = f.vertices.map(&:position)
+        first = ends[0]
+        left, low = [right, up].map { |axis| ends.map { |p| (p - first).dot(axis) }.min }
+        from = first.offset(right, left).offset(up, low)
+        f.position_material(mat, [from, [0, 0, 1], from.offset(right, size[0].mm), [1, 0, 1], from.offset(up, size[1].mm), [0, 1, 1]].map { |p| p.is_a?(Array) ? Geom::Point3d.new(*p) : p }, true)
+        f.set_attribute('AISketchBridge', 'laid', true)
+      elsif f.get_attribute('AISketchBridge', 'laid')
+        f.material = nil
+        f.delete_attribute('AISketchBridge', 'laid')
+      end
+    end
   end
 
   def self.resolve_parent_entities(model, parent_group_name)
