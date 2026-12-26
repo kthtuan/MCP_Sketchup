@@ -765,11 +765,11 @@ function underSide(s) {
   s.appendChild(all);
 }
 // The plans of a file with several floors: which one goes to which floor, guessed from the titles.
-function plansFound(d) { var h = sheets[d.path + '#1']; if (!h) return; h.plans = h.found = d.plans.map(function (p) { p.to = p.storeys.join(', '); return p; }); h.named = d.named; picked = null; side(); draw(); say('Tìm thấy ' + d.plans.length + ' mặt bằng, chọn tầng ở bên phải.'); }
+function plansFound(d) { var h = sheets[d.path + '#1']; if (!h) return; h.plans = h.found = d.plans.map(function (p) { p.to = p.storeys.join(', '); return p; }); h.named = d.named; h.blind = d.blind; picked = null; side(); draw(); say('Tìm thấy ' + d.plans.length + ' mặt bằng, chọn tầng ở bên phải.'); }
 function floorsOf(text) { var out = []; String(text).split(/[,;\s]+/).forEach(function (t) { var m = t.match(/^(\d+)(?:-(\d+))?$/); if (m) for (var i = +m[1]; i <= Math.min(+(m[2] || m[1]), 60); i++) out.push(i); else if (t) out.push(NaN); }); return out; }
 function plansSide(s, u, h) {
   s.appendChild(el('h2', { text: 'File có ' + h.plans.length + ' mặt bằng' }));
-  s.appendChild(el('p', { 'class': 'muted', text: (h.named ? 'Tầng đoán theo tên bản vẽ. ' : 'File không có tên tầng, đang đoán theo thứ tự trên bản vẽ. ') + 'Ghi 2-4 nếu một mặt bằng dùng cho nhiều tầng, để trống nếu không dùng.' }));
+  s.appendChild(el('p', { 'class': 'muted', text: (h.blind ? 'File DWG nạp vào không có chữ nên không biết mặt bằng nào là tầng nào, có thể còn thiếu mặt bằng. Nên lưu cả file thành DXF rồi nạp lại, hoặc tự ghi tầng. ' : h.named ? 'Tầng đoán theo tên bản vẽ. ' : 'File không có tên tầng, đang đoán theo thứ tự trên bản vẽ. ') + 'Ghi 2-4 nếu một mặt bằng dùng cho nhiều tầng, để trống nếu không dùng.' }));
   var blank = h.plans.filter(function (p) { return !p.title && !p.storeys.length; }).length; if (h.named && blank) s.appendChild(el('p', { 'class': 'bad', text: blank + ' mặt bằng không thấy tên, kiểm lại trước khi xếp.' }));
   h.plans.forEach(function (p, i) {
     var name = (i + 1) + '. ' + (p.title || 'Không tên'), box = el('input', { type: 'text', value: p.to, 'aria-label': 'Tầng của ' + name, placeholder: 'bỏ qua', onchange: function () { p.to = box.value; } });

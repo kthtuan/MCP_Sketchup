@@ -116,6 +116,12 @@ Dir.mktmpdir do |dir|
   sheet = U.open(nil, file(dir, 'day.dxf', dense, blocks: tap))
   check('a sheet with too many strokes loses the smallest and says so') { sheet['left_out_mm'] == 30 && sheet['size'] == [5000.0, 5000.0] && sheet['layers'].map { |l| l['name'] } == ['T'] }
 
+  room = ->(x) { [[[0, 0], [6000, 0]], [[6000, 0], [6000, 5000]], [[6000, 5000], [0, 5000]], [[0, 5000], [0, 0]], [[200, 200], [5800, 200]], [[5800, 200], [5800, 4800]], [[5800, 4800], [200, 4800]], [[200, 4800], [200, 200]]].flat_map { |a, b| line('A-TUONG', [a[0] + x, a[1]], [b[0] + x, b[1]]) } }
+  mute = U.plan_list(nil, file(dir, 'cam.dxf', room.(0) + room.(20_000), blocks: []))
+  check('the panel does not guess floors when the file has no text') { mute['blind'] && mute['plans'].map { |p| p['storeys'] } == [[], []] }
+  told = U.plan_list(nil, file(dir, 'co-ten.dxf', room.(0) + room.(20_000) + [0, 'TEXT', 8, 'CHU', 10, 1000, 20, -1500, 40, 400, 1, 'MẶT BẰNG TẦNG 1', 0, 'TEXT', 8, 'CHU', 10, 21_000, 20, -1500, 40, 400, 1, 'MẶT BẰNG TẦNG 2'], blocks: []))
+  check('with titles it does') { !told['blind'] && told['plans'].map { |p| p['storeys'] } == [[1], [2]] }
+
   tight = [{ 'id' => 'W1', 'type' => 'wall', 'x_from' => 0, 'x_to' => 3000, 'y_from' => 0, 'y_to' => 200 }, { 'id' => 'W2', 'type' => 'wall', 'x_from' => 0, 'x_to' => 200, 'y_from' => 200, 'y_to' => 600 }]
   doors = [{ 'id' => 'D1', 'type' => 'door', 'in' => 'W1', 'x_from' => 2100, 'x_to' => 3000, 'y_from' => 0, 'y_to' => 200 }, { 'id' => 'D2', 'type' => 'door', 'in' => 'W2', 'x_from' => 0, 'x_to' => 200, 'y_from' => 200, 'y_to' => 600 }]
   kept, notes = U.keep_ends(tight + doors)

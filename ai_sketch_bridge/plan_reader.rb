@@ -94,6 +94,13 @@ module AISketchBridge
 
         groups = plan_groups(walls)
         if groups.size > 1 && !request['region']
+          # A DWG comes without its texts. The order on the sheet would name floors that are not there, and pieces of a
+          # car park that only its title ties together are missing.
+          if flat[:texts].empty?
+            plans = SheetPlans.of_sheet(walls, flat, doc[:scale] / scale, turn).map { |p| { 'title' => nil, 'size_mm' => [p.box[2] - p.box[0], p.box[3] - p.box[1]].map(&:round), 'region_mm' => p.region, 'columns' => p.columns.size } }
+            return { 'status' => 'choose_region', 'plans' => plans, 'storeys_from' => 'nothing: the file came without texts',
+                     'next_step' => 'The file came without any text, as every DWG does, so nothing says which plan is which floor, and plans may be missing. Do not go by their order. Ask the user to save the whole drawing as DXF (AutoCAD: SAVEAS, DXF) and read that; or to name the floor of each plan here.' }
+          end
           plans, named = SheetPlans.entries(SheetPlans.of_sheet(walls, flat, doc[:scale] / scale, turn), doc[:scale] / scale, turn)
           return { 'status' => 'choose_region', 'plans' => plans, 'storeys_from' => named ? 'titles' : 'the order on the sheet',
                    'next_step' => 'The file holds several plans. storeys says which floor each one seems to be, origin_mm lays them over one another by shared columns and walls. Tell the user what you take each plan for; ask when storeys_from is the order on the sheet or lines_up is a guess. A plan without storeys has a title that names no floor (a section, wiring) or no title at all: say so to the user instead of leaving it out silently. Then either put them under the 2D plan panel with underlays of edit_plan2d, or call again once per floor with its region_mm as region, its storey number and its origin_mm.' }

@@ -227,11 +227,17 @@ module AISketchBridge
         found
       end
 
+      def text?(doc)
+        (doc[:entities] + doc[:blocks].values.flat_map { |b| b[:entities] }).any? { |e| e[:type] == 'TEXT' }
+      end
+
       # What the panel shows of them, with the floors the titles name.
       def plan_list(model, path)
         found = plans(model, path)
-        floors, named = SheetPlans.storeys(found[:plans])
-        { 'named' => named, 'plans' => found[:plans].map { |p| { 'title' => p.title, 'size' => [p.box[2] - p.box[0], p.box[3] - p.box[1]].map(&:round), 'storeys' => floors[p] || [], 'clip' => p.region.values_at('min_mm', 'max_mm').flatten } } }
+        # Without a single text the order on the sheet is no ground for a guess.
+        blind = found[:plans].size > 1 && !text?(@plans[:doc])
+        floors, named = blind ? [{}, false] : SheetPlans.storeys(found[:plans])
+        { 'named' => named, 'blind' => blind, 'plans' => found[:plans].map { |p| { 'title' => p.title, 'size' => [p.box[2] - p.box[0], p.box[3] - p.box[1]].map(&:round), 'storeys' => floors[p] || [], 'clip' => p.region.values_at('min_mm', 'max_mm').flatten } } }
       end
 
       # floors: [[storey, number of the plan in the list], ...] as the user left them. Returns one underlay per storey.
