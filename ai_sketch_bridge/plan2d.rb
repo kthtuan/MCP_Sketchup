@@ -31,6 +31,10 @@ module AISketchBridge
       /does not lie in wall (\S+)\./ => 'không nằm trong tường \1.',
       /is only (-?\d+) mm high\./ => 'chỉ cao \1 mm.',
       /opening ([\d-]+) is not there/ => 'mất ô cửa \1', /opening ([\d-]+) is not in the plan/ => 'có thêm ô cửa \1', /opening ([\d-]+):/ => 'ô cửa \1:',
+      /Hole (\d+) is not fully inside the profile\. .*?points_mm\./ => 'lỗ thứ \1 nằm ngoài sàn.', /Holes must not touch each other or the profile edge\./ => 'lỗ chạm mép sàn hoặc chạm nhau.',
+      /Profile edges intersect\./ => 'các cạnh cắt nhau.', /Profile edge doubles back\./ => 'có cạnh chạy ngược lại.',
+      /(\S+) is already in the drawing: use change, or another id\./ => 'Tên \1 đã có trên bảng. Đổi tên hoặc xóa phần đó rồi nhận lại.',
+      /(\S+): "in" must name a wall of the drawing\./ => '\1: tường chứa cửa này không còn trên bảng.',
       /\bleft\b/ => 'mặt trái', /\bright\b/ => 'mặt phải', /\bfront\b/ => 'mặt trước', /\bback\b/ => 'mặt sau', /\bbottom\b/ => 'đáy', /\btop\b/ => 'đỉnh',
       /\bfrom ([+-])/ => 'đầu \1', /\bto ([+-])/ => 'cuối \1', /\bsill\b/ => 'bậu', /\bhead\b/ => 'đỉnh cửa'
     }.freeze
@@ -60,6 +64,11 @@ module AISketchBridge
 
         plan = WallPlan.read(parts, doc['storeys'], {}, [0, 0], fit: true)
         [plan[:bodies], plan[:notes]]
+      end
+
+      # What a build would refuse is refused before the panel shows it.
+      def check(doc)
+        AISketchBridge.structure_specs(bodies(doc)[0], [HOUSE])
       end
 
       def said(text)
@@ -206,9 +215,11 @@ module AISketchBridge
 
         ops = request.slice(*PlanEdit::KEYS)
         doc, did = PlanEdit.merge(current(model), ops)
-        bodies(doc)
+        check(doc)
         @proposal = nil
         if AISketchBridge.auto_approve?
+          # Undo of what follows comes back to the drawing of the user, with the strokes that are not built.
+          store_only(model, @doc) if visible? && @doc && @doc != stored(model, KEY)
           result = build(model, doc, 'live', @kept || [])
           @doc = result[:unsaved] ? doc : nil if visible?
           store_only(model, doc) if result[:unsaved] && !visible?
@@ -299,8 +310,11 @@ module AISketchBridge
         same_model?
         return unless @proposal && @proposal['status'] == 'waiting'
 
-        doc, = PlanEdit.merge(doc, @proposal['ops'])
-        bodies(doc)
+        ops = PlanEdit.still_there(doc, @proposal['ops'])
+        raise ArgumentError, 'Các phần AI muốn sửa đã bị xóa khỏi bảng. Bấm Bỏ để đóng đề xuất.' if ops.values.all?(&:empty?)
+
+        doc, = PlanEdit.merge(doc, ops)
+        check(doc)
         @proposal['status'] = 'accepted'
         js('take', { 'doc' => doc })
       end
@@ -352,7 +366,7 @@ module AISketchBridge
         left_out = []
         begin
           merged, did = PlanEdit.merge(doc, { 'add' => add })
-          bodies(merged)
+          check(merged)
         rescue ArgumentError => e
           # One door on a column must not cost the user the whole floor.
           bad = add.select { |p| p['type'] != 'wall' && e.message.match?(/(?<![\w-])#{Regexp.escape(p['id'])}(?![\w-])/) }.map { |p| p['id'] }

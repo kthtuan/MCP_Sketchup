@@ -40,6 +40,15 @@ module AISketchBridge
         [doc, { 'added' => added, 'changed' => changed - added, 'removed' => removed }]
       end
 
+      # The changes of a proposal without those to parts the user has removed since.
+      def still_there(doc, ops)
+        here = (doc['parts'] + doc['grids'] + Array(ops['add'])).to_h { |p| [p['id'], true] }
+        ops.transform_values(&:dup).tap do |out|
+          out['change']&.select! { |p| here[p['id']] }
+          out['remove']&.select! { |id| here[id] }
+        end
+      end
+
       # The types of a file into those of a drawing. A name that is there with other sizes keeps the sizes of the drawing.
       def add_types(types, more)
         out = JSON.parse(JSON.generate(types || {}))

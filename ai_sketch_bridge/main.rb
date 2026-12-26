@@ -543,7 +543,7 @@ module AISketchBridge
       return out
     end
     out['note'] = case entry['state']
-                  when 'committed' then 'It was built and committed. Do not send it again; continue from created_ids.'
+                  when 'committed' then entry['tool'] == 'edit_plan2d' ? 'The panel has it. Call read_plan2d: proposal.status says whether the user took it. Do not send it again.' : 'It was built and committed. Do not send it again; continue from created_ids.'
                   when 'rolled_back' then 'It was undone: nothing from it is in the model. Fix the request and send it again.'
                   else 'It started but has not reported an end: wait, then look it up again before doing anything.'
                   end

@@ -55,4 +55,6 @@ types, new, kept = E2.add_types(doc['types'], 'wall' => [{ 'id' => 'Tường 200
 check('types of the file join, those of the drawing keep their sizes') { new == 1 && kept == ['Tường 200'] && types['wall'].map { |t| t['thick'] } == [200, 150, 300] }
 refused('another file', /không phải/) { E2.read_types('{"a":1}') }
 refused('a type without a size', /hỏng/) { E2.read_types('{"format":"ai-sketch-plan-types","types":{"wall":[{"name":"x"}]}}') }
+left = AISketchBridge::PlanEdit.still_there({ 'parts' => [{ 'id' => 'W1' }], 'grids' => [] }, 'change' => [{ 'id' => 'W1' }, { 'id' => 'W2' }], 'remove' => ['W3'])
+check('changes to parts the user removed meanwhile fall away') { left == { 'change' => [{ 'id' => 'W1' }], 'remove' => [] } }
 puts 'plan edit: OK'

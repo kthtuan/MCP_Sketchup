@@ -101,7 +101,9 @@ function find(i) { return doc.parts.find(function (p) { return p.id === i; }) ||
 function along(p) { return p.x_to - p.x_from >= p.y_to - p.y_from ? ['x', 'y'] : ['y', 'x']; }
 function lo(k) { return k + '_from'; }
 function hi(k) { return k + '_to'; }
-function fresh(prefix) { var n = 1; while (find(prefix + n)) n++; return prefix + n; }
+// Names in a proposal that waits are taken as well.
+function taken(i) { return find(i) || (offer && (offer.doc.parts.concat(offer.doc.grids)).some(function (p) { return p.id === i; })); }
+function fresh(prefix) { var n = 1; while (taken(prefix + n)) n++; return prefix + n; }
 function round(n) { return Math.round(n * 10) / 10; }
 function keep() { past.push(JSON.stringify(doc)); if (past.length > 100) past.shift(); }
 var waiting = null;
@@ -160,7 +162,7 @@ function addBox(kind, a, b) {
 function addGrid(pt, vertical) {
   var axis = vertical ? 'x' : 'y', n = doc.grids.filter(function (q) { return q.axis === axis; }).length;
   var name = vertical ? String(n + 1) : letter(n);
-  while (find(name)) { n++; name = vertical ? String(n + 1) : letter(n); }
+  while (taken(name)) { n++; name = vertical ? String(n + 1) : letter(n); }
   var q = { id: name, axis: axis, at: Math.round(pt[axis]) }; doc.grids.push(q); return q;
 }
 function letter(n) { return n < 26 ? String.fromCharCode(65 + n) : letter(Math.floor(n / 26) - 1) + letter(n % 26); }
@@ -665,7 +667,7 @@ function propose(data) {
 function take(data) {
   keep(); offer = null; doc = ready(data.doc); start = null; id('typed').hidden = true;
   if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (s) { return s.storey === floor; })) floor = doc.storeys[0].storey;
-  bars(); if (data.built) { side(); draw(); say('AI vừa sửa bản vẽ. Hoàn tác để lấy lại bản trước.'); } else changed();
+  bars(); if (data.built) { side(); draw(); say('AI vừa sửa bản vẽ. Hoàn tác để lấy lại bản trước.'); } else { say('Đã nhận đề xuất.'); changed(); }
 }
 function takeTypes(types) { keep(); doc.types = types; doc = ready(doc); bars(); changed(); }
 function offerSide(s) {
