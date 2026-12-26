@@ -178,7 +178,10 @@ module AISketchBridge
   end
 
   def self.section_tag(model, name)
+    # Never a tag that shows the faces of another section: the scenes of both would hide and show them together.
+    used = model.entities.grep(Sketchup::Group).select { |g| g.get_attribute(SECTION_DICT, 'section_faces') }.map { |g| g.layer.name }
     tag_name = "#{SECTION_TAG_PREFIX}#{name}"[0, 64]
+    tag_name = (2..99).lazy.map { |n| "#{SECTION_TAG_PREFIX}#{name}"[0, 60] + " #{n}" }.find { |t| !used.include?(t) } || tag_name if used.include?(tag_name)
     layer = model.layers[tag_name] || model.layers.add(tag_name)
     folder, = find_or_create_tag_folder(model.layers, 'Section faces')
     folder.add_layer(layer) if folder && layer.folder != folder

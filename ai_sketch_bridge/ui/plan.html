@@ -187,7 +187,8 @@ function addCut(a, b) {
   // Left to right and upwards, so the first look is up the sheet or to the left.
   if (b.x < a.x || (b.x === a.x && b.y < a.y)) { var c = a; a = b; b = c; }
   var n = 0; while (doc.cuts.some(function (q) { return q.name === letter(n); })) n++;
-  var q = { id: fresh('CUT'), name: letter(n), a: [round(a.x), round(a.y)], b: [round(b.x), round(b.y)], look: 'left' }; doc.cuts.push(q); return q;
+  // The id is never used again: the section in SketchUp outlives a line that is deleted here.
+  var q = { id: 'CUT-' + Date.now().toString(36), name: letter(n), a: [round(a.x), round(a.y)], b: [round(b.x), round(b.y)], look: 'left' }; doc.cuts.push(q); return q;
 }
 // One step to the side it looks at.
 function facing(q) { var x = q.b[0] - q.a[0], y = q.b[1] - q.a[1], l = Math.hypot(x, y) || 1, s = q.look === 'left' ? 1 : -1; return { x: -y / l * s, y: x / l * s }; }
