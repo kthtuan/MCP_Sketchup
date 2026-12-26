@@ -25,7 +25,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials scene curves geometry extrusions wall_openings structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes views hatch sections scene_set approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials surface_patterns scene curves geometry extrusions wall_openings structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes views hatch sections scene_set approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -171,6 +171,13 @@ module AISketchBridgeGate
       tile = { 'thick_mm' => 10, 'kind' => 'tile' }
       done = b.create_finishes(model, t.merge('house' => 'Gate_Frame', 'rooms' => [{ 'id' => 'Gate_R1', 'points_mm' => [[100, 100], [3000, 100], [3000, 2050], [100, 2050]], 'floor' => tile, 'walls' => tile.merge('height_mm' => 2400), 'ceiling' => { 'thick_mm' => 10, 'kind' => 'gypsum', 'height_mm' => 2700 } }]))
       check.call('finishes: closed solids, named and counted', done['not_solid'].empty? && done['created'].size == done['names'].size && done['names'].size >= 5 && done['rooms'][0]['floor_m2'] == 5.04, done)
+      brick = model.entities.add_group
+      brick.entities.add_face([0, 0, 0], [500.mm, 0, 0], [500.mm, 0, 500.mm], [0, 0, 500.mm])
+      look = b.validate_material_spec({ 'pattern' => { 'kind' => 'brick', 'size_mm' => [200, 50], 'joint_mm' => 10 } })
+      b.apply_material_spec(model, brick, look)
+      size = brick.material.texture && [brick.material.texture.width.to_mm, brick.material.texture.height.to_mm]
+      check.call('pattern: the picture has the size of its pieces', size && size.zip(look[:size_mm]).all? { |x, y| (x - y).abs < 0.5 } && (size[0] % 210).round % 210 == 0, [size, look])
+      brick.erase!
       stone = b.create_finishes(model, t.merge('house' => 'Gate_House', 'faces' => [{ 'id' => 'Gate_ST1', 'wall' => 'Gate_W1', 'side' => 'front', 'thick_mm' => 20, 'kind' => 'stone' }]))
       clad = b.collect_instances_with_tr(model.entities).find { |e, _| e.name == 'Gate_ST1' }
       wall1 = b.collect_instances_with_tr(model.entities).find { |e, _| e.name == 'Gate_W1' }

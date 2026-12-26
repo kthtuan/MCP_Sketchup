@@ -700,6 +700,20 @@ export function buildCatalog() {
         items: { type: 'number', minimum: 1, maximum: 1000000 },
       },
       alpha: { type: 'number', minimum: 0.0, maximum: 1.0 },
+      pattern: {
+        type: 'object',
+        additionalProperties: false,
+        description: "A picture of real pieces drawn for this size, starting at the lower left corner of the part: tile, brick, stone, wood boards or roof tiles. size_mm is the piece, along its row and across it (usual: tile 600x600, brick 220x60, stone 600x300, wood 1200x120, roof 300x340); bond grid, half or third shifts the rows; turn runs them the other way. rgb of the material is the colour of the pieces, joint_rgb that of the joints. Ask the user for the size of the pieces or say which usual one you took. For a photo of a real product use texture with size_mm.",
+        required: ['kind'],
+        properties: {
+          kind: { type: 'string', enum: ['tile', 'brick', 'stone', 'wood', 'roof'] },
+          size_mm: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number', minimum: 10, maximum: 5000 } },
+          joint_mm: { type: 'number', minimum: 0, maximum: 50 },
+          joint_rgb: rgbSchema,
+          bond: { type: 'string', enum: ['grid', 'half', 'third'] },
+          turn: { type: 'boolean' },
+        },
+      },
     },
   };
   const finishKind = { type: 'string', enum: ['tile', 'stone', 'wood', 'gypsum', 'paint', 'board', 'metal'] };
@@ -1618,7 +1632,7 @@ export function buildCatalog() {
     },
     {
       name: 'apply_materials',
-      description: 'Apply named materials, texture maps (from ~/.ai_sketch_bridge/materials/ with size_mm), and optional tags to up to 64 existing groups.',
+      description: 'Apply named materials, texture maps (from ~/.ai_sketch_bridge/materials/ with size_mm, or a pattern of tiles, bricks, stone, boards or roof tiles in real size), and optional tags to up to 64 existing groups.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,

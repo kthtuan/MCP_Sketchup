@@ -135,12 +135,23 @@ LOCAL_MODELING_GUIDE = (
 mcp = FastMCP("AI Sketch Bridge", instructions=LOCAL_MODELING_GUIDE)
 
 
+class SurfacePattern(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["tile", "brick", "stone", "wood", "roof"]
+    size_mm: tuple[float, float] | None = None
+    joint_mm: float | None = Field(default=None, ge=0, le=50)
+    joint_rgb: tuple[int, int, int] | None = None
+    bond: Literal["grid", "half", "third"] | None = None
+    turn: bool | None = None
+
+
 class MaterialSpec(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=64)
     rgb: tuple[int, int, int] | None = None
     texture: str | None = Field(default=None, min_length=1, max_length=128)
     size_mm: tuple[float, float] | None = None
     alpha: float | None = Field(default=None, ge=0.0, le=1.0)
+    pattern: SurfacePattern | None = Field(default=None, description="A picture of real pieces drawn for this size, starting at the lower left corner of the part: tile, brick, stone, wood boards or roof tiles. size_mm is the piece, along its row and across it (usual: tile 600x600, brick 220x60, stone 600x300, wood 1200x120, roof 300x340); bond grid, half or third shifts the rows; turn runs them the other way. rgb of the material is the colour of the pieces, joint_rgb that of the joints. Ask the user for the size of the pieces or say which usual one you took. For a photo of a real product use texture with size_mm.")
 
 
 class Box(BaseModel):

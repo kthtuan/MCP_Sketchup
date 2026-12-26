@@ -33,6 +33,7 @@ Sketchup.require('ai_sketch_bridge/clashes')
 Sketchup.require('ai_sketch_bridge/hatch')
 Sketchup.require('ai_sketch_bridge/sections')
 Sketchup.require('ai_sketch_bridge/scene_set')
+Sketchup.require('ai_sketch_bridge/surface_patterns')
 Sketchup.require('ai_sketch_bridge/hatch_dialog')
 Sketchup.require('ai_sketch_bridge/assembly_checks')
 Sketchup.require('ai_sketch_bridge/joint_checks')
@@ -88,6 +89,7 @@ module AISketchBridge
     File.expand_path('hatch.rb', EXTENSION_ROOT),
     File.expand_path('sections.rb', EXTENSION_ROOT),
     File.expand_path('scene_set.rb', EXTENSION_ROOT),
+    File.expand_path('surface_patterns.rb', EXTENSION_ROOT),
     File.expand_path('hatch_dialog.rb', EXTENSION_ROOT),
     File.expand_path('assembly_checks.rb', EXTENSION_ROOT),
     File.expand_path('joint_checks.rb', EXTENSION_ROOT),

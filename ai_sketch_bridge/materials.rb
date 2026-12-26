@@ -62,6 +62,16 @@ module AISketchBridge
       size_mm = sz
     end
 
+    if spec['pattern']
+      raise ArgumentError, 'Give material.pattern or material.texture, not both; the size of a pattern goes inside it.' if spec['texture'] || spec['size_mm']
+
+      pattern = SurfacePattern.spec(spec['pattern'], rgb)
+      validate_rgb(pattern[:joint_rgb])
+      name ||= SurfacePattern.name(pattern)
+      texture_path = pattern_file(pattern)
+      size_mm = SurfacePattern.repeat_mm(pattern)
+    end
+
     alpha = nil
     if spec.key?('alpha') && !spec['alpha'].nil?
       a = spec['alpha']
@@ -72,7 +82,7 @@ module AISketchBridge
     end
 
     if name.nil? && rgb.nil? && texture_path.nil?
-      raise ArgumentError, 'material requires at least one of name, rgb, or texture.'
+      raise ArgumentError, 'material requires at least one of name, rgb, texture, or pattern.'
     end
 
     { name: name, rgb: rgb, texture_path: texture_path, size_mm: size_mm, alpha: alpha }
@@ -91,9 +101,14 @@ module AISketchBridge
     mat = model.materials[mat_name] || model.materials.add(mat_name)
 
     if mat_spec[:texture_path]
-      mat.texture = mat_spec[:texture_path]
-      if mat.texture && mat_spec[:size_mm]
-        mat.texture.size = [mat_spec[:size_mm][0].mm, mat_spec[:size_mm][1].mm]
+      look = [mat_spec[:texture_path], *mat_spec[:size_mm]].join('|')
+      # Many parts of one call share a material: load its picture once.
+      if mat.texture.nil? || mat.get_attribute('AISketchBridge', 'texture_look') != look
+        mat.texture = mat_spec[:texture_path]
+        if mat.texture && mat_spec[:size_mm]
+          mat.texture.size = [mat_spec[:size_mm][0].mm, mat_spec[:size_mm][1].mm]
+        end
+        mat.set_attribute('AISketchBridge', 'texture_look', look)
       end
     elsif mat_spec[:rgb] && (!existed || mat.texture.nil?)
       mat.color = Sketchup::Color.new(*mat_spec[:rgb])
