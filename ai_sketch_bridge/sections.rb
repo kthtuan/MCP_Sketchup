@@ -740,7 +740,19 @@ module AISketchBridge
     { 'style' => name }
   end
 
-  def self.create_section(model, request)
+  # The plane through a line drawn in plan, a and b in mm: [origin, normal, direction of the line].
+  def self.section_line(a, b, look)
+    run = Geom::Vector3d.new(b[0] - a[0], b[1] - a[1], 0)
+    raise ArgumentError, 'line_mm points must be at least 1 mm apart.' if run.length < 1
+    raise ArgumentError, 'look must be left or right.' unless %w[left right].include?(look)
+
+    left = Geom::Vector3d.new(-run.y, run.x, 0).normalize
+    # A section plane keeps what lies on the side its normal points to.
+    [Geom::Point3d.new(a[0].mm, a[1].mm, 0), look == 'left' ? left : left.reverse, run.normalize]
+  end
+
+  # panel_cut: the id of a line in the 2D plan panel, whose button the user has just pressed. No second question then.
+  def self.create_section(model, request, panel_cut: nil)
     raise 'The active model changed. Call model_info again.' if request['model_token'] != model_token(model)
 
     ensure_root_editing_context(model)
@@ -766,17 +778,9 @@ module AISketchBridge
       raise ArgumentError, 'line_mm must hold two points.' unless line.is_a?(Array) && line.size == 2
 
       a, b = line.map { |p| validate_xy(p, 'line_mm point') }
-      run = Geom::Vector3d.new(b[0] - a[0], b[1] - a[1], 0)
-      raise ArgumentError, 'line_mm points must be at least 1 mm apart.' if run.length < 1
-
       look = request['look'] || 'left'
-      raise ArgumentError, 'look must be left or right.' unless %w[left right].include?(look)
-
-      left = Geom::Vector3d.new(-run.y, run.x, 0).normalize
-      # A section plane keeps what lies on the side its normal points to.
-      normal = look == 'left' ? left : left.reverse
-      origin = Geom::Point3d.new(a[0].mm, a[1].mm, 0)
-      crop = section_crop(request['crop_mm'], origin, run.normalize, Z_AXIS)
+      origin, normal, along = section_line(a, b, look)
+      crop = section_crop(request['crop_mm'], origin, along, Z_AXIS)
       summary = "section along (#{a.join(', ')}) → (#{b.join(', ')}), looking #{look}"
     end
     hide = validate_tags(model, request['hide_tags'])
@@ -785,7 +789,7 @@ module AISketchBridge
     pen = section_pen(request)
     extra = validate_extra_scenes(model, request['extra_scenes'], name)
 
-    raise 'User declined in SketchUp.' unless confirm_edit("Create section '#{name}' (#{summary}) and #{extra.empty? ? 'a scene' : "#{extra.size + 1} scenes"} in #{model.title.empty? ? 'Untitled' : model.title}?")
+    raise 'User declined in SketchUp.' unless panel_cut || confirm_edit("Create section '#{name}' (#{summary}) and #{extra.empty? ? 'a scene' : "#{extra.size + 1} scenes"} in #{model.title.empty? ? 'Untitled' : model.title}?")
     check_deadline(request)
 
     model.start_operation('Create Section', true)
@@ -794,6 +798,7 @@ module AISketchBridge
       sp.name = name
       sp.symbol = name[0, 3] if sp.respond_to?(:symbol=)
       sp.set_attribute(SECTION_DICT, 'section_kind', kind)
+      sp.set_attribute(SECTION_DICT, 'panel_cut', panel_cut) if panel_cut
       sp.set_attribute(SECTION_DICT, 'hide_tags', hide.map(&:name))
       sp.set_attribute(SECTION_DICT, 'fill', fill)
       sp.set_attribute(SECTION_DICT, 'crop', JSON.generate(crop)) if crop

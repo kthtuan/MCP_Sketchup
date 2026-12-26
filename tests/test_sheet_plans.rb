@@ -97,6 +97,11 @@ s.plan([30_000, 0], FIRST, [], nil)
 [[8000, 'TẦNG 1'], [38_500, 'TẦNG 2']].each { |x, t| s.out.concat([0, 'TEXT', 8, 'CHU', 10, x, 20, -4000, 40, 400, 1, t]) }
 check('a title to the right under its plan', SP.find(s.doc)[:plans].map(&:title)) { SP.find(s.doc)[:plans].map(&:title) == ['TẦNG 1', 'TẦNG 2'] }
 
+s = Sheet.new
+s.plan([0, 0], GROUND, [], 'MẶT BẰNG TẦNG KỸ THUẬT')
+s.out.concat([0, 'TEXT', 8, 'CHU', 10, 500, 20, -900, 40, 600, 1, 'CHI TIẾT XEM BẢN VẼ KT-4'])
+check('the name of a plan goes before a note') { SP.find(s.doc)[:plans][0].title == 'MẶT BẰNG TẦNG KỸ THUẬT' }
+
 # Two rows. The upper floors are set back, their titles stay in line: far from their plan, nearer to the row below.
 s = Sheet.new
 s.plan([0, 0], GROUND, COLUMNS, 'MẶT BẰNG TẦNG 1')

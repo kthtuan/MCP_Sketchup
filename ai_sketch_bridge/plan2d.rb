@@ -203,6 +203,7 @@ module AISketchBridge
         # origin_mm places what read_drawing finds in a DXF on the same spot as the panel does.
         under = ((doc && doc['under']) || []).map { |u| u.slice('storey', 'path', 'page', 'title').merge('origin_mm' => [-u['x'], -u['y']], 'scaled_by' => u['mm']) }
         out['underlays'] = under if under.any?
+        out['section_lines'] = doc['cuts'] if doc && doc['cuts'].is_a?(Array) && doc['cuts'].any?
         by_hand = changed_by_hand(model, rows)
         out['changed_in_3d'] = by_hand if by_hand.any?
         out['proposal'] = @proposal.slice('status', 'note', 'added', 'changed', 'removed', 'underlays') if @proposal && @proposal['model'] == model.object_id
@@ -242,6 +243,7 @@ module AISketchBridge
         return @dialog.bring_to_front if visible?
 
         @doc = nil
+        @before_cut = nil
         @kept = []
         @dialog = UI::HtmlDialog.new(dialog_title: TITLE, preferences_key: 'AISketchBridge_Plan2d', scrollable: false, resizable: true,
                                      width: 1100, height: 760, min_width: 640, min_height: 420, style: UI::HtmlDialog::STYLE_DIALOG)
@@ -256,6 +258,8 @@ module AISketchBridge
         @dialog.add_action_callback('read_under') { |_c, json| guard { read_under(JSON.parse(json)) } }
         @dialog.add_action_callback('find_plans') { |_c, path| guard { find_plans(path, true) } }
         @dialog.add_action_callback('lay_out') { |_c, json| guard { lay_out(JSON.parse(json)) } }
+        @dialog.add_action_callback('cut') { |_c, json| guard { cut(JSON.parse(json)) } }
+        @dialog.add_action_callback('uncut') { |_c| guard { uncut } }
         @dialog.add_action_callback('load_types') { |_c, json| guard { load_types(JSON.parse(json)) } }
         @dialog.set_on_closed { keep_drawing }
         @dialog.set_file(File.join(EXTENSION_ROOT, 'ui', 'plan.html'))
@@ -498,6 +502,78 @@ module AISketchBridge
         return "Cần xem lại: #{said(result[:notes].first(2).join(' '))}" if result[:notes].any?
 
         result[:kept].any? ? "Giữ nguyên #{result[:kept].first(5).join(', ')} đã sửa tay trong 3D. Bấm Dựng 3D để chọn lại." : ''
+      end
+
+      # ---- section lines
+      # A line of the panel becomes a section plane with hatched faces and a scene of its own; pressed again it moves there.
+      def cut(line)
+        same_model?
+        house = @model.entities.grep(Sketchup::Group).find { |g| g.name == HOUSE }
+        raise ArgumentError, 'Chưa có 3D để cắt. Bấm Dựng 3D trước.' unless house
+
+        AISketchBridge.ensure_root_editing_context(@model)
+        # The house may have been moved or turned in SketchUp.
+        a, b = line.values_at('a', 'b').map { |p| Geom::Point3d.new(p[0].mm, p[1].mm, 0).transform(house.transformation).to_a.first(2).map { |v| v * 25.4 } }
+        planes = @model.entities.grep(Sketchup::SectionPlane)
+        old = planes.find { |s| s.get_attribute(SECTION_DICT, 'panel_cut') == line['id'] }
+        name = "Mặt cắt #{line['name']}-#{line['name']}"
+        raise ArgumentError, "Trong file đã có section hoặc scene khác tên #{name}. Đổi tên đường cắt này." if planes.any? { |s| s != old && s.name == name } || (@model.pages[name] && name != old&.name)
+
+        @before_cut ||= { camera: copy_of(@model.active_view.camera), style: @model.styles.selected_style }
+        result = old ? move_cut(old, a, b, line['look'], name) : AISketchBridge.create_section(@model, { 'model_token' => AISketchBridge.model_token(@model), 'deadline' => Time.now.to_f + 60, 'name' => name, 'kind' => 'section', 'line_mm' => [a, b], 'look' => line['look'] }, panel_cut: line['id'])
+        text = result['empty_cut'] ? "#{name} không cắt qua khối nào." : "Đã cắt #{name}, có scene cùng tên trong SketchUp."
+        text += " #{result['open_parts_skipped']} khối hở không tô hatch được." if result['open_parts_skipped'].to_i.positive?
+        js('told', { 'text' => text, 'bad' => result['empty_cut'] == true })
+      end
+
+      def move_cut(plane, a, b, look, name)
+        origin, normal, = AISketchBridge.section_line(a, b, look)
+        @model.start_operation('Move Section', true)
+        begin
+          page = @model.pages[plane.get_attribute(SECTION_DICT, 'scene').to_s]
+          plane.set_plane([origin, normal])
+          plane.name = name
+          page.name = name if page && page.name != name
+          plane.set_attribute(SECTION_DICT, 'scene', name) if page
+          plane.activate
+          result = AISketchBridge.rebuild_section(@model, plane, AISketchBridge.section_fill_of({}, plane))
+          cut_tags.each { |l| l.visible = l.name == result['faces_tag'] }
+          AISketchBridge.use_cut_style(@model, result['cut_line_mm'])
+          view = @model.active_view
+          view.camera = AISketchBridge.section_camera(@model, 'section', origin, normal)
+          view.zoom_extents
+          view.zoom(0.9)
+          page&.update(PAGE_USE_CAMERA | PAGE_USE_SECTION_PLANES)
+          @model.commit_operation
+        rescue StandardError
+          @model.abort_operation
+          raise
+        end
+        result
+      end
+
+      # Back to the whole house, as it looked before the first cut. Section planes and scenes stay.
+      def uncut
+        same_model?
+        @model.start_operation('Hide Section', true)
+        @model.entities.active_section_plane = nil
+        cut_tags.each { |l| l.visible = false }
+        if @before_cut
+          @model.styles.selected_style = @before_cut[:style] if @before_cut[:style] && @model.styles.include?(@before_cut[:style])
+          @model.active_view.camera = @before_cut[:camera]
+        end
+        @model.commit_operation
+        @before_cut = nil
+      end
+
+      def cut_tags
+        @model.layers.select { |l| l.name.start_with?(SECTION_TAG_PREFIX) }
+      end
+
+      def copy_of(camera)
+        copy = Sketchup::Camera.new(camera.eye, camera.target, camera.up, camera.perspective?)
+        camera.perspective? ? copy.fov = camera.fov : copy.height = camera.height
+        copy
       end
 
       # Undo and Redo in SketchUp take the drawing of that moment back into the panel.

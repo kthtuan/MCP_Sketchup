@@ -8,7 +8,8 @@ module AISketchBridge
   # Only the path, the place and the scale are kept in the .skp. tests/test_underlay.rb.
   module Underlay
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[LINES PICTURES MAX_SEGMENTS MAX_TEXTS MAX_PICTURE ARC_STEP CHUNK PDF_PIXELS CHECKS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[LINES PICTURES MAX_SEGMENTS MAX_TEXTS MAX_PICTURE ARC_STEP END_GAP CHUNK PDF_PIXELS CHECKS].each { |c| remove_const(c) if const_defined?(c, false) }
+    END_GAP = 10 # mm of wall beside a door at the end of its wall
     LINES = %w[.dxf .dwg].freeze
     PICTURES = { '.png' => 'image/png', '.jpg' => 'image/jpeg', '.jpeg' => 'image/jpeg' }.freeze
     MAX_SEGMENTS = 300_000
@@ -236,6 +237,28 @@ module AISketchBridge
         end
       end
 
+      # A door that reaches the end of its wall would be refused, and the whole floor with it: it gives up the last
+      # centimetre. One that is left without room goes, and is said.
+      def keep_ends(parts)
+        walls = parts.select { |p| p['type'] == 'wall' }.to_h { |w| [w['id'], w] }
+        notes = []
+        kept = parts.filter_map do |p|
+          w = p['in'] && walls[p['in']]
+          next p unless w
+
+          k = w['x_to'] - w['x_from'] >= w['y_to'] - w['y_from'] ? 'x' : 'y'
+          from, to = ["#{k}_from", "#{k}_to"]
+          s = p[from] < w[from] + 1 ? w[from] + END_GAP : p[from]
+          e = p[to] > w[to] - 1 ? w[to] - END_GAP : p[to]
+          next p if s == p[from] && e == p[to]
+
+          whole = s != p[from] && e != p[to]
+          notes << (e - s < 400 ? "Bỏ cửa #{p['id']}: tường #{w['id']} không đủ chỗ." : "Cửa #{p['id']} dài hết tường #{w['id']}, xem lại.") if whole || e - s < 400
+          e - s < 400 ? nil : p.merge(from => s, to => e)
+        end
+        [kept, notes]
+      end
+
       # What PlanReader finds, as changes for PlanEdit. sizes: heights of doors and windows, which no plan shows.
       def walls(model, item, plan, region, sizes)
         doc = drawing(model, path_of(item['path']))
@@ -256,7 +279,8 @@ module AISketchBridge
         end
         raise ArgumentError, 'Phần đang nhìn không có tường hay cửa nào mới.' if add.empty?
 
-        [add, found['check'].filter_map { |t| said(t, ids) }]
+        add, tight = keep_ends(add)
+        [add, tight + found['check'].filter_map { |t| said(t, ids) }]
       end
 
       # Only what is not on the sheet yet, under ids that are free.

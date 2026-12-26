@@ -82,7 +82,7 @@ module AISketchBridge
         scale = choose_scale(raw, wall_layers, doc, notes)
         turn = main_angle(raw[:segs].select { |s| wall_layers[s.layer] })
         flat = square(raw, scale, turn)
-        walls = find_walls(solid_lines(flat[:segs].select { |s| wall_layers[s.layer] }))
+        walls = find_walls(wall_lines(flat, wall_layers))
         if walls.empty?
           return { 'status' => 'no_walls', 'layers' => layer_report(raw, wall_layers), 'check' => notes,
                    'next_step' => 'No pairs of parallel lines at a wall distance were found. Ask the user which layers are walls and pass them in layer_roles, or give a region around the floor plan.' }
@@ -293,6 +293,19 @@ module AISketchBridge
       # -------------------------------------------------------------------- walls
 
       # Wall lines without the dashed ones, unless the whole layer is drawn dashed.
+      # The lines that may be faces of walls. An open leaf stands as far from the wall beside it as a wall is thick, so
+      # lines from the centre of a door swing to one of its ends are left out.
+      def wall_lines(flat, layers)
+        swings = Hash.new { |h, k| h[k] = [] }
+        flat[:arcs].each { |a| swings[a.c.map { |v| (v / 100).floor }] << a if a.r.between?(450, 1800) }
+        close = ->(p, q) { (p[0] - q[0]).abs <= 30 && (p[1] - q[1]).abs <= 30 }
+        leaf = lambda do |from, to|
+          x, y = from.map { |v| (v / 100).floor }
+          (x - 1..x + 1).any? { |i| (y - 1..y + 1).any? { |j| swings.key?([i, j]) && swings[[i, j]].any? { |a| close.(from, a.c) && (close.(to, a.p) || close.(to, a.q)) } } }
+        end
+        solid_lines(flat[:segs].select { |s| layers[s.layer] && !(swings.any? && (leaf.(s.a, s.b) || leaf.(s.b, s.a))) })
+      end
+
       def solid_lines(segs)
         solid = segs.reject(&:dashed)
         solid.size * 2 >= segs.size ? solid : segs
@@ -580,7 +593,7 @@ module AISketchBridge
           a.role != :wall && a.c[j].between?(wall.lo - slack, wall.hi + slack) && [(a.c[i] - s).abs, (a.c[i] - e).abs].min <= 90 &&
             (a.r.between?(width * 0.75, width * 1.15) || a.r.between?(width * 0.2, width * 0.62))
         end
-        if swings.any?
+        if swings.any? && fills?(swings, s, e, wall, flat)
           big = swings.max_by(&:r)
           double = big.r < width * 0.7
           side = big.m[j] > (wall.lo + wall.hi) / 2 ? 'plus' : 'minus'
@@ -624,6 +637,18 @@ module AISketchBridge
         # only are a floor edge or a beam.
         pane = flat[:other].select { |g| (g.a[j] - g.b[j]).abs < 1 && g.a[j].between?(wall.lo + 5, wall.hi - 5) && [g.a[i], g.b[i]].min <= s + TOUCH && [g.a[i], g.b[i]].max.between?(e - TOUCH, e + TOUCH) && [g.a[i], g.b[i]].min >= s - TOUCH }
         pane.size >= 1 ? Opening.new('window', s, e, nil, nil, nil, false) : nil
+      end
+
+      # A leaf much narrower than the break belongs to it only with a second leaf at the other jamb, or with fixed glass
+      # beside it. Else it is a door in the wall around the corner, seen from its end.
+      def fills?(swings, s, e, wall, flat)
+        i, j = wall.axis == :x ? [0, 1] : [1, 0]
+        width = e - s
+        at = swings.group_by { |a| (a.c[i] - s).abs < (a.c[i] - e).abs }.values.sum { |list| list.map(&:r).max }
+        return true if at >= width * 0.7 || swings.any? { |a| a.r >= width * 0.45 }
+
+        beside = flat[:marks].select { |g| (g.a[j] - g.b[j]).abs < 1 && g.a[j].between?(wall.lo - TOUCH, wall.hi + TOUCH) }
+        merge(beside.map { |g| [[g.a[i], g.b[i]].min.clamp(s, e), [g.a[i], g.b[i]].max.clamp(s, e)] }, 60).sum { |a, b| b - a } >= width * 0.3
       end
 
       # Another wall already stands somewhere in [s, e] on the same line.

@@ -35,7 +35,7 @@ module AISketchBridge
         scale = PlanReader.choose_scale(raw, layers, doc, notes)
         turn = PlanReader.main_angle(raw[:segs].select { |s| layers[s.layer] })
         flat = PlanReader.square(raw, scale, turn)
-        walls = PlanReader.find_walls(PlanReader.solid_lines(flat[:segs].select { |s| layers[s.layer] }))
+        walls = PlanReader.find_walls(PlanReader.wall_lines(flat, layers))
         { plans: walls.empty? ? [] : of_sheet(walls, flat, doc[:scale] / scale, turn), ratio: scale / doc[:scale], turn: turn }
       end
 
@@ -198,7 +198,8 @@ module AISketchBridge
           next if !t.match?(/\p{L}{3}/) || boxes.any? { |b| p[0].between?(b[0], b[2]) && p[1].between?(b[1], b[3]) }
 
           words = plain(t)
-          named = words.match?(NOT_FLOORS) || floors(words).any?
+          plan = words.match?(/MAT BANG|\bMB\b|FLOOR PLAN/)
+          named = plan || words.match?(NOT_FLOORS) || floors(words).any?
           near = boxes.each_with_index.filter_map do |b, i|
             under = p[1] < b[1]
             away = [b[1] - p[1], p[1] - b[3], 0].max
@@ -209,7 +210,7 @@ module AISketchBridge
             [away * (under ? 1 : 3) + aside, i, under, away + aside] if aside <= wide && away <= reach
           end
           _, i, under, away = near.min_by(&:first)
-          found[i] << [[named ? 1 : 0, under ? 1 : 0, h, -away], t] if i
+          found[i] << [[plan ? 2 : named ? 1 : 0, under ? 1 : 0, h, -away], t] if i
         end
         found.map { |list| list.max_by(&:first)&.last&.slice(0, 80) }
       end
