@@ -1,0 +1,118 @@
+# frozen_string_literal: true
+
+# The drawing under the 2D plan, without SketchUp: ruby tests/test_underlay.rb
+# The drawings are synthetic and written by this test.
+require 'json'
+require 'tmpdir'
+%w[wall_openings structure_fit create_walls plan_check plan_edit drawing plan_reader underlay].each { |f| require_relative "../ai_sketch_bridge/#{f}" }
+U = AISketchBridge::Underlay
+
+def check(label)
+  raise "FAILED: #{label}" unless yield
+
+  puts "ok - #{label}"
+end
+
+def raises(label, words)
+  yield
+rescue ArgumentError => e
+  check("#{label} (#{e.message[0, 60]})") { e.message.include?(words) }
+else
+  raise "FAILED: #{label}"
+end
+
+def dxf(*pairs)
+  pairs.flatten.each_slice(2).map { |c, v| "#{c.to_s.rjust(3)}\n#{v}\n" }.join
+end
+
+def line(layer, a, b)
+  [0, 'LINE', 8, layer, 10, a[0], 20, a[1], 11, b[0], 21, b[1]]
+end
+
+# A house of 6000 x 5000 with walls of 200, a door of 900 in the front wall, a window of 1200 in the back wall.
+# Its front-left corner lies at 500000, 300000: drawings are seldom at zero.
+OX = 500_000
+OY = 300_000
+def at(x, y)
+  [OX + x, OY + y]
+end
+
+def house
+  walls = [[[0, 0], [2000, 0]], [[2900, 0], [6000, 0]], [[6000, 0], [6000, 5000]], [[6000, 5000], [4200, 5000]], [[3000, 5000], [0, 5000]], [[0, 5000], [0, 0]],
+           [[200, 200], [2000, 200]], [[2900, 200], [5800, 200]], [[5800, 200], [5800, 4800]], [[5800, 4800], [4200, 4800]], [[3000, 4800], [200, 4800]], [[200, 4800], [200, 200]],
+           [[2000, 0], [2000, 200]], [[2900, 0], [2900, 200]], [[3000, 4800], [3000, 5000]], [[4200, 4800], [4200, 5000]]]
+  walls.flat_map { |a, b| line('A-TUONG', at(*a), at(*b)) } +
+    [3000, 4200].each_cons(2).flat_map { |a, b| [4800, 4900, 5000].flat_map { |y| line('A-CUASO', at(a, y), at(b, y)) } } +
+    [0, 'INSERT', 8, 'A-CUADI', 2, 'CUA 900', 10, OX + 2000, 20, OY + 200] +
+    [0, 'TEXT', 8, 'A-CHU', 10, OX + 2500, 20, OY + 2500, 40, 200, 1, 'PHÒNG KHÁCH']
+end
+
+BLOCK = [0, 'BLOCK', 2, 'CUA 900', 10, 0, 20, 0, 0, 'LINE', 8, '0', 10, 0, 20, 0, 11, 0, 21, 900,
+         0, 'ARC', 8, '0', 10, 0, 20, 0, 40, 900, 50, 0, 51, 90, 0, 'ENDBLK'].freeze
+
+def file(dir, name, body, unit: 4, blocks: BLOCK, layers: [])
+  path = File.join(dir, name)
+  File.write(path, dxf([0, 'SECTION', 2, 'HEADER', 9, '$ACADVER', 1, 'AC1027', 9, '$INSUNITS', 70, unit, 0, 'ENDSEC'],
+                       [0, 'SECTION', 2, 'TABLES', 0, 'TABLE', 2, 'LAYER', layers, 0, 'ENDTAB', 0, 'ENDSEC'],
+                       [0, 'SECTION', 2, 'BLOCKS', blocks, 0, 'ENDSEC'], [0, 'SECTION', 2, 'ENTITIES', body, 0, 'ENDSEC', 0, 'EOF']))
+  path
+end
+
+Dir.mktmpdir do |dir|
+  path = file(dir, 'nha.dxf', house, layers: [0, 'LAYER', 2, 'A-CHU', 70, 0, 62, -7])
+  sheet = U.open(nil, path)
+  check('the sheet starts at the corner of the drawing') { sheet['base'] == [OX, OY] && sheet['size'] == [6000.0, 5000.0] }
+  layers = sheet['layers'].to_h { |l| [l['name'], l['segs']] }
+  check('one list of lines per layer') { layers.keys == %w[A-CUADI A-CUASO A-TUONG] && layers['A-TUONG'].size == 16 * 4 }
+  check('a block is drawn where it stands, on the layer it is on') { layers['A-CUADI'][0, 4] == [2000.0, 200.0, 2000.0, 1100.0] && layers['A-CUADI'][-2, 2] == [2000.0, 1100.0] }
+  check('texts come along') { sheet['texts'] == [['PHÒNG KHÁCH', 2500.0, 2500.0, 200.0, 0.0, 0, 'A-CHU']] }
+  parts = U.pieces(sheet)
+  check('the pieces add up') { parts[0]['layers'].all? { |l| l['segs'].empty? } && parts[1..].sum { |p| p['segs'].size } == layers.values.sum(&:size) }
+  File.write(ENV['UNDERLAY_JSON'], JSON.generate(parts)) if ENV['UNDERLAY_JSON']
+
+  bent = file(dir, 'cong.dxf', [0, 'LWPOLYLINE', 8, 'X', 90, 2, 70, 0, 10, 0, 20, 0, 42, 1, 10, 1000, 20, 0], blocks: [])
+  arc = U.open(nil, bent)
+  check('a bulge is drawn as its arc') { arc['base'] == [0.0, -500.0] && arc['size'] == [1000.0, 500.0] }
+  down = file(dir, 'lom.dxf', [0, 'LWPOLYLINE', 8, 'X', 90, 2, 70, 0, 10, 0, 20, 0, 42, -1, 10, 1000, 20, 0], blocks: [])
+  check('and a bulge the other way too') { U.open(nil, down)['size'] == [1000.0, 500.0] }
+  metres = file(dir, 'met.dxf', line('X', [0, 0], [6, 2]), unit: 6, blocks: [])
+  check('metres become millimetres') { U.open(nil, metres)['size'] == [6000.0, 2000.0] }
+
+  plan = { 'version' => 1, 'types' => {}, 'grids' => [], 'parts' => [], 'storeys' => [{ 'storey' => 1, 'base_mm' => 0, 'top_mm' => 3480 }] }
+  item = { 'storey' => 1, 'path' => path, 'x' => -OX + 100, 'y' => -OY, 'mm' => 1 }
+  sizes = { 'door' => { 'height_mm' => 2200 }, 'window' => { 'height_mm' => 1400, 'base_mm' => 900 } }
+  view = [-1000, -1000, 8000, 7000]
+  add, = U.walls(nil, item, plan, view, sizes)
+  door = add.find { |p| p['type'] == 'door' }
+  check('walls, the door and the window are read where the sheet lies') do
+    add.group_by { |p| p['type'] }.transform_values(&:size) == { 'wall' => 4, 'door' => 1, 'window' => 1 } && door.values_at('x_from', 'x_to', 'height_mm') == [2100, 3000, 2200]
+  end
+  merged, = AISketchBridge::PlanEdit.merge(plan, 'add' => add)
+  check('the panel can take them') { AISketchBridge::WallPlan.read(merged['parts'].map { |p| p.reject { |k, _| k == 'kind' } }, merged['storeys'], {}, [0, 0], fit: true)[:bodies].size == 4 }
+  raises('what is drawn already is not read twice', 'không có tường') { U.walls(nil, item, merged, view, sizes) }
+  other = { 'id' => 'W1', 'type' => 'wall', 'storey' => 2, 'x_from' => 0, 'x_to' => 10, 'y_from' => 0, 'y_to' => 10 }
+  again, = U.walls(nil, item, plan.merge('parts' => [other]), view, sizes)
+  check('ids that are taken are left alone') { again.none? { |p| p['id'] == 'W1' } && again.select { |p| p['in'] }.all? { |p| again.any? { |w| w['id'] == p['in'] } } }
+  raises('nothing in view', 'Không thấy cặp nét') { U.walls(nil, item, plan, [20_000, 0, 30_000, 9000], sizes) }
+  raises('a sheet at the wrong scale is said', 'phóng') { U.walls(nil, item.merge('mm' => 2, 'x' => -2 * OX, 'y' => -2 * OY), plan, [-1000, -1000, 13_000, 11_000], sizes) }
+
+  # A SketchUp matrix turned by 90 degrees and mirrored, 10 inches to the right.
+  put = U.insert('A', '0', [0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1])
+  check('a mirrored block of a DWG lands in place') do
+    got = AISketchBridge::Drawing.transform_point([100, 0], put, [0, 0]) + AISketchBridge::Drawing.transform_point([0, 100], put, [0, 0])
+    got.zip([254, 100, 354, 0]).all? { |a, b| (a - b).abs < 1e-6 }
+  end
+  p = [[0, 0], [200, 0], [200, 400], [0, 400], [900, 0]].each_with_index.map { |q, i| [i, q] }
+  loose = [[0, 1], [2, 1], [2, 3], [3, 0]].map { |i, j| ['COT', p[i], p[j]] } + [['COT', p[4], [9, [900, 900]]], ['TUONG', p[0], p[1]]]
+  out = U.outlines(loose)
+  check('loose edges of a DWG become an outline again') { out.map { |e| [e[:type], e[:layer]] } == [%w[POLYLINE COT], %w[LINE COT], %w[LINE TUONG]] && out[0][:pts] == [[0, 0], [200, 0], [200, 400], [0, 400]] }
+  check('what was unclear is said in Vietnamese') { U.said('Openings read from unclear lines: D1, S2.', 'D1' => 'D7') == 'Cửa đọc từ nét chưa rõ: D7, S2.' }
+  check('other notes stay with the AI') { U.said('Heights, sills and head heights are not in a floor plan.').nil? }
+  raises('other files are refused', 'DXF, DWG') { U.open(nil, File.join(dir, 'a.txt')) }
+  raises('a missing file is named', 'mat.png') { U.open(nil, File.join(dir, 'mat.png')) }
+  png = File.join(dir, 'anh.png')
+  File.binwrite(png, 'x')
+  check('a picture comes as data') { U.open(nil, png) == { 'kind' => 'picture', 'data' => 'data:image/png;base64,eA==' } }
+  check('files on other computers wait for a click') { U.elsewhere?('\\\\may-chu\\bv.dxf') && !U.elsewhere?('E:/bv.dxf') }
+end
+puts 'underlay: OK'

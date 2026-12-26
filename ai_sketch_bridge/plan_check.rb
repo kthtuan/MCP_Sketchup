@@ -41,6 +41,11 @@ module AISketchBridge
         write(model, kept + entries)
       end
 
+      # The 2D plan took these parts out of the house.
+      def forget(model, house, ids)
+        write(model, stored(model).reject { |e| e['house'] == house && ids.include?(e['id']) })
+      end
+
       # edit_openings changes the plan on purpose: the new openings are the approved ones from now on.
       def change_openings(model, entity_id, rows)
         list = stored(model)

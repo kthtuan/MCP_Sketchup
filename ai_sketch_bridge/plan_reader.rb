@@ -187,7 +187,9 @@ module AISketchBridge
                 end
               end
               closed = pts.size > 3 && Math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 1e-6
-              out[:shapes] << [pts, role] if closed && %i[column wall].include?(role) && inside.(pts)
+              # COT_VACH holds columns and walls: there the closed outlines are the columns.
+              shape = role == :wall && !mapping.key?(layer.downcase) && (plain(layer).split(/[^A-Z]+/) & WORDS[:column]).any? ? :column : role
+              out[:shapes] << [pts, shape] if closed && %i[column wall].include?(shape) && inside.(pts)
             when 'ARC'
               c, r = ent[:c], ent[:r]
               sweep = (ent[:a1] - ent[:a0]) % 360.0
@@ -432,11 +434,13 @@ module AISketchBridge
       end
 
       def find_columns(flat)
+        # With a layer for columns, a small closed outline on a wall layer is a piece of wall.
+        own = flat[:shapes].any? { |_, role| role == :column }
         flat[:shapes].filter_map do |pts, role|
           box = Drawing.bbox_of(pts)
           w, d = box[2] - box[0], box[3] - box[1]
           next unless w.between?(80, 1500) && d.between?(80, 1500)
-          next if role == :wall && [w, d].max > [w, d].min * 2.5
+          next if role == :wall && (own || [w, d].max > [w, d].min * 2.5)
 
           box
         end.uniq { |b| b.map { |v| (v / 20).round } }
@@ -605,7 +609,9 @@ module AISketchBridge
         end
         along = near.select { |g| (g.a[j] - g.b[j]).abs < 1 && [g.a[j], g.b[j]].all? { |v| v.between?(wall.lo - TOUCH, wall.hi + TOUCH) } }
         covered = merge(along.map { |g| [[g.a[i], g.b[i]].min.clamp(s, e), [g.a[i], g.b[i]].max.clamp(s, e)] }, 60).sum { |a, b| b - a }
-        glass = covered >= width * 0.6
+        # Glass lies inside the wall or on both of its faces; a line on one face only belongs to something beside it.
+        at = along.map { |g| (g.a[j] + g.b[j]) / 2 }
+        glass = covered >= width * 0.6 && (at.any? { |v| v.between?(wall.lo + 5, wall.hi - 5) } || (at.any? { |v| v < wall.lo + 5 } && at.any? { |v| v > wall.hi - 5 }))
         near = near.select do |g|
           run = Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1])
           run.between?(width * 0.45, width * 1.15) && [g.a, g.b].any? { |p| p[j].between?(wall.lo - 80, wall.hi + 80) && [(p[i] - s).abs, (p[i] - e).abs].min <= 90 }

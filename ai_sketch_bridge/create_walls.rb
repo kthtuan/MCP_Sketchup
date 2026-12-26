@@ -1,20 +1,22 @@
 module AISketchBridge
-  # Walls and columns of a whole house from one list of parts, the same list read_drawing (recognize)
+  # Walls, columns, beams and slabs of a whole house from one list of parts, the same list read_drawing (recognize)
   # returns and plan_project keeps: plan boxes in mm, doors and windows named by the wall they sit in.
   # Everything is worked out and checked before anything is drawn. Plain Ruby: tests/test_create_walls.rb.
   module WallPlan
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[MAX_PARTS OPENINGS PART_KEYS STOREY_KEYS DEFAULT_KEYS MAX_PROBLEMS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[MAX_PARTS SOLIDS OPENINGS PART_KEYS STOREY_KEYS DEFAULT_KEYS MAX_PROBLEMS].each { |c| remove_const(c) if const_defined?(c, false) }
     MAX_PARTS = 400
+    SOLIDS = %w[wall column beam slab].freeze
     OPENINGS = %w[door window opening].freeze
-    PART_KEYS = %w[id type storey x_from x_to y_from y_to in base_mm height_mm top_points_mm arch_rise_mm round from note].freeze
+    PART_KEYS = %w[id type storey x_from x_to y_from y_to in base_mm height_mm top_points_mm arch_rise_mm round top_mm points_mm holes_mm from note].freeze
     STOREY_KEYS = %w[storey name base_mm top_mm].freeze
     DEFAULT_KEYS = %w[door_height_mm window_base_mm window_height_mm].freeze
     MAX_PROBLEMS = 20
 
     class << self
-      # Returns { bodies: [...], skipped: [...] }. Each body is one wall or column ready to extrude.
-      def read(parts, storeys, defaults, origin)
+      # Returns { bodies: [...], skipped: [...], split: {}, notes: [] }. Each body is one part ready to extrude.
+      # fit: make the parts meet without overlapping (StructureFit); by default when there is a beam or slab.
+      def read(parts, storeys, defaults, origin, fit: nil)
         raise ArgumentError, "Provide 1-#{MAX_PARTS} parts." unless parts.is_a?(Array) && (1..MAX_PARTS).cover?(parts.size)
 
         floors = floors(storeys)
@@ -28,15 +30,23 @@ module AISketchBridge
         stop(problems)
 
         openings, others = list.partition { |p| OPENINGS.include?(p['type']) }
-        solids, skipped = others.partition { |p| %w[wall column].include?(p['type']) }
-        raise ArgumentError, 'There is no wall or column in parts.' if solids.empty?
+        solids, skipped = others.partition { |p| SOLIDS.include?(p['type']) }
+        raise ArgumentError, 'There is no wall, column, beam or slab in parts.' if solids.empty?
 
         walls = solids.select { |p| p['type'] == 'wall' }.map { |p| p['id'] }
         openings.each { |o| problems << "#{o['id']}: \"in\" must name a wall of this list." unless walls.include?(o['in']) }
+        stop(problems)
+        fit = solids.any? { |p| %w[beam slab].include?(p['type']) } if fit.nil?
+        done = fit ? StructureFit.apply(solids, openings, floors, problems) : { solids: solids, openings: openings, split: {}, notes: [] }
+        stop(problems)
+        solids = done[:solids]
+        openings = done[:openings]
+        twice = solids.map { |p| p['id'] }.tally.select { |_, n| n > 1 }.keys
+        problems << "Cutting parts gives these ids twice, rename them: #{twice.first(10).join(', ')}." if twice.any?
         held = openings.group_by { |o| o['in'] }
         bodies = solids.map { |p| body(p, held[p['id']] || [], floors[p['storey']], defaults, origin, problems) }
         stop(problems)
-        { bodies: bodies, skipped: skipped.map { |p| p['id'] } }
+        { bodies: bodies, skipped: skipped.map { |p| p['id'] }, split: done[:split], notes: done[:notes] }
       end
 
       private
@@ -87,18 +97,40 @@ module AISketchBridge
         extra = raw.keys - PART_KEYS
         problems << "#{raw['id']}: unknown key #{extra.first}." if extra.any?
         p = raw.merge('storey' => raw['storey'] || 1)
-        return p unless OPENINGS.include?(p['type']) || %w[wall column].include?(p['type'])
+        return p unless OPENINGS.include?(p['type']) || SOLIDS.include?(p['type'])
+
+        return nil if p['type'] == 'slab' && !(p = outline(p, problems))
 
         unless %w[x_from x_to y_from y_to].all? { |k| number?(p[k]) } && p['x_to'] - p['x_from'] >= 1 && p['y_to'] - p['y_from'] >= 1
           problems << "#{p['id']}: needs x_from < x_to and y_from < y_to in mm."
           return nil
         end
-        bad = %w[base_mm height_mm arch_rise_mm].find { |k| !p[k].nil? && !number?(p[k]) }
+        bad = %w[base_mm height_mm arch_rise_mm top_mm].find { |k| !p[k].nil? && !number?(p[k]) }
         problems << "#{p['id']}: #{bad} must be a number in mm." if bad
+        if %w[beam slab].include?(p['type']) && !(p['height_mm'].is_a?(Numeric) && p['height_mm'].between?(20, 5000))
+          problems << "#{p['id']}: needs height_mm (#{p['type'] == 'beam' ? 'depth of the beam from the top of the slab' : 'thickness of the slab'}). Ask the user, do not guess."
+          return nil
+        end
         bad ? nil : p
       end
 
+      # A slab may have any outline (points_mm) and holes (holes_mm), in the same mm as the other parts.
+      def outline(p, problems)
+        rings = [p['points_mm'], *(p['holes_mm'] || [])].compact
+        good = rings.all? { |r| r.is_a?(Array) && (3..200).cover?(r.size) && r.all? { |q| q.is_a?(Array) && q.size == 2 && q.all? { |v| number?(v) } } }
+        unless good
+          problems << "#{p['id']}: points_mm and each of holes_mm must be 3-200 points [x, y] in mm."
+          return nil
+        end
+        return p unless p['points_mm']
+
+        xs, ys = p['points_mm'].transpose
+        p.merge('x_from' => xs.min, 'x_to' => xs.max, 'y_from' => ys.min, 'y_to' => ys.max)
+      end
+
       def body(p, openings, floor, defaults, origin, problems)
+        return flat(p, floor, origin) if %w[beam slab].include?(p['type'])
+
         column = p['type'] == 'column'
         sx = p['x_to'] - p['x_from']
         sy = p['y_to'] - p['y_from']
@@ -128,6 +160,15 @@ module AISketchBridge
       rescue ArgumentError => e
         problems << "#{p['id']}: #{e.message}"
         nil
+      end
+
+      # Without beams and slabs around it (fit: false) a part still hangs from the floor it carries.
+      def flat(p, floor, origin)
+        top = floor[:base] + (p['top_mm'] || 0)
+        low, high = p['z'] || [top - p['height_mm'], top]
+        place = ->(r) { r.map { |x, y| [(x - p['x_from']).to_f, (y - p['y_from']).to_f] } }
+        { id: p['id'], type: p['type'], level: floor[:name], origin: [p['x_from'] + origin[0], p['y_from'] + origin[1], low], plane: 'XY',
+          outer: place.call(StructureFit.ring(p)), holes: (p['holes_mm'] || []).map(&place), depth: high - low, openings: [], rows: [] }
       end
 
       # The long side is the length. A short pier is read from its openings, which run right through it.
@@ -187,19 +228,8 @@ module AISketchBridge
     unless origin.is_a?(Array) && origin.size == 2 && origin.all? { |v| v.is_a?(Numeric) && v.finite? && v.abs <= 1_000_000 }
       raise ArgumentError, 'origin_mm must be [x, y] in mm.'
     end
-    plan = WallPlan.read(request['parts'], request['storeys'], request['defaults'], origin)
-    tags = { 'wall' => request['wall_tag'] || 'A-WALL', 'column' => request['column_tag'] || 'S-COLUMN' }
-    problems = []
-    specs = plan[:bodies].map do |b|
-      profile = { 'name' => b[:id], 'plane' => b[:plane], 'origin_mm' => b[:origin], 'points_mm' => b[:outer], 'holes_mm' => b[:holes], 'depth_mm' => b[:depth], 'tag' => tags[b[:type]] }
-      profile['material'] = request["#{b[:type]}_material"] if request["#{b[:type]}_material"]
-      path = validate_parent_path(nil, parent + [b[:level], tags[b[:type]]])
-      [b, extrusion_spec(profile), path]
-    rescue StandardError => e
-      problems << "#{b[:id]}: #{b[:openings].any? ? "openings #{b[:openings].join(', ')} overlap or leave the wall. " : ''}#{e.message}"
-      nil
-    end
-    raise ArgumentError, "Nothing was drawn. Correct these first: #{problems.first(20).join(' ')}" if problems.any?
+    plan = WallPlan.read(request['parts'], request['storeys'], request['defaults'], origin, fit: request['fit'])
+    specs = structure_specs(plan[:bodies], parent, request)
 
     # Two versions of one wall in one place are never wanted: say so instead of drawing over it.
     # Everything is measured in the axes of the parent group, so a house that was moved or turned stays its own frame.
@@ -216,26 +246,24 @@ module AISketchBridge
                            'Leave them out, or ask the user and delete the old ones first.'
     end
 
-    walls, columns = plan[:bodies].partition { |b| b[:type] == 'wall' }
-    count = walls.sum { |b| b[:openings].size }
+    sorts = plan[:bodies].group_by { |b| b[:type] }.transform_values(&:size)
+    count = plan[:bodies].sum { |b| b[:openings].size }
     levels = plan[:bodies].group_by { |b| b[:level] }.map { |name, l| "#{name}: #{l.size} parts from #{l.map { |b| b[:origin][2] }.min.round} mm" }
     model_name = model.title.empty? ? 'Untitled' : model.title
-    raise 'User declined in SketchUp.' unless confirm_edit("Draw #{walls.size} walls with #{count} openings and #{columns.size} columns in #{model_name}?\n\n#{levels.join("\n")}")
+    raise 'User declined in SketchUp.' unless confirm_edit("Draw #{sorts.map { |type, n| "#{n} #{type}#{'s' if n > 1}" }.join(', ')} with #{count} openings in #{model_name}?\n\n#{levels.join("\n")}")
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     made = []
     in_house = path_transform(model, parent.first(1)).inverse * frame
-    model.start_operation('Create Walls', true)
+    model.start_operation(sorts.keys == ['wall'] ? 'Create Walls' : 'Create Structure', true)
     begin
       specs.group_by { |_, _, path| path }.each do |path, list|
         target = resolve_parent_path_entities(model, path)
         list.each { |b, spec, _| made << [b, extrude_group(model, target, spec, []), spec] }
       end
-      PlanCheck.remember(model, made.map do |b, group, spec|
-        { 'id' => b[:id], 'entity' => group.persistent_id.to_s, 'house' => parent.first, 'origin' => origin, 'box' => spec_box(spec, in_house).flatten.map { |v| v.round(1) }, 'openings' => PlanCheck.openings(b[:rows]) }
-      end)
+      PlanCheck.remember(model, made.map { |b, group, spec| structure_entry(b, group, spec, parent.first, origin, in_house) })
       model.commit_operation
     rescue StandardError
       model.abort_operation
@@ -253,9 +281,33 @@ module AISketchBridge
       { 'id' => b[:id], 'x_from' => low[0].round, 'x_to' => high[0].round, 'y_from' => low[1].round, 'y_to' => high[1].round, 'z_from' => low[2].round, 'z_to' => high[2].round }
     end
     moved = frame.identity? ? {} : { 'parent_moved' => 'The parent group was moved or turned after it was made. The walls are drawn in its own axes and follow it: keep using the origin_mm the rest of that house was built with. Sizes in built are in those axes too.' }
-    { 'created' => made.map { |_, g, _| g.persistent_id.to_s }, 'walls' => walls.size, 'openings' => count, 'columns' => columns.size, 'built' => built,
+    { 'created' => made.map { |_, g, _| g.persistent_id.to_s }, 'walls' => sorts['wall'] || 0, 'openings' => count, 'columns' => sorts['column'] || 0, 'beams' => sorts['beam'] || 0, 'slabs' => sorts['slab'] || 0,
+      'split' => plan[:split], 'to_look_at' => plan[:notes], 'built' => built,
       'not_solid' => made.reject { |_, g, _| g.manifold? }.map { |b, _, _| b[:id] }, 'off_size' => off, 'not_built' => plan[:skipped],
-      'next_step' => 'created lists the entity ids in the order of built. Show the user a picture, run check_clashes, then build the units inside the openings. edit_openings changes a single opening later. The plan is kept in the model: check_model compares every wall and opening with it again.' }.merge(moved)
+      'next_step' => 'created lists the entity ids in the order of built. Show the user a picture, run check_clashes, then build the units inside the openings. edit_openings changes a single opening later. The plan is kept in the model: check_model compares every part and opening with it again. split names the pieces of walls and beams cut at columns and deeper beams; use those ids from now on. to_look_at lists places where parts still overlap or a slab ends over a beam.' }.merge(moved)
+  end
+
+  # What each body of a WallPlan is drawn from: [body, extrusion spec, group path]. request may name other tags and materials.
+  def self.structure_specs(bodies, parent, request = {})
+    tags = { 'wall' => 'A-WALL', 'column' => 'S-COLUMN', 'beam' => 'S-BEAM', 'slab' => 'S-SLAB' }.to_h { |type, tag| [type, request["#{type}_tag"] || tag] }
+    problems = []
+    specs = bodies.map do |b|
+      profile = { 'name' => b[:id], 'plane' => b[:plane], 'origin_mm' => b[:origin], 'points_mm' => b[:outer], 'holes_mm' => b[:holes], 'depth_mm' => b[:depth], 'tag' => tags[b[:type]] }
+      profile['material'] = request["#{b[:type]}_material"] if request["#{b[:type]}_material"]
+      path = validate_parent_path(nil, parent + [b[:level], tags[b[:type]]])
+      [b, extrusion_spec(profile), path]
+    rescue StandardError => e
+      problems << "#{b[:id]}: #{b[:openings].any? ? "openings #{b[:openings].join(', ')} overlap or leave the wall. " : ''}#{e.message}"
+      nil
+    end
+    raise ArgumentError, "Nothing was drawn. Correct these first: #{problems.first(20).join(' ')}" if problems.any?
+
+    specs
+  end
+
+  # The row PlanCheck keeps for a part that was drawn.
+  def self.structure_entry(body, group, spec, house, origin, frame = nil)
+    { 'id' => body[:id], 'entity' => group.persistent_id.to_s, 'house' => house, 'origin' => origin, 'box' => spec_box(spec, frame).flatten.map { |v| v.round(1) }, 'openings' => PlanCheck.openings(body[:rows]) }
   end
 
   # Corners of what a spec will draw; walls and columns are never rotated.

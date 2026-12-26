@@ -16,12 +16,16 @@ Sketchup.require('ai_sketch_bridge/company_doors')
 Sketchup.require('ai_sketch_bridge/door_reader')
 Sketchup.require('ai_sketch_bridge/door_samples')
 Sketchup.require('ai_sketch_bridge/door_units')
+Sketchup.require('ai_sketch_bridge/structure_fit')
 Sketchup.require('ai_sketch_bridge/create_walls')
 Sketchup.require('ai_sketch_bridge/plan_check')
+Sketchup.require('ai_sketch_bridge/plan_edit')
+Sketchup.require('ai_sketch_bridge/plan2d')
 Sketchup.require('ai_sketch_bridge/views')
 Sketchup.require('ai_sketch_bridge/tags')
 Sketchup.require('ai_sketch_bridge/drawing')
 Sketchup.require('ai_sketch_bridge/plan_reader')
+Sketchup.require('ai_sketch_bridge/underlay')
 Sketchup.require('ai_sketch_bridge/clashes')
 Sketchup.require('ai_sketch_bridge/hatch')
 Sketchup.require('ai_sketch_bridge/sections')
@@ -63,12 +67,16 @@ module AISketchBridge
     File.expand_path('door_reader.rb', EXTENSION_ROOT),
     File.expand_path('door_samples.rb', EXTENSION_ROOT),
     File.expand_path('door_units.rb', EXTENSION_ROOT),
+    File.expand_path('structure_fit.rb', EXTENSION_ROOT),
     File.expand_path('create_walls.rb', EXTENSION_ROOT),
     File.expand_path('plan_check.rb', EXTENSION_ROOT),
+    File.expand_path('plan_edit.rb', EXTENSION_ROOT),
+    File.expand_path('plan2d.rb', EXTENSION_ROOT),
     File.expand_path('views.rb', EXTENSION_ROOT),
     File.expand_path('tags.rb', EXTENSION_ROOT),
     File.expand_path('drawing.rb', EXTENSION_ROOT),
     File.expand_path('plan_reader.rb', EXTENSION_ROOT),
+    File.expand_path('underlay.rb', EXTENSION_ROOT),
     File.expand_path('clashes.rb', EXTENSION_ROOT),
     File.expand_path('hatch.rb', EXTENSION_ROOT),
     File.expand_path('sections.rb', EXTENSION_ROOT),
@@ -89,7 +97,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.16.0'
+    '1.17.0'
   end
 
   def self.protocol_version
@@ -105,7 +113,7 @@ module AISketchBridge
       delete_entities place_component setup_tags
       create_section update_section create_key_board
       place_entourage run_ruby extrude_svg
-      save_project read_project crop_image cover_doors
+      save_project read_project crop_image cover_doors read_plan2d edit_plan2d
     ]
   end
 
@@ -535,7 +543,7 @@ module AISketchBridge
       return out
     end
     out['note'] = case entry['state']
-                  when 'committed' then 'It was built and committed. Do not send it again; continue from created_ids.'
+                  when 'committed' then entry['tool'] == 'edit_plan2d' ? 'The panel has it. Call read_plan2d: proposal.status says whether the user took it. Do not send it again.' : 'It was built and committed. Do not send it again; continue from created_ids.'
                   when 'rolled_back' then 'It was undone: nothing from it is in the model. Fix the request and send it again.'
                   else 'It started but has not reported an end: wait, then look it up again before doing anything.'
                   end
@@ -636,6 +644,10 @@ module AISketchBridge
       answer = request['covers'] ? DoorSamples.cover(request['covers'], DoorDialog.known_types) : DoorSamples.overview
       DoorDialog.samples_changed if request['covers']
       answer
+    when 'read_plan2d'
+      Plan2d.read(model)
+    when 'edit_plan2d'
+      edit_plan2d(model, request)
     when 'read_project'
       Project.read(model)
     when 'save_project'
@@ -842,6 +854,7 @@ module AISketchBridge
     menu.add_item('Load Tag Template...') { load_tag_template_dialog }
     menu.add_item('Section Hatch...') { open_section_hatch }
     menu.add_item('Doors and Windows...') { DoorDialog.open }
+    menu.add_item('2D Plan...') { Plan2d.open }
     menu.add_separator
     menu.add_item('Start bridge') { start }
     menu.add_item('Stop bridge') { stop }
@@ -863,6 +876,7 @@ module AISketchBridge
     tags_cmd = toolbar_command('Load Tag Template', 'tags', 'Load the IFC4 tag set or your office template, and create missing m_* materials.') { load_tag_template_dialog }
     hatch_cmd = toolbar_command('Section Hatch', 'hatch', 'Choose the hatch pattern, scale and colours of each m_* material in section cuts, then rebuild all sections.') { open_section_hatch }
     doors_cmd = toolbar_command('Doors and Windows', 'doors', 'Pick a door or window type and click the wall openings; change the type of doors already there.') { DoorDialog.open }
+    plan_cmd = toolbar_command('2D Plan', 'plan', 'Draw walls, columns, beams, slabs and openings in plan and build them in 3D.') { Plan2d.open }
     start_cmd = toolbar_command('Start bridge', 'start', 'Let AI clients on this computer reach this SketchUp window.') { start_from_toolbar }
     start_cmd.set_validation_proc { running? ? MF_GRAYED : MF_ENABLED }
     stop_cmd = toolbar_command('Stop bridge', 'stop', 'Disconnect AI clients and turn auto-approve off.') { stop_from_toolbar }
@@ -875,6 +889,7 @@ module AISketchBridge
     toolbar.add_item(tags_cmd)
     toolbar.add_item(hatch_cmd)
     toolbar.add_item(doors_cmd)
+    toolbar.add_item(plan_cmd)
     toolbar.add_separator
     [start_cmd, stop_cmd, reload_cmd].each { |cmd| toolbar.add_item(cmd) }
     toolbar.add_separator

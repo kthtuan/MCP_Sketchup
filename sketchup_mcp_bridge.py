@@ -32,7 +32,7 @@ LOCAL_TOOLS = frozenset({
     "delete_entities", "place_component", "read_drawing", "check_clashes",
     "check_model", "create_section", "update_section", "create_key_board",
     "place_entourage", "run_ruby", "extrude_svg", "save_project", "read_project", "crop_image",
-    "cover_doors",
+    "cover_doors", "read_plan2d", "edit_plan2d",
 })
 ALLOWED_REMOTE_TOOLS = frozenset({
     "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
@@ -337,6 +337,9 @@ class HousePart(BaseModel):
     top_points_mm: list[tuple[float, float]] | None = Field(default=None, min_length=2, max_length=40)
     arch_rise_mm: float | None = Field(default=None, ge=0)
     round: bool | None = None
+    top_mm: float | None = None
+    points_mm: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=200)
+    holes_mm: list[list[tuple[float, float]]] | None = Field(default=None, max_length=20)
     from_: str | None = Field(default=None, alias="from", max_length=64)
     note: str | None = Field(default=None, max_length=400)
 
@@ -368,15 +371,22 @@ def create_walls(
     column_tag: str | None = Field(default=None, min_length=1, max_length=64),
     wall_material: MaterialSpec | None = None,
     column_material: MaterialSpec | None = None,
+    beam_tag: str | None = Field(default=None, min_length=1, max_length=64),
+    slab_tag: str | None = Field(default=None, min_length=1, max_length=64),
+    beam_material: MaterialSpec | None = None,
+    slab_material: MaterialSpec | None = None,
+    fit: bool | None = None,
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Build all walls and columns of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built."""
+    """Build all walls, columns, beams and slabs of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Beams and slabs go in the same list and hang from the floor they carry: a slab of storey 2 has its top at base_mm of storey 2 (top_mm shifts it, e.g. -50 under a screed), height_mm is its thickness, points_mm and holes_mm give an outline that is not a rectangle and stair holes; a beam has its box in plan and height_mm = its depth from the top of the slab, as written 200x400 on drawings. A roof slab needs a storey of its own. With a beam or slab in the list the parts are made to meet (fit): columns run up to the slab, beams stop at columns and deeper beams, walls are cut at columns and end under the beam or slab above, unless they have height_mm or top_points_mm. fit: true does the same for walls and columns alone. Give all parts of a house in one call, or parts drawn before are not taken into account. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built."""
     dump = lambda m: m.model_dump(mode="json", exclude_none=True, by_alias=True)
     payload: dict = {"model_token": model_token, "parts": [dump(p) for p in parts], "storeys": [dump(s) for s in storeys]}
-    for key, value in {"defaults": defaults, "wall_material": wall_material, "column_material": column_material}.items():
+    for key, value in {"defaults": defaults, "wall_material": wall_material, "column_material": column_material,
+                       "beam_material": beam_material, "slab_material": slab_material}.items():
         if value is not None:
             payload[key] = dump(value)
-    for key, value in {"origin_mm": origin_mm, "parent_path": parent_path, "wall_tag": wall_tag, "column_tag": column_tag}.items():
+    for key, value in {"origin_mm": origin_mm, "parent_path": parent_path, "wall_tag": wall_tag, "column_tag": column_tag,
+                       "beam_tag": beam_tag, "slab_tag": slab_tag, "fit": fit}.items():
         if value is not None:
             payload[key] = list(value) if isinstance(value, tuple) else value
     return exchange("create_walls", 45, request_id=request_id, **payload)
@@ -639,6 +649,64 @@ def locked_sizes_error(items) -> str | None:
             return f"{key} is listed twice."
         seen.add(key)
     return None
+
+
+class PlanPart(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: str = Field(min_length=1, max_length=64)
+    storey: int | None = Field(default=None, ge=1, le=60)
+    x_from: float | None = None
+    x_to: float | None = None
+    y_from: float | None = None
+    y_to: float | None = None
+    in_: str | None = Field(default=None, alias="in", min_length=1, max_length=64)
+    base_mm: float | None = None
+    height_mm: float | None = None
+    top_mm: float | None = None
+    points_mm: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=200)
+    holes_mm: list[list[tuple[float, float]]] | None = Field(default=None, max_length=20)
+
+
+class NewPlanPart(PlanPart):
+    type: Literal["wall", "column", "beam", "slab", "door", "window"]
+
+
+class PlanGrid(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=64)
+    axis: Literal["x", "y"]
+    at: float
+
+
+@mcp.tool()
+def read_plan2d() -> dict:
+    """Read the drawing of the 2D plan panel (Extensions > AI Sketch Bridge > 2D Plan) as the user sees it now: plan holds storeys (base_mm, top_mm), grids (grid lines), types (element types with their sizes) and parts (walls, columns, beams, slabs, doors and windows in plan, in mm); null when nothing is drawn yet. changed_in_3d names parts the user changed by hand in the model since they were built. underlays are the drawings the user put under a storey: give read_drawing a .dxf path with its origin_mm and the result lies in the same place as the plan. proposal tells whether the user accepted or declined the last edit_plan2d. Read-only."""
+    return exchange("read_plan2d", 30)
+
+
+@mcp.tool()
+def edit_plan2d(
+    model_token: str,
+    storeys: list[StoreyHeights] | None = Field(default=None, min_length=1, max_length=60),
+    grids: list[PlanGrid] | None = Field(default=None, min_length=1, max_length=200),
+    add: list[NewPlanPart] | None = Field(default=None, min_length=1, max_length=400),
+    change: list[PlanPart] | None = Field(default=None, min_length=1, max_length=400),
+    remove: list[str] | None = Field(default=None, min_length=1, max_length=400),
+    note: str | None = Field(default=None, max_length=400),
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
+) -> dict:
+    """Change the drawing of the 2D plan panel, which the user draws in as well, so both of you work on one plan and SketchUp follows it. The changes show dashed in the panel until the user takes them; with auto-approve on they are drawn at once. Use this instead of create_walls when read_plan2d returns a plan. add takes new parts with the same fields as create_walls (types wall, column, beam, slab, door, window), change takes an id with only the fields that change, remove takes ids of parts or grid lines; a wall takes its doors with it. storeys and grids add new ones or replace those with the same number or id. A door or window needs in, its ends along the wall and height_mm, a window base_mm too. Walls that meet should touch, not cross: end one at the face of the other. Beams and slabs of a storey carry its floor. note tells the user in one or two sentences what changes. Do not guess sizes the user has not given."""
+    payload: dict = {"model_token": model_token}
+    for key, items in {"storeys": storeys, "grids": grids, "add": add, "change": change}.items():
+        if items is not None:
+            payload[key] = [m.model_dump(mode="json", exclude_none=True, by_alias=True) for m in items]
+    if remove is not None:
+        payload["remove"] = remove
+    if len(payload) == 1:
+        raise ValueError("Give at least one of storeys, grids, add, change, remove.")
+    if note is not None:
+        payload["note"] = note
+    return exchange("edit_plan2d", 45, request_id=request_id, **payload)
 
 
 @mcp.tool()

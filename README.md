@@ -49,6 +49,7 @@ Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở ca
 | ![Load Tag Template](ai_sketch_bridge/ui/icons/tags_24.png) **Load Tag Template** | Nạp bộ tag IFC4 có sẵn hoặc template công ty (`.xlsx`, `.csv`, `.json`), tạo vật liệu `m_*` còn thiếu. |
 | ![Section Hatch](ai_sketch_bridge/ui/icons/hatch_24.png) **Section Hatch** | Chọn mẫu hatch, tỷ lệ và màu cho từng vật liệu trên mặt cắt rồi dựng lại các mặt cắt đã chọn. |
 | ![Doors and Windows](ai_sketch_bridge/ui/icons/doors_24.png) **Doors and Windows** | Mở **Thư viện cửa**: chọn loại cửa rồi bấm vào ô trên tường, hoặc đổi loại cửa đã dựng. Các loại có sẵn cần token máy chủ; cửa `.skp` của công ty thì không. |
+| ![2D Plan](ai_sketch_bridge/ui/icons/plan_24.png) **2D Plan** | Mở **Bảng vẽ 2D**: vẽ tường, cột, dầm, sàn, cửa trên mặt bằng, SketchUp hiện 3D theo từng nét (tắt **3D theo nét vẽ** thì bấm **Dựng 3D**). Chỉ dựng lại khối đã đổi; khối đã sửa tay trong 3D thì hỏi trước. **Bản vẽ lót** nhận DXF, DWG, PDF, PNG, JPG: nét vẽ bắt vào nét DXF, DWG, và **Đọc tường, cửa** dựng nháp từ các nét đó. |
 | ![Start](ai_sketch_bridge/ui/icons/start_24.png) **Start** | Kết nối ứng dụng AI với mô hình đang mở. |
 | ![Stop](ai_sketch_bridge/ui/icons/stop_24.png) **Stop** | Ngắt kết nối và tắt tự động duyệt. |
 | ![Reload](ai_sketch_bridge/ui/icons/reload_24.png) **Reload** | Khởi động lại kết nối khi AI không nhận được phản hồi. |
@@ -107,6 +108,7 @@ Trong LayOut, đặt khung nhìn ở chế độ **Hybrid** hoặc **Raster**; c
 
 Plugin có **37 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs). Cách dùng và giới hạn của từng công cụ: [Công cụ MCP](https://github.com/kthtuan/MCP_Sketchup/wiki/Cong-cu-MCP).
 
+| Bảng vẽ 2D dùng chung với AI | `read_plan2d`, `edit_plan2d` |
 | Công việc | Công cụ |
 | --- | --- |
 | Xem thông tin mô hình | `model_info`, `list_materials`, `list_extensions` |
@@ -122,7 +124,7 @@ Plugin có **37 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gate
 
 Bốn điểm nên biết trước khi giao việc cho AI:
 
-- **Dựng cả nhà bằng `create_walls`.** Toàn bộ tường và cột được dựng trong một lệnh, lỗ cửa khoét sẵn. Phương án được giữ trong file `.skp`, nên `check_model` luôn so lại được tường, cột và lỗ cửa.
+- **Dựng cả nhà bằng `create_walls`.** Toàn bộ tường, cột, dầm và sàn được dựng trong một lệnh, lỗ cửa khoét sẵn. Khi có dầm hoặc sàn, các cấu kiện tự cắt nhau: cột chạy tới sàn, dầm dừng ở mặt cột, sàn nằm trên dầm, tường dừng dưới dầm hoặc sàn. Phương án được giữ trong file `.skp`, nên `check_model` luôn so lại được từng cấu kiện và lỗ cửa.
 - **Làm tiếp ở cuộc trò chuyện khác bằng hồ sơ dự án.** `save_project` lưu kích thước đã đọc, giả định, câu trả lời của bạn và tiến độ vào file `.skp`. Mở chat mới thì bảo AI gọi `read_project` trước.
 - **Tránh dựng trùng khi lệnh quá thời gian.** Thông báo lỗi có mã lệnh; AI gọi `model_info` với `receipt_id` để biết lệnh đã chạy chưa.
 - **`run_ruby` tắt sẵn.** Script chạy với toàn bộ quyền của bạn và SketchUp không cô lập được, nên chỉ duyệt code bạn hiểu. Trong 30 phút đầu sau khi bật **Auto-approve**, script chạy mà không hỏi. Chi tiết: [An toàn và hồ sơ dự án](https://github.com/kthtuan/MCP_Sketchup/wiki/An-toan-va-ho-so-du-an).
