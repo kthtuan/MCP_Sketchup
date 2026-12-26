@@ -255,6 +255,7 @@ function draw() {
   var p = picked && find(picked);
   if (p && !p.axis && here(p)) { shapeOf(p, 'rgba(232,163,61,.25)', '#C7861F', 2); measure(p); }
   if (offer) offerDraw();
+  plansDraw();
   if (start && mouse) preview();
   if (marks) marks.forEach(function (m) { g.beginPath(); g.arc(sx(m.x), sy(m.y), 5, 0, 7); g.strokeStyle = '#a3261b'; g.lineWidth = 2; g.stroke(); });
   if (mouse && mouse.snap && tool !== 'select') { g.strokeStyle = '#C7861F'; g.lineWidth = 1.5; g.strokeRect(sx(mouse.x) - 4, sy(mouse.y) - 4, 8, 8); }
@@ -452,9 +453,12 @@ id('editKind').onclick = function () { picked = null; kindSide(tool, chosen[tool
 id('undo').onclick = undo;
 id('fit').onclick = whole;
 id('addFloor').onclick = function () {
-  keep(); var l = doc.storeys[doc.storeys.length - 1], n = l.storey + 1, high = l.top_mm - l.base_mm;
-  doc.storeys.push({ storey: n, name: 'Tầng ' + n, base_mm: l.top_mm + 120, top_mm: l.top_mm + 120 + high }); floor = n; picked = null; bars(); changed();
+  keep(); floor = addStorey(); picked = null; bars(); changed();
 };
+function addStorey() {
+  var l = doc.storeys[doc.storeys.length - 1], n = l.storey + 1, high = l.top_mm - l.base_mm;
+  doc.storeys.push({ storey: n, name: 'Tầng ' + n, base_mm: l.top_mm + 120, top_mm: l.top_mm + 120 + high }); return n;
+}
 id('build').onclick = function () {
   if (inSketchUp) { say('Đang dựng...'); clearTimeout(waiting); return sketchup.build(JSON.stringify(doc), ''); }
   id('look').hidden = !id('look').hidden; draw();
@@ -469,15 +473,20 @@ function whole() {
 // A point of the file, in mm from its zero, lies at x + point * mm on the sheet.
 function underOf(n) { return (doc.under || []).find(function (u) { return u.storey === n; }); }
 function sheetOf(u) { return u && sheets[u.path + '#' + (u.page || 1)]; }
+// What shows of it: with several plans in the file only the one of this floor.
 function underBox() {
+  var u = underOf(floor), c = u && u.clip; return c && fileBox() ? { x_from: u.x + c[0] * u.mm, x_to: u.x + c[2] * u.mm, y_from: u.y + c[1] * u.mm, y_to: u.y + c[3] * u.mm } : fileBox();
+}
+function fileBox() {
   var u = underOf(floor), h = sheetOf(u); if (!h || !h.ready) return null;
   var x = u.x + h.base[0] * u.mm, y = u.y + h.base[1] * u.mm; return { x_from: x, x_to: x + h.size[0] * u.mm, y_from: y, y_to: y + h.size[1] * u.mm };
 }
 function underDraw() {
   var u = underOf(floor), h = sheetOf(u); if (!h || !h.ready) return;
-  var b = underBox();
+  var b = fileBox(), c = u.clip && underBox();
   if (h.img) { g.globalAlpha = 0.45; g.drawImage(h.img, sx(b.x_from), sy(b.y_to), (b.x_to - b.x_from) * view.s, (b.y_to - b.y_from) * view.s); g.globalAlpha = 1; return; }
   var d = window.devicePixelRatio || 1, k = view.s * u.mm, off = u.off || [];
+  g.save(); if (c) { g.beginPath(); g.rect(sx(c.x_from), sy(c.y_to), (c.x_to - c.x_from) * view.s, (c.y_to - c.y_from) * view.s); g.clip(); }
   g.save(); g.setTransform(d * k, 0, 0, -d * k, d * sx(b.x_from), d * sy(b.y_from)); g.lineWidth = 1 / k; g.strokeStyle = '#8fa3b0';
   h.layers.forEach(function (l) { if (off.indexOf(l.name) < 0) g.stroke(l.path); });
   g.restore(); g.fillStyle = '#7b8f9c'; g.textBaseline = 'alphabetic';
@@ -486,6 +495,7 @@ function underDraw() {
     var x = sx(b.x_from + t[1] * u.mm), y = sy(b.y_from + t[2] * u.mm); if (x < -300 || y < -300 || x > cv.clientWidth + 300 || y > cv.clientHeight + 300) return;
     g.save(); g.translate(x, y); g.rotate(-t[4] * Math.PI / 180); g.font = Math.min(high * 1.3, 60) + 'px "Segoe UI", sans-serif'; g.textAlign = t[5] ? 'center' : 'left'; g.fillText(t[0], 0, t[5] ? high / 2 : 0); g.restore();
   });
+  g.restore();
 }
 // Ends of lines, and the straight lines themselves, in squares of a metre so that the pointer meets only what is near.
 var CELL = 1000;
@@ -507,7 +517,7 @@ function index(h) {
 function near2(map, at, reach, key) { var out = []; for (var i = Math.floor((at - reach) / CELL); i <= Math.floor((at + reach) / CELL); i++) out = out.concat(map.get(key ? key(i) : i) || []); return out; }
 function underEnd(pt, near) {
   var u = underOf(floor), h = sheetOf(u); if (!h || !h.ends) return null;
-  var off = u.off || [], b = underBox(), x = (pt.x - b.x_from) / u.mm, y = (pt.y - b.y_from) / u.mm, r = near / u.mm, best = r, hit = null;
+  var off = u.off || [], b = fileBox(), x = (pt.x - b.x_from) / u.mm, y = (pt.y - b.y_from) / u.mm, r = near / u.mm, best = r, hit = null;
   for (var j = Math.floor((y - r) / CELL); j <= Math.floor((y + r) / CELL); j++) near2(h.ends, x, r, function (i) { return i + ',' + j; }).forEach(function (e) {
     var d = Math.hypot(e[0] - x, e[1] - y); if (d < best && off.indexOf(e[2]) < 0) { best = d; hit = e; }
   });
@@ -517,7 +527,7 @@ function underEnd(pt, near) {
 // take the middle. Everything else takes ends and lines.
 function underSnap(pt, near, out, best) {
   var u = underOf(floor), h = sheetOf(u); if (!h || !h.ends) return;
-  var b = underBox(), off = u.off || [], end = underEnd(pt, near), t = type({ type: tool, kind: chosen[tool] });
+  var b = fileBox(), off = u.off || [], end = underEnd(pt, near), t = type({ type: tool, kind: chosen[tool] });
   ['x', 'y'].forEach(function (k) {
     var o = k === 'x' ? 'y' : 'x', zero = b[lo(k)], at = (pt[k] - zero) / u.mm, side = (pt[o] - b[lo(o)]) / u.mm, r = near / u.mm;
     var wide = !t ? 0 : tool === 'wall' ? t.thick : tool === 'beam' ? t.wide : tool === 'column' ? (k === 'x' ? t.wide : t.deep) : 0;
@@ -535,7 +545,7 @@ function underSnap(pt, near, out, best) {
 function underSide(s) {
   var u = underOf(floor), h = sheetOf(u), ready = h && h.ready;
   s.appendChild(el('h2', { text: 'Bản vẽ lót' }));
-  if (u) s.appendChild(el('p', { text: u.name + (h && h.pages > 1 ? ' (trang ' + h.page + '/' + h.pages + ')' : '') }));
+  if (u) s.appendChild(el('p', { text: (u.title ? u.title + ', ' : '') + u.name + (h && h.pages > 1 ? ' (trang ' + h.page + '/' + h.pages + ')' : '') }));
   if (h && h.why) s.appendChild(el('p', { 'class': 'muted', text: h.why }));
   var pick = el('input', { type: 'file', accept: 'image/png,image/jpeg', hidden: '', onchange: function () { load(pick.files[0]); } });
   function button(text, act, main) { return el('button', { text: text, 'class': main ? 'main' : null, onclick: act }); }
@@ -549,8 +559,13 @@ function underSide(s) {
   if (h.paper) s.appendChild(field('Tỷ lệ in 1:', u.mm / h.paper, function (v) { if (!(v >= 1)) return 'Nhập số lớn hơn 1, ví dụ 100.'; u.mm = v * h.paper; }));
   if (h.pages > 1) s.appendChild(field('Trang', h.page, function (v) { if (!(v >= 1 && v <= h.pages && v % 1 === 0)) return 'PDF có ' + h.pages + ' trang.'; u.print = u.mm / h.paper; u.page = v; reprint(u); fetchUnder(u); }));
   if (!h.layers) return;
-  s.appendChild(el('div', { 'class': 'buttons' }, [button('Đọc tường, cửa', readUnder, true)]));
-  s.appendChild(el('p', { 'class': 'muted', text: (/\.dwg$/i.test(u.path) && !h.texts.length ? 'SketchUp không đọc chữ và kích thước trong DWG, cần thì lưu thành DXF. ' : '') + 'Đọc phần đang nhìn thấy. Kết quả hiện nét đứt để xem trước khi nhận.' }));
+  if (h.plans) return plansSide(s, u, h);
+  var floors = (doc.under || []).filter(function (q) { var o = sheetOf(q); return o && o.layers; }).map(function (q) { return q.storey; });
+  row = [button('Đọc tường, cửa', function () { readUnder([floor]); }, true)];
+  if (floors.length > 1) row.push(button('Đọc cả ' + floors.length + ' tầng', function () { readUnder(floors); }));
+  row.push(button('Xếp các mặt bằng', function () { say('Đang tìm mặt bằng...'); sketchup.find_plans(u.path); }));
+  s.appendChild(el('div', { 'class': 'buttons' }, row));
+  s.appendChild(el('p', { 'class': 'muted', text: (/\.dwg$/i.test(u.path) && !h.texts.length ? 'SketchUp không đọc chữ và kích thước trong DWG, cần thì lưu thành DXF. ' : '') + (u.clip ? 'Đọc mặt bằng của tầng này. ' : 'Đọc phần đang nhìn thấy. ') + 'Kết quả hiện nét đứt để xem trước khi nhận.' }));
   var all = el('details', { open: h.open ? '' : false, ontoggle: function () { h.open = all.open; } }, [el('summary', { text: 'Lớp nét (' + h.layers.length + ')' })]);
   h.layers.forEach(function (l) {
     var box = el('input', { type: 'checkbox', checked: (u.off || []).indexOf(l.name) < 0 ? '' : false, onchange: function () { u.off = (u.off || []).filter(function (n) { return n !== l.name; }); if (!box.checked) u.off.push(l.name); changed(); } });
@@ -558,10 +573,50 @@ function underSide(s) {
   });
   s.appendChild(all);
 }
-function readUnder() {
+// The plans of a file with several floors: which one goes to which floor, guessed from the titles.
+function plansFound(d) { var h = sheets[d.path + '#1']; if (!h) return; h.plans = d.plans.map(function (p) { p.to = p.storeys.join(', '); return p; }); h.named = d.named; picked = null; side(); draw(); say('Tìm thấy ' + d.plans.length + ' mặt bằng, chọn tầng ở bên phải.'); }
+function floorsOf(text) { var out = []; String(text).split(/[,;\s]+/).forEach(function (t) { var m = t.match(/^(\d+)(?:-(\d+))?$/); if (m) for (var i = +m[1]; i <= Math.min(+(m[2] || m[1]), 60); i++) out.push(i); else if (t) out.push(NaN); }); return out; }
+function plansSide(s, u, h) {
+  s.appendChild(el('h2', { text: 'File có ' + h.plans.length + ' mặt bằng' }));
+  s.appendChild(el('p', { 'class': 'muted', text: (h.named ? 'Tầng đoán theo tên bản vẽ. ' : 'File không có tên tầng, đang đoán theo thứ tự trên bản vẽ. ') + 'Ghi 2-4 nếu một mặt bằng dùng cho nhiều tầng, để trống nếu không dùng.' }));
+  h.plans.forEach(function (p, i) {
+    var name = (i + 1) + '. ' + (p.title || 'Không tên'), box = el('input', { type: 'text', value: p.to, 'aria-label': 'Tầng của ' + name, placeholder: 'bỏ qua', onchange: function () { p.to = box.value; } });
+    box.addEventListener('focus', function () { h.look = i; draw(); }); box.addEventListener('blur', function () { h.look = null; draw(); });
+    s.appendChild(el('label', { 'class': 'row' }, [el('span', { text: name + ' (' + (p.size[0] / 1000).toFixed(1) + ' x ' + (p.size[1] / 1000).toFixed(1) + ' m)' }), box]));
+  });
+  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Xếp vào các tầng', onclick: function () {
+    var floors = [], twice = null, bad = false;
+    h.plans.forEach(function (p, i) { floorsOf(p.to).forEach(function (n) { if (!(n >= 1 && n <= 60)) bad = true; if (floors.some(function (f) { return f[0] === n; })) twice = n; floors.push([n, i]); }); });
+    if (bad) return say('Tầng là số từ 1 đến 60, ví dụ 1 hoặc 2-4.', true);
+    if (twice) return say('Tầng ' + twice + ' đang có hai mặt bằng.', true);
+    if (!floors.length) return say('Ghi số tầng cho ít nhất một mặt bằng.', true);
+    sketchup.lay_out(JSON.stringify({ path: u.path, floors: floors, parts: doc.parts }));
+  } }), el('button', { text: 'Để sau', onclick: function () { h.plans = null; side(); draw(); } })]));
+}
+// The numbers of the list on the sheet, so that each plan is found again.
+function plansDraw() {
+  var u = underOf(floor), h = sheetOf(u); if (!h || !h.plans) return;
+  h.plans.forEach(function (p, i) {
+    var q = { x_from: u.x + p.clip[0] * u.mm, x_to: u.x + p.clip[2] * u.mm, y_from: u.y + p.clip[1] * u.mm, y_to: u.y + p.clip[3] * u.mm }, on = h.look === i;
+    box(q, on ? 'rgba(232,163,61,.15)' : null, '#C7861F', on ? 2.5 : 1.2, [7, 4]); g.beginPath(); g.arc(sx(q.x_from), sy(q.y_to), 12, 0, 7); g.fillStyle = '#C7861F'; g.fill(); text(String(i + 1), sx(q.x_from), sy(q.y_to), '#fff', 'center');
+  });
+}
+function plansPlaced(d) {
+  var h = sheets[d.path + '#1'], old = underOf(floor) || {}; keep(); if (h) h.plans = null;
+  d.list.forEach(function (p) {
+    for (var l = doc.storeys[doc.storeys.length - 1]; l.storey < p.storey; l = doc.storeys[doc.storeys.length - 1]) addStorey();
+    var u = { storey: p.storey, path: d.path, name: old.name || d.path.split('/').pop(), page: 1, x: p.x, y: p.y, mm: p.mm, clip: p.clip, off: (old.off || []).slice() }; if (p.title) u.title = p.title;
+    doc.under = (doc.under || []).filter(function (q) { return q.storey !== p.storey; }).concat(u);
+  });
+  // The whole file no longer lies under a floor that got no plan of it.
+  doc.under = doc.under.filter(function (q) { return q.clip || q.path !== d.path; });
+  floor = d.list[0].storey; var weak = d.list.filter(function (p) { return !p.sure; }).map(function (p) { return p.storey; });
+  bars(); changed(); whole(); say('Đã xếp ' + d.list.length + ' tầng.' + (weak.length ? ' Tầng ' + weak.join(', ') + ' khớp yếu, xem lại và bấm Dời nếu lệch.' : ' Kiểm lại cao độ từng tầng.'), weak.length > 0);
+}
+function readUnder(floors) {
   var d = type({ type: 'door', kind: chosen.door }), w = type({ type: 'window', kind: chosen.window });
   say('Đang đọc...');
-  sketchup.read_under(JSON.stringify({ doc: doc, storey: floor, region: [view.x, view.y - cv.clientHeight / view.s, view.x + cv.clientWidth / view.s, view.y],
+  sketchup.read_under(JSON.stringify({ doc: doc, storeys: floors, region: [view.x, view.y - cv.clientHeight / view.s, view.x + cv.clientWidth / view.s, view.y],
     sizes: { door: { height_mm: d.height }, window: { height_mm: w.height, base_mm: w.sill } } }));
 }
 // Asks SketchUp for the files the drawing names and the panel does not have yet.
@@ -665,20 +720,20 @@ function follow(data) {
 // What an AI client proposes: dashed on the sheet, with the choice at the top of the side panel.
 function propose(data) {
   offer = data; picked = null; start = null;
-  var first = data.doc.parts.find(function (p) { return data.added.concat(data.changed).indexOf(p.id) >= 0; }); if (first && doc.storeys.some(function (s) { return s.storey === first.storey; })) floor = first.storey;
+  var first = data.doc.parts.find(function (p) { return data.added.concat(data.changed).indexOf(p.id) >= 0; }) || (data.underlays && { storey: data.underlays[0] }); if (first && doc.storeys.some(function (s) { return s.storey === first.storey; })) floor = first.storey;
   bars(); side(); draw(); say((data.title ? 'Đã đọc xong' : 'AI đề xuất thay đổi') + ', xem nét đứt trên bản vẽ.');
 }
 function take(data) {
   keep(); offer = null; doc = ready(data.doc); start = null; id('typed').hidden = true;
   if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (s) { return s.storey === floor; })) floor = doc.storeys[0].storey;
-  bars(); if (data.built) { side(); draw(); say('AI vừa sửa bản vẽ. Hoàn tác để lấy lại bản trước.'); } else { say('Đã nhận đề xuất.'); changed(); }
+  fetchAll(); bars(); if (data.built) { side(); draw(); say('AI vừa sửa bản vẽ. Hoàn tác để lấy lại bản trước.'); } else { say('Đã nhận đề xuất.'); changed(); }
 }
 function takeTypes(types) { keep(); doc.types = types; doc = ready(doc); bars(); changed(); }
 function offerSide(s) {
   function count(list, word) { return list.length ? word + ' ' + list.length + ': ' + list.slice(0, 8).join(', ') + (list.length > 8 ? '...' : '') : null; }
   s.appendChild(el('h2', { text: offer.title || 'AI đề xuất' }));
   if (offer.note) s.appendChild(el('p', { text: offer.note }));
-  [count(offer.added, 'Thêm'), count(offer.changed, 'Sửa'), count(offer.removed, 'Xóa')].filter(Boolean).forEach(function (t) { s.appendChild(el('p', { 'class': 'muted', text: t })); });
+  [count((offer.underlays || []).map(function (n) { return 'tầng ' + n; }), 'Bản lót'), count(offer.added, 'Thêm'), count(offer.changed, 'Sửa'), count(offer.removed, 'Xóa')].filter(Boolean).forEach(function (t) { s.appendChild(el('p', { 'class': 'muted', text: t })); });
   s.appendChild(el('div', { 'class': 'buttons' }, [
     el('button', { 'class': 'main', text: 'Nhận', onclick: function () { sketchup.accept(JSON.stringify(doc)); } }),
     el('button', { text: 'Bỏ', onclick: function () { offer = null; sketchup.decline(); say('Đã bỏ đề xuất.'); side(); draw(); } })]));

@@ -5,6 +5,7 @@
 require 'json'
 require_relative '../ai_sketch_bridge/drawing'
 require_relative '../ai_sketch_bridge/plan_reader'
+require_relative '../ai_sketch_bridge/sheet_plans'
 
 R = AISketchBridge::PlanReader
 $failures = 0

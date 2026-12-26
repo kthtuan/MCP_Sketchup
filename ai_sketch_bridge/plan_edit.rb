@@ -5,11 +5,12 @@ module AISketchBridge
   # from a file of element types that a company shares. Plain Ruby on the list of parts: tests/test_plan_edit.rb.
   module PlanEdit
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[KEYS PART_KEYS STOREY_KEYS GRID_KEYS KINDS BOX FORMAT MAX_TYPES].each { |c| remove_const(c) if const_defined?(c, false) }
-    KEYS = %w[storeys grids add change remove].freeze
+    %i[KEYS PART_KEYS STOREY_KEYS GRID_KEYS UNDER_KEYS KINDS BOX FORMAT MAX_TYPES].each { |c| remove_const(c) if const_defined?(c, false) }
+    KEYS = %w[storeys grids underlays add change remove].freeze
     PART_KEYS = %w[id type storey x_from x_to y_from y_to in base_mm height_mm top_mm points_mm holes_mm].freeze
     STOREY_KEYS = %w[storey name base_mm top_mm].freeze
     GRID_KEYS = %w[id axis at].freeze
+    UNDER_KEYS = %w[storey path page origin_mm region_mm scaled_by print_scale].freeze
     # The sizes a type of each kind has, and how it is called when it has to be made.
     KINDS = {
       'wall' => [%w[thick], 'Tường %s'], 'column' => [%w[wide deep], 'Cột %sx%s'], 'beam' => [%w[wide height], 'Dầm %sx%s'],
@@ -31,13 +32,15 @@ module AISketchBridge
         storeys(doc, ops['storeys'] || [])
         removed = remove(doc, ops['remove'] || [])
         grids(doc, ops['grids'] || [])
+        under = (ops['underlays'] || []).map { |u| underlay(doc, u) }
         added = (ops['add'] || []).map { |p| add(doc, p) }
         changed = (ops['change'] || []).map { |p| change(doc, p) }
         raise ArgumentError, 'The drawing has no storeys yet: send storeys with base_mm and top_mm.' if doc['storeys'].empty?
 
         openings(doc)
         doc['parts'].each { |p| p['kind'] = kind(doc, p) if (added + changed).include?(p['id']) || !p['kind'] }
-        [doc, { 'added' => added, 'changed' => changed - added, 'removed' => removed }]
+        did = { 'added' => added, 'changed' => changed - added, 'removed' => removed }
+        [doc, under.any? ? did.merge('underlays' => under) : did]
       end
 
       # The changes of a proposal without those to parts the user has removed since.
@@ -128,6 +131,30 @@ module AISketchBridge
           doc['grids'].reject! { |g| g['id'] == q['id'] }
           doc['grids'] << q
         end
+      end
+
+      # The drawing under a storey, one for each. x and y are where the zero of the file lies on the panel.
+      def underlay(doc, u)
+        known(u, UNDER_KEYS, 'underlays')
+        raise ArgumentError, "underlays: storey #{u['storey']} is not in the drawing. Send it in storeys." unless doc['storeys'].any? { |s| s['storey'] == u['storey'] }
+        raise ArgumentError, 'underlays: give path, the full path of a .dxf, .dwg, .pdf, .png or .jpg file.' unless u['path'].is_a?(String) && u['path'].match?(/\A[^\x00-\x1f]{1,1024}\.(dxf|dwg|pdf|png|jpe?g)\z/i)
+
+        ox, oy = u['origin_mm'] || [0, 0]
+        page, by, print = [u['page'] || 1, u['scaled_by'] || 1, u['print_scale']]
+        raise ArgumentError, 'underlays: origin_mm must be [x, y] in mm.' unless number?(ox) && number?(oy)
+        raise ArgumentError, 'underlays: page is a whole number, scaled_by and print_scale are above 0.' unless page.is_a?(Integer) && page.positive? && [by, print || 1].all? { |v| number?(v) && v.positive? }
+
+        path = u['path'].tr('\\', '/')
+        out = { 'storey' => u['storey'], 'path' => path, 'name' => File.basename(path), 'page' => page, 'x' => -ox, 'y' => -oy, 'mm' => by }
+        out['print'] = print if print
+        if (region = u['region_mm'])
+          clip = region.is_a?(Hash) ? region.values_at('min_mm', 'max_mm').flatten : []
+          raise ArgumentError, 'underlays: region_mm needs min_mm [x, y] and max_mm [x, y].' unless clip.size == 4 && clip.all? { |v| number?(v) } && clip[0] < clip[2] && clip[1] < clip[3]
+
+          out['clip'] = clip
+        end
+        doc['under'] = (doc['under'] || []).reject { |q| q['storey'] == u['storey'] } << out
+        u['storey']
       end
 
       def id?(id)

@@ -4,7 +4,7 @@
 # The drawings are synthetic and written by this test.
 require 'json'
 require 'tmpdir'
-%w[wall_openings structure_fit create_walls plan_check plan_edit drawing plan_reader underlay].each { |f| require_relative "../ai_sketch_bridge/#{f}" }
+%w[wall_openings structure_fit create_walls plan_check plan_edit drawing plan_reader sheet_plans underlay].each { |f| require_relative "../ai_sketch_bridge/#{f}" }
 U = AISketchBridge::Underlay
 
 def check(label)

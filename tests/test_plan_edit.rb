@@ -57,4 +57,11 @@ refused('another file', /không phải/) { E2.read_types('{"a":1}') }
 refused('a type without a size', /hỏng/) { E2.read_types('{"format":"ai-sketch-plan-types","types":{"wall":[{"name":"x"}]}}') }
 left = AISketchBridge::PlanEdit.still_there({ 'parts' => [{ 'id' => 'W1' }], 'grids' => [] }, 'change' => [{ 'id' => 'W1' }, { 'id' => 'W2' }], 'remove' => ['W3'])
 check('changes to parts the user removed meanwhile fall away') { left == { 'change' => [{ 'id' => 'W1' }], 'remove' => [] } }
+lot = [{ 'storey' => 1, 'path' => 'E:\\bv\\nha.dxf', 'origin_mm' => [20_000, 5000], 'region_mm' => { 'min_mm' => [18_800, 3800], 'max_mm' => [26_200, 21_200] } }]
+under, did = E2.merge(nil, 'storeys' => [{ 'storey' => 1, 'base_mm' => 0, 'top_mm' => 3400 }], 'underlays' => lot)
+check('a drawing goes under a storey of an empty panel') { did['underlays'] == [1] && under['under'] == [{ 'storey' => 1, 'path' => 'E:/bv/nha.dxf', 'name' => 'nha.dxf', 'page' => 1, 'x' => -20_000, 'y' => -5000, 'mm' => 1, 'clip' => [18_800, 3800, 26_200, 21_200] }] }
+under, = E2.merge(under, 'underlays' => [{ 'storey' => 1, 'path' => 'E:/bv/nha.pdf', 'page' => 3, 'print_scale' => 100 }])
+check('another one takes its place') { under['under'].map { |u| u.values_at('name', 'page', 'print', 'clip') } == [['nha.pdf', 3, 100, nil]] }
+refused('a drawing for a storey that is not there', /storey 5/) { E2.merge(doc, 'underlays' => [{ 'storey' => 5, 'path' => 'E:/a.dxf' }]) }
+refused('a file of another kind', /full path/) { E2.merge(doc, 'underlays' => [{ 'storey' => 1, 'path' => 'E:/a.exe' }]) }
 puts 'plan edit: OK'

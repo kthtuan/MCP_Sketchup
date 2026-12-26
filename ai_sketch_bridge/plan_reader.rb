@@ -68,8 +68,7 @@ module AISketchBridge
 
     class << self
       def read(request)
-        path = Drawing.validate_path(request['path'])
-        recognise(Drawing.load(path), request)
+        recognise(Drawing.open_file(request['path']), request)
       end
 
       def recognise(doc, request = {})
@@ -93,8 +92,9 @@ module AISketchBridge
 
         groups = plan_groups(walls)
         if groups.size > 1 && !request['region']
-          return { 'status' => 'choose_region', 'plans' => groups.map { |box| plan_entry(box, flat, doc[:scale] / scale, turn) },
-                   'next_step' => 'The file holds several plans. Call again once per floor with its region_mm as region and its storey number. Ask the user which plan is which floor if the titles do not say.' }
+          plans, named = SheetPlans.entries(SheetPlans.of_sheet(walls, flat, doc[:scale] / scale, turn), doc[:scale] / scale, turn)
+          return { 'status' => 'choose_region', 'plans' => plans, 'storeys_from' => named ? 'titles' : 'the order on the sheet',
+                   'next_step' => 'The file holds several plans. storeys says which floor each one seems to be, origin_mm lays them over one another by shared columns and walls. Tell the user what you take each plan for; ask when storeys_from is the order on the sheet or lines_up is a guess. Plans without storeys are sections, wiring and the like. Then either put them under the 2D plan panel with underlays of edit_plan2d, or call again once per floor with its region_mm as region, its storey number and its origin_mm.' }
         end
 
         raise ArgumentError, "More than #{MAX_WALLS} wall pieces here. Name the wall layers in layer_roles." if walls.size > MAX_WALLS

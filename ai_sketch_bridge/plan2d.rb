@@ -201,11 +201,11 @@ module AISketchBridge
         rows = PlanCheck.stored(model).select { |e| e['house'] == HOUSE }
         out = { 'plan' => doc && doc.slice('storeys', 'grids', 'types', 'parts'), 'group' => HOUSE, 'panel_open' => visible? }
         # origin_mm places what read_drawing finds in a DXF on the same spot as the panel does.
-        under = ((doc && doc['under']) || []).map { |u| u.slice('storey', 'path', 'page').merge('origin_mm' => [-u['x'], -u['y']], 'scaled_by' => u['mm']) }
+        under = ((doc && doc['under']) || []).map { |u| u.slice('storey', 'path', 'page', 'title').merge('origin_mm' => [-u['x'], -u['y']], 'scaled_by' => u['mm']) }
         out['underlays'] = under if under.any?
         by_hand = changed_by_hand(model, rows)
         out['changed_in_3d'] = by_hand if by_hand.any?
-        out['proposal'] = @proposal.slice('status', 'note', 'added', 'changed', 'removed') if @proposal && @proposal['model'] == model.object_id
+        out['proposal'] = @proposal.slice('status', 'note', 'added', 'changed', 'removed', 'underlays') if @proposal && @proposal['model'] == model.object_id
         out['next_step'] = doc ? 'edit_plan2d changes it by id. Sizes are mm; a beam or slab of a storey carries the floor of that storey.' : 'There is no drawing yet. edit_plan2d starts one: send storeys and add.'
         out
       end
@@ -215,6 +215,7 @@ module AISketchBridge
         raise ArgumentError, 'The 2D plan panel belongs to another open file. Ask the user to close it first.' if visible? && @model != model
 
         ops = request.slice(*PlanEdit::KEYS)
+        Array(ops['underlays']).each { |u| Underlay.path_of(u['path']) if u.is_a?(Hash) && !Underlay.elsewhere?(u['path']) }
         doc, did = PlanEdit.merge(current(model), ops)
         check(doc)
         @proposal = nil
@@ -253,6 +254,8 @@ module AISketchBridge
         @dialog.add_action_callback('pick_under') { |_c| guard { pick_under } }
         @dialog.add_action_callback('load_under') { |_c, path, page, asked| guard { load_under(path, page.to_i, asked) } }
         @dialog.add_action_callback('read_under') { |_c, json| guard { read_under(JSON.parse(json)) } }
+        @dialog.add_action_callback('find_plans') { |_c, path| guard { find_plans(path, true) } }
+        @dialog.add_action_callback('lay_out') { |_c, json| guard { lay_out(JSON.parse(json)) } }
         @dialog.add_action_callback('load_types') { |_c, json| guard { load_types(JSON.parse(json)) } }
         @dialog.set_on_closed { keep_drawing }
         @dialog.set_file(File.join(EXTENSION_ROOT, 'ui', 'plan.html'))
@@ -303,7 +306,7 @@ module AISketchBridge
       def push_proposal
         return unless @proposal && @proposal['status'] == 'waiting' && @proposal['model'] == @model.object_id
 
-        js('propose', @proposal.slice('title', 'note', 'doc', 'added', 'changed', 'removed'))
+        js('propose', @proposal.slice('title', 'note', 'doc', 'added', 'changed', 'removed', 'underlays'))
       end
 
       # Merged again with what the user has drawn since the AI sent it.
@@ -336,6 +339,22 @@ module AISketchBridge
         path = path.tr('\\', '/')
         Sketchup.write_default('AISketchBridge', UNDER_PREF, File.dirname(path))
         send_under(path, 1, true)
+        find_plans(path, false) if Underlay::LINES.include?(File.extname(path).downcase)
+      end
+
+      # A file with the plans of several floors: the panel lists them. asked: the user wants to see the list again.
+      def find_plans(path, asked)
+        list = Underlay.plan_list(@model, path)
+        return js('plansFound', list.merge('path' => path)) if list['plans'].size > 1
+
+        js('told', { 'text' => 'File này chỉ có một mặt bằng.' }) if asked
+      rescue ArgumentError
+        raise if asked
+      end
+
+      def lay_out(request)
+        same_model?
+        js('plansPlaced', { 'path' => request['path'], 'list' => Underlay.lay_out(@model, request['path'], request['floors'], request['parts']) })
       end
 
       # asked: the user pressed the button for a file on another computer.
@@ -360,10 +379,24 @@ module AISketchBridge
       def read_under(request)
         same_model?
         doc = request['doc']
-        item = (doc['under'] || []).find { |u| u['storey'] == request['storey'] }
-        raise ArgumentError, 'Tầng này chưa có bản vẽ lót.' unless item
+        items = (doc['under'] || []).select { |u| request['storeys'].include?(u['storey']) }
+        raise ArgumentError, 'Tầng này chưa có bản vẽ lót.' if items.empty?
 
-        add, unclear = Underlay.walls(@model, item, doc, request['region'], request['sizes'])
+        add = []
+        unclear = []
+        failed = {}
+        items.sort_by { |u| u['storey'] }.each do |item|
+          more, notes = Underlay.walls(@model, item, doc.merge('parts' => doc['parts'] + add), request['region'], request['sizes'])
+          add += more
+          unclear += notes.map { |t| items.size > 1 ? "Tầng #{item['storey']}: #{t}" : t }
+        rescue ArgumentError => e
+          raise if items.size == 1
+
+          failed[item['storey']] = e.message
+        end
+        raise ArgumentError, failed.map { |n, why| "Tầng #{n}: #{why}" }.join(' ') if add.empty?
+
+        unclear = failed.map { |n, why| "Tầng #{n} chưa đọc được: #{why}" } + unclear
         left_out = []
         begin
           merged, did = PlanEdit.merge(doc, { 'add' => add })

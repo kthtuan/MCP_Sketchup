@@ -49,7 +49,7 @@ Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở ca
 | ![Load Tag Template](ai_sketch_bridge/ui/icons/tags_24.png) **Load Tag Template** | Nạp bộ tag IFC4 có sẵn hoặc template công ty (`.xlsx`, `.csv`, `.json`), tạo vật liệu `m_*` còn thiếu. |
 | ![Section Hatch](ai_sketch_bridge/ui/icons/hatch_24.png) **Section Hatch** | Chọn mẫu hatch, tỷ lệ và màu cho từng vật liệu trên mặt cắt rồi dựng lại các mặt cắt đã chọn. |
 | ![Doors and Windows](ai_sketch_bridge/ui/icons/doors_24.png) **Doors and Windows** | Mở **Thư viện cửa**: chọn loại cửa rồi bấm vào ô trên tường, hoặc đổi loại cửa đã dựng. Các loại có sẵn cần token máy chủ; cửa `.skp` của công ty thì không. |
-| ![2D Plan](ai_sketch_bridge/ui/icons/plan_24.png) **2D Plan** | Mở **Bảng vẽ 2D**: vẽ tường, cột, dầm, sàn, cửa trên mặt bằng, SketchUp hiện 3D theo từng nét (tắt **3D theo nét vẽ** thì bấm **Dựng 3D**). Chỉ dựng lại khối đã đổi; khối đã sửa tay trong 3D thì hỏi trước. **Bản vẽ lót** nhận DXF, DWG, PDF, PNG, JPG: nét vẽ bắt vào nét DXF, DWG, và **Đọc tường, cửa** dựng nháp từ các nét đó. |
+| ![2D Plan](ai_sketch_bridge/ui/icons/plan_24.png) **2D Plan** | Mở **Bảng vẽ 2D**: vẽ tường, cột, dầm, sàn, cửa trên mặt bằng, SketchUp hiện 3D theo từng nét (tắt **3D theo nét vẽ** thì bấm **Dựng 3D**). Chỉ dựng lại khối đã đổi; khối đã sửa tay trong 3D thì hỏi trước. **Bản vẽ lót** nhận DXF, DWG, PDF, PNG, JPG: nét vẽ bắt vào nét DXF, DWG, và **Đọc tường, cửa** dựng nháp từ các nét đó. File DXF, DWG có nhiều mặt bằng thì bảng liệt kê từng mặt bằng, đoán tầng theo tên và xếp chồng các tầng theo cột, tường. |
 | ![Start](ai_sketch_bridge/ui/icons/start_24.png) **Start** | Kết nối ứng dụng AI với mô hình đang mở. |
 | ![Stop](ai_sketch_bridge/ui/icons/stop_24.png) **Stop** | Ngắt kết nối và tắt tự động duyệt. |
 | ![Reload](ai_sketch_bridge/ui/icons/reload_24.png) **Reload** | Khởi động lại kết nối khi AI không nhận được phản hồi. |
@@ -61,12 +61,12 @@ Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở ca
 
 ## Từ mặt bằng DXF đến mô hình 3D
 
-`read_drawing` đọc **DXF dạng ASCII** trên máy, tối đa 64 MB. Với DWG, hãy lưu một bản sao sang DXF ASCII. Công cụ chưa đọc trực tiếp PDF hoặc DXF nhị phân.
+`read_drawing` đọc **DXF dạng ASCII** và **DWG** trên máy, tối đa 64 MB. DWG đọc qua SketchUp nên không có chữ và kích thước; cần tên phòng, tên tầng thì lưu một bản sang DXF ASCII. Công cụ chưa đọc trực tiếp PDF hoặc DXF nhị phân.
 
 1. **Cho công cụ tự nhận diện.** Thay đường dẫn dưới đây bằng đường dẫn thực trên máy.
    > Đọc `C:\DuAn\MatBang.dxf` bằng `read_drawing` ở chế độ `recognize`. Cho tôi xem số tường, cửa đi, cửa sổ, cột, kích thước nhà và mọi mục trong `check`. Chưa dựng.
 
-   Công cụ tìm tường thẳng, cửa đi, cửa sổ, cột và tên phòng từ nét vẽ. Nếu một file có nhiều mặt bằng, công cụ liệt kê từng mặt bằng để bạn chọn. Kết quả là **bản nháp**: chưa đọc tường cong, cầu thang và tường xiên lẻ; chiều cao phải lấy từ mặt cắt hoặc do bạn cho biết.
+   Công cụ tìm tường thẳng, cửa đi, cửa sổ, cột và tên phòng từ nét vẽ. Nếu một file có nhiều mặt bằng, công cụ liệt kê từng mặt bằng, đoán tầng theo tên và tính vị trí để các tầng chồng khớp nhau; bạn xác nhận lại. Kết quả là **bản nháp**: chưa đọc tường cong, cầu thang và tường xiên lẻ; chiều cao phải lấy từ mặt cắt hoặc do bạn cho biết.
 2. **Duyệt và sửa.** Trả lời các mục chưa chắc, ví dụ khoảng hở không có ký hiệu cửa, hoặc layer nào là tường. Với phần công cụ chưa đọc, dùng `extract` cho vùng cần xem.
 3. **Dựng thử một phòng.** Dùng `inspect_entities` đối chiếu kích thước với bảng đã duyệt. Nếu `truncated` là `true`, hãy chia nhỏ vùng đọc hoặc lọc layer trước khi kết luận dữ liệu đã đủ.
 

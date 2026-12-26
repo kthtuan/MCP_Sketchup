@@ -199,11 +199,42 @@ module AISketchBridge
         [head] + sheet['layers'].each_with_index.flat_map { |l, i| l['segs'].each_slice(CHUNK).map { |part| { 'layer' => i, 'segs' => part } } }
       end
 
+      # The floor plans of a file, kept until another file is looked at.
+      def plans(model, path)
+        doc = drawing(model, path_of(path))
+        return @plans[:found] if @plans && @plans[:doc].equal?(doc)
+
+        found = SheetPlans.find(doc)
+        @plans = { doc: doc, found: found }
+        found
+      end
+
+      # What the panel shows of them, with the floors the titles name.
+      def plan_list(model, path)
+        found = plans(model, path)
+        floors, named = SheetPlans.storeys(found[:plans])
+        { 'named' => named, 'plans' => found[:plans].map { |p| { 'title' => p.title, 'size' => [p.box[2] - p.box[0], p.box[3] - p.box[1]].map(&:round), 'storeys' => floors[p] || [], 'clip' => p.region.values_at('min_mm', 'max_mm').flatten } } }
+      end
+
+      # floors: [[storey, number of the plan in the list], ...] as the user left them. Returns one underlay per storey.
+      def lay_out(model, path, floors, parts)
+        found = plans(model, path)
+        raise ArgumentError, "Bản vẽ xoay nghiêng #{found[:turn].abs.round(1)} độ. Xoay thẳng trong file gốc rồi chọn lại." if found[:turn].abs > 0.05
+
+        chosen = floors.map { |storey, i| [storey, found[:plans].fetch(i)] }
+        below = parts.group_by { |p| p['storey'] }.transform_values { |list| SheetPlans.of_parts(list) }.compact
+        spots = SheetPlans.place(chosen, below)
+        chosen.sort_by(&:first).map do |storey, plan|
+          (x, y), sure = spots[plan]
+          { 'storey' => storey, 'x' => x.round(1), 'y' => y.round(1), 'mm' => found[:ratio], 'clip' => plan.region.values_at('min_mm', 'max_mm').flatten, 'title' => plan.title, 'sure' => sure }
+        end
+      end
+
       # What PlanReader finds, as changes for PlanEdit. sizes: heights of doors and windows, which no plan shows.
       def walls(model, item, plan, region, sizes)
         doc = drawing(model, path_of(item['path']))
         x, y, mm = item.values_at('x', 'y', 'mm').map(&:to_f)
-        low, high = [region[0, 2], region[2, 2]].map { |p| [(p[0] - x) / mm, (p[1] - y) / mm] }
+        low, high = item['clip'] ? [item['clip'][0, 2], item['clip'][2, 2]] : [region[0, 2], region[2, 2]].map { |p| [(p[0] - x) / mm, (p[1] - y) / mm] }
         found = PlanReader.recognise(doc, 'region' => { 'min_mm' => low, 'max_mm' => high }, 'origin_mm' => [-x, -y], 'storey' => item['storey'])
         raise ArgumentError, 'Không thấy cặp nét tường nào trong phần đang nhìn. Kéo bản vẽ cho mặt bằng nằm gọn trong khung rồi đọc lại.' if found['parts'].nil?
 

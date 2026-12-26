@@ -1,0 +1,97 @@
+# frozen_string_literal: true
+
+# Plans of several floors in one file, without SketchUp: ruby tests/test_sheet_plans.rb
+# The drawings are synthetic and written by this test.
+require 'json'
+%w[drawing plan_reader sheet_plans].each { |f| require_relative "../ai_sketch_bridge/#{f}" }
+SP = AISketchBridge::SheetPlans
+
+def check(label, got = nil)
+  raise "FAILED: #{label} #{got.inspect}" unless yield
+
+  puts "ok - #{label}"
+end
+
+def words(title)
+  SP.floors(AISketchBridge::PlanReader.plain(title))
+end
+
+{ 'MẶT BẰNG TẦNG TRỆT' => [0], 'MẶT BẰNG LẦU 1' => [1], 'Mặt bằng tầng 3' => [3], 'MẶT BẰNG TẦNG 2-4 ĐIỂN HÌNH' => [2, 3, 4], 'MB LẦU 2, 3 VÀ 5' => [2, 3, 5], 'MẶT BẰNG LẦU 2 ĐẾN LẦU 4' => [2, 3, 4],
+  'TẦNG LỬNG' => [0.5], 'TẦNG HẦM' => [-1], 'MẶT BẰNG MÁI' => [99], 'SÂN THƯỢNG' => [90], 'MẶT BẰNG TẦNG HAI' => [2], 'GROUND FLOOR PLAN' => [0], '2ND FLOOR' => [2], 'PHÒNG NGỦ' => [] }.each do |title, want|
+  check("#{title}: #{want.join(', ')}", words(title)) { words(title) == want }
+end
+
+# Closed outlines: walls [x0, y0, x1, y1] on TUONG, columns on COT.
+class Sheet
+  attr_reader :out
+
+  def initialize
+    @out = []
+  end
+
+  def rect(layer, r, at)
+    x0, y0, x1, y1 = r[0] + at[0], r[1] + at[1], r[2] + at[0], r[3] + at[1]
+    @out += [0, 'LWPOLYLINE', 8, layer, 90, 4, 70, 1, 10, x0, 20, y0, 10, x1, 20, y0, 10, x1, 20, y1, 10, x0, 20, y1]
+  end
+
+  def plan(at, walls, columns, title)
+    walls.each { |r| rect('TUONG', r, at) }
+    columns.each { |r| rect('COT', r, at) }
+    @out += [0, 'TEXT', 8, 'CHU', 10, at[0] + 1000, 20, at[1] - 2000, 40, 400, 1, title] if title
+  end
+
+  def doc(unit = 4)
+    all = [0, 'SECTION', 2, 'HEADER', 9, '$ACADVER', 1, 'AC1027', 9, '$INSUNITS', 70, unit, 0, 'ENDSEC', 0, 'SECTION', 2, 'ENTITIES', *@out, 0, 'ENDSEC', 0, 'EOF']
+    AISketchBridge::Drawing.parse(all.each_slice(2).map { |c, v| "#{c}\n#{v}\n" }.join)
+  end
+end
+
+GROUND = [[0, 0, 200, 15_000], [4800, 0, 5000, 15_000], [200, 14_800, 4800, 15_000], [200, 6000, 4800, 6100], [200, 9000, 3000, 9100]].freeze
+# One floor up: set back 3 m at the front, other rooms.
+FIRST = [[0, 3000, 200, 15_000], [4800, 3000, 5000, 15_000], [200, 14_800, 4800, 15_000], [200, 3000, 4800, 3200], [200, 7500, 4800, 7600], [2000, 7600, 2100, 11_000]].freeze
+COLUMNS = [[0, 3000], [4800, 3000], [0, 7000], [4800, 7000], [0, 11_000], [4800, 11_000]].map { |x, y| [x, y, x + 200, y + 200] }.freeze
+FRONT = [[0, 0], [4800, 0]].map { |x, y| [x, y, x + 200, y + 200] }.freeze
+
+def placed(sheet, below = {})
+  found = SP.find(sheet.doc)
+  storeys, named = SP.storeys(found[:plans])
+  chosen = storeys.flat_map { |p, list| list.map { |s| [s, p] } }
+  spots = SP.place(chosen, below)
+  [chosen.sort_by(&:first).map { |s, p| [s, p.title, *spots[p]] }, named, found]
+end
+
+s = Sheet.new
+s.plan([40_000, 5000], FIRST, COLUMNS, 'MẶT BẰNG LẦU 1')
+s.plan([20_000, 5000], GROUND, COLUMNS + FRONT, 'MẶT BẰNG TẦNG TRỆT')
+s.plan([60_000, 5000], GROUND, [], 'MẶT CẮT A-A')
+s.plan([80_000, 5000], GROUND, COLUMNS, 'MẶT BẰNG ĐIỆN TẦNG TRỆT')
+got, named, found = placed(s)
+check('titles name the floors, sections and wiring stay out', got) { named && found[:plans].size == 4 && got.map { |r| r[0, 2] } == [[1, 'MẶT BẰNG TẦNG TRỆT'], [2, 'MẶT BẰNG LẦU 1']] }
+check('a floor that is set back lies over its columns, not its corner', got) { got.map { |r| r[2] } == [[-20_000.0, -5000.0], [-40_000.0, -5000.0]] && got.all?(&:last) }
+
+s = Sheet.new
+s.plan([0, 0], GROUND, [], nil)
+s.plan([20_000, 0], FIRST, [], nil)
+got, named, = placed(s)
+check('without columns the walls do it; without titles the order is a guess', got) { !named && got.map { |r| r[2] } == [[0.0, 0.0], [-20_000.0, 0.0]] }
+
+s = Sheet.new
+s.plan([0, 0], GROUND, COLUMNS, 'MẶT BẰNG TẦNG 1')
+s.plan([20_000, 0], FIRST, COLUMNS, 'MẶT BẰNG TẦNG 2-4')
+got, = placed(s)
+check('one plan for several floors', got) { got.map(&:first) == [1, 2, 3, 4] && got[1..].map { |r| r[2] }.uniq == [[-20_000.0, 0.0]] }
+
+s = Sheet.new
+s.plan([0, 0], GROUND, COLUMNS, 'MẶT BẰNG TẦNG 1')
+s.plan([30_000, 0], [[0, 0, 9000, 100], [0, 100, 100, 7000], [8900, 100, 9000, 7000], [100, 6900, 8900, 7000]], [], 'MẶT BẰNG TẦNG 2')
+got, = placed(s)
+check('a plan of another house is said to be a guess', got) { got[0][3] && !got[1][3] }
+
+parts = GROUND.map { |r| { 'type' => 'wall', 'x_from' => r[0] + 700, 'y_from' => r[1] - 300, 'x_to' => r[2] + 700, 'y_to' => r[3] - 300 } }
+s = Sheet.new
+s.plan([20_000, 5000], GROUND, [], 'TẦNG 1')
+s.plan([40_000, 5000], FIRST, [], 'TẦNG 2')
+got, = placed(s, 1 => SP.of_parts(parts))
+check('walls that are drawn already are the measure', got) { got.map { |r| r[2] } == [[-19_300.0, -5300.0], [-39_300.0, -5300.0]] }
+check('the region goes around one plan') { found[:plans].none? { |p| p.region.nil? } && found[:plans][0].region['max_mm'][0] < 40_000 }
+puts 'sheet plans: OK'

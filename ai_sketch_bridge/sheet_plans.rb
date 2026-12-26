@@ -1,0 +1,229 @@
+# frozen_string_literal: true
+
+module AISketchBridge
+  # A drawing file often holds the plans of all floors side by side. This tells which plan is which floor by its title,
+  # and moves the plans over one another by the columns and walls they share. Pure Ruby on what PlanReader finds:
+  # tests/test_sheet_plans.rb. Everything here is a suggestion the user or the AI client can change.
+  module SheetPlans
+    # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+    %i[NOT_FLOORS EXTRA NUMBER TITLE_REACH BIN NEAR ENOUGH CLEAR Plan].each { |c| remove_const(c) if const_defined?(c, false) }
+    # Words of titles, without accents. A drawing of these is no floor plan.
+    NOT_FLOORS = /MAT (DUNG|CAT|BEN)|CHI TIET|TRICH DOAN|PHOI CANH|SO DO|ELEVATION|SECTION|DETAIL/
+    # A plan of a floor, but not the one that shows its walls and doors best.
+    EXTRA = /DIEN|NUOC|CHIEU SANG|DIEU HOA|KET CAU|DINH VI|MONG|\bCOT\b|\bDAM\b|\bTRAN\b|LAT (SAN|GACH)|NOI THAT|CEILING|ELECTRIC|PLUMBING|LIGHTING|FURNITURE|STRUCT|FOUNDATION/
+    NUMBER = { 'MOT' => 1, 'HAI' => 2, 'BA' => 3, 'BON' => 4, 'TU' => 4, 'NAM' => 5, 'SAU' => 6, 'BAY' => 7, 'TAM' => 8, 'CHIN' => 9,
+               'FIRST' => 1, 'SECOND' => 2, 'THIRD' => 3, 'FOURTH' => 4 }.freeze
+    TITLE_REACH = 6000.0 # mm around a plan
+    BIN = 20.0           # mm, moves this close are the same move
+    NEAR = 30.0          # mm, walls and columns this close lie over one another
+    ENOUGH = 0.4         # share of the smaller plan that has to fit
+    CLEAR = 0.9          # a second place that fits nearly as well makes the first a guess
+
+    # box, walls and columns in mm of the sheet, title as written, floors: ranks from the title (0 = ground floor).
+    Plan = Struct.new(:box, :walls, :columns, :title, :floors, :extra, :region)
+
+    class << self
+      # { plans: [Plan], ratio: millimetres of the sheet for one of the file }, the plans in reading order.
+      def find(doc)
+        raw = PlanReader.collect(doc, nil, {})
+        raise ArgumentError, "More than #{PlanReader::MAX_SEGMENTS} lines here. Give a region around one floor plan." if raw[:segs].size > PlanReader::MAX_SEGMENTS
+
+        notes = []
+        layers = PlanReader.choose_wall_layers(raw, doc[:scale], notes)
+        scale = PlanReader.choose_scale(raw, layers, doc, notes)
+        turn = PlanReader.main_angle(raw[:segs].select { |s| layers[s.layer] })
+        flat = PlanReader.square(raw, scale, turn)
+        walls = PlanReader.find_walls(PlanReader.solid_lines(flat[:segs].select { |s| layers[s.layer] }))
+        { plans: walls.empty? ? [] : of_sheet(walls, flat, doc[:scale] / scale, turn), ratio: scale / doc[:scale], turn: turn }
+      end
+
+      # The plans among walls that PlanReader has found already.
+      def of_sheet(walls, flat, file_mm, turn)
+        columns = PlanReader.find_columns(flat)
+        list = PlanReader.plan_groups(walls).map do |box|
+          title = title_of(box, flat[:texts])
+          words = PlanReader.plain(title)
+          Plan.new(box, walls.map(&:rect).select { |r| inside?(r, box) }, columns.select { |r| inside?(r, box) }, title,
+                   words.match?(NOT_FLOORS) ? [] : floors(words), words.match?(NOT_FLOORS) || words.match?(EXTRA),
+                   PlanReader.plan_entry(box, flat, file_mm, turn)['region_mm'])
+        end
+        reading_order(list)
+      end
+
+      # What an AI client is told about the plans of a sheet: one entry per plan, with the storeys its title names and
+      # the origin_mm that lays it over the others.
+      def entries(plans, file_mm, turn)
+        floors, named = storeys(plans)
+        spots = place(floors.flat_map { |p, list| list.map { |s| [s, p] } })
+        list = plans.map do |p|
+          size = [p.box[2] - p.box[0], p.box[3] - p.box[1]].map(&:round)
+          out = { 'title' => p.title, 'size_mm' => size, 'region_mm' => p.region, 'columns' => p.columns.size }
+          next out unless spots[p]
+
+          move, sure = spots[p]
+          out.merge('storeys' => floors[p], 'origin_mm' => PlanReader.unturn(move.map(&:-@), turn).map { |v| v.round(1) }, 'lines_up' => sure ? 'yes' : 'guess').merge((file_mm - 1).abs > 1e-6 ? { 'scaled_by' => (1 / file_mm).round(6) } : {})
+        end
+        [list, named]
+      end
+
+      # Which storey each plan goes to: { plan => [storeys] }, and whether the titles said so.
+      # A plan with a title of two floors ("tầng 2-4") serves them all.
+      def storeys(plans)
+        named = plans.reject(&:extra).select { |p| p.floors.any? }
+        named = plans.select { |p| p.floors.any? } if named.empty?
+        if named.empty?
+          plain = plans.reject(&:extra)
+          return [plain.each_with_index.to_h { |p, i| [p, [i + 1]] }.compare_by_identity, plain.size < 2]
+        end
+
+        # "Tầng 1" is the ground floor, unless the file has a ground floor of its own.
+        ground = named.any? { |p| p.floors.include?(0) }
+        ranks = named.to_h { |p| [p, p.floors.map { |f| !ground && f == 1 ? 0 : f }] }.compare_by_identity
+        order = ranks.values.flatten.uniq.sort
+        taken = {}
+        out = {}.compare_by_identity
+        named.each do |p|
+          free = ranks[p].map { |f| order.index(f) + 1 }.reject { |s| taken[s] }
+          free.each { |s| taken[s] = true }
+          out[p] = free if free.any?
+        end
+        [out, true]
+      end
+
+      # How far plan has to move to lie over base, and how sure that is: [[dx, dy], sure].
+      def shift(base, plan)
+        moves = column_moves(base, plan) + wall_moves(base, plan)
+        corner = [base.box[0] - plan.box[0], base.box[1] - plan.box[1]]
+        rated = (moves << corner).uniq { |m| m.map { |v| (v / BIN).round } }.map { |m| [m, fit(base, plan, m)] }
+        # Of two places that fit alike the one with outer faces together wins: a floor that is set back at the front
+        # still shares its back.
+        off = ->(m) { [0, 1].sum { |k| [k, k + 2].map { |i| (base.box[i] - plan.box[i] - m[k]).abs }.min } }
+        best = rated.max_by { |m, f| [f.round(1), -off.(m).round(-1), f] }
+        other = rated.reject { |m, _| (m[0] - best[0][0]).abs < 200 && (m[1] - best[0][1]).abs < 200 }.map(&:last).max || 0
+        return [corner, false] if best[1] < ENOUGH / 2
+
+        [best[0].map { |v| v.round(1) }, best[1] >= ENOUGH && other < best[1] * CLEAR]
+      end
+
+      # Where every plan lies on the panel: { plan => [[x, y], sure] }; x and y are where the zero of the file comes to lie.
+      # chosen: [[storey, plan], ...]. below: what stands on the panel already as { storey => Plan }.
+      def place(chosen, below = {})
+        done = below.dup
+        chosen.sort_by(&:first).each_with_object({}.compare_by_identity) do |(storey, plan), out|
+          next if out[plan]
+
+          near = done.keys.min_by { |s| [(s - storey).abs, s] }
+          move, sure = near ? shift(done[near], plan) : [[-plan.box[0], -plan.box[1]], true]
+          out[plan] = [move, sure]
+          done[storey] = moved(plan, move)
+        end
+      end
+
+      # Parts of the panel as a plan to lay others over; nil when there are no walls or columns.
+      def of_parts(parts)
+        rect = ->(p) { p.values_at('x_from', 'y_from', 'x_to', 'y_to').map(&:to_f) }
+        walls, columns = %w[wall column].map { |t| parts.select { |p| p['type'] == t }.map(&rect) }
+        box = (walls + columns).reduce { |a, b| Drawing.merge_bbox(a, b) }
+        box && Plan.new(box, walls, columns)
+      end
+
+      # Ranks named in a title without accents: 0 ground floor, 1 the one above, -1 basement, 90 and up the roof.
+      def floors(words)
+        return [-1] if words.match?(/\bHAM\b|BASEMENT/)
+        return [0.5] if words.match?(/\bLUNG\b|MEZZANINE/)
+        return [90] if words.match?(/SAN THUONG|\bTUM\b|TERRACE/)
+        return [99] if words.match?(/\bMAI\b|ROOF/)
+
+        n = "(\\d{1,2}|#{NUMBER.keys.join('|')})"
+        found = words.match?(/\bTRET\b|GROUND/) ? [0] : []
+        if (m = words.match(/(?:TANG|LAU|LEVEL|FLOOR)\s*#{n}\b((?:\s*(?:-|,|&|\+|DEN|VA|TO|AND)\s*(?:TANG|LAU)?\s*#{n}\b)*)/))
+          list = [value(m[1])]
+          m[2].to_s.scan(/(-|,|&|\+|DEN|VA|TO|AND)\s*(?:TANG|LAU)?\s*#{n}\b/) { |join, v| join.match?(/-|DEN|TO/) ? list.concat((list[-1] + 1..value(v)).to_a) : list << value(v) }
+          found += list
+        elsif (m = words.match(/\b(\d{1,2})(?:ST|ND|RD|TH)\s+FLOOR|\b(FIRST|SECOND|THIRD|FOURTH) FLOOR/))
+          found << value(m[1] || m[2])
+        end
+        found.uniq.first(40)
+      end
+
+      private
+
+      def value(text)
+        NUMBER[text] || text.to_i
+      end
+
+      # Titles stand under a plan more often than over it, and are written larger than anything in it.
+      def title_of(box, texts)
+        around = texts.select do |t, p, _, _|
+          t.match?(/\p{L}{3}/) && p[0].between?(box[0] - 1000, box[2] + 1000) && p[1].between?(box[1] - TITLE_REACH, box[3] + TITLE_REACH) && !(p[0].between?(box[0], box[2]) && p[1].between?(box[1], box[3]))
+        end
+        best = around.max_by do |t, p, h, _|
+          words = PlanReader.plain(t)
+          [words.match?(NOT_FLOORS) || floors(words).any? ? 1 : 0, p[1] < box[1] ? 1 : 0, h]
+        end
+        best && best[0].to_s[0, 80]
+      end
+
+      def inside?(r, box)
+        r[0] >= box[0] - 1 && r[1] >= box[1] - 1 && r[2] <= box[2] + 1 && r[3] <= box[3] + 1
+      end
+
+      # Rows from the top of the sheet, each from left to right.
+      def reading_order(plans)
+        rows = []
+        plans.sort_by { |p| -p.box[3] }.each do |p|
+          row = rows.find { |r| [r[0].box[3], p.box[3]].min - [r[0].box[1], p.box[1]].max > [r[0].box[3] - r[0].box[1], p.box[3] - p.box[1]].min * 0.5 }
+          row ? row << p : rows << [p]
+        end
+        rows.flat_map { |r| r.sort_by { |p| p.box[0] } }
+      end
+
+      def moved(plan, move)
+        put = ->(r) { [r[0] + move[0], r[1] + move[1], r[2] + move[0], r[3] + move[1]] }
+        Plan.new(put.(plan.box), plan.walls.map(&put), plan.columns.map(&put))
+      end
+
+      # The moves that bring the most columns together.
+      def column_moves(base, plan)
+        return [] if base.columns.empty? || plan.columns.empty?
+
+        votes = Hash.new { |h, k| h[k] = [] }
+        base.columns.first(150).each do |b|
+          plan.columns.first(150).each { |c| move = [b[0] + b[2] - c[0] - c[2], b[1] + b[3] - c[1] - c[3]].map { |v| v / 2 } and votes[move.map { |v| (v / BIN).round }] << move }
+        end
+        votes.values.max_by(12, &:size).map { |list| list.transpose.map { |v| v.sort[v.size / 2] } }
+      end
+
+      # Walls say one direction each; the best few of both are tried together.
+      def wall_moves(base, plan)
+        xs, ys = [0, 1].map do |k|
+          lines = [base, plan].map { |p| p.walls.select { |r| r[k + 2] - r[k] < r[3 - k] - r[1 - k] }.map { |r| [(r[k] + r[k + 2]) / 2, r[3 - k] - r[1 - k]] }.max_by(80, &:last) }
+          votes = Hash.new(0.0)
+          sums = Hash.new(0.0)
+          lines[0].each { |at, long| lines[1].each { |a, l| key = ((at - a) / BIN).round; w = [long, l].min; votes[key] += w; sums[key] += w * (at - a) } }
+          votes.max_by(10, &:last).map { |key, w| sums[key] / w }
+        end
+        xs.product(ys)
+      end
+
+      # Share of the smaller plan that lies on something of the other one. A column counts as a metre of wall.
+      def fit(base, plan, move)
+        walls = plan.walls.map { |r| [r[0] + move[0], r[1] + move[1], r[2] + move[0], r[3] + move[1]] }
+        long = ->(r) { [r[2] - r[0], r[3] - r[1]].max }
+        on = walls.sum do |r|
+          k = r[2] - r[0] >= r[3] - r[1] ? 0 : 1
+          covered = base.walls.filter_map do |b|
+            next if ((r[1 - k] + r[3 - k]) - (b[1 - k] + b[3 - k])).abs > NEAR * 2 || (b[2] - b[0] >= b[3] - b[1] ? 0 : 1) != k
+
+            s, e = [r[k], b[k]].max, [r[k + 2], b[k + 2]].min
+            [s, e] if e > s
+          end
+          PlanReader.merge(covered, 1.0).sum { |s, e| e - s }
+        end
+        posts = plan.columns.count { |c| base.columns.any? { |b| [0, 1].all? { |k| (b[k] + b[k + 2] - c[k] - c[k + 2] - 2 * move[k]).abs <= NEAR * 2 } } }
+        whole = [base, plan].map { |p| p.walls.sum(&long) + (base.columns.any? && plan.columns.any? ? p.columns.size * 1000 : 0) }.min
+        whole.positive? ? (on + posts * 1000) / whole : 0
+      end
+    end
+  end
+end
