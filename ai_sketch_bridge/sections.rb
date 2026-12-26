@@ -790,15 +790,17 @@ module AISketchBridge
     faces = request.key?('faces') ? request['faces'] == true : true
     fill = section_fill_of(request)
     pen = section_pen(request)
-    extra = validate_extra_scenes(model, request['extra_scenes'], name)
+    raise ArgumentError, 'scene must be true or false.' unless [nil, true, false].include?(request['scene'])
 
-    raise 'User declined in SketchUp.' unless panel_cut || confirm_edit("Create section '#{name}' (#{summary}) and #{extra.empty? ? 'a scene' : "#{extra.size + 1} scenes"} in #{model.title.empty? ? 'Untitled' : model.title}?")
+    extra = validate_extra_scenes(model, request['extra_scenes'], name)
+    scene = request['scene'] == true || extra.any?
+
+    raise 'User declined in SketchUp.' unless panel_cut || confirm_edit("Create section '#{name}' (#{summary})#{" and #{extra.size + 1} scene(s)" if scene} in #{model.title.empty? ? 'Untitled' : model.title}?")
     check_deadline(request)
 
-    # SketchUp 2025 keeps a scene when a step is undone, and can no longer save the file when that scene shows a section
-    # plane or a style that Undo took away. So the plane is a step of its own, style and scenes are made outside of any
-    # step, and SectionWatcher takes plane and scenes away for good once Undo has removed the hatch.
-    model.start_operation('Place Section', true)
+    # One step without scenes: SketchUp 2025 keeps a scene when a step is undone, and can no longer save the file when that
+    # scene shows a section plane or a style that Undo took away. So scenes are made only when asked for, after the step.
+    model.start_operation('Create Section', true)
     begin
       sp = model.entities.add_section_plane([origin, normal])
       sp.name = name
@@ -809,24 +811,17 @@ module AISketchBridge
       sp.set_attribute(SECTION_DICT, 'fill', fill)
       sp.set_attribute(SECTION_DICT, 'crop', JSON.generate(crop)) if crop
       sp.set_attribute(SECTION_DICT, 'scene', name)
-      sp.set_attribute(SECTION_DICT, 'half_made', true)
-      store_section_pen(sp, pen)
-      model.commit_operation
-    rescue StandardError
-      model.abort_operation
-      raise
-    end
-    model.start_operation('Create Section', true)
-    begin
-      layer = section_tag(model, name)
       sp.set_attribute(SECTION_DICT, 'scene_tags', extra.flat_map { |x| x[:hide].map(&:name) }.uniq) unless extra.empty?
+      store_section_pen(sp, pen)
+      layer = section_tag(model, name)
       result = faces ? build_section_faces(model, sp, layer, hide, fill) : {}
       sp.activate
-      sp.delete_attribute(SECTION_DICT, 'half_made')
+      hide.each { |l| l.visible = false }
+      model.layers.each { |l| l.visible = l == layer if l.name.start_with?(SECTION_TAG_PREFIX) }
+      model.pages.each { |p| p.set_visibility(layer, false) }
       model.commit_operation
     rescue StandardError
       model.abort_operation
-      sp.erase! if sp.valid?
       raise
     end
     view = model.active_view
@@ -838,17 +833,13 @@ module AISketchBridge
       view.zoom(0.9)
     end
     result.merge!(use_cut_style(model, result['cut_line_mm'])) if faces
-    page = add_section_scene(model, name, layer, hide)
-    own = [page] + extra.map { |s| add_section_scene(model, s[:name], layer, hide | s[:hide]) }
-    model.pages.each { |p| p.set_visibility(layer, false) unless own.include?(p) }
-    model.pages.selected_page = page if own.size > 1
-    watch_section(model, sp, own.map(&:name))
+    own = scene ? section_scenes(model, sp, name, layer, hide, extra) : []
     if crop
       size = (0..1).map { |i| crop['max'][i] - crop['min'][i] }
       result['crop_size_mm'] = size
       result['paper_size_mm'] = size.map { |n| (n / pen[:scale]).round(1) } if pen[:scale]
     end
-    { 'section_id' => sp.persistent_id.to_s, 'scene' => page.name, 'scenes' => own.map(&:name), 'faces_tag' => layer.name }.merge(result)
+    { 'section_id' => sp.persistent_id.to_s, 'scene' => own.first&.name, 'scenes' => own.map(&:name), 'faces_tag' => layer.name }.merge(result)
   end
 
   def self.update_section(model, request)
@@ -934,16 +925,25 @@ module AISketchBridge
     look
   end
 
-  # Finishes what Undo leaves half done after a section was made here.
+  # Scenes of the section now on screen. Call it outside of any operation.
+  def self.section_scenes(model, sp, name, layer, hide, extra = [])
+    page = add_section_scene(model, name, layer, hide)
+    own = [page] + extra.map { |x| add_section_scene(model, x[:name], layer, hide | x[:hide]) }
+    model.pages.selected_page = page if own.size > 1
+    watch_section(model, sp, own)
+    own
+  end
+
+  # Says so when Undo takes away a section that a scene still shows. Nothing is repaired: erasing that scene ends SketchUp 2025.
   class SectionWatcher < (defined?(Sketchup::ModelObserver) ? Sketchup::ModelObserver : Object)
     def onTransactionUndo(model)
       UI.start_timer(0, false) { AISketchBridge.section_undone(model) }
     end
   end
 
-  def self.watch_section(model, sp, scenes)
+  def self.watch_section(model, sp, pages)
     @section_scenes ||= {}
-    @section_scenes[[model.object_id, sp.persistent_id]] = scenes
+    @section_scenes[[model.object_id, sp.persistent_id]] = pages.map(&:name)
     return if @section_watch && @section_watch[0] == model
 
     @section_watch[0].remove_observer(@section_watch[1]) if @section_watch && @section_watch[0].valid?
@@ -951,28 +951,15 @@ module AISketchBridge
     model.add_observer(@section_watch[1])
   end
 
-  # Undo of the hatch: plane and scenes go with it, by deleting them, which SketchUp can save.
   def self.section_undone(model)
     return unless model.valid? && @section_scenes
 
-    planes = model.entities.grep(Sketchup::SectionPlane)
-    half = planes.select { |s| s.get_attribute(SECTION_DICT, 'half_made') && @section_scenes.key?([model.object_id, s.persistent_id]) }
-    if half.any?
-      model.start_operation('Remove Section', true)
-      half.each do |sp|
-        names = @section_scenes.delete([model.object_id, sp.persistent_id])
-        sp.erase!
-        names.each { |n| model.pages.erase(model.pages[n]) if model.pages[n] }
-      end
-      model.commit_operation
-    end
-    # Undo pressed so fast that the plane went first: nothing repairs that file, so say it.
-    here = planes.select(&:valid?).map(&:persistent_id)
+    here = model.entities.grep(Sketchup::SectionPlane).map(&:persistent_id)
     lost = @section_scenes.select { |(id, pid), names| id == model.object_id && !here.include?(pid) && names.any? { |n| model.pages[n] } }
     return if lost.empty?
 
     lost.each_key { |k| @section_scenes.delete(k) }
-    UI.messagebox("Ctrl+Z đã bỏ section của scene #{lost.values.flatten.first(3).join(', ')}. SketchUp 2025 có thể không lưu được file này mà không báo: bấm Ctrl+S rồi xem tiêu đề cửa sổ, còn dấu * là chưa lưu. Bản đã lưu trước đó vẫn còn nguyên.")
+    UI.messagebox("Ctrl+Z đã bỏ section mà scene #{lost.values.flatten.first(3).join(', ')} đang dùng. SketchUp 2025 có thể không lưu được file này nữa, hoặc tự tắt khi lưu. Bản đã lưu trước đó vẫn còn nguyên: nên đóng file, không lưu, rồi mở lại bản đó.")
   end
 
   # Section planes placed inside groups or components: their cut cannot be hatched here.

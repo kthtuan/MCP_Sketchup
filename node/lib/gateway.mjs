@@ -1241,7 +1241,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_section',
-      description: "Create a named section plane and a scene for it in one undoable step: kind \"plan\" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind \"section\" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane. crop_mm makes a detail (an excerpt): two corners of the area to show, [x, y] in a plan, [distance along line_mm, height] in a section; the scene frames it and only parts in it get cut faces. scale is the print scale (75 for 1/75): it draws the cut outline as real black bands cut_line_mm wide on paper (default 0.3, thinner on thin layers, 0 for none), hides joints between parts of one material, and sizes the hatch for that scale. extra_scenes adds scenes on the same cut that hide more tags (layout, dimensions, doors, tiling).",
+      description: "Create a named section plane: kind \"plan\" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind \"section\" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name>. hide_tags are hidden and left out of the cut. One Undo takes the section away. scene: true also makes a scene of the same name; ask for it only when the drawing set (LayOut) needs it, and tell the user to delete such a section with Delete, not Undo: SketchUp 2025 may no longer save a file whose scene lost its section to Undo. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane. crop_mm makes a detail (an excerpt): two corners of the area to show, [x, y] in a plan, [distance along line_mm, height] in a section; the view frames it and only parts in it get cut faces. scale is the print scale (75 for 1/75): it draws the cut outline as real black bands cut_line_mm wide on paper (default 0.3, thinner on thin layers, 0 for none), hides joints between parts of one material, and sizes the hatch for that scale. extra_scenes makes that scene plus more on the same cut that hide more tags (layout, dimensions, doors, tiling).",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -1260,6 +1260,7 @@ export function buildCatalog() {
           crop_mm: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } },
           scale: { type: 'number', minimum: 1, maximum: 2000 },
           cut_line_mm: { type: 'number', minimum: 0, maximum: 2 },
+          scene: { type: 'boolean' },
           extra_scenes: { type: 'array', maxItems: 12, items: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: tagSchema, hide_tags: { type: 'array', maxItems: 64, items: tagSchema } } } },
         },
       },
@@ -1879,7 +1880,7 @@ export async function callLocalTool(tool, args) {
       payload.placements = args.placements;
     } else if (tool === 'create_section') {
       requireCond(typeof args.name === 'string' && ['plan', 'section'].includes(args.kind), 'Provide model_token, name and kind (plan or section).');
-      for (const k of ['name', 'kind', 'elevation_mm', 'cut_height_mm', 'line_mm', 'look', 'hide_tags', 'faces', 'fill', 'crop_mm', 'scale', 'cut_line_mm', 'extra_scenes']) if (k in args) payload[k] = args[k];
+      for (const k of ['name', 'kind', 'elevation_mm', 'cut_height_mm', 'line_mm', 'look', 'hide_tags', 'faces', 'fill', 'crop_mm', 'scale', 'cut_line_mm', 'scene', 'extra_scenes']) if (k in args) payload[k] = args[k];
     } else if (tool === 'update_section') {
       requireCond(typeof args.name === 'string' || typeof args.section_id === 'string', 'Provide model_token and name or section_id.');
       for (const k of ['name', 'section_id', 'fill', 'hatch_overrides', 'scale', 'cut_line_mm', 'show_in_scenes']) if (k in args) payload[k] = args[k];

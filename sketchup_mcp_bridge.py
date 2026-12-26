@@ -1167,10 +1167,11 @@ def create_section(
     crop_mm: list[tuple[float, float]] | None = None,
     scale: float | None = Field(default=None, ge=1, le=2000),
     cut_line_mm: float | None = Field(default=None, ge=0, le=2),
+    scene: bool = False,
     extra_scenes: list[dict] | None = None,
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Create a named section plane and a scene for it in one undoable step: kind "plan" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind "section" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene. fill: "hatch" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; "material" uses the flat material colour; "white" or "black" fill every cut. The fill is remembered on the section plane. crop_mm makes a detail (an excerpt): two corners of the area to show, [x, y] in a plan, [distance along line_mm, height] in a section; the scene frames it and only parts in it get cut faces. scale is the print scale (75 for 1/75): it draws the cut outline as real black bands cut_line_mm wide on paper (default 0.3, thinner on thin layers, 0 for none), hides joints between parts of one material, and sizes the hatch for that scale. extra_scenes adds scenes on the same cut that hide more tags (layout, dimensions, doors, tiling)."""
+    """Create a named section plane: kind "plan" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind "section" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name>. hide_tags are hidden and left out of the cut. One Undo takes the section away. scene: true also makes a scene of the same name; ask for it only when the drawing set (LayOut) needs it, and tell the user to delete such a section with Delete, not Undo: SketchUp 2025 may no longer save a file whose scene lost its section to Undo. fill: "hatch" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; "material" uses the flat material colour; "white" or "black" fill every cut. The fill is remembered on the section plane. crop_mm makes a detail (an excerpt): two corners of the area to show, [x, y] in a plan, [distance along line_mm, height] in a section; the view frames it and only parts in it get cut faces. scale is the print scale (75 for 1/75): it draws the cut outline as real black bands cut_line_mm wide on paper (default 0.3, thinner on thin layers, 0 for none), hides joints between parts of one material, and sizes the hatch for that scale. extra_scenes makes that scene plus more on the same cut that hide more tags (layout, dimensions, doors, tiling)."""
     payload: dict = {"model_token": model_token, "name": name, "kind": kind, "faces": faces}
     for key, value in (("elevation_mm", elevation_mm), ("cut_height_mm", cut_height_mm), ("look", look),
                        ("scale", scale), ("cut_line_mm", cut_line_mm)):
@@ -1184,6 +1185,8 @@ def create_section(
         if len(crop_mm) != 2:
             raise ValueError("crop_mm needs exactly two corner points.")
         payload["crop_mm"] = [list(p) for p in crop_mm]
+    if scene:
+        payload["scene"] = True
     if extra_scenes is not None:
         if len(extra_scenes) > 12:
             raise ValueError("extra_scenes takes at most 12 scenes.")

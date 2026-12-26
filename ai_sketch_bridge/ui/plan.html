@@ -469,8 +469,9 @@ function cutSide(s, p) {
   if (k >= 0) s.appendChild(field(k ? 'Vị trí Y' : 'Vị trí X', p.a[k], function (v) { if (v == null) return 'Nhập một số.'; p.a = p.a.slice(); p.b = p.b.slice(); p.a[k] = p.b[k] = v; }));
   s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Đổi hướng nhìn', onclick: function () { keep(); p.look = p.look === 'left' ? 'right' : 'left'; changed(); } }), el('button', { text: 'Xóa đường', onclick: function () { remove(p); } })]));
   if (!inSketchUp) return;
-  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Cắt trong SketchUp', onclick: function () { say('Đang cắt...'); sketchup.cut(JSON.stringify(p)); } }), el('button', { text: 'Hiện lại cả nhà', onclick: function () { sketchup.uncut(); say(''); } }), el('button', { text: 'Xóa section', onclick: function () { sketchup.drop_cut(p.id); } })]));
-  s.appendChild(el('p', { 'class': 'muted', text: 'SketchUp đặt section đúng đường này, tô hatch và tạo scene cùng tên. Sửa nhà hoặc dời đường cắt rồi thì bấm lại để cập nhật. Muốn bỏ thì bấm Xóa section.' }));
+  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Cắt trong SketchUp', onclick: function () { say('Đang cắt...'); sketchup.cut(JSON.stringify(p)); } }), el('button', { text: 'Tạo scene', onclick: function () { sketchup.cut_scene(p.id); } }), el('button', { text: 'Hiện lại cả nhà', onclick: function () { sketchup.uncut(); say(''); } }), el('button', { text: 'Xóa section', onclick: function () { sketchup.drop_cut(p.id); } })]));
+  s.appendChild(el('p', { 'class': 'muted', text: 'SketchUp đặt section đúng đường này và tô hatch. Sửa nhà hoặc dời đường cắt rồi thì bấm lại để cập nhật.' }));
+  s.appendChild(el('p', { 'class': 'muted', text: 'Tạo scene khi mặt cắt đã chốt, để đưa sang LayOut. Có scene rồi thì đừng Ctrl+Z lùi qua lúc cắt: SketchUp 2025 có thể không lưu được file. Muốn bỏ thì bấm Xóa section.' }));
 }
 function gridSide(s, p) {
   s.appendChild(el('h2', { text: 'Trục ' + p.id }));
