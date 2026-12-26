@@ -64,4 +64,14 @@ under, = E2.merge(under, 'underlays' => [{ 'storey' => 1, 'path' => 'E:/bv/nha.p
 check('another one takes its place') { under['under'].map { |u| u.values_at('name', 'page', 'print', 'clip') } == [['nha.pdf', 3, 100, nil]] }
 refused('a drawing for a storey that is not there', /storey 5/) { E2.merge(doc, 'underlays' => [{ 'storey' => 5, 'path' => 'E:/a.dxf' }]) }
 refused('a file of another kind', /full path/) { E2.merge(doc, 'underlays' => [{ 'storey' => 1, 'path' => 'E:/a.exe' }]) }
+read = { 'door_height_mm' => 2200, 'window_height_mm' => 1400, 'window_sill_mm' => 900 }
+site = { 'storey' => 1, 'path' => 'E:/a.dwg', 'origin_mm' => [9_100_000, -700_000], 'region_mm' => { 'min_mm' => [9_098_000, -702_000], 'max_mm' => [9_160_000, -660_000] }, 'read' => read }
+under, = E2.merge(doc, 'underlays' => [site])
+check('a plan 9 km from zero, and what is only asked for is not kept') { under['under'][0].values_at('x', 'clip') == [-9_100_000, [9_098_000, -702_000, 9_160_000, -660_000]] && !under['under'][0].key?('read') }
+refused('heights are asked for, not guessed', /window_sill_mm. Ask the user/) { E2.merge(doc, 'underlays' => [site.merge('read' => read.slice('door_height_mm', 'window_height_mm'))]) }
+refused('a picture cannot be read', /dxf or .dwg/) { E2.merge(doc, 'underlays' => [site.merge('path' => 'E:/a.pdf')]) }
+many = (0...4000).flat_map { |i| [box("W#{i + 10}", 'wall', 0, 5000, i * 400 - 800_000, i * 400 - 799_900), { 'id' => "D#{i + 10}", 'type' => 'door', 'in' => "W#{i + 10}", 'x_from' => 1000, 'x_to' => 1900, 'height_mm' => 2200 }] }
+t = Time.now
+big, = E2.merge(nil, 'storeys' => [{ 'storey' => 1, 'base_mm' => 0, 'top_mm' => 3400 }], 'add' => many)
+check('eight thousand parts in a few seconds', Time.now - t) { big['parts'].size == 8000 && Time.now - t < 8 }
 puts 'plan edit: OK'

@@ -5,12 +5,13 @@ module AISketchBridge
   # from a file of element types that a company shares. Plain Ruby on the list of parts: tests/test_plan_edit.rb.
   module PlanEdit
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[KEYS PART_KEYS STOREY_KEYS GRID_KEYS UNDER_KEYS KINDS BOX FORMAT MAX_TYPES].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[KEYS PART_KEYS STOREY_KEYS GRID_KEYS UNDER_KEYS READ_KEYS KINDS BOX FORMAT MAX_TYPES].each { |c| remove_const(c) if const_defined?(c, false) }
     KEYS = %w[storeys grids underlays add change remove].freeze
     PART_KEYS = %w[id type storey x_from x_to y_from y_to in base_mm height_mm top_mm points_mm holes_mm].freeze
     STOREY_KEYS = %w[storey name base_mm top_mm].freeze
     GRID_KEYS = %w[id axis at].freeze
-    UNDER_KEYS = %w[storey path page origin_mm region_mm scaled_by print_scale].freeze
+    UNDER_KEYS = %w[storey path page origin_mm region_mm scaled_by print_scale read].freeze
+    READ_KEYS = %w[door_height_mm window_height_mm window_sill_mm layer_roles].freeze
     # The sizes a type of each kind has, and how it is called when it has to be made.
     KINDS = {
       'wall' => [%w[thick], 'Tường %s'], 'column' => [%w[wide deep], 'Cột %sx%s'], 'beam' => [%w[wide height], 'Dầm %sx%s'],
@@ -33,12 +34,15 @@ module AISketchBridge
         removed = remove(doc, ops['remove'] || [])
         grids(doc, ops['grids'] || [])
         under = (ops['underlays'] || []).map { |u| underlay(doc, u) }
-        added = (ops['add'] || []).map { |p| add(doc, p) }
+        used = (doc['parts'] + doc['grids']).to_h { |p| [p['id'], true] }
+        added = (ops['add'] || []).map { |p| add(doc, p, used) }
         changed = (ops['change'] || []).map { |p| change(doc, p) }
         raise ArgumentError, 'The drawing has no storeys yet: send storeys with base_mm and top_mm.' if doc['storeys'].empty?
 
-        openings(doc)
-        doc['parts'].each { |p| p['kind'] = kind(doc, p) if (added + changed).include?(p['id']) || !p['kind'] }
+        walls = doc['parts'].select { |p| p['type'] == 'wall' }.to_h { |w| [w['id'], w] }
+        openings(doc, walls)
+        fresh = (added + changed).to_h { |id| [id, true] }
+        doc['parts'].each { |p| p['kind'] = kind(doc, p, walls) if fresh[p['id']] || !p['kind'] }
         did = { 'added' => added, 'changed' => changed - added, 'removed' => removed }
         [doc, under.any? ? did.merge('underlays' => under) : did]
       end
@@ -102,6 +106,11 @@ module AISketchBridge
         v.is_a?(Numeric) && v.finite? && v.abs <= 1_000_000
       end
 
+      # A site plan lies kilometres from zero: that far a file may be, the building may not.
+      def in_file?(v)
+        v.is_a?(Numeric) && v.finite? && v.abs <= 1_000_000_000
+      end
+
       def known(item, keys, what)
         raise ArgumentError, "Each of #{what} must be an object." unless item.is_a?(Hash)
 
@@ -141,7 +150,7 @@ module AISketchBridge
 
         ox, oy = u['origin_mm'] || [0, 0]
         page, by, print = [u['page'] || 1, u['scaled_by'] || 1, u['print_scale']]
-        raise ArgumentError, 'underlays: origin_mm must be [x, y] in mm.' unless number?(ox) && number?(oy)
+        raise ArgumentError, 'underlays: origin_mm must be [x, y] in mm.' unless in_file?(ox) && in_file?(oy)
         raise ArgumentError, 'underlays: page is a whole number, scaled_by and print_scale are above 0.' unless page.is_a?(Integer) && page.positive? && [by, print || 1].all? { |v| number?(v) && v.positive? }
 
         path = u['path'].tr('\\', '/')
@@ -149,12 +158,22 @@ module AISketchBridge
         out['print'] = print if print
         if (region = u['region_mm'])
           clip = region.is_a?(Hash) ? region.values_at('min_mm', 'max_mm').flatten : []
-          raise ArgumentError, 'underlays: region_mm needs min_mm [x, y] and max_mm [x, y].' unless clip.size == 4 && clip.all? { |v| number?(v) } && clip[0] < clip[2] && clip[1] < clip[3]
+          raise ArgumentError, 'underlays: region_mm needs min_mm [x, y] and max_mm [x, y].' unless clip.size == 4 && clip.all? { |v| in_file?(v) } && clip[0] < clip[2] && clip[1] < clip[3]
 
           out['clip'] = clip
         end
+        reading(u) if u['read']
         doc['under'] = (doc['under'] || []).reject { |q| q['storey'] == u['storey'] } << out
         u['storey']
+      end
+
+      # A plan shows no heights, and they are not guessed.
+      def reading(u)
+        known(u['read'], READ_KEYS, 'read')
+        raise ArgumentError, 'underlays: read works on a .dxf or .dwg file.' unless u['path'].match?(/\.(dxf|dwg)\z/i)
+
+        heights = u['read'].values_at(*READ_KEYS.first(3))
+        raise ArgumentError, 'underlays: read needs door_height_mm, window_height_mm and window_sill_mm. Ask the user.' unless heights.all? { |v| number?(v) } && heights.first(2).all?(&:positive?) && heights[2] >= 0
       end
 
       def id?(id)
@@ -171,13 +190,14 @@ module AISketchBridge
         end
       end
 
-      def add(doc, part)
+      def add(doc, part, used)
         known(part, PART_KEYS, 'add')
         raise ArgumentError, 'A new part needs an id of 1 to 64 characters.' unless id?(part['id'])
-        raise ArgumentError, "#{part['id']} is already in the drawing: use change, or another id." if (doc['parts'] + doc['grids']).any? { |p| p['id'] == part['id'] }
+        raise ArgumentError, "#{part['id']} is already in the drawing: use change, or another id." if used[part['id']]
         raise ArgumentError, "#{part['id']}: type must be #{KINDS.keys.join(', ')}." unless KINDS.key?(part['type'])
 
         doc['parts'] << checked({ 'storey' => 1 }.merge(part))
+        used[part['id']] = true
         part['id']
       end
 
@@ -212,11 +232,11 @@ module AISketchBridge
       end
 
       # Doors and windows go right through their wall, also after the wall moved.
-      def openings(doc)
+      def openings(doc, walls)
         doc['parts'].each do |p|
           next unless %w[door window].include?(p['type'])
 
-          wall = doc['parts'].find { |w| w['id'] == p['in'] && w['type'] == 'wall' }
+          wall = walls[p['in']]
           raise ArgumentError, "#{p['id']}: \"in\" must name a wall of the drawing." unless wall
 
           lo, hi, low, high = along(wall)
@@ -228,7 +248,7 @@ module AISketchBridge
       end
 
       # The type with the sizes of the part; made when there is none.
-      def kind(doc, p)
+      def kind(doc, p, walls)
         short = [p['x_to'] - p['x_from'], p['y_to'] - p['y_from']].min
         sizes = case p['type']
                 when 'wall' then [short]
@@ -236,7 +256,7 @@ module AISketchBridge
                 when 'beam' then [short, p['height_mm']]
                 when 'slab' then [p['height_mm']]
                 else
-                  lo, hi = along(doc['parts'].find { |w| w['id'] == p['in'] })
+                  lo, hi = along(walls[p['in']])
                   [p[hi] - p[lo], p['height_mm'], p['base_mm']].first(KINDS[p['type']][0].size)
                 end
         keys, name = KINDS[p['type']]

@@ -360,7 +360,7 @@ test('Ruby, Python and C# bridges all list read_drawing', () => {
   assert.match(rb, /when 'read_drawing'\s+Drawing\.read\(request\)/);
   assert.match(py, /def read_drawing\(/);
   assert.match(cs, /name = "read_drawing"/);
-  assert.match(cs, /tool == "read_drawing" \? 60/);
+  assert.match(cs, /tool == "edit_plan2d" \|\| tool == "read_drawing"\) \? 120/);
 });
 
 test('check_clashes is read-only and listed in every bridge', async () => {
@@ -707,8 +707,16 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
     await mod.callLocalTool('edit_plan2d', { model_token: 'd'.repeat(32) + ':1', underlays });
     assert.deepEqual(seen.pop().underlays, underlays);
     await assert.rejects(() => mod.callLocalTool('edit_plan2d', { model_token: 'd'.repeat(32) + ':1', note: 'x' }), /at least one/);
+    const reads = [{ storey: 1, path: 'E:/nha.dwg', origin_mm: [9100000, -700000], read: { door_height_mm: 2200, window_height_mm: 1400, window_sill_mm: 900, layer_roles: { column: ['1'] } } }];
+    await mod.callLocalTool('edit_plan2d', { model_token: 'd'.repeat(32) + ':1', underlays: reads });
+    const reading = seen.pop();
+    assert.deepEqual(reading.underlays, reads);
+    assert.ok(reading.deadline - Date.now() / 1000 > 100, 'reading a floor gets more time');
     await mod.callLocalTool('read_plan2d', {});
     assert.equal(seen.pop().tool, 'read_plan2d');
+    await mod.callLocalTool('read_plan2d', { storey: 5 });
+    assert.equal(seen.pop().storey, 5);
+    await assert.rejects(() => mod.callLocalTool('read_plan2d', { storey: 0 }), /Invalid tool arguments/);
     await assert.rejects(() => mod.callLocalTool('read_plan2d', { a: 1 }), /Invalid tool arguments/);
     const fits = [{ part_id: '7', to_ids: ['8'] }, { part_id: '9', to_ids: ['8', '10'], direction: [0, 0, 1], gap_mm: 3 }];
     await mod.callLocalTool('fit_to_part', { model_token: 'd'.repeat(32) + ':1', fits });

@@ -360,6 +360,48 @@ s = Sheet.new
 s.line('TUONG', 0, 0, 5000, 0)
 r = R.recognise(s.doc)
 check('one line is no wall', r['status'] == 'no_walls')
+
+# A drawing office that puts what lies below the cut, doors, glass and furniture, on a layer called KHUAT.
+sheet = Sheet.new
+draw(sheet, door: 'A-KHUAT', window: 'A-KHUAT')
+r = R.recognise(sheet.doc)
+check('doors on a KHUAT layer are doors', r['counts'].values_at('door', 'window') == [3, 3], r['counts'].inspect)
+
+# Names AutoCAD gives to pasted blocks say nothing, also when they hold CD or CS.
+check('a pasted block has no role by its name', ['A$C1CD5C04E2', 'xref$0$A$C5CS'.sub('S', '5'), '*U12'].all? { |n| R.role_of(n).nil? } && R.role_of('CD1') == :door, R.role_of('A$C1CD5C04E2').inspect)
+
+# Furniture by the hundred thousand strokes, 8 km from zero.
+sheet = Sheet.new(at: [8_200_000, -900_000])
+draw(sheet)
+sheet.out.concat((0...130_000).flat_map { |i| [0, 'LINE', 8, 'DO DAC', 10, 8_200_300 + (i % 300) * 10, 20, -894_800 + (i / 300) * 14, 11, 8_200_304 + (i % 300) * 10, 21, -894_797 + (i / 300) * 14] })
+busy = sheet.doc
+t = Time.now
+r = R.recognise(busy, 'origin_mm' => [8_200_000, -900_000])
+check('a drawing full of furniture is read all the same', r['counts'].values_at('wall', 'door', 'window') == [6, 3, 3] && r['parts'][0]['x_from'].abs < 20_000, [r['counts'], r['parts'][0]].inspect)
+check('and soon enough', Time.now - t < 20, Time.now - t)
+
+# The columns of a tower are larger than those of a house.
+sheet = Sheet.new
+draw(sheet)
+sheet.poly('COT', [[1000, 7000], [1800, 7000], [1800, 9000], [1000, 9000]])
+r = R.recognise(sheet.doc)
+check('a column of 800 x 2000', r['counts']['column'] == 1, r['counts'].inspect)
+
+# A stroke of a door layer right along a car park makes no door of the whole side.
+sheet = Sheet.new
+[[0, 5000], [60_000, 65_000]].each { |x, y| sheet.poly('TUONG', [[x, 0], [y, 0], [y, 200], [x, 200]]) }
+[[0, 200], [64_800, 65_000]].each { |x, y| sheet.poly('TUONG', [[x, 200], [y, 200], [y, 9000], [x, 9000]]) }
+sheet.line('CUA DI', 5000, 100, 64_800, 100)
+r = R.recognise(sheet.doc)
+check('no door of 55 m', (r['parts'] || []).none? { |p| p['type'] != 'wall' && p['x_to'] - p['x_from'] > 8000 }, r['parts'].inspect)
+
+# More parts than one answer holds.
+sheet = Sheet.new
+(0..15).each { |i| sheet.poly('TUONG', [[0, i * 2000], [30_200, i * 2000], [30_200, i * 2000 + 200], [0, i * 2000 + 200]]) }
+(0...15).each { |j| (0..15).each { |i| sheet.poly('TUONG', [[i * 2000, j * 2000 + 200], [i * 2000 + 200, j * 2000 + 200], [i * 2000 + 200, j * 2000 + 2000], [i * 2000, j * 2000 + 2000]]) } }
+few, all = [{}, { 'all' => true }].map { |q| R.recognise(sheet.doc, q) }
+check('an answer is cut and says so', few['parts'].size == 200 && few['check'].any? { |c| c.include?("of #{all['parts'].size} parts") }, [few['parts'].size, few['counts']].inspect)
+check('the plugin itself gets every part', all['parts'].size == all['counts'].values.sum && all['parts'].size > 200 && all['check'].none? { |c| c.include?('Only the first') }, all['parts'].size)
 begin
   R.recognise(s.doc, 'layer_roles' => { 'roof' => ['X'] })
   check('unknown role refused', false)

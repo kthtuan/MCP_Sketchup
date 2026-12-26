@@ -4,7 +4,7 @@
 # The drawings are synthetic and written by this test.
 require 'json'
 require 'tmpdir'
-%w[wall_openings structure_fit create_walls plan_check plan_edit drawing plan_reader sheet_plans underlay].each { |f| require_relative "../ai_sketch_bridge/#{f}" }
+%w[wall_openings structure_fit create_walls plan_check plan_edit plan2d geometry drawing plan_reader sheet_plans underlay].each { |f| require_relative "../ai_sketch_bridge/#{f}" }
 U = AISketchBridge::Underlay
 
 def check(label)
@@ -95,6 +95,26 @@ Dir.mktmpdir do |dir|
   check('ids that are taken are left alone') { again.none? { |p| p['id'] == 'W1' } && again.select { |p| p['in'] }.all? { |p| again.any? { |w| w['id'] == p['in'] } } }
   raises('nothing in view', 'Không thấy cặp nét') { U.walls(nil, item, plan, [20_000, 0, 30_000, 9000], sizes) }
   raises('a sheet at the wrong scale is said', 'phóng') { U.walls(nil, item.merge('mm' => 2, 'x' => -2 * OX, 'y' => -2 * OY), plan, [-1000, -1000, 13_000, 11_000], sizes) }
+
+  # What an AI client asks for with read: the parts go in without passing through it.
+  P2 = AISketchBridge::Plan2d
+  def P2.stored(*) = @stored
+  def P2.check(doc) = bodies(doc) # the solids themselves need SketchUp
+  P2.instance_variable_set(:@stored, nil)
+  heights = { 'door_height_mm' => 2100, 'window_height_mm' => 1500, 'window_sill_mm' => 800, 'layer_roles' => { 'wall' => ['A-TUONG'] } }
+  ops = { 'storeys' => plan['storeys'], 'underlays' => [{ 'storey' => 1, 'path' => path, 'origin_mm' => [OX, OY], 'read' => heights }] }
+  before, did = AISketchBridge::PlanEdit.merge(nil, ops)
+  sent, full, did = P2.read_for_client(nil, ops, before, did)
+  check('the plugin reads a floor for an AI client') do
+    did['read'] == [{ 'storey' => 1, 'wall' => 4, 'door' => 1, 'window' => 1 }] && did['left_out'] == [] && did['underlays'] == [1] && did['added'].size == 6 &&
+      full['parts'].find { |p| p['type'] == 'window' }.values_at('x_from', 'base_mm', 'height_mm') == [3000, 800, 1500]
+  end
+  check('what the user takes later is the parts, not the reading') { sent['add'].size == 6 && !sent['underlays'][0].key?('read') && AISketchBridge::PlanEdit.merge(nil, sent)[0] == full }
+
+  dense = [[0, 0, 5000, 0], [0, 0, 0, 5000]].flat_map { |q| line('T', q[0, 2], q[2, 2]) } + (0...25).flat_map { |i| [0, 'INSERT', 8, 'BEP', 2, 'VOI', 10, i * 100, 20, 100] }
+  tap = [0, 'BLOCK', 2, 'VOI', 10, 0, 20, 0, *(0...12_500).flat_map { |i| line('0', [i % 20, i % 7], [i % 20 + 5, i % 7 + 5]) }, 0, 'ENDBLK']
+  sheet = U.open(nil, file(dir, 'day.dxf', dense, blocks: tap))
+  check('a sheet with too many strokes loses the smallest and says so') { sheet['left_out_mm'] == 30 && sheet['size'] == [5000.0, 5000.0] && sheet['layers'].map { |l| l['name'] } == ['T'] }
 
   tight = [{ 'id' => 'W1', 'type' => 'wall', 'x_from' => 0, 'x_to' => 3000, 'y_from' => 0, 'y_to' => 200 }, { 'id' => 'W2', 'type' => 'wall', 'x_from' => 0, 'x_to' => 200, 'y_from' => 200, 'y_to' => 600 }]
   doors = [{ 'id' => 'D1', 'type' => 'door', 'in' => 'W1', 'x_from' => 2100, 'x_to' => 3000, 'y_from' => 0, 'y_to' => 200 }, { 'id' => 'D2', 'type' => 'door', 'in' => 'W2', 'x_from' => 0, 'x_to' => 200, 'y_from' => 200, 'y_to' => 600 }]

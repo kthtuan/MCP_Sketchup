@@ -6,7 +6,7 @@ module AISketchBridge
   # tests/test_sheet_plans.rb. Everything here is a suggestion the user or the AI client can change.
   module SheetPlans
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[NOT_FLOORS EXTRA FALSE_FRIENDS NUMBER TITLE_REACH BIN NEAR ENOUGH CLEAR Plan].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[NOT_FLOORS EXTRA FALSE_FRIENDS NUMBER TITLE_REACH BIN NEAR ENOUGH CLEAR SCATTER Plan].each { |c| remove_const(c) if const_defined?(c, false) }
     # Words of titles, without accents. A drawing of these is no floor plan.
     NOT_FLOORS = /MAT (DUNG|CAT|BEN)|CHI TIET|TRICH DOAN|PHOI CANH|SO DO|ELEVATION|SECTION|DETAIL/
     # A plan of a floor, but not the one that shows its walls and doors best.
@@ -19,6 +19,7 @@ module AISketchBridge
     BIN = 20.0           # mm, moves this close are the same move
     NEAR = 30.0          # mm, walls and columns this close lie over one another
     ENOUGH = 0.4         # share of the smaller plan that has to fit
+    SCATTER = 100_000.0  # mm, the pieces of a floor that holds little more than columns lie this near its title
     CLEAR = 0.9          # a second place that fits nearly as well makes the first a guess
 
     # box, walls and columns in mm of the sheet, title as written, floors: ranks from the title (0 = ground floor).
@@ -28,8 +29,7 @@ module AISketchBridge
       # { plans: [Plan], ratio: millimetres of the sheet for one of the file }, the plans in reading order.
       def find(doc)
         raw = PlanReader.collect(doc, nil, {})
-        raise ArgumentError, "More than #{PlanReader::MAX_SEGMENTS} lines here. Give a region around one floor plan." if raw[:segs].size > PlanReader::MAX_SEGMENTS
-
+        PlanReader.thin_out(raw, doc[:scale])
         notes = []
         layers = PlanReader.choose_wall_layers(raw, doc[:scale], notes)
         scale = PlanReader.choose_scale(raw, layers, doc, notes)
@@ -44,6 +44,7 @@ module AISketchBridge
         columns = PlanReader.find_columns(flat)
         boxes = PlanReader.plan_groups(walls)
         titles = titles_of(boxes, flat[:texts])
+        open_floors(PlanReader.islands(walls), boxes, titles, flat[:texts])
         list = boxes.each_with_index.map do |box, i|
           title = titles[i]
           words = plain(title)
@@ -147,11 +148,12 @@ module AISketchBridge
       # A title without accents, levels (+3.600) and words that only look like others without them.
       def plain(title)
         text = PlanReader.plain(title.to_s.unicode_normalize(:nfc).upcase.gsub(FALSE_FRIENDS, ' '))
-        text.gsub(/THUONG MAI|DIEN TICH/, ' ').gsub(/(?:\bCOTE?\b\s*)?[+\-±]?\s*\d+[.,]\d{3}\b|\bCOTE?\s*[+\-±]\s*\d+/, ' ')
+        text.gsub(/THUONG MAI|DIEN TICH|\bDIEN HINH\b|\bTYPICAL\b/, ' ').gsub(/(?:\bCOTE?\b\s*)?[+\-±]?\s*\d+[.,]\d{3}\b|\bCOTE?\s*[+\-±]\s*\d+/, ' ')
       end
 
       # Ranks named in a title without accents: 0 ground floor, 1 the one above, -1 and down basements, 90 and up the roof.
       def floors(words)
+        words = words.gsub(/\b[BTFL](?=\d{1,2}\b)/, '') # HAM B2, TANG T5-T19
         return [0.5] if words.match?(/\bLUNG\b|MEZZANINE/)
         return [90] if words.match?(/SAN THUONG|\bTUM\b|TERRACE/)
         return [99] if words.match?(/\bMAI\b|ROOF/)
@@ -173,6 +175,45 @@ module AISketchBridge
       end
 
       private
+
+      # A car park or a shop floor has cores and columns far apart and no wall that ties them together. Its pieces are
+      # brought together under the title that no plan has taken: each goes to the nearest title below it (or above it,
+      # on a sheet that writes them there). Changes boxes and titles.
+      def open_floors(islands, boxes, titles, texts)
+        told = []
+        names = texts.sort_by { |_, _, h, _| -h }.filter_map do |t, p, _, _|
+          words = plain(t)
+          next if !words.match?(/MAT BANG|\bMB\b|FLOOR PLAN/) || words.match?(NOT_FLOORS)
+
+          # The title block of a sheet repeats the names of its plans in smaller letters.
+          more = floors(words) - told
+          told.concat(more)
+          [t[0, 80], p] if more.any?
+        end
+        free = names.reject { |t, _| titles.include?(t) }
+        return if free.empty?
+
+        named = boxes.zip(titles).select(&:last).map(&:first)
+        under = named.empty? || named.count { |b| names.any? { |t, p| titles[boxes.index(b)] == t && p[1] < b[1] } } * 2 >= named.size
+        loose = islands.reject { |b| named.any? { |n| inside?(b, n) } }
+        found = loose.group_by do |b|
+          mid = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]
+          near = names.select { |_, p| (under ? b[1] - p[1] : p[1] - b[3]) >= 0 && (mid[0] - p[0]).abs <= SCATTER && (mid[1] - p[1]).abs <= SCATTER }
+          near.min_by { |_, p| (mid[1] - p[1]).abs + (mid[0] - p[0]).abs * 0.2 }
+        end
+        found.each do |name, pieces|
+          next unless name && free.include?(name) && pieces.size > 1
+
+          box = pieces.reduce { |a, b| Drawing.merge_bbox(a, b) }
+          next if named.any? { |n| Drawing.intersects?(n, box) } || !name[1][0].between?(box[0], box[2])
+
+          boxes.each_index.select { |i| inside?(boxes[i], box) }.reverse_each { |i| [boxes, titles].each { |list| list.delete_at(i) } }
+          # Columns stand outside the outermost core as well.
+          room = [box[2] - box[0], box[3] - box[1]].max * 0.1
+          boxes << [box[0] - room, [box[1] - room, name[1][1]].max, box[2] + room, box[3] + room]
+          titles << name[0]
+        end
+      end
 
       # The numbers after a word for a floor: "2", "2-4", "2, 3 VA 5".
       def listed(words, names, n)

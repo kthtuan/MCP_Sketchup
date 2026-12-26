@@ -8,11 +8,12 @@ module AISketchBridge
   # Only the path, the place and the scale are kept in the .skp. tests/test_underlay.rb.
   module Underlay
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[LINES PICTURES MAX_SEGMENTS MAX_TEXTS MAX_PICTURE ARC_STEP END_GAP CHUNK PDF_PIXELS CHECKS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[LINES PICTURES MAX_SEGMENTS DETAILS MAX_TEXTS MAX_PICTURE ARC_STEP END_GAP CHUNK PDF_PIXELS CHECKS].each { |c| remove_const(c) if const_defined?(c, false) }
     END_GAP = 10 # mm of wall beside a door at the end of its wall
     LINES = %w[.dxf .dwg].freeze
     PICTURES = { '.png' => 'image/png', '.jpg' => 'image/jpeg', '.jpeg' => 'image/jpeg' }.freeze
     MAX_SEGMENTS = 300_000
+    DETAILS = [30, 60, 120, 250, 500].freeze # mm
     MAX_TEXTS = 5000
     MAX_PICTURE = 40 * 1024 * 1024
     ARC_STEP = 10.0 # degrees
@@ -164,32 +165,42 @@ module AISketchBridge
       end
 
       def lines(doc)
-        layers = {}
+        strokes = []
         texts = []
-        count = 0
-        box = nil
         each_line(doc) do |layer, pts, text|
           if text
             texts << [text[0], *pts[0], *text[1..]] if texts.size < MAX_TEXTS
             next
           end
-          count += pts.size - 1
-          raise ArgumentError, "Bản vẽ có hơn #{MAX_SEGMENTS} nét. Tách riêng mặt bằng cần lót ra một file rồi chọn lại." if count > MAX_SEGMENTS
-
-          (layers[layer] ||= []) << pts
-          box = Drawing.merge_bbox(box, Drawing.bbox_of(pts))
+          strokes << [layer, pts, Drawing.bbox_of(pts)]
         end
-        raise ArgumentError, 'File này không có nét nào đọc được.' unless box
+        raise ArgumentError, 'File này không có nét nào đọc được.' if strokes.empty?
+
+        strokes, left_out = without_details(strokes, doc[:scale])
+        layers = strokes.group_by(&:first).transform_values { |list| list.map { |s| s[1] } }
+        box = strokes.map(&:last).reduce { |a, b| Drawing.merge_bbox(a, b) }
 
         # Measured from the corner of the drawing: far from zero the picture would lose its millimetres.
         s = doc[:scale]
         x, y = box[0, 2]
         put = ->(p) { [((p[0] - x) * s).round(1), ((p[1] - y) * s).round(1)] }
-        { 'kind' => 'lines', 'metres' => doc[:metres] == true, 'base' => [x * s, y * s].map { |v| v.round(1) }, 'size' => put.(box[2, 2]),
+        { 'kind' => 'lines', 'left_out_mm' => left_out, 'metres' => doc[:metres] == true, 'base' => [x * s, y * s].map { |v| v.round(1) }, 'size' => put.(box[2, 2]),
           'layers' => layers.sort_by { |n, _| n.downcase }.map do |name, all|
             { 'name' => name, 'off' => hidden?(doc, name), 'segs' => all.flat_map { |pts| pts.map(&put).each_cons(2).flat_map { |a, b| a + b } } }
           end,
           'texts' => texts.map { |t, px, py, h, rot, mid, layer| [t, *put.([px, py]), (h * s).round(1), rot.round(1), mid, layer] } }
+      end
+
+      # A drawing too large to show loses its smallest strokes, taps and hinges first: [strokes, size in mm below which they went].
+      def without_details(strokes, scale)
+        count = ->(list) { list.sum { |s| s[1].size - 1 } }
+        return [strokes, nil] if count.(strokes) <= MAX_SEGMENTS
+
+        DETAILS.each do |size|
+          strokes = strokes.select { |_, _, b| [b[2] - b[0], b[3] - b[1]].max * scale >= size }
+          return [strokes, size] if strokes.any? && count.(strokes) <= MAX_SEGMENTS
+        end
+        raise ArgumentError, "Bản vẽ có hơn #{MAX_SEGMENTS} nét. Tách riêng mặt bằng cần lót ra một file rồi chọn lại."
       end
 
       # The same drawing in pieces a message to the panel can carry.
@@ -260,11 +271,12 @@ module AISketchBridge
       end
 
       # What PlanReader finds, as changes for PlanEdit. sizes: heights of doors and windows, which no plan shows.
-      def walls(model, item, plan, region, sizes)
+      def walls(model, item, plan, region, sizes, roles = nil)
         doc = drawing(model, path_of(item['path']))
         x, y, mm = item.values_at('x', 'y', 'mm').map(&:to_f)
-        low, high = item['clip'] ? [item['clip'][0, 2], item['clip'][2, 2]] : [region[0, 2], region[2, 2]].map { |p| [(p[0] - x) / mm, (p[1] - y) / mm] }
-        found = PlanReader.recognise(doc, 'region' => { 'min_mm' => low, 'max_mm' => high }, 'origin_mm' => [-x, -y], 'storey' => item['storey'])
+        low, high = item['clip'] ? [item['clip'][0, 2], item['clip'][2, 2]] : region && [region[0, 2], region[2, 2]].map { |p| [(p[0] - x) / mm, (p[1] - y) / mm] }
+        found = PlanReader.recognise(doc, 'region' => low && { 'min_mm' => low, 'max_mm' => high }, 'origin_mm' => [-x, -y], 'storey' => item['storey'], 'layer_roles' => roles, 'all' => true)
+        raise ArgumentError, 'File có nhiều mặt bằng: gửi region_mm của mặt bằng cần đọc.' if found['status'] == 'choose_region'
         raise ArgumentError, 'Không thấy cặp nét tường nào trong phần đang nhìn. Kéo bản vẽ cho mặt bằng nằm gọn trong khung rồi đọc lại.' if found['parts'].nil?
 
         ratio = found['mm_per_unit'] / doc[:scale]

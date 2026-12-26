@@ -840,6 +840,7 @@ function placeUnder(h, d) {
     keep(); doc.under = (doc.under || []).filter(function (q) { return q.storey !== floor; }).concat(u); changed();
     var long = Math.max(h.size[0], h.size[1]) * u.mm;
     say(h.metres ? 'Đã đọc bản vẽ này theo mét. Sai thì bấm Chỉnh tỷ lệ.' : h.layers && long < 1000 ? 'Bản vẽ này chỉ dài ' + Math.round(long) + ' mm, có thể vẽ bằng mét. Bấm Chỉnh tỷ lệ.' : h.layers ? 'Bấm Dời để đặt đúng chỗ, hoặc vẽ đè lên luôn.' : h.paper ? 'Nhập tỷ lệ in ở bên phải, đang để 1:100.' : 'Bấm Chỉnh tỷ lệ rồi chọn hai điểm đã biết khoảng cách.');
+    if (h.left_out_mm) say('Bản vẽ rất nhiều nét nên không hiện nét ngắn hơn ' + h.left_out_mm + ' mm.');
     var b = underBox(); view.s = Math.min((cv.clientWidth - 120) / (b.x_to - b.x_from), (cv.clientHeight - 120) / (b.y_to - b.y_from)); view.x = b.x_from - 60 / view.s; view.y = b.y_to + 60 / view.s;
   }
   if ((doc.under || []).filter(reprint).length) changed();

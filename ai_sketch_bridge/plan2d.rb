@@ -7,11 +7,13 @@ module AISketchBridge
   # Reading and comparing are plain Ruby: tests/test_plan2d.rb.
   module Plan2d
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[Watcher KEY BUILT_KEY HOUSE TITLE PANEL_KEYS TYPES_PREF UNDER_PREF WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[Watcher KEY BUILT_KEY HOUSE TITLE MAX_PARTS LISTED PANEL_KEYS TYPES_PREF UNDER_PREF WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
     KEY = 'plan2d'
     BUILT_KEY = 'plan2d_built'
     HOUSE = 'PLAN-2D'
     TITLE = 'Bảng vẽ 2D'.freeze
+    MAX_PARTS = 10_000 # in the whole drawing
+    LISTED = 400       # in an answer to an AI client
     # Only the panel uses these keys of a part.
     PANEL_KEYS = %w[kind].freeze
     TYPES_PREF = 'plan_types_file'
@@ -62,8 +64,9 @@ module AISketchBridge
 
         parts = doc['parts'].map { |p| p.reject { |k, _| PANEL_KEYS.include?(k) } }
         return [[], []] if parts.empty?
+        raise ArgumentError, "Bản vẽ 2D chỉ giữ được #{MAX_PARTS} cấu kiện. Các tầng giống nhau thì vẽ một tầng, dựng xong rồi chép nhóm của tầng đó trong SketchUp." if parts.size > MAX_PARTS
 
-        plan = WallPlan.read(parts, doc['storeys'], {}, [0, 0], fit: true)
+        plan = WallPlan.read(parts, doc['storeys'], {}, [0, 0], fit: true, most: MAX_PARTS)
         [plan[:bodies], plan[:notes]]
       end
 
@@ -196,8 +199,11 @@ module AISketchBridge
         !@dialog.nil? && @dialog.visible?
       end
 
-      def read(model)
+      # storey: only the parts of that one. A drawing too long for one answer comes as counts per storey.
+      def read(model, storey = nil)
         doc = current(model)
+        raise ArgumentError, "There is no storey #{storey} in the drawing." if storey && !(doc && doc['storeys'].any? { |s| s['storey'] == storey })
+
         rows = PlanCheck.stored(model).select { |e| e['house'] == HOUSE }
         out = { 'plan' => doc && doc.slice('storeys', 'grids', 'types', 'parts'), 'group' => HOUSE, 'panel_open' => visible? }
         # origin_mm places what read_drawing finds in a DXF on the same spot as the panel does.
@@ -205,11 +211,20 @@ module AISketchBridge
         out['underlays'] = under if under.any?
         out['section_lines'] = doc['cuts'] if doc && doc['cuts'].is_a?(Array) && doc['cuts'].any?
         out['plan_frames'] = doc['frames'] if doc && doc['frames'].is_a?(Array) && doc['frames'].any?
+        if out['plan'] && (storey || doc['parts'].size > LISTED)
+          out['plan']['parts'] = storey ? doc['parts'].select { |p| p['storey'] == storey } : []
+          out['parts_per_storey'] = counts(doc['parts'])
+        end
         by_hand = changed_by_hand(model, rows)
         out['changed_in_3d'] = by_hand if by_hand.any?
-        out['proposal'] = @proposal.slice('status', 'note', 'added', 'changed', 'removed', 'underlays') if @proposal && @proposal['model'] == model.object_id
+        out['proposal'] = brief(@proposal).slice('status', 'note', 'added', 'changed', 'removed', 'underlays', 'read', 'left_out', 'check') if @proposal && @proposal['model'] == model.object_id
         out['next_step'] = doc ? 'edit_plan2d changes it by id. Sizes are mm; a beam or slab of a storey carries the floor of that storey.' : 'There is no drawing yet. edit_plan2d starts one: send storeys and add.'
+        out['next_step'] = "The drawing has #{doc['parts'].size} parts, so only their number is given. Call again with storey for the parts of one storey. #{out['next_step']}" if out['parts_per_storey'] && !storey
         out
+      end
+
+      def counts(parts)
+        parts.group_by { |p| p['storey'] }.sort_by(&:first).map { |n, list| { 'storey' => n }.merge(list.map { |p| p['type'] }.tally) }
       end
 
       # The changes wait in the panel, dashed, until the user takes them; with auto-approve on they are drawn at once.
@@ -219,6 +234,7 @@ module AISketchBridge
         ops = request.slice(*PlanEdit::KEYS)
         Array(ops['underlays']).each { |u| Underlay.path_of(u['path']) if u.is_a?(Hash) && !Underlay.elsewhere?(u['path']) }
         doc, did = PlanEdit.merge(current(model), ops)
+        ops, doc, did = read_for_client(model, ops, doc, did)
         check(doc)
         @proposal = nil
         if AISketchBridge.auto_approve?
@@ -231,12 +247,33 @@ module AISketchBridge
           js('take', { 'doc' => doc, 'built' => true }) if visible?
           out = { 'status' => 'drawn', 'drawn' => result[:drawn], 'erased' => result[:erased], 'to_look_at' => result[:notes], 'not_solid' => result[:open] }
           out['kept_as_changed_in_3d'] = result[:kept] if result[:kept].any?
-          return out.merge(did)
+          return out.merge(brief(did))
         end
 
         @proposal = { 'status' => 'waiting', 'note' => request['note'].to_s[0, 400], 'ops' => ops, 'doc' => doc, 'model' => model.object_id }.merge(did)
         visible? ? push_proposal : open
-        { 'status' => 'waiting_for_user', 'next_step' => 'Nothing is drawn yet: the changes are shown dashed in the 2D plan panel. Ask the user to take or decline them there, then call read_plan2d: proposal.status says accepted or declined. A new edit_plan2d replaces a proposal that still waits.' }.merge(did)
+        { 'status' => 'waiting_for_user', 'next_step' => 'Nothing is drawn yet: the changes are shown dashed in the 2D plan panel. Ask the user to take or decline them there, then call read_plan2d: proposal.status says accepted or declined. A new edit_plan2d replaces a proposal that still waits.' }.merge(brief(did))
+      end
+
+      # A thousand ids of parts the plugin read by itself tell a client nothing: read has their number.
+      def brief(did)
+        did['added'] && did['added'].size > LISTED ? did.merge('added' => "#{did['added'].size} parts") : did
+      end
+
+      # underlays with read: the plugin reads the walls, columns, doors and windows of a floor itself, so that a client does
+      # not have to copy a thousand parts.
+      def read_for_client(model, ops, doc, did)
+        reads = Array(ops['underlays']).select { |u| u['read'] }.to_h { |u| [u['storey'], u['read']] }
+        return [ops, doc, did] if reads.empty?
+
+        sizes = lambda do |item|
+          r = reads[item['storey']]
+          [{ 'door' => { 'height_mm' => r['door_height_mm'] }, 'window' => { 'height_mm' => r['window_height_mm'], 'base_mm' => r['window_sill_mm'] } }, r['layer_roles']]
+        end
+        add, merged, _, left_out, unclear = parts_under(model, doc, doc['under'].select { |u| reads[u['storey']] }, nil, sizes)
+        ops = ops.merge('underlays' => ops['underlays'].map { |u| u.reject { |k, _| k == 'read' } }, 'add' => Array(ops['add']) + add)
+        ids = add.map { |p| p['id'] }
+        [ops, merged, did.merge('added' => did['added'] + ids, 'read' => counts(add), 'left_out' => left_out, 'check' => unclear.first(30))]
       end
 
       # ---- the window
@@ -393,11 +430,24 @@ module AISketchBridge
         items = (doc['under'] || []).select { |u| request['storeys'].include?(u['storey']) }
         raise ArgumentError, 'Tầng này chưa có bản vẽ lót.' if items.empty?
 
+        add, merged, did, left_out, unclear = parts_under(@model, doc, items, request['region'], ->(_) { [request['sizes'], nil] })
+        count = add.group_by { |p| p['type'] }.transform_values(&:size)
+        named = { 'wall' => 'tường', 'column' => 'cột', 'door' => 'cửa đi', 'window' => 'cửa sổ' }
+        notes = ["Đọc được #{named.filter_map { |k, v| "#{count[k]} #{v}" if count[k] }.join(', ')}."]
+        notes << 'Mặt bằng không ghi chiều cao nên cửa lấy cao, bậu của loại đang chọn. Xem lại sau khi nhận.' if count['door'] || count['window']
+        notes << "Chưa đặt được #{left_out.join(', ')}, cần vẽ tay." if left_out.any?
+        @proposal = { 'status' => 'waiting', 'title' => 'Đọc từ bản vẽ lót', 'note' => (notes + unclear.first(6)).join(' '), 'ops' => { 'add' => add }, 'doc' => merged, 'model' => @model.object_id }.merge(did)
+        push_proposal
+      end
+
+      # What the drawings under some storeys show, fitted into doc: [parts, doc with them, what was added, ids that would
+      # not fit, notes]. sizes_of gives for an underlay the heights of its doors and windows and the roles of its layers.
+      def parts_under(model, doc, items, region, sizes_of)
         add = []
         unclear = []
         failed = {}
         items.sort_by { |u| u['storey'] }.each do |item|
-          more, notes = Underlay.walls(@model, item, doc.merge('parts' => doc['parts'] + add), request['region'], request['sizes'])
+          more, notes = Underlay.walls(model, item, doc.merge('parts' => doc['parts'] + add), region, *sizes_of.(item))
           add += more
           unclear += notes.map { |t| items.size > 1 ? "Tầng #{item['storey']}: #{t}" : t }
         rescue ArgumentError => e
@@ -422,13 +472,7 @@ module AISketchBridge
           raise if add.empty?
           retry
         end
-        count = add.group_by { |p| p['type'] }.transform_values(&:size)
-        named = { 'wall' => 'tường', 'column' => 'cột', 'door' => 'cửa đi', 'window' => 'cửa sổ' }
-        notes = ["Đọc được #{named.filter_map { |k, v| "#{count[k]} #{v}" if count[k] }.join(', ')}."]
-        notes << 'Mặt bằng không ghi chiều cao nên cửa lấy cao, bậu của loại đang chọn. Xem lại sau khi nhận.' if count['door'] || count['window']
-        notes << "Chưa đặt được #{left_out.join(', ')}, cần vẽ tay." if left_out.any?
-        @proposal = { 'status' => 'waiting', 'title' => 'Đọc từ bản vẽ lót', 'note' => (notes + unclear.first(6)).join(' '), 'ops' => { 'add' => add }, 'doc' => merged, 'model' => @model.object_id }.merge(did)
-        push_proposal
+        [add, merged, did, left_out, unclear]
       end
 
       # ---- the types of the company: one .json file, on a shared drive if they like
