@@ -10,7 +10,7 @@ module AISketchBridge
     PART_KEYS = %w[id type storey x_from x_to y_from y_to in base_mm height_mm top_mm points_mm holes_mm].freeze
     STOREY_KEYS = %w[storey name base_mm top_mm].freeze
     GRID_KEYS = %w[id axis at].freeze
-    UNDER_KEYS = %w[storey path page origin_mm region_mm scaled_by print_scale read].freeze
+    UNDER_KEYS = %w[storey path page origin_mm region_mm scaled_by print_scale read layer_roles].freeze
     READ_KEYS = %w[door_height_mm window_height_mm window_sill_mm layer_roles].freeze
     # The sizes a type of each kind has, and how it is called when it has to be made.
     KINDS = {
@@ -163,6 +163,9 @@ module AISketchBridge
           out['clip'] = clip
         end
         reading(u) if u['read']
+        # Kept, so that the button that reads the walls again takes the same layers.
+        roles = u['layer_roles'] || u.dig('read', 'layer_roles')
+        out['roles'] = roles if roles
         doc['under'] = (doc['under'] || []).reject { |q| q['storey'] == u['storey'] } << out
         u['storey']
       end

@@ -914,14 +914,25 @@ function follow(data) {
   bars(); side(); draw(); sketchup.save(JSON.stringify(doc));
 }
 // What an AI client proposes: dashed on the sheet, with the choice at the top of the side panel.
+// Storeys that only the proposal has get a tab while it waits, or there would be nothing to look at.
+function showStoreys(data) {
+  data.tabs = data.doc.storeys.filter(function (s) { return !doc.storeys.some(function (q) { return q.storey === s.storey; }); }).map(function (s) { return s.storey; });
+  doc.storeys = doc.storeys.concat(data.doc.storeys.filter(function (s) { return data.tabs.indexOf(s.storey) >= 0; })).sort(function (a, b) { return a.base_mm - b.base_mm; });
+}
+function hideStoreys() {
+  if (!offer || !offer.tabs) return;
+  doc.storeys = doc.storeys.filter(function (s) { return offer.tabs.indexOf(s.storey) < 0 || doc.parts.some(function (p) { return p.storey === s.storey; }); });
+  if (!doc.storeys.some(function (s) { return s.storey === floor; })) floor = doc.storeys[0].storey;
+}
 function propose(data) {
-  offer = data; picked = null; start = null;
+  hideStoreys(); showStoreys(data); offer = data; picked = null; start = null;
   var first = data.doc.parts.find(function (p) { return data.added.concat(data.changed).indexOf(p.id) >= 0; }) || (data.underlays && { storey: data.underlays[0] }); if (first && doc.storeys.some(function (s) { return s.storey === first.storey; })) floor = first.storey;
   bars(); side(); if (data.added.length > 20) whole(data.doc.parts); else draw(); say((data.title ? 'Đã đọc xong' : 'AI đề xuất thay đổi') + ', xem nét đứt trên bản vẽ.');
 }
 function take(data) {
   var had = {}; doc.parts.forEach(function (p) { had[p.id] = 1; });
   var more = data.doc.parts.filter(function (p) { return !had[p.id]; }); if (more.length && !more.some(here)) floor = more[0].storey;
+  var at = floor; hideStoreys(); floor = at;
   keep(); offer = null; doc = ready(data.doc); start = null; id('typed').hidden = true;
   if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (s) { return s.storey === floor; })) floor = doc.storeys[0].storey;
   if (more.length > 20) whole();
@@ -935,7 +946,7 @@ function offerSide(s) {
   [count((offer.underlays || []).map(function (n) { return 'tầng ' + n; }), 'Bản lót'), count(offer.added, 'Thêm'), count(offer.changed, 'Sửa'), count(offer.removed, 'Xóa')].filter(Boolean).forEach(function (t) { s.appendChild(el('p', { 'class': 'muted', text: t })); });
   s.appendChild(el('div', { 'class': 'buttons' }, [
     el('button', { 'class': 'main', text: 'Nhận', onclick: function () { sketchup.accept(JSON.stringify(doc)); } }),
-    el('button', { text: 'Bỏ', onclick: function () { offer = null; sketchup.decline(); say('Đã bỏ đề xuất.'); side(); draw(); } })]));
+    el('button', { text: 'Bỏ', onclick: function () { hideStoreys(); offer = null; sketchup.decline(); bars(); say('Đã bỏ đề xuất.'); side(); draw(); } })]));
 }
 function offerDraw() {
   var fresh = offer.added.concat(offer.changed);

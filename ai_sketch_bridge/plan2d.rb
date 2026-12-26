@@ -7,13 +7,14 @@ module AISketchBridge
   # Reading and comparing are plain Ruby: tests/test_plan2d.rb.
   module Plan2d
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[Watcher KEY BUILT_KEY HOUSE TITLE MAX_PARTS LISTED PANEL_KEYS TYPES_PREF UNDER_PREF WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[Watcher KEY BUILT_KEY HOUSE TITLE MAX_PARTS LISTED CHECKED PANEL_KEYS TYPES_PREF UNDER_PREF WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
     KEY = 'plan2d'
     BUILT_KEY = 'plan2d_built'
     HOUSE = 'PLAN-2D'
     TITLE = 'Bảng vẽ 2D'.freeze
     MAX_PARTS = 10_000 # in the whole drawing
     LISTED = 400       # in an answer to an AI client
+    CHECKED = 60       # things to check in it
     # Only the panel uses these keys of a part.
     PANEL_KEYS = %w[kind].freeze
     TYPES_PREF = 'plan_types_file'
@@ -323,9 +324,9 @@ module AISketchBridge
           [{ 'door' => { 'height_mm' => r['door_height_mm'] }, 'window' => { 'height_mm' => r['window_height_mm'], 'base_mm' => r['window_sill_mm'] } }, r['layer_roles']]
         end
         add, merged, _, left_out, _, unclear = parts_under(model, doc, doc['under'].select { |u| reads[u['storey']] }, nil, sizes)
-        ops = ops.merge('underlays' => ops['underlays'].map { |u| u.reject { |k, _| k == 'read' } }, 'add' => Array(ops['add']) + add)
+        ops = ops.merge('underlays' => ops['underlays'].map { |u| u.reject { |k, _| k == 'read' }.merge(u.dig('read', 'layer_roles') ? { 'layer_roles' => u['read']['layer_roles'] } : {}) }, 'add' => Array(ops['add']) + add)
         ids = add.map { |p| p['id'] }
-        [ops, merged, did.merge('added' => did['added'] + ids, 'read' => counts(add), 'left_out' => left_out, 'check' => unclear.first(30))]
+        [ops, merged, did.merge('added' => did['added'] + ids, 'read' => counts(add), 'left_out' => left_out, 'check' => unclear.first(CHECKED) + (unclear.size > CHECKED ? ["#{unclear.size - CHECKED} more: read_drawing recognize with this region lists all of them."] : []))]
       end
 
       # ---- the window
@@ -482,7 +483,7 @@ module AISketchBridge
         items = (doc['under'] || []).select { |u| request['storeys'].include?(u['storey']) }
         raise ArgumentError, 'Tầng này chưa có bản vẽ lót.' if items.empty?
 
-        add, merged, did, left_out, unclear = parts_under(@model, doc, items, request['region'], ->(_) { [request['sizes'], nil] })
+        add, merged, did, left_out, unclear = parts_under(@model, doc, items, request['region'], ->(u) { [request['sizes'], u['roles']] })
         count = add.group_by { |p| p['type'] }.transform_values(&:size)
         named = { 'wall' => 'tường', 'column' => 'cột', 'door' => 'cửa đi', 'window' => 'cửa sổ' }
         notes = ["Đọc được #{named.filter_map { |k, v| "#{count[k]} #{v}" if count[k] }.join(', ')}."]

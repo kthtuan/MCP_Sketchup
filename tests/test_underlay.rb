@@ -109,6 +109,7 @@ Dir.mktmpdir do |dir|
     did['read'] == [{ 'storey' => 1, 'wall' => 4, 'door' => 1, 'window' => 1 }] && did['left_out'] == [] && did['underlays'] == [1] && did['added'].size == 6 &&
       full['parts'].find { |p| p['type'] == 'window' }.values_at('x_from', 'base_mm', 'height_mm') == [3000, 800, 1500]
   end
+  check('the layers the client named are kept for reading again') { full['under'][0]['roles'] == { 'wall' => ['A-TUONG'] } }
   check('what the user takes later is the parts, not the reading') { sent['add'].size == 6 && !sent['underlays'][0].key?('read') && AISketchBridge::PlanEdit.merge(nil, sent)[0] == full }
 
   dense = [[0, 0, 5000, 0], [0, 0, 0, 5000]].flat_map { |q| line('T', q[0, 2], q[2, 2]) } + (0...25).flat_map { |i| [0, 'INSERT', 8, 'BEP', 2, 'VOI', 10, i * 100, 20, 100] }
