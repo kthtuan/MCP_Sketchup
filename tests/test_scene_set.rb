@@ -25,6 +25,10 @@ check('a plan is cut 1200 above its floor and shows the house with an edge') { a
 check('a storey above the house has no plan') { S.list({}, FLOORS.merge('ROOF' => 6500.0), BOX).none? { |v| v[:name] == 'MB ROOF' } && S.over_top({}, FLOORS.merge('ROOF' => 6500.0), BOX) == ['ROOF'] }
 corners = [-3, 3].product([-6, 6], [-2, 2])
 check('the front fills the height, the long side the width') { [[[0, -1, 0], [0, 0, 1], 4.4], [[1, 0, 0], [0, 0, 1], 6.6], [[0, 0, 1], [0, 1, 0], 13.2]].all? { |b, u, h| (S.picture_height(corners, b, u, 2.0) - h).abs < 1e-9 } }
+eye = S.eye_distance(corners, [0.6, -0.8, 0.0], 1.5, 0.3)
+check('from outside every corner is in the picture', eye) do
+  corners.all? { |x, y, z| left = eye - (0.6 * x - 0.8 * y); left.positive? && (0.8 * x + 0.6 * y).abs / left <= 0.45 && z.abs / left <= 0.3 } && eye.between?(10, 40)
+end
 cut = S.list({ 'storeys' => [], 'views' => [], 'elevations' => [], 'roof' => false, 'sections' => [{ 'name' => 'A-A', 'line_mm' => [[3000, 5000], [3000, 1000]] }] }, FLOORS, BOX)
 check('a section is as long as the house, however short its line', cut) { cut.size == 1 && cut[0][:name] == 'MC A-A' && cut[0][:crop] == [[-8500.0, -2000.0], [6500.0, 8500.0]] }
 refused('a line beside the house', /does not go through/) { S.list({ 'sections' => [{ 'name' => 'B', 'line_mm' => [[9000, 0], [9000, 100]] }] }, FLOORS, BOX) }

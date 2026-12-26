@@ -201,8 +201,19 @@ module AISketchBridgeGate
       style_of = ->(page) { page.style&.name.to_s }
       check.call('scenes: one style for flat, one for perspective', own.all? { |a, c| style_of.call(a).include?('2D') && style_of.call(c).include?('3D') } && style_of.call(model.pages['MĐ trước']).include?('2D'), own.flatten.map { |x| style_of.call(x) })
       check.call('scenes: a whole copy is kept', set['copy_with_scenes'] && File.file?(set['copy_with_scenes']), set['copy_with_scenes'])
+      # A part hidden in one of the pair: its cut face goes and comes with it.
+      extra = model.entities.add_group
+      extra.entities.add_face([500.mm, 500.mm, 0], [900.mm, 500.mm, 0], [900.mm, 900.mm, 0], [500.mm, 900.mm, 0]).pushpull(-2000.mm)
+      extra.layer = model.layers.add('GATE-3D')
+      two = b.create_scene_set(model, t.merge('house' => 'Gate_Frame', 'elevations' => [], 'views' => [], 'roof' => false, 'storeys' => [], 'hide_tags_2d' => ['GATE-3D'], 'sections' => [{ 'name' => 'H', 'line_mm' => [[700, -500], [700, 4500]] }]))
+      sp = model.entities.grep(Sketchup::SectionPlane).find { |s| s.name == 'MC H' }
+      hidden_faces = Array(sp.get_attribute(b::SECTION_DICT, 'scene_tags')).include?('GATE-3D')
+      off = model.pages['MC H'].layers.to_a.include?(extra.layer)
+      on = model.pages['MC H - PC'].layers.to_a.include?(extra.layer)
+      check.call('scenes: a tag hidden in 2D shows in perspective with its cut', hidden_faces && off != on, [two['scenes'], hidden_faces, off, on])
+      extra.erase!
       more = b.create_scene_set(model, t.merge('house' => 'Gate_Frame', 'elevations' => ['front'], 'views' => ['front_right'], 'sections' => [{ 'name' => 'A', 'line_mm' => [[2000, -500], [2000, 4500]] }]))
-      check.call('scenes: the second time only the cuts are drawn again', more['scenes'].empty? && more['cuts_drawn_again'].size == 2 && model.entities.grep(Sketchup::SectionPlane).count { |s| s.name.start_with?('MB ', 'MC ') } == 2, more)
+      check.call('scenes: the second time only the cuts are drawn again', more['scenes'].empty? && more['cuts_drawn_again'].size == 2 && model.entities.grep(Sketchup::SectionPlane).count { |s| s.name.start_with?('MB ', 'MC ') } == 3, more)
 
       # 9. The 2D plan: build, change one door, then a part moved by hand in 3D is asked about before anything is drawn.
       p2 = AISketchBridge::Plan2d

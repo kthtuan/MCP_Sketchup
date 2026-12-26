@@ -1,3 +1,5 @@
+require 'fileutils'
+
 module AISketchBridge
   # The scenes of a drawing set, from the storeys of a house: a plan of every storey, the roof, the elevations, the sections the
   # user names and views from outside. Every cut comes as a pair, one flat for the drawing and one in perspective on the same cut.
@@ -48,6 +50,17 @@ module AISketchBridge
         right = [up[1] * back[2] - up[2] * back[1], up[2] * back[0] - up[0] * back[2], up[0] * back[1] - up[1] * back[0]]
         wide, high = [right, up].map { |axis| points.map { |p| p.zip(axis).sum { |a, b| a * b } }.minmax.then { |a, b| b - a } }
         [high, wide / ratio].max * 1.1
+      end
+
+      # How far from the middle an eye must stand, looking level or down along back, to see all points and a tenth more.
+      def eye_distance(points, back, ratio, half)
+        flat = Math.hypot(back[0], back[1])
+        right = [-back[1] / flat, back[0] / flat, 0]
+        up = [-back[2] * back[0] / flat, -back[2] * back[1] / flat, flat]
+        points.map do |p|
+          deep, wide, high = [back, right, up].map { |axis| p.zip(axis).sum { |a, b| a * b } }
+          deep + ([high.abs, wide.abs / ratio].max * 1.1 / half)
+        end.max
       end
 
       private
@@ -119,7 +132,7 @@ module AISketchBridge
     fill = section_fill_of(request)
     pen = section_pen({ 'scale' => 100 }.merge(request.slice('scale', 'cut_line_mm')))
     names = fresh.flat_map { |v| [v[:name], v[:pair]].compact }
-    raise 'User declined in SketchUp.' unless confirm_edit("Make #{names.size} scenes of #{house || 'this model'}#{" and draw #{old.size} cuts again" if old.any?}?\n\n#{names.first(30).join("\n")}\n\nTo take a section away later, delete its scene and the section. Do not use Undo for it: SketchUp could not save the file any more. A copy with the scenes is kept beside the file.")
+    raise 'User declined in SketchUp.' unless confirm_edit("Make #{names.size} scenes of #{house || 'this model'}#{" and draw #{old.size} cuts again" if old.any?}?\n\n#{names.first(30).join("\n")}\n\nTo take a section away later, delete its scene and the section. Do not use Undo for it: SketchUp could not save the file any more. A copy with the scenes is kept #{model.path.empty? ? 'in .ai_sketch_bridge in your user folder, as this model was not saved yet' : 'beside the file'}.")
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
@@ -133,7 +146,8 @@ module AISketchBridge
       old.each { |sp| redrawn[sp.name] = rebuild_section(model, sp, sp.get_attribute(SECTION_DICT, 'fill') || fill) }
       cuts.each do |v|
         origin, normal, crop = scene_cut(v, at)
-        v[:plane], v[:layer], v[:faces] = place_section(model, name: v[:name], kind: v[:kind], origin: origin, normal: normal, crop: crop, fill: fill, pen: pen, hide: hidden[:flat])
+        v[:plane], v[:layer], v[:faces] = place_section(model, name: v[:name], kind: v[:kind], origin: origin, normal: normal, crop: crop, fill: fill, pen: pen, extra: [{ hide: hidden.values.flatten.uniq }])
+        # Cut faces of parts on a tag that one of the pair hides go on a tag of their own, switched with the part.
         # Its frame is seen only where the section is.
         v[:plane].layer = v[:layer]
       end
@@ -153,7 +167,7 @@ module AISketchBridge
     looks = { deep: -> { use_cut_style(model, line, '3D', look) }, flat: -> { use_cut_style(model, line, '2D', SceneSet::PAPER.merge('BackgroundColor' => Sketchup::Color.new(255, 255, 255))) } }
     outside, flat = (fresh - cuts).partition { |v| v[:kind] == 'view' }
     outside.each do |v|
-      frame_box(model.active_view, { direction: v[:direction], up: [0, 0, 1], perspective: true, fov: 35.0 }, box)
+      aim_outside(model.active_view, box, Geom::Vector3d.new(*v[:direction]).normalize)
       tags.call(model.pages.add(v[:name]), :deep)
     end
     styles = fresh.size > outside.size ? %i[deep flat].map { |k| looks[k].call } : []
@@ -167,10 +181,11 @@ module AISketchBridge
     cuts.each { |v| cut_scenes(model, v, box, looks, tags) }
     first = fresh.first && model.pages[fresh.first[:name]]
     model.pages.selected_page = first if first
-    copy = copy_with_scenes(model)
+    # Undo takes sections away only when this call made some.
+    copy = copy_with_scenes(model) if cuts.any?
     missing = (cuts.map { |v| v[:faces] } + redrawn.values).flat_map { |r| r['missing_hatch_materials'] || [] }.uniq
     { 'scenes' => names, 'cuts_drawn_again' => redrawn.keys, 'without_cut_faces' => (cuts.select { |v| v[:faces]['empty_cut'] }.map { |v| v[:name] } + redrawn.select { |_, r| r['empty_cut'] }.keys), 'missing_hatch_materials' => missing,
-      'plans_left_out_above_the_house' => SceneSet.over_top(request, floors, lows + highs), 'styles' => styles.map { |x| x['style'] }, 'style_warning' => styles.map { |x| x['style_warning'] }.compact.first, 'copy_with_scenes' => copy, 'paper_size_mm' => cuts.to_h { |v| [v[:name], crop_sizes(v[:plane])['paper_size_mm']] }, 'seams_hidden' => !model.layers[SEAM_TAG].nil?,
+      'plans_left_out_above_the_house' => SceneSet.over_top(request, floors, lows + highs), 'styles' => styles.map { |x| x['style'] }, 'style_warning' => styles.map { |x| x['style_warning'] }.compact.first, 'copy_with_scenes' => copy, 'copy_warning' => (cuts.any? && copy.nil? ? 'No copy could be written. Tell the user to save the file now, before anything else.' : nil), 'paper_size_mm' => cuts.to_h { |v| [v[:name], crop_sizes(v[:plane])['paper_size_mm']] }, 'seams_hidden' => !model.layers[SEAM_TAG].nil?,
       'note' => 'MB plans, MĐ elevations, MC sections, PC perspectives; a name with - PC is the same cut in perspective. After the model changed, call it again: the scenes stay and their cuts are drawn again. ' \
                 'Tell the user to delete a section with its scenes, not to undo past this step: after Undo SketchUp 2025 cannot save the file any more. Tell the user where copy_with_scenes is.' }
   end
@@ -206,6 +221,15 @@ module AISketchBridge
     watch_section(model, sp, [flat, deep])
   end
 
+  # From outside in perspective, as near as shows the whole house.
+  def self.aim_outside(view, box, back)
+    points = (0..7).map { |i| (box.corner(i) - box.center).to_a }
+    away = SceneSet.eye_distance(points, back.to_a, view.vpwidth.to_f / [view.vpheight, 1].max, Math.tan(35.0.degrees / 2))
+    camera = Sketchup::Camera.new(box.center.offset(back, away), box.center, Z_AXIS, true)
+    camera.fov = 35.0
+    view.camera = camera
+  end
+
   # Straight at the cut in perspective, near enough for the house to fill the picture.
   def self.aim_deep(view, plane, box)
     origin, normal = plane_of(plane)
@@ -227,7 +251,9 @@ module AISketchBridge
   def self.copy_with_scenes(model)
     folder = model.path.empty? ? File.join(Dir.home, '.ai_sketch_bridge') : File.dirname(model.path)
     name = model.path.empty? ? 'Untitled' : File.basename(model.path, '.*')
-    path = File.join(folder, "#{name} - ban sao co scene.skp")
+    FileUtils.mkdir_p(folder)
+    # The time keeps an older copy that somebody went on working in.
+    path = File.join(folder, "#{name} - ban sao co scene #{Time.now.strftime('%Y-%m-%d %H%M%S')}.skp").tr('\\', '/')
     return unless model.save_copy(path)
 
     (@scene_copies ||= {})[model.object_id] = path
