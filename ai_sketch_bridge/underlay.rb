@@ -9,7 +9,7 @@ module AISketchBridge
   # Only the path, the place and the scale are kept in the .skp. tests/test_underlay.rb.
   module Underlay
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[LINES PICTURES MAX_SEGMENTS MAX_TEXTS MAX_PICTURE ARC_STEP CHUNK PDF_PIXELS PDF_SCRIPT CHECKS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[LINES PICTURES MAX_SEGMENTS MAX_TEXTS MAX_PICTURE ARC_STEP CHUNK PDF_PIXELS CHECKS].each { |c| remove_const(c) if const_defined?(c, false) }
     LINES = %w[.dxf .dwg].freeze
     PICTURES = { '.png' => 'image/png', '.jpg' => 'image/jpeg', '.jpeg' => 'image/jpeg' }.freeze
     MAX_SEGMENTS = 300_000
@@ -18,7 +18,6 @@ module AISketchBridge
     ARC_STEP = 10.0 # degrees
     CHUNK = 60_000  # numbers of one message to the panel
     PDF_PIXELS = 6000
-    PDF_SCRIPT = File.expand_path('ui/pdf_page.ps1', __dir__)
     # What PlanReader could not settle, as the panel says it. Other lines of its check are for AI clients.
     CHECKS = {
       /\ABreak of (\d+) mm in a wall at x (-?\d+)\.\.(-?\d+), y (-?\d+)\.\.(-?\d+).*/m => 'Tường hở \1 mm ở X \2 đến \3, Y \4 đến \5, chưa thấy cửa.',
@@ -304,7 +303,7 @@ module AISketchBridge
 
         stem = File.join(Dir.tmpdir, "asb_#{SecureRandom.hex(12)}")
         env = { 'ASB_PDF' => path, 'ASB_PAGE' => page.to_i.to_s, 'ASB_PIXELS' => PDF_PIXELS.to_s, 'ASB_OUT' => stem }
-        Open3.capture2e(env, 'powershell.exe', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', PDF_SCRIPT, stdin_data: '')
+        Open3.capture2e(env, 'powershell.exe', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', File.join(EXTENSION_ROOT, 'ui', 'pdf_page.ps1'), stdin_data: '')
         told = File.file?("#{stem}.json") ? JSON.parse(File.read("#{stem}.json", encoding: 'UTF-8')) : {}
         unless told['width'] && File.size?("#{stem}.png")
           raise ArgumentError, told['error'] == 'password' ? 'PDF này có mật khẩu.' : 'Windows không mở được PDF này. Xuất trang cần lót ra PNG rồi chọn ảnh.'
