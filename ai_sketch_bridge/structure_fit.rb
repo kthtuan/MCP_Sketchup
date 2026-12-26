@@ -22,7 +22,7 @@ module AISketchBridge
         split = {}
         slabs = kinds['slab'].map { |s| slab(s, floors) }
         beams = kinds['beam'].flat_map { |b| beam(b, slabs, floors, notes, problems) }
-        columns = kinds['column'].map { |c| column(c, slabs, beams, floors) }
+        columns = kinds['column'].flat_map { |c| column(c, slabs, beams, floors, split) }
         cut = cut_beams(beams, columns, floors, split, notes)
         walls, held = cut_walls(kinds['wall'], columns, openings, split, notes, problems)
         walls = walls.map { |w| wall_top(w, slabs + beams, floors, notes) }
@@ -83,18 +83,32 @@ module AISketchBridge
         out
       end
 
-      def column(c, slabs, beams, floors)
-        return c if c['height_mm']
+      def column(c, slabs, beams, floors, split)
+        return [c] if c['height_mm']
 
         floor = floors[c['storey']]
         base = floor[:base] + (c['base_mm'] || 0)
         middle = [(c['x_from'] + c['x_to']) / 2.0, (c['y_from'] + c['y_to']) / 2.0]
-        # A column that starts at its footing runs through the slab of its own floor.
+        # A column that starts at its footing goes on above the slab of its own floor.
         above = [base, floor[:base]].max + MIN_HEIGHT
         under = slabs.select { |s| s['z'][0] > above && on?(s, middle) }.map { |s| s['z'][0] }
         # No slab over it: up to the top of the beams it carries.
         under = beams.select { |b| b['z'][0] > above && overlap?(b, c) }.map { |b| b['z'][1] } if under.empty?
-        c.merge('height_mm' => (under.min || floor[:top]) - base)
+        top = under.min || floor[:top]
+        lower = []
+        at = base
+        slabs.select { |s| s['z'][0] <= above && s['z'][1] > base + TOL && on?(s, middle) }.sort_by { |s| s['z'][0] }.each do |s|
+          lower << [at, s['z'][0]] if s['z'][0] - at >= MIN_HEIGHT
+          at = [at, s['z'][1]].max
+        end
+        return [c.merge('height_mm' => top - base)] if at == base
+
+        # The part above the slab keeps the name, the neck under it is the next piece.
+        made = [[at, top], *lower].each_with_index.map do |(from, to), i|
+          c.merge('id' => i.zero? ? c['id'] : "#{c['id']}.#{i + 1}", 'base_mm' => from - floor[:base], 'height_mm' => to - from)
+        end
+        split[c['id']] = made.map { |p| p['id'] } if made.size > 1
+        made
       end
 
       # Deeper beams run through, then longer ones; the others stop at their faces.
@@ -183,6 +197,11 @@ module AISketchBridge
         base = floor[:base] + (w['base_mm'] || 0)
         lo, hi, low, high = axis(w)
         over = above.select { |a| a['z'][0] > [base, floor[:base]].max + MIN_HEIGHT && overlap?(a, w) }
+        above.each do |a|
+          next unless a['type'] == 'slab' && a['z'][0] <= [base, floor[:base]].max + MIN_HEIGHT && a['z'][1] > base + TOL && a['z'][0] < floor[:top] && overlap?(a, w)
+
+          notes << "#{w['id']}: starts below slab #{a['id']} and runs through it. Start it on the slab, or give the part below as a wall of its own."
+        end
         over.each do |a|
           next unless a['type'] == 'beam' && axis(a) == axis(w) && (a[low] > w[low] + TOL || a[high] < w[high] - TOL)
 

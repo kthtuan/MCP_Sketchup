@@ -76,8 +76,12 @@ check('a door right beside a column still fits, and its jamb is no clash', near.
 
 door = W.rows(W.read(near['W1.2'][:outer], near['W1.2'][:holes])[:openings])[0]
 check('and keeps its width', door) { (door['to_mm'] - door['from_mm'] - 900).abs < 0.1 }
-deep = bodies([part('S1', 'slab', 0, 6000, 0, 4000, 'height_mm' => 150), SLAB, part('C1', 'column', 0, 200, 0, 200, 'base_mm' => -800), part('W1', 'wall', 200, 6000, 0, 200, 'base_mm' => -300)])
-check('from the footing through the ground slab up to the next one', deep['C1']) { deep['C1'][:depth] == 4280 && deep['W1'][:outer].map(&:last).max == 3780 }
+deep = plan([part('S1', 'slab', 0, 6000, 0, 4000, 'height_mm' => 150), SLAB, part('C1', 'column', 0, 200, 0, 200, 'base_mm' => -800), part('W1', 'wall', 200, 6000, 0, 200, 'base_mm' => -300)])
+d = deep[:bodies].to_h { |x| [x[:id], [x[:origin][2], x[:depth]]] }
+check('a column from its footing: a neck under the ground slab, the rest on it', d) { d['C1'] == [0, 3480] && d['C1.2'] == [-800, 650] && deep[:split]['C1'] == ['C1', 'C1.2'] }
+check('a wall that starts below the slab is reported, not cut short', deep[:notes]) { deep[:notes].any? { |n| n.include?('starts below slab S1') } && deep[:bodies].find { |x| x[:id] == 'W1' }[:outer].map(&:last).max == 3780 }
+sunk = bodies([part('S1', 'slab', 0, 6000, 0, 4000, 'height_mm' => 150, 'top_mm' => -50), SLAB, part('C1', 'column', 0, 200, 0, 200, 'base_mm' => -50)])
+check('a column on a lower rough slab starts there') { sunk['C1'][:origin][2] == -50 && sunk['C1'][:depth] == 3530 }
 low = plan([part('S2', 'slab', 0, 3000, 0, 4000, UP.merge('height_mm' => 120)), part('S3', 'slab', 3000, 6000, 0, 4000, UP.merge('height_mm' => 120, 'top_mm' => -50)), BEAM])
 tops = low[:bodies].select { |x| x[:type] == 'beam' }.map { |x| [x[:id], x[:origin][0], x[:origin][2] + x[:depth]] }
 check('a beam under slabs at two levels meets both', tops) { tops == [['B1', 0, 3480], ['B1.2', 3000, 3430]] && clashes(low[:bodies]).zero? }

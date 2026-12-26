@@ -16,6 +16,7 @@ module AISketchBridge
     PANEL_KEYS = %w[kind].freeze
     # The messages of the drawing tools as the panel says them.
     WORDS = {
+      /starts below slab (\S+) and runs through it\. .*?as a wall of its own\./ => 'bắt đầu dưới sàn \1 và chạy xuyên sàn. Cho tường bắt đầu từ mặt sàn, phần dưới vẽ thành tường riêng.',
       /Nothing was drawn\. Correct these first: / => 'Chưa dựng được. ',
       /runs into a column\. Move it or the column\./ => 'đang đè lên cột. Dời cửa hoặc dời cột.',
       /only (-?\d+) mm of it is left under the slab\. height_mm of a beam counts from the top of the slab\./ => 'dầm chỉ còn \1 mm dưới sàn. Chiều cao dầm tính cả sàn.',
@@ -196,7 +197,7 @@ module AISketchBridge
         return unless @dialog && @dialog.visible? && @model && @model.valid?
 
         # Undo of something else in the model leaves the panel alone.
-        now = drawing
+        now = built_text
         return if now == @seen
 
         @seen = now
@@ -207,23 +208,25 @@ module AISketchBridge
       def before_save(model)
         return unless @doc && model == @model
 
+        # Part of the step before it, so Undo is not spent on something that does not show.
+        # The drawing stays here as well, in case that step is undone.
+        model.start_operation('Save 2D Plan', true, false, true)
         store(model, KEY, @doc)
-        @seen = drawing
-        @doc = nil
+        model.commit_operation
       end
 
       private
 
-      # The text in the file, to see whether it changed.
-      def drawing
-        @model.get_attribute(PlanCheck::DICT, KEY)
+      # What the last build drew, as the file has it: Undo of a build changes it, Undo of anything else does not.
+      def built_text
+        @model.get_attribute(PlanCheck::DICT, BUILT_KEY)
       end
 
       def load_plan
         watch(false)
         @model = Sketchup.active_model
         watch(true)
-        @seen = drawing
+        @seen = built_text
         js('setPlan', stored(@model, KEY))
       end
 
@@ -242,7 +245,7 @@ module AISketchBridge
         return js('askChanged', { 'list' => result[:changed] }) if result[:changed] && !live
 
         @doc = nil unless result[:unsaved]
-        @seen = drawing
+        @seen = built_text
         @kept = live ? @kept | result[:kept] : result[:kept]
         if live
           js('drawn', live_text(result))
@@ -281,7 +284,7 @@ module AISketchBridge
         watch(false)
         @doc = nil
         @dialog = nil
-        return unless doc && @model && @model.valid? && @model == Sketchup.active_model
+        return unless doc && doc != (@model && @model.valid? ? stored(@model, KEY) : nil) && @model && @model.valid? && @model == Sketchup.active_model
 
         @model.start_operation('Save 2D Plan', true)
         store(@model, KEY, doc)
