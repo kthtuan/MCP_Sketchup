@@ -498,7 +498,7 @@ static partial class Bridge
         "list_extensions", "select_entities", "read_drawing", "check_clashes", "check_model",
         "create_boxes", "create_extrusions", "create_walls", "create_finishes", "hide_seams", "edit_openings", "fit_to_part", "place_doors", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
-        "delete_entities", "place_component", "create_section", "update_section", "create_scene_set", "create_key_board",
+        "delete_entities", "place_component", "create_section", "create_scene_set", "update_section", "create_key_board",
         "place_entourage", "extrude_svg", "cover_doors", "crop_image", "read_plan2d", "edit_plan2d", "read_project", "save_project", "run_ruby"
     };
     static readonly string[] SaveProjectKeys = { "model_token", "record", "base_revision", "image_paths", "locked_sizes", "request_id" };
