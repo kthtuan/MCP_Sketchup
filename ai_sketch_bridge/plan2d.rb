@@ -7,7 +7,7 @@ module AISketchBridge
   # Reading and comparing are plain Ruby: tests/test_plan2d.rb.
   module Plan2d
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[Watcher KEY BUILT_KEY HOUSE TITLE PANEL_KEYS TYPES_PREF UNDER_PREF CUT_NOTE WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[Watcher KEY BUILT_KEY HOUSE TITLE PANEL_KEYS TYPES_PREF UNDER_PREF WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
     KEY = 'plan2d'
     BUILT_KEY = 'plan2d_built'
     HOUSE = 'PLAN-2D'
@@ -16,7 +16,6 @@ module AISketchBridge
     PANEL_KEYS = %w[kind].freeze
     TYPES_PREF = 'plan_types_file'
     UNDER_PREF = 'plan_underlay_folder'
-    CUT_NOTE = 'Từ đường cắt trên Bảng vẽ 2D'
     # The messages of the drawing tools as the panel says them.
     WORDS = {
       /starts below slab (\S+) and runs through it\. .*?as a wall of its own\./ => 'bắt đầu dưới sàn \1 và chạy xuyên sàn. Cho tường bắt đầu từ mặt sàn, phần dưới vẽ thành tường riêng.',
@@ -524,15 +523,17 @@ module AISketchBridge
 
         @before_cut ||= { camera: copy_of(@model.active_view.camera), style: @model.styles.selected_style }
         result = old ? move_cut(old, page, a, b, line['look'], name) : AISketchBridge.create_section(@model, { 'model_token' => AISketchBridge.model_token(@model), 'deadline' => Time.now.to_f + 60, 'name' => name, 'kind' => 'section', 'line_mm' => [a, b], 'look' => line['look'] }, panel_cut: line['id'])
-        @model.pages[name]&.description = "#{CUT_NOTE} (#{line['id']})"
-        text = result['empty_cut'] ? "#{name} không cắt qua khối nào." : "Đã cắt #{name}, có scene cùng tên trong SketchUp. Muốn bỏ thì bấm Xóa section, đừng dùng Ctrl+Z."
+        (@cut_pages ||= {})[[@model.object_id, line['id']]] = @model.pages[name]
+        text = result['empty_cut'] ? "#{name} không cắt qua khối nào." : "Đã cắt #{name}, có scene cùng tên trong SketchUp."
         text += " #{result['open_parts_skipped']} khối hở không tô hatch được." if result['open_parts_skipped'].to_i.positive?
         js('told', { 'text' => text, 'bad' => result['empty_cut'] == true })
       end
 
-      # The scene of a section line. Its description names the line: undo gives a section its old name back, not its scene.
+      # The scene of a section line. Undo gives a section its old name back, not its scene, so the scene is kept in mind.
       def cut_page(id, plane)
-        @model.pages.find { |p| p.description.to_s.end_with?("(#{id})") } || (plane && @model.pages[plane.get_attribute(SECTION_DICT, 'scene').to_s])
+        known = (@cut_pages || {})[[@model.object_id, id]]
+        known = nil unless known && known.valid? && @model.pages.include?(known)
+        known || (plane && @model.pages[plane.get_attribute(SECTION_DICT, 'scene').to_s])
       end
 
       def move_cut(plane, page, a, b, look, name)
@@ -541,7 +542,6 @@ module AISketchBridge
         begin
           plane.set_plane([origin, normal])
           plane.name = name
-          page.name = name if page && page.name != name
           plane.set_attribute(SECTION_DICT, 'scene', name)
           faces = @model.entities.grep(Sketchup::Group).find { |g| g.get_attribute(SECTION_DICT, 'section_faces') == plane.persistent_id.to_s }
           tag = "#{SECTION_TAG_PREFIX}#{name}"[0, 64]
@@ -549,24 +549,27 @@ module AISketchBridge
           plane.activate
           result = AISketchBridge.rebuild_section(@model, plane, AISketchBridge.section_fill_of({}, plane))
           cut_tags.each { |l| l.visible = l.name == result['faces_tag'] }
-          AISketchBridge.use_cut_style(@model, result['cut_line_mm'])
-          view = @model.active_view
-          view.camera = AISketchBridge.section_camera(@model, 'section', origin, normal)
-          view.zoom_extents
-          view.zoom(0.9)
-          if page
-            page.update(PAGE_USE_CAMERA | PAGE_USE_SECTION_PLANES)
-          else
-            # The scene was deleted by hand.
-            own = @model.layers[result['faces_tag']]
-            AISketchBridge.add_section_scene(@model, name, own, [])
-            @model.pages.each { |p| p.set_visibility(own, false) unless p.name == name }
-          end
           @model.commit_operation
         rescue StandardError
           @model.abort_operation
           raise
         end
+        # Outside of the step: a scene must not hold what Undo can take away.
+        AISketchBridge.use_cut_style(@model, result['cut_line_mm'])
+        view = @model.active_view
+        view.camera = AISketchBridge.section_camera(@model, 'section', origin, normal)
+        view.zoom_extents
+        view.zoom(0.9)
+        if page
+          page.name = name if page.name != name
+          page.update(PAGE_USE_CAMERA | PAGE_USE_SECTION_PLANES)
+        else
+          # The scene was deleted by hand.
+          own = @model.layers[result['faces_tag']]
+          page = AISketchBridge.add_section_scene(@model, name, own, [])
+          @model.pages.each { |p| p.set_visibility(own, false) unless p == page }
+        end
+        AISketchBridge.watch_section(@model, plane, [name])
         result
       end
 

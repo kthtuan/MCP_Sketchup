@@ -470,7 +470,7 @@ function cutSide(s, p) {
   s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Đổi hướng nhìn', onclick: function () { keep(); p.look = p.look === 'left' ? 'right' : 'left'; changed(); } }), el('button', { text: 'Xóa đường', onclick: function () { remove(p); } })]));
   if (!inSketchUp) return;
   s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Cắt trong SketchUp', onclick: function () { say('Đang cắt...'); sketchup.cut(JSON.stringify(p)); } }), el('button', { text: 'Hiện lại cả nhà', onclick: function () { sketchup.uncut(); say(''); } }), el('button', { text: 'Xóa section', onclick: function () { sketchup.drop_cut(p.id); } })]));
-  s.appendChild(el('p', { 'class': 'muted', text: 'SketchUp đặt section đúng đường này, tô hatch và tạo scene cùng tên. Sửa nhà hoặc dời đường cắt rồi thì bấm lại để cập nhật. Muốn bỏ thì bấm Xóa section, đừng dùng Ctrl+Z: SketchUp 2025 có thể treo khi lưu.' }));
+  s.appendChild(el('p', { 'class': 'muted', text: 'SketchUp đặt section đúng đường này, tô hatch và tạo scene cùng tên. Sửa nhà hoặc dời đường cắt rồi thì bấm lại để cập nhật. Muốn bỏ thì bấm Xóa section.' }));
 }
 function gridSide(s, p) {
   s.appendChild(el('h2', { text: 'Trục ' + p.id }));
