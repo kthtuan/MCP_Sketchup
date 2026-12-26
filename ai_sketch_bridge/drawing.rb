@@ -1,5 +1,9 @@
 # frozen_string_literal: true
 
+require 'digest'
+require 'fileutils'
+require 'tmpdir'
+
 # Read-only DXF reader for the read_drawing tool.
 #
 # Pure Ruby (no SketchUp API), so it can be tested outside SketchUp. It reads
@@ -10,8 +14,11 @@
 module AISketchBridge
   module Drawing
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[MAX_FILE_BYTES MAX_ENTITIES DEFAULT_LIMIT MAX_POLY_POINTS MAX_TEXTS MAX_BLOCK_DEPTH ENTITY_TYPES UNIT_SCALE CODEPAGES CP1258_HIGH CP1258_HIGH_CHARS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[MAX_FILE_BYTES MAX_ENTITIES DEFAULT_LIMIT MAX_POLY_POINTS MAX_TEXTS MAX_BLOCK_DEPTH ENTITY_TYPES UNIT_SCALE CODEPAGES CP1258_HIGH CP1258_HIGH_CHARS SWEEP_EVERY STORE STORED].each { |c| remove_const(c) if const_defined?(c, false) }
     MAX_FILE_BYTES = 64 * 1024 * 1024
+    SWEEP_EVERY = 150_000 # entities
+    STORE = 'asb-drawings' # folder for drawings that took long to read, under the temporary files of the user
+    STORED = 4
     MAX_ENTITIES = 2000
     DEFAULT_LIMIT = 500
     MAX_POLY_POINTS = 512
@@ -77,9 +84,33 @@ module AISketchBridge
         key = [path, stat.size, stat.mtime.to_f]
         return @cache[:doc] if @cache && @cache[:key] == key
 
-        doc = parse(File.binread(path))
+        doc = stat.size > 4 * 1024 * 1024 ? stored(path, stat) { parse(File.binread(path)) } : parse(File.binread(path))
         doc[:file] = { 'name' => File.basename(path), 'bytes' => stat.size }
         @cache = { key: key, doc: doc }
+        doc
+      end
+
+      # The result of the block, kept on disk while the file stays as it is: opening the panel again in another session
+      # reads a large drawing in a moment.
+      def stored(path, stat)
+        folder = File.join(Dir.tmpdir, STORE)
+        kept = File.join(folder, "#{Digest::SHA256.hexdigest([path, stat.size, stat.mtime.to_i, AISketchBridge.respond_to?(:extension_version) ? AISketchBridge.extension_version : 0].join('|'))[0, 32]}.bin")
+        begin
+          if File.size?(kept)
+            FileUtils.touch(kept)
+            return Marshal.load(File.binread(kept))
+          end
+        rescue ArgumentError, TypeError, SystemCallError
+          nil # cut short: read again
+        end
+        doc = yield
+        begin
+          FileUtils.mkdir_p(folder)
+          File.binwrite(kept, Marshal.dump(doc)) if doc
+          Dir.glob(File.join(folder, '*.bin')).sort_by { |f| -File.mtime(f).to_f }.drop(STORED).each { |f| File.delete(f) }
+        rescue SystemCallError
+          nil # a full disk is no reason not to show the drawing
+        end
         doc
       end
 
@@ -89,9 +120,21 @@ module AISketchBridge
 
       # ---------------------------------------------------------------- parsing
 
+      # Millions of small objects that all stay alive: Ruby spent four fifths of the time looking through them for
+      # garbage. It does so a few times only while a file of a size we take is read.
       def parse(bytes)
         raise ArgumentError, 'Binary DXF is not supported. Save the drawing as ASCII DXF.' if bytes.start_with?('AutoCAD Binary DXF')
+        return read_pairs(bytes) if bytes.bytesize > MAX_FILE_BYTES
 
+        was_off = GC.disable
+        begin
+          read_pairs(bytes)
+        ensure
+          GC.enable unless was_off
+        end
+      end
+
+      def read_pairs(bytes)
         pairs = to_pairs(bytes)
         doc = { header: {}, layers: {}, blocks: {}, entities: [] }
         i = 0
@@ -237,6 +280,8 @@ module AISketchBridge
           end
 
           if code == 0
+            @read = @read.to_i + 1
+            GC.start if (@read % SWEEP_EVERY).zero?
             type = value.strip
             i += 1
             start = i

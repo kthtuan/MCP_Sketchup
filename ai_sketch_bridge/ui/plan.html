@@ -111,7 +111,7 @@ function ready(data) {
   return out;
 }
 var doc = starter(), floor = 1, tool = 'select', chosen = { wall: 'Tường 200', column: 'Cột 200x200', beam: 'Dầm 200x400', slab: 'Sàn 120', door: 'Cửa 900x2200', window: 'Sổ 1200x1400' };
-var picked = null, start = null, mouse = null, typed = '', past = [], drag = null, sheets = {}, marks = null, pressed = null, spin = 0.7;
+var picked = null, start = null, mouse = null, typed = '', past = [], drag = null, sheets = {}, marks = null, pressed = null, first = null, spin = 0.7;
 var cv = document.getElementById('c'), g = cv.getContext('2d'), view = { x: -1500, y: 7500, s: 0.06 };
 function id(n) { return document.getElementById(n); }
 function el(tag, attrs, kids) {
@@ -523,10 +523,13 @@ cv.addEventListener('pointerdown', function (e) {
   if (!start) { if (tool !== 'column') pressed = { x: e.clientX, y: e.clientY }; return begin(pt); }
   finish();
 });
+// SketchUp builds up to a kilometre from its zero. A whole sheet of plans reaches further, its single plans do not.
+function tooFar(pt) { return (Math.abs(pt.x) > 990000 || Math.abs(pt.y) > 990000) && (say(underOf(floor) && !underOf(floor).clip ? 'Chỗ này quá xa gốc nên không dựng được 3D. Bấm Xếp các mặt bằng ở bên phải trước, mặt bằng sẽ về gốc.' : 'Chỗ này cách gốc hơn 1 km, SketchUp không dựng được 3D. Vẽ gần gốc X, Y hơn.', true), true); }
 function begin(pt) {
+  if (tooFar(pt)) return;
   typed = ''; id('typed').hidden = true;
   if (tool === 'column') { keep(); picked = addBox('column', pt).id; return changed(); }
-  start = pt; mouse = pt; say(tool === 'slab' || tool === 'frame' ? 'Bấm góc đối diện.' : 'Bấm điểm cuối, hoặc gõ chiều dài rồi Enter. Esc để dừng.'); draw();
+  first = start = pt; mouse = pt; say(tool === 'slab' || tool === 'frame' ? 'Bấm góc đối diện.' : 'Bấm điểm cuối, hoặc gõ chiều dài rồi Enter. Esc để dừng.'); draw();
 }
 cv.addEventListener('pointermove', function (e) {
   if (drag && drag.pan) { view.x = drag.vx - (e.clientX - drag.x) / view.s; view.y = drag.vy + (e.clientY - drag.y) / view.s; return glide(); }
@@ -552,10 +555,10 @@ cv.addEventListener('wheel', function (e) {
   view.x = p.x - (p.x - view.x) * view.s / s; view.y = p.y - (p.y - view.y) * view.s / s; view.s = s; glide();
 }, { passive: false });
 function finish() {
-  var b = target(), a = start; keep();
+  var b = target(), a = start; if (tooFar(b)) return; keep();
   var made = tool === 'cut' ? addCut(a, b) : tool === 'frame' ? addFrame(a, b) : tool === 'wall' ? addWall(a, b) : addBox(tool, a, b);
   if (!made) { past.pop(); typed = ''; return; }
-  picked = made.id; typed = ''; start = tool === 'wall' ? b : null; id('typed').hidden = true; say(tool === 'wall' ? 'Vẽ tiếp từ điểm này, Esc để dừng.' : ''); changed();
+  picked = made.id; typed = ''; var closed = Math.hypot(b.x - first.x, b.y - first.y) < 1; start = tool === 'wall' && !closed ? b : null; id('typed').hidden = true; say(tool === 'wall' && closed ? 'Đã khép vòng tường.' : tool === 'wall' ? 'Vẽ tiếp từ điểm này, Esc để dừng.' : ''); changed();
   if (made.size) { use('select'); picked = made.id; side(); draw(); say('Kéo ô vuông để co giãn, kéo nút tròn để xoay.'); }
   if (made.look) { use('select'); picked = made.id; side(); draw(); say('Chọn hướng nhìn rồi bấm Cắt trong SketchUp ở bên phải.'); }
 }

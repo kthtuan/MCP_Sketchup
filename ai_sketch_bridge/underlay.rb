@@ -1,5 +1,3 @@
-require 'digest'
-require 'fileutils'
 require 'json'
 require 'securerandom'
 require 'tmpdir'
@@ -10,7 +8,7 @@ module AISketchBridge
   # Only the path, the place and the scale are kept in the .skp. tests/test_underlay.rb.
   module Underlay
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[LINES PICTURES MAX_SEGMENTS DETAILS MAX_TEXTS MAX_PICTURE ARC_STEP END_GAP CHUNK PDF_PIXELS CONSOLE_SECONDS KEPT_DXF MAX_DXF CHECKS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[LINES PICTURES MAX_SEGMENTS DETAILS MAX_TEXTS MAX_PICTURE ARC_STEP END_GAP CHUNK PDF_PIXELS CONSOLE_SECONDS MAX_DXF CHECKS].each { |c| remove_const(c) if const_defined?(c, false) }
     END_GAP = 10 # mm of wall beside a door at the end of its wall
     LINES = %w[.dxf .dwg].freeze
     PICTURES = { '.png' => 'image/png', '.jpg' => 'image/jpeg', '.jpeg' => 'image/jpeg' }.freeze
@@ -22,7 +20,6 @@ module AISketchBridge
     CHUNK = 60_000  # numbers of one message to the panel
     PDF_PIXELS = 6000
     CONSOLE_SECONDS = 75 # an AI client waits two minutes for the whole answer
-    KEPT_DXF = 3
     MAX_DXF = 200 * 1024 * 1024
     # What PlanReader could not settle, as the panel says it. Other lines of its check are for AI clients.
     CHECKS = {
@@ -71,7 +68,7 @@ module AISketchBridge
         key = [path, stat.size, stat.mtime.to_f]
         return @dwg[:doc] if @dwg && @dwg[:key] == key
 
-        doc = by_autocad(path, stat) || import(model, path)
+        doc = (autocad && Drawing.stored(path, stat) { by_autocad(path) }) || import(model, path)
         doc[:file] = { 'name' => File.basename(path), 'bytes' => stat.size }
         @dwg = { key: key, doc: doc }
         doc
@@ -79,34 +76,47 @@ module AISketchBridge
 
       # SketchUp drops every text of a DWG, and with them the names of the plans. AutoCAD on the same computer keeps
       # them, so it writes a DXF first. nil without AutoCAD, or when that fails: SketchUp reads the file then.
-      def by_autocad(path, stat)
+      def by_autocad(path)
         console = autocad
         return unless console
 
-        store = File.join(Dir.tmpdir, 'asb-dwg')
-        FileUtils.mkdir_p(store)
-        kept = File.join(store, "#{Digest::SHA256.hexdigest([path, stat.size, stat.mtime.to_i].join('|'))[0, 32]}.dxf")
-        unless File.size?(kept)
-          Dir.mktmpdir('asb-', store) do |work|
-            to_dxf(console, path, work)
-            FileUtils.mv(File.join(work, 'sheet.dxf'), kept) if File.size?(File.join(work, 'sheet.dxf'))
-          end
+        Dir.mktmpdir('asb-') do |work|
+          to_dxf(console, path, work)
+          made = File.join(work, 'sheet.dxf')
+          Drawing.parse(File.binread(made)) if File.size?(made)&.<=(MAX_DXF)
         end
-        return unless File.size?(kept)&.<=(MAX_DXF)
-
-        FileUtils.touch(kept)
-        Dir.glob(File.join(store, '*.dxf')).sort_by { |f| -File.mtime(f).to_f }.drop(KEPT_DXF).each { |f| File.delete(f) }
-        Drawing.parse(File.binread(kept))
       rescue ArgumentError, SystemCallError
         nil
       end
 
-      # The AutoCAD without a window, of the newest version installed.
+      # The newest AutoCAD with a console, wherever it is installed: Windows knows the folder.
       def autocad
         return unless Gem.win_platform?
 
-        roots = ENV.values_at('ProgramW6432', 'ProgramFiles').compact.uniq.map { |r| r.tr('\\', '/') }
-        roots.flat_map { |r| Dir.glob("#{r}/Autodesk/AutoCAD*/accoreconsole.exe") }.max_by { |f| f[/AutoCAD[^\/]*?(\d{4})/, 1].to_i }
+        @autocad ||= (registered + Dir.glob("#{ENV['ProgramW6432'].to_s.tr('\\', '/')}/Autodesk/AutoCAD*").map { |f| [f[/\d{4}\z/].to_f, f] })
+                     .sort_by { |v, _| -v }.map { |_, f| File.join(f, 'accoreconsole.exe') }.find { |f| File.file?(f) }
+      end
+
+      # [[2026.0, folder], ...] of HKLM\SOFTWARE\Autodesk\AutoCAD\R25.1\ACAD-9101:409
+      def registered
+        require 'win32/registry'
+        out = []
+        ::Win32::Registry::HKEY_LOCAL_MACHINE.open('SOFTWARE\\Autodesk\\AutoCAD', ::Win32::Registry::KEY_READ | 0x100) do |all|
+          all.each_key do |version, _|
+            all.open(version) do |one|
+              one.each_key do |product, _|
+                folder = one.open(product) { |k| k['AcadLocation'] }
+                # R25.1 is 2026, R24.3 is 2024; only the order counts.
+                out << [version[/[\d.]+/].to_f + 2000, folder.tr('\\', '/')] if folder.is_a?(String) && !folder.empty?
+              rescue ::Win32::Registry::Error
+                next
+              end
+            end
+          end
+        end
+        out
+      rescue LoadError, ::StandardError
+        []
       end
 
       def to_dxf(console, path, work)

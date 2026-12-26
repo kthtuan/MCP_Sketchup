@@ -196,27 +196,55 @@ module AISketchBridge
         raise ArgumentError, 'Tầng này không phải tầng điển hình.' unless floors.to_i.between?(2, 60) && pitch.to_f >= 300
 
         AISketchBridge.ensure_root_editing_context(model)
-        ids = doc['parts'].select { |p| p['storey'] == number }.map { |p| p['id'] }
-        rows = PlanCheck.stored(model).select { |e| e['house'] == HOUSE && ids.include?(e['id']) }
-        level = homes(model, rows).values.map { |chain, _| chain[1] }.compact.first
+        level = level_of(model, doc, number)
         raise ArgumentError, 'Tầng này chưa có 3D. Bấm Dựng 3D trước.' unless level
 
         model.start_operation('Copy Storey', true)
         begin
-          around = level.parent.entities
-          around.grep(Sketchup::Group).select { |g| g != level && g.get_attribute(PlanCheck::DICT, 'copy_of') == number }.each(&:erase!)
-          (1...floors).each do |i|
-            copy = level.copy
-            copy.transform!(Geom::Transformation.translation([0, 0, (pitch * i).mm]))
-            copy.name = "#{storey['name']} (#{i + 1})"
-            copy.set_attribute(PlanCheck::DICT, 'copy_of', number)
-          end
+          copy_up(level, storey)
           model.commit_operation
         rescue StandardError
           model.abort_operation
           raise
         end
         floors - 1
+      end
+
+      # The group in the house that holds the parts of a storey.
+      def level_of(model, doc, number)
+        ids = doc['parts'].select { |p| p['storey'] == number }.to_h { |p| [p['id'], true] }
+        homes(model, PlanCheck.stored(model).select { |e| e['house'] == HOUSE && ids[e['id']] }).values.filter_map { |chain, _| chain[1] }.first
+      end
+
+      def copies_of(around, number)
+        around.grep(Sketchup::Group).select { |g| g.get_attribute(PlanCheck::DICT, 'copy_of') == number }
+      end
+
+      def copy_up(level, storey)
+        copies_of(level.parent.entities, storey['storey']).each { |g| g.erase! unless g == level }
+        (1...storey['floors']).each do |i|
+          copy = level.copy
+          copy.transform!(Geom::Transformation.translation([0, 0, (storey['pitch_mm'] * i).mm]))
+          copy.name = "#{storey['name']} (#{i + 1})"
+          { 'copy_of' => storey['storey'], 'copy_at' => heights(storey) }.each { |k, v| copy.set_attribute(PlanCheck::DICT, k, v) }
+        end
+      end
+
+      def heights(storey)
+        storey.values_at('base_mm', 'top_mm', 'pitch_mm', 'floors').map(&:to_f)
+      end
+
+      # A storey that moved or got another height would run into the copies over it, so they are made again.
+      def follow_up(model, doc)
+        around = nil
+        doc['storeys'].select { |s| s['floors'].to_i > 1 }.each do |s|
+          around ||= model.entities.grep(Sketchup::Group).find { |g| g.name == HOUSE }&.entities or return
+          old = copies_of(around, s['storey'])
+          next if old.empty? || old[0].get_attribute(PlanCheck::DICT, 'copy_at').to_a == heights(s)
+
+          level = level_of(model, doc, s['storey'])
+          copy_up(level, s) if level
+        end
       end
 
       # Returns { changed: } when the user has to choose first, or { drawn:, erased:, kept:, notes: }.
@@ -258,6 +286,7 @@ module AISketchBridge
           PlanCheck.remember(model, made.map { |b, group, spec| AISketchBridge.structure_entry(b, group, spec, HOUSE, [0, 0]) }) if made.any?
           store(model, BUILT_KEY, built.reject { |id, _| todo[:gone].include?(id) }.merge(prints.slice(*todo[:draw])))
           store(model, KEY, doc)
+          follow_up(model, doc)
           model.commit_operation
         rescue StandardError
           model.abort_operation
