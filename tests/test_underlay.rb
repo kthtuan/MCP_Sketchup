@@ -73,6 +73,8 @@ Dir.mktmpdir do |dir|
   bent = file(dir, 'cong.dxf', [0, 'LWPOLYLINE', 8, 'X', 90, 2, 70, 0, 10, 0, 20, 0, 42, 1, 10, 1000, 20, 0], blocks: [])
   arc = U.open(nil, bent)
   check('a bulge is drawn as its arc') { arc['base'] == [0.0, -500.0] && arc['size'] == [1000.0, 500.0] }
+  down = file(dir, 'lom.dxf', [0, 'LWPOLYLINE', 8, 'X', 90, 2, 70, 0, 10, 0, 20, 0, 42, -1, 10, 1000, 20, 0], blocks: [])
+  check('and a bulge the other way too') { U.open(nil, down)['size'] == [1000.0, 500.0] }
   metres = file(dir, 'met.dxf', line('X', [0, 0], [6, 2]), unit: 6, blocks: [])
   check('metres become millimetres') { U.open(nil, metres)['size'] == [6000.0, 2000.0] }
 
@@ -100,6 +102,10 @@ Dir.mktmpdir do |dir|
     got = AISketchBridge::Drawing.transform_point([100, 0], put, [0, 0]) + AISketchBridge::Drawing.transform_point([0, 100], put, [0, 0])
     got.zip([254, 100, 354, 0]).all? { |a, b| (a - b).abs < 1e-6 }
   end
+  p = [[0, 0], [200, 0], [200, 400], [0, 400], [900, 0]].each_with_index.map { |q, i| [i, q] }
+  loose = [[0, 1], [2, 1], [2, 3], [3, 0]].map { |i, j| ['COT', p[i], p[j]] } + [['COT', p[4], [9, [900, 900]]], ['TUONG', p[0], p[1]]]
+  out = U.outlines(loose)
+  check('loose edges of a DWG become an outline again') { out.map { |e| [e[:type], e[:layer]] } == [%w[POLYLINE COT], %w[LINE COT], %w[LINE TUONG]] && out[0][:pts] == [[0, 0], [200, 0], [200, 400], [0, 400]] }
   check('what was unclear is said in Vietnamese') { U.said('Openings read from unclear lines: D1, S2.', 'D1' => 'D7') == 'Cửa đọc từ nét chưa rõ: D7, S2.' }
   check('other notes stay with the AI') { U.said('Heights, sills and head heights are not in a floor plan.').nil? }
   raises('other files are refused', 'DXF, DWG') { U.open(nil, File.join(dir, 'a.txt')) }

@@ -1,5 +1,4 @@
 require 'json'
-require 'open3'
 require 'securerandom'
 require 'tmpdir'
 
@@ -25,7 +24,7 @@ module AISketchBridge
       /\AWalls that touch nothing, possibly furniture or a fence: (.+)\.\z/ => 'Tường không nối với đâu, có thể là đồ đạc: \1.',
       /\A(\d+) curved wall lines.*/m => 'Có \1 nét tường cong chưa đọc được.',
       /\AAbout ([\d.]+) m of wall lines run at another angle.*/m => 'Khoảng \1 m nét tường xiên chưa đọc được.',
-      /\ANo layer name says wall\..*were used: (.+)\. Confirm.*/m => 'Không lớp nào mang tên tường, em lấy lớp \1.',
+      /\ANo layer name says wall\..*were used: (.+)\. Confirm.*/m => 'Không lớp nào mang tên tường, đã lấy lớp \1.',
       /\AOnly the first (\d+) parts.*/m => 'Chỉ đọc \1 cấu kiện đầu. Phóng to vào một mặt bằng rồi đọc lại.'
     }.freeze
 
@@ -89,16 +88,16 @@ module AISketchBridge
         until todo.empty?
           definition, out = todo.pop
           seen = {}
+          edges = []
           definition.entities.each do |e|
             case e
             when Sketchup::Edge
               curve = e.curve
-              if curve.is_a?(Sketchup::ArcCurve) && curve.circular?
+              if curve.is_a?(Sketchup::ArcCurve) && round?(curve)
                 out << arc(curve, layer_name(e)) unless seen[curve.entityID]
                 seen[curve.entityID] = true
               else
-                a, b = [e.start, e.end].map { |v| flat(v.position) }
-                out << { type: 'LINE', layer: layer_name(e), p: a + b }
+                edges << [layer_name(e), *[e.start, e.end].map { |v| [v.entityID, flat(v.position)] }]
               end
             when Sketchup::Group, Sketchup::ComponentInstance
               name = e.definition.name
@@ -109,8 +108,45 @@ module AISketchBridge
               out << insert(name, layer_name(e), e.transformation.to_a)
             end
           end
+          out.concat(outlines(edges))
         end
         doc
+      end
+
+      # A polyline arrives as loose edges. Edges of one layer that go round, two at every corner, are one outline
+      # again: columns are found by it. edges: [layer, [id, point], [id, point]].
+      def outlines(edges)
+        edges.group_by(&:first).flat_map do |layer, list|
+          at = Hash.new { |h, k| h[k] = [] }
+          list.each { |e| e[1..].each { |id, _| at[id] << e } }
+          used = {}.compare_by_identity
+          list.filter_map do |e|
+            next if used[e]
+
+            ring = ring_from(e, at)
+            next { type: 'LINE', layer: layer, p: e[1][1] + e[2][1] } unless ring
+
+            ring.each { |_, edge| used[edge] = true }
+            { type: 'POLYLINE', layer: layer, pts: ring.map(&:first), bulges: [], closed: true }
+          end
+        end
+      end
+
+      # [point, edge] around the outline that edge belongs to, or nil.
+      def ring_from(edge, at)
+        first = edge[1]
+        here = edge[2]
+        ring = [[first[1], edge]]
+        until here[0] == first[0]
+          return nil unless at[here[0]].size == 2
+
+          edge = at[here[0]].find { |e| !e.equal?(ring[-1][1]) }
+          return nil if edge.nil?
+
+          ring << [here[1], edge]
+          here = edge[1][0] == here[0] ? edge[2] : edge[1]
+        end
+        at[first[0]].size == 2 && ring.size > 2 ? ring : nil
       end
 
       # Column-major 4x4 matrix, lengths in inches.
@@ -217,7 +253,13 @@ module AISketchBridge
       private
 
       def layer_name(entity)
-        entity.layer.name
+        # SketchUp's own name for layer 0; what lies on it in a block takes the layer of the block.
+        %w[Layer0 Untagged].include?(entity.layer.name) ? '0' : entity.layer.name
+      end
+
+      # ArcCurve#circular? is about closed circles; an ellipse has two axes of its own.
+      def round?(curve)
+        (curve.xaxis.length - curve.yaxis.length).abs < 0.001
       end
 
       def flat(point)
@@ -271,7 +313,7 @@ module AISketchBridge
       end
 
       def turn(e, from, to)
-        n = [((to - from) / ARC_STEP).ceil, 1].max
+        n = [((to - from).abs / ARC_STEP).ceil, 1].max
         (0..n).map { |i| a = (from + (to - from) * i / n) * Math::PI / 180; [e[:c][0] + e[:r] * Math.cos(a), e[:c][1] + e[:r] * Math.sin(a)] }
       end
 
@@ -297,13 +339,24 @@ module AISketchBridge
         { 'kind' => 'picture', 'data' => "data:#{mime};base64,#{[File.binread(path)].pack('m0')}" }.merge(more)
       end
 
+      # Started by Ruby itself, a console window would flash up. What went wrong shows in the missing answer.
+      def run_hidden(env, command)
+        require 'win32ole'
+        shell = WIN32OLE.new('WScript.Shell')
+        around = shell.Environment('Process')
+        env.each { |k, v| around.setproperty('Item', k, v) }
+        shell.Run(command, 0, true)
+      rescue WIN32OLERuntimeError
+        nil
+      end
+
       # One page as a picture, drawn by Windows itself.
       def pdf(path, page)
         raise ArgumentError, 'Trên Mac, xuất trang PDF ra PNG rồi chọn ảnh đó.' unless Gem.win_platform?
 
         stem = File.join(Dir.tmpdir, "asb_#{SecureRandom.hex(12)}")
-        env = { 'ASB_PDF' => path, 'ASB_PAGE' => page.to_i.to_s, 'ASB_PIXELS' => PDF_PIXELS.to_s, 'ASB_OUT' => stem }
-        Open3.capture2e(env, 'powershell.exe', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', File.join(EXTENSION_ROOT, 'ui', 'pdf_page.ps1'), stdin_data: '')
+        run_hidden({ 'ASB_PDF' => path, 'ASB_PAGE' => page.to_i.to_s, 'ASB_PIXELS' => PDF_PIXELS.to_s, 'ASB_OUT' => stem },
+                   "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"#{File.join(EXTENSION_ROOT, 'ui', 'pdf_page.ps1').tr('/', '\\')}\"")
         told = File.file?("#{stem}.json") ? JSON.parse(File.read("#{stem}.json", encoding: 'UTF-8')) : {}
         unless told['width'] && File.size?("#{stem}.png")
           raise ArgumentError, told['error'] == 'password' ? 'PDF này có mật khẩu.' : 'Windows không mở được PDF này. Xuất trang cần lót ra PNG rồi chọn ảnh.'

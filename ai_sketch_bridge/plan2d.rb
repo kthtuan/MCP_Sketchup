@@ -32,6 +32,7 @@ module AISketchBridge
       /is only (-?\d+) mm high\./ => 'chỉ cao \1 mm.',
       /opening ([\d-]+) is not there/ => 'mất ô cửa \1', /opening ([\d-]+) is not in the plan/ => 'có thêm ô cửa \1', /opening ([\d-]+):/ => 'ô cửa \1:',
       /Hole (\d+) is not fully inside the profile\. .*?points_mm\./ => 'lỗ thứ \1 nằm ngoài sàn.', /Holes must not touch each other or the profile edge\./ => 'lỗ chạm mép sàn hoặc chạm nhau.',
+      /The file is larger than (\d+) MB\./ => 'File nặng quá \1 MB. Tách riêng mặt bằng cần lót ra một file.',
       /Profile edges intersect\./ => 'các cạnh cắt nhau.', /Profile edge doubles back\./ => 'có cạnh chạy ngược lại.',
       /(\S+) is already in the drawing: use change, or another id\./ => 'Tên \1 đã có trên bảng. Đổi tên hoặc xóa phần đó rồi nhận lại.',
       /(\S+): "in" must name a wall of the drawing\./ => '\1: tường chứa cửa này không còn trên bảng.',

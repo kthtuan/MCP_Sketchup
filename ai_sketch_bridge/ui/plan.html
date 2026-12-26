@@ -547,10 +547,10 @@ function underSide(s) {
   if (!u) return s.appendChild(el('p', { 'class': 'muted', text: inSketchUp ? 'Nhận DXF, DWG, PDF, PNG, JPG. Mỗi tầng một bản lót.' : 'Nhận ảnh PNG, JPG.' }));
   if (!ready) return;
   if (h.paper) s.appendChild(field('Tỷ lệ in 1:', u.mm / h.paper, function (v) { if (!(v >= 1)) return 'Nhập số lớn hơn 1, ví dụ 100.'; u.mm = v * h.paper; }));
-  if (h.pages > 1) s.appendChild(field('Trang', h.page, function (v) { if (!(v >= 1 && v <= h.pages && v % 1 === 0)) return 'PDF có ' + h.pages + ' trang.'; u.page = v; fetchUnder(u); }));
+  if (h.pages > 1) s.appendChild(field('Trang', h.page, function (v) { if (!(v >= 1 && v <= h.pages && v % 1 === 0)) return 'PDF có ' + h.pages + ' trang.'; u.print = u.mm / h.paper; u.page = v; reprint(u); fetchUnder(u); }));
   if (!h.layers) return;
   s.appendChild(el('div', { 'class': 'buttons' }, [button('Đọc tường, cửa', readUnder, true)]));
-  s.appendChild(el('p', { 'class': 'muted', text: 'Đọc phần đang nhìn thấy. Kết quả hiện nét đứt để xem trước khi nhận.' }));
+  s.appendChild(el('p', { 'class': 'muted', text: (/\.dwg$/i.test(u.path) && !h.texts.length ? 'SketchUp không đọc chữ và kích thước trong DWG, cần thì lưu thành DXF. ' : '') + 'Đọc phần đang nhìn thấy. Kết quả hiện nét đứt để xem trước khi nhận.' }));
   var all = el('details', { open: h.open ? '' : false, ontoggle: function () { h.open = all.open; } }, [el('summary', { text: 'Lớp nét (' + h.layers.length + ')' })]);
   h.layers.forEach(function (l) {
     var box = el('input', { type: 'checkbox', checked: (u.off || []).indexOf(l.name) < 0 ? '' : false, onchange: function () { u.off = (u.off || []).filter(function (n) { return n !== l.name; }); if (!box.checked) u.off.push(l.name); changed(); } });
@@ -576,6 +576,8 @@ function underDone(d) {
   h.img = new Image(); h.img.onload = function () { h.data = null; h.base = [0, 0]; h.size = [h.img.width, h.img.height]; placeUnder(h, d); };
   h.img.onerror = function () { noUnder({ path: d.path, page: d.page, why: 'Không đọc được ảnh này.' }); }; h.img.src = h.data;
 }
+// Another page may have another paper size: the printed scale stays, not the size of a pixel.
+function reprint(u) { var h = sheetOf(u); if (!u.print || !h || !h.ready) return false; if (h.paper) u.mm = u.print * h.paper; delete u.print; return true; }
 function placeUnder(h, d) {
   var page = h.page || d.page; h.page = page; h.ready = true; sheets[d.path + '#' + page] = h;
   if (d.fresh) {
@@ -586,9 +588,11 @@ function placeUnder(h, d) {
     u.x = round(corner('x') - h.base[0] * u.mm); u.y = round(corner('y') - h.base[1] * u.mm);
     if (h.layers) u.off = h.layers.filter(function (l) { return l.off; }).map(function (l) { return l.name; });
     keep(); doc.under = (doc.under || []).filter(function (q) { return q.storey !== floor; }).concat(u); changed();
-    say(h.layers ? 'Bấm Dời để đặt đúng chỗ, hoặc vẽ đè lên luôn.' : h.paper ? 'Nhập tỷ lệ in ở bên phải, đang để 1:100.' : 'Bấm Chỉnh tỷ lệ rồi chọn hai điểm đã biết khoảng cách.');
+    var long = Math.max(h.size[0], h.size[1]) * u.mm;
+    say(h.layers && long < 1000 ? 'Bản vẽ này chỉ dài ' + Math.round(long) + ' mm, có thể vẽ bằng mét. Bấm Chỉnh tỷ lệ.' : h.layers ? 'Bấm Dời để đặt đúng chỗ, hoặc vẽ đè lên luôn.' : h.paper ? 'Nhập tỷ lệ in ở bên phải, đang để 1:100.' : 'Bấm Chỉnh tỷ lệ rồi chọn hai điểm đã biết khoảng cách.');
     var b = underBox(); view.s = Math.min((cv.clientWidth - 120) / (b.x_to - b.x_from), (cv.clientHeight - 120) / (b.y_to - b.y_from)); view.x = b.x_from - 60 / view.s; view.y = b.y_to + 60 / view.s;
   }
+  if ((doc.under || []).filter(reprint).length) changed();
   side(); draw();
 }
 function load(file) { if (!file) return; var r = new FileReader(); r.onload = function () { underStart({ kind: 'picture', data: r.result }); underDone({ path: file.name, name: file.name, page: 1, fresh: true }); }; r.readAsDataURL(file); }

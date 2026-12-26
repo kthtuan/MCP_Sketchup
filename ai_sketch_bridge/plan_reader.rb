@@ -187,7 +187,9 @@ module AISketchBridge
                 end
               end
               closed = pts.size > 3 && Math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 1e-6
-              out[:shapes] << [pts, role] if closed && %i[column wall].include?(role) && inside.(pts)
+              # COT_VACH holds columns and walls: there the closed outlines are the columns.
+              shape = role == :wall && !mapping.key?(layer.downcase) && (plain(layer).split(/[^A-Z]+/) & WORDS[:column]).any? ? :column : role
+              out[:shapes] << [pts, shape] if closed && %i[column wall].include?(shape) && inside.(pts)
             when 'ARC'
               c, r = ent[:c], ent[:r]
               sweep = (ent[:a1] - ent[:a0]) % 360.0
@@ -432,11 +434,13 @@ module AISketchBridge
       end
 
       def find_columns(flat)
+        # With a layer for columns, a small closed outline on a wall layer is a piece of wall.
+        own = flat[:shapes].any? { |_, role| role == :column }
         flat[:shapes].filter_map do |pts, role|
           box = Drawing.bbox_of(pts)
           w, d = box[2] - box[0], box[3] - box[1]
           next unless w.between?(80, 1500) && d.between?(80, 1500)
-          next if role == :wall && [w, d].max > [w, d].min * 2.5
+          next if role == :wall && (own || [w, d].max > [w, d].min * 2.5)
 
           box
         end.uniq { |b| b.map { |v| (v / 20).round } }
