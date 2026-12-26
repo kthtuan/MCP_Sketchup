@@ -795,7 +795,9 @@ module AISketchBridge
     raise 'User declined in SketchUp.' unless panel_cut || confirm_edit("Create section '#{name}' (#{summary}) and #{extra.empty? ? 'a scene' : "#{extra.size + 1} scenes"} in #{model.title.empty? ? 'Untitled' : model.title}?")
     check_deadline(request)
 
-    model.start_operation('Create Section', true)
+    # The plane is a step of its own. SketchUp 2025 keeps a scene when a step is undone, and hangs on the next save when
+    # that scene shows a section plane that Undo took away: undoing the scene and the hatch must leave the plane.
+    model.start_operation('Place Section', true)
     begin
       sp = model.entities.add_section_plane([origin, normal])
       sp.name = name
@@ -805,7 +807,15 @@ module AISketchBridge
       sp.set_attribute(SECTION_DICT, 'hide_tags', hide.map(&:name))
       sp.set_attribute(SECTION_DICT, 'fill', fill)
       sp.set_attribute(SECTION_DICT, 'crop', JSON.generate(crop)) if crop
+      sp.set_attribute(SECTION_DICT, 'scene', name)
       store_section_pen(sp, pen)
+      model.commit_operation
+    rescue StandardError
+      model.abort_operation
+      raise
+    end
+    model.start_operation('Create Section', true)
+    begin
       layer = section_tag(model, name)
       sp.set_attribute(SECTION_DICT, 'scene_tags', extra.flat_map { |x| x[:hide].map(&:name) }.uniq) unless extra.empty?
       result = faces ? build_section_faces(model, sp, layer, hide, fill) : {}
@@ -820,13 +830,13 @@ module AISketchBridge
       end
       result.merge!(use_cut_style(model, result['cut_line_mm'])) if faces
       page = add_section_scene(model, name, layer, hide)
-      sp.set_attribute(SECTION_DICT, 'scene', name)
       own = [page] + extra.map { |s| add_section_scene(model, s[:name], layer, hide | s[:hide]) }
       model.pages.each { |p| p.set_visibility(layer, false) unless own.include?(p) }
       model.pages.selected_page = page if own.size > 1
       model.commit_operation
     rescue StandardError
       model.abort_operation
+      sp.erase! if sp.valid? && model.pages[name].nil?
       raise
     end
     if crop
@@ -834,7 +844,8 @@ module AISketchBridge
       result['crop_size_mm'] = size
       result['paper_size_mm'] = size.map { |n| (n / pen[:scale]).round(1) } if pen[:scale]
     end
-    { 'section_id' => sp.persistent_id.to_s, 'scene' => page.name, 'scenes' => own.map(&:name), 'faces_tag' => layer.name }.merge(result)
+    { 'section_id' => sp.persistent_id.to_s, 'scene' => page.name, 'scenes' => own.map(&:name), 'faces_tag' => layer.name,
+      'to_remove' => 'Tell the user: to remove this section, select it and press Delete. Undoing its creation can make SketchUp 2025 hang on save.' }.merge(result)
   end
 
   def self.update_section(model, request)

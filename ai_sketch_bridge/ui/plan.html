@@ -467,10 +467,10 @@ function cutSide(s, p) {
   s.appendChild(field('Tên', p.name, function (v) { if (!v || v.length > 12 || doc.cuts.some(function (q) { return q !== p && q.name === v; })) return 'Tên này đã có, bỏ trống hoặc dài quá 12 chữ.'; p.name = v; }));
   var k = p.a[0] === p.b[0] ? 0 : p.a[1] === p.b[1] ? 1 : -1;
   if (k >= 0) s.appendChild(field(k ? 'Vị trí Y' : 'Vị trí X', p.a[k], function (v) { if (v == null) return 'Nhập một số.'; p.a = p.a.slice(); p.b = p.b.slice(); p.a[k] = p.b[k] = v; }));
-  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Đổi hướng nhìn', onclick: function () { keep(); p.look = p.look === 'left' ? 'right' : 'left'; changed(); } }), el('button', { text: 'Xóa', onclick: function () { remove(p); } })]));
+  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Đổi hướng nhìn', onclick: function () { keep(); p.look = p.look === 'left' ? 'right' : 'left'; changed(); } }), el('button', { text: 'Xóa đường', onclick: function () { remove(p); } })]));
   if (!inSketchUp) return;
-  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Cắt trong SketchUp', onclick: function () { say('Đang cắt...'); sketchup.cut(JSON.stringify(p)); } }), el('button', { text: 'Hiện lại cả nhà', onclick: function () { sketchup.uncut(); say(''); } })]));
-  s.appendChild(el('p', { 'class': 'muted', text: 'SketchUp đặt section đúng đường này, tô hatch và tạo scene cùng tên. Sửa nhà hoặc dời đường cắt rồi thì bấm lại để cập nhật. Xóa đường ở đây không xóa section, scene đã tạo.' }));
+  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Cắt trong SketchUp', onclick: function () { say('Đang cắt...'); sketchup.cut(JSON.stringify(p)); } }), el('button', { text: 'Hiện lại cả nhà', onclick: function () { sketchup.uncut(); say(''); } }), el('button', { text: 'Xóa section', onclick: function () { sketchup.drop_cut(p.id); } })]));
+  s.appendChild(el('p', { 'class': 'muted', text: 'SketchUp đặt section đúng đường này, tô hatch và tạo scene cùng tên. Sửa nhà hoặc dời đường cắt rồi thì bấm lại để cập nhật. Muốn bỏ thì bấm Xóa section, đừng dùng Ctrl+Z: SketchUp 2025 có thể treo khi lưu.' }));
 }
 function gridSide(s, p) {
   s.appendChild(el('h2', { text: 'Trục ' + p.id }));

@@ -260,6 +260,7 @@ module AISketchBridge
         @dialog.add_action_callback('find_plans') { |_c, path| guard { find_plans(path, true) } }
         @dialog.add_action_callback('lay_out') { |_c, json| guard { lay_out(JSON.parse(json)) } }
         @dialog.add_action_callback('cut') { |_c, json| guard { cut(JSON.parse(json)) } }
+        @dialog.add_action_callback('drop_cut') { |_c, id| guard { drop_cut(id) } }
         @dialog.add_action_callback('uncut') { |_c| guard { uncut } }
         @dialog.add_action_callback('load_types') { |_c, json| guard { load_types(JSON.parse(json)) } }
         @dialog.set_on_closed { keep_drawing }
@@ -519,14 +520,12 @@ module AISketchBridge
         old = planes.find { |s| s.get_attribute(SECTION_DICT, 'panel_cut') == line['id'] }
         name = "Mặt cắt #{line['name']}-#{line['name']}"
         page = cut_page(line['id'], old)
-        raise ArgumentError, "Trong file đã có section hoặc scene khác tên #{name}. Đổi tên đường cắt này." if planes.any? { |s| s != old && s.name == name } || (@model.pages[name] && @model.pages[name] != page)
+        raise ArgumentError, "Trong file đã có section hoặc scene khác tên #{name}. Đổi tên đường cắt này." if planes.any? { |s| s != old && s.name == name } || (@model.pages[name] && (old.nil? || @model.pages[name] != page))
 
-        # Undo takes a section away and leaves its scene.
-        @model.pages.erase(page) if page && !old
         @before_cut ||= { camera: copy_of(@model.active_view.camera), style: @model.styles.selected_style }
         result = old ? move_cut(old, page, a, b, line['look'], name) : AISketchBridge.create_section(@model, { 'model_token' => AISketchBridge.model_token(@model), 'deadline' => Time.now.to_f + 60, 'name' => name, 'kind' => 'section', 'line_mm' => [a, b], 'look' => line['look'] }, panel_cut: line['id'])
         @model.pages[name]&.description = "#{CUT_NOTE} (#{line['id']})"
-        text = result['empty_cut'] ? "#{name} không cắt qua khối nào." : "Đã cắt #{name}, có scene cùng tên trong SketchUp."
+        text = result['empty_cut'] ? "#{name} không cắt qua khối nào." : "Đã cắt #{name}, có scene cùng tên trong SketchUp. Muốn bỏ thì bấm Xóa section, đừng dùng Ctrl+Z."
         text += " #{result['open_parts_skipped']} khối hở không tô hatch được." if result['open_parts_skipped'].to_i.positive?
         js('told', { 'text' => text, 'bad' => result['empty_cut'] == true })
       end
@@ -583,6 +582,30 @@ module AISketchBridge
         end
         @model.commit_operation
         @before_cut = nil
+      end
+
+      # Takes the section of a line away for good: plane, hatch, scene and tag.
+      def drop_cut(id)
+        same_model?
+        plane = @model.entities.grep(Sketchup::SectionPlane).find { |s| s.get_attribute(SECTION_DICT, 'panel_cut') == id }
+        raise ArgumentError, 'Đường này chưa có section trong SketchUp.' unless plane
+
+        page = cut_page(id, plane)
+        uncut if @model.entities.active_section_plane == plane
+        @model.start_operation('Delete Section', true)
+        begin
+          faces = @model.entities.grep(Sketchup::Group).find { |g| g.get_attribute(SECTION_DICT, 'section_faces') == plane.persistent_id.to_s }
+          tag = faces&.layer
+          AISketchBridge.erase_section_faces(@model, plane)
+          plane.erase!
+          @model.pages.erase(page) if page
+          @model.layers.remove(tag) if tag && tag.name.start_with?(SECTION_TAG_PREFIX)
+          @model.commit_operation
+        rescue StandardError
+          @model.abort_operation
+          raise
+        end
+        js('told', { 'text' => 'Đã xóa section và scene. Đường cắt vẫn còn trên bảng.' })
       end
 
       def cut_tags
