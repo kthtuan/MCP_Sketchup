@@ -75,7 +75,10 @@ module AISketchBridge
           found = model.definitions.import(path)
           raise ArgumentError, "SketchUp không đọc được #{File.basename(path)}. Lưu thành DXF rồi chọn lại." unless found
 
-          from_definition(model, found)
+          # SketchUp takes a DWG for millimetres. A house of a few millimetres was drawn in metres, and its points
+          # have run together, so it is read again.
+          metres = [found.bounds.width, found.bounds.height].max.to_f * 25.4 < 1000 && model.definitions.import(path, units: 'm')
+          from_definition(model, metres || found).merge(metres: metres ? true : false)
         ensure
           model.abort_operation
         end
@@ -181,7 +184,7 @@ module AISketchBridge
         s = doc[:scale]
         x, y = box[0, 2]
         put = ->(p) { [((p[0] - x) * s).round(1), ((p[1] - y) * s).round(1)] }
-        { 'kind' => 'lines', 'base' => [x * s, y * s].map { |v| v.round(1) }, 'size' => put.(box[2, 2]),
+        { 'kind' => 'lines', 'metres' => doc[:metres] == true, 'base' => [x * s, y * s].map { |v| v.round(1) }, 'size' => put.(box[2, 2]),
           'layers' => layers.sort_by { |n, _| n.downcase }.map do |name, all|
             { 'name' => name, 'off' => hidden?(doc, name), 'segs' => all.flat_map { |pts| pts.map(&put).each_cons(2).flat_map { |a, b| a + b } } }
           end,
@@ -346,6 +349,7 @@ module AISketchBridge
         around = shell.Environment('Process')
         env.each { |k, v| around.setproperty('Item', k, v) }
         shell.Run(command, 0, true)
+        env.each_key { |k| around.Remove(k) }
       rescue WIN32OLERuntimeError
         nil
       end

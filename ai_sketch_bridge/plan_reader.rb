@@ -609,7 +609,9 @@ module AISketchBridge
         end
         along = near.select { |g| (g.a[j] - g.b[j]).abs < 1 && [g.a[j], g.b[j]].all? { |v| v.between?(wall.lo - TOUCH, wall.hi + TOUCH) } }
         covered = merge(along.map { |g| [[g.a[i], g.b[i]].min.clamp(s, e), [g.a[i], g.b[i]].max.clamp(s, e)] }, 60).sum { |a, b| b - a }
-        glass = covered >= width * 0.6
+        # Glass lies inside the wall or on both of its faces; a line on one face only belongs to something beside it.
+        at = along.map { |g| (g.a[j] + g.b[j]) / 2 }
+        glass = covered >= width * 0.6 && (at.any? { |v| v.between?(wall.lo + 5, wall.hi - 5) } || (at.any? { |v| v < wall.lo + 5 } && at.any? { |v| v > wall.hi - 5 }))
         near = near.select do |g|
           run = Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1])
           run.between?(width * 0.45, width * 1.15) && [g.a, g.b].any? { |p| p[j].between?(wall.lo - 80, wall.hi + 80) && [(p[i] - s).abs, (p[i] - e).abs].min <= 90 }
