@@ -17,7 +17,7 @@ def words(title)
 end
 
 { 'MẶT BẰNG TẦNG TRỆT' => [0], 'MẶT BẰNG LẦU 1' => [1], 'Mặt bằng tầng 3' => [3], 'MẶT BẰNG TẦNG 2-4 ĐIỂN HÌNH' => [2, 3, 4], 'MB LẦU 2, 3 VÀ 5' => [2, 3, 5], 'MẶT BẰNG LẦU 2 ĐẾN LẦU 4' => [2, 3, 4],
-  'TẦNG LỬNG' => [0.5], 'TẦNG HẦM' => [-1], 'MẶT BẰNG MÁI' => [99], 'SÂN THƯỢNG' => [90], 'MẶT BẰNG TẦNG HAI' => [2], 'GROUND FLOOR PLAN' => [0], '2ND FLOOR' => [2], 'PHÒNG NGỦ' => [],
+  'TẦNG LỬNG' => [0.5], 'TẦNG HẦM' => [-1], 'MẶT BẰNG LÁT GẠCH TẦNG HẦM 3' => [-3], 'HẦM 1-2' => [-1, -2], 'TẦNG ĐIỂN HÌNH TẦNG 4-6,8-9' => [4, 5, 6, 8, 9], 'MẶT BẰNG MÁI' => [99], 'SÂN THƯỢNG' => [90], 'MẶT BẰNG TẦNG HAI' => [2], 'GROUND FLOOR PLAN' => [0], '2ND FLOOR' => [2], 'PHÒNG NGỦ' => [],
   'MẶT BẰNG TẦNG 1 THƯƠNG MẠI' => [1], 'MAT BANG TANG 1 THUONG MAI' => [1], 'TẦNG 2 CỐT +3.600' => [2], 'TẦNG 1 (DIỆN TÍCH 120M2)' => [1], 'TẦNG 2 (+3.600)' => [2], 'TẦNG 3 - TL 1:100' => [3] }.each do |title, want|
   check("#{title}: #{want.join(', ')}", words(title)) { words(title) == want }
 end
@@ -79,6 +79,23 @@ check('without columns the walls do it; without titles the order is a guess', go
 { 'TẦNG 2 CỐT +3.600' => false, 'TẦNG 1 (DIỆN TÍCH 120M2)' => false, 'MẶT BẰNG CỘT TẦNG 2' => true, 'MẶT BẰNG ĐIỆN TẦNG 1' => true, 'MAT BANG DIEN TANG 1' => true }.each do |title, extra|
   check("#{title}: #{extra ? 'not a wall plan' : 'a wall plan'}") { SP.plain(title).match?(SP::EXTRA) == extra }
 end
+
+def order(*titles)
+  plans = titles.map { |t| SP::Plan.new([0, 0, 1, 1], [], [], t, words(t), false) }
+  found, = SP.storeys(plans)
+  plans.map { |p| found[p] }
+end
+
+check('basements from the lowest up', order('TẦNG 1', 'HẦM 1', 'HẦM 2', 'TẦNG 2')) { order('TẦNG 1', 'HẦM 1', 'HẦM 2', 'TẦNG 2') == [[3], [2], [1], [4]] }
+check('floors without a plan keep their numbers') { order('TẦNG 4-6,8', 'MÁI') == [[4, 5, 6, 8], [9]] }
+check('ground, mezzanine, first floor, terrace, roof') { order('TRỆT', 'LỬNG', 'LẦU 1', 'SÂN THƯỢNG', 'MÁI') == [[1], [2], [3], [4], [5]] }
+
+# Titles that start beside their plan.
+s = Sheet.new
+s.plan([0, 0], GROUND, [], nil)
+s.plan([30_000, 0], FIRST, [], nil)
+[[8000, 'TẦNG 1'], [38_500, 'TẦNG 2']].each { |x, t| s.out.concat([0, 'TEXT', 8, 'CHU', 10, x, 20, -4000, 40, 400, 1, t]) }
+check('a title to the right under its plan', SP.find(s.doc)[:plans].map(&:title)) { SP.find(s.doc)[:plans].map(&:title) == ['TẦNG 1', 'TẦNG 2'] }
 
 # Two rows. The upper floors are set back, their titles stay in line: far from their plan, nearer to the row below.
 s = Sheet.new

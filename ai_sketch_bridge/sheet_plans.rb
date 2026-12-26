@@ -83,15 +83,28 @@ module AISketchBridge
         # "Tầng 1" is the ground floor, unless the file has a ground floor of its own.
         ground = named.any? { |p| p.floors.include?(0) }
         ranks = named.to_h { |p| [p, p.floors.map { |f| !ground && f == 1 ? 0 : f }] }.compare_by_identity
-        order = ranks.values.flatten.uniq.sort
+        order = numbers(ranks.values.flatten.uniq.sort, ground)
         taken = {}
         out = {}.compare_by_identity
         named.each do |p|
-          free = ranks[p].map { |f| order.index(f) + 1 }.reject { |s| taken[s] }
+          free = ranks[p].map { |f| order[f] }.reject { |s| taken[s] || s > 60 }
           free.each { |s| taken[s] = true }
           out[p] = free if free.any?
         end
         [out, true]
+      end
+
+      # The storey number of each rank, from the lowest basement up. Floors the file does not show keep their number free,
+      # so a title "tầng 4-18" on its own stays 4 to 18. Roofs come after the last floor.
+      def numbers(ranks, ground)
+        below = -[ranks.first.floor, 0].min
+        half = ranks.include?(0.5) ? 1 : 0
+        out = ranks.select { |f| f < 90 }.to_h do |f|
+          up = ground || f <= 0.5 ? f : f - 1
+          [f, below + (f == 0.5 ? 2 : up + 1 + (up.positive? ? half : 0))]
+        end
+        ranks.select { |f| f >= 90 }.each { |f| out[f] = (out.values.max || 0) + 1 }
+        out
       end
 
       # How far plan has to move to lie over base, and how sure that is: [[dx, dy], sure].
@@ -137,18 +150,21 @@ module AISketchBridge
         text.gsub(/THUONG MAI|DIEN TICH/, ' ').gsub(/(?:\bCOTE?\b\s*)?[+\-±]?\s*\d+[.,]\d{3}\b|\bCOTE?\s*[+\-±]\s*\d+/, ' ')
       end
 
-      # Ranks named in a title without accents: 0 ground floor, 1 the one above, -1 basement, 90 and up the roof.
+      # Ranks named in a title without accents: 0 ground floor, 1 the one above, -1 and down basements, 90 and up the roof.
       def floors(words)
-        return [-1] if words.match?(/\bHAM\b|BASEMENT/)
         return [0.5] if words.match?(/\bLUNG\b|MEZZANINE/)
         return [90] if words.match?(/SAN THUONG|\bTUM\b|TERRACE/)
         return [99] if words.match?(/\bMAI\b|ROOF/)
 
         n = "(\\d{1,2}|#{NUMBER.keys.join('|')})"
+        if words.match?(/\bHAM\b|BASEMENT/)
+          list = listed(words, 'HAM|BASEMENT', n)
+          return list.empty? ? [-1] : list.map(&:-@)
+        end
+
         found = words.match?(/\bTRET\b|GROUND/) ? [0] : []
-        if (m = words.match(/(?:TANG|LAU|LEVEL|FLOOR)\s*#{n}\b((?:\s*(?:-|,|&|\+|DEN|VA|TO|AND)\s*(?:TANG|LAU)?\s*#{n}\b)*)/))
-          list = [value(m[1])]
-          m[2].to_s.scan(/(-|,|&|\+|DEN|VA|TO|AND)\s*(?:TANG|LAU)?\s*#{n}\b/) { |join, v| join.match?(/-|DEN|TO/) ? list.concat((list[-1] + 1..value(v)).to_a) : list << value(v) }
+        list = listed(words, 'TANG|LAU|LEVEL|FLOOR', n)
+        if list.any?
           found += list
         elsif (m = words.match(/\b(\d{1,2})(?:ST|ND|RD|TH)\s+FLOOR|\b(FIRST|SECOND|THIRD|FOURTH) FLOOR/))
           found << value(m[1] || m[2])
@@ -157,6 +173,17 @@ module AISketchBridge
       end
 
       private
+
+      # The numbers after a word for a floor: "2", "2-4", "2, 3 VA 5".
+      def listed(words, names, n)
+        join = '(-|,|&|\\+|DEN|VA|TO|AND)'
+        m = words.match(/\b(?:#{names})\s*#{n}\b((?:\s*#{join}\s*(?:#{names})?\s*#{n}\b)*)/)
+        return [] unless m
+
+        list = [value(m[1])]
+        m[2].to_s.scan(/#{join}\s*(?:#{names})?\s*#{n}\b/) { |by, v| by.match?(/-|DEN|TO/) ? list.concat((list[-1] + 1..value(v)).to_a) : list << value(v) }
+        list
+      end
 
       def value(text)
         NUMBER[text] || text.to_i
@@ -174,9 +201,12 @@ module AISketchBridge
           named = words.match?(NOT_FLOORS) || floors(words).any?
           near = boxes.each_with_index.filter_map do |b, i|
             under = p[1] < b[1]
-            away = under ? b[1] - p[1] : p[1] - b[3]
-            reach = named ? [TITLE_REACH, [b[2] - b[0], b[3] - b[1]].max * 1.5].max : TITLE_REACH
-            [away * (under ? 1 : 3), i, under, away] if p[0].between?(b[0] - 1000, b[2] + 1000) && away <= reach
+            away = [b[1] - p[1], p[1] - b[3], 0].max
+            aside = [b[0] - p[0], p[0] - b[2], 0].max
+            size = [b[2] - b[0], b[3] - b[1]].max
+            # A name may start beside its plan, but then under or over it: names next to a section are its levels.
+            reach, wide = named ? [[TITLE_REACH, size * 1.5].max, away.positive? ? [1000, size * 0.5].max : 1000] : [TITLE_REACH, 1000]
+            [away * (under ? 1 : 3) + aside, i, under, away + aside] if aside <= wide && away <= reach
           end
           _, i, under, away = near.min_by(&:first)
           found[i] << [[named ? 1 : 0, under ? 1 : 0, h, -away], t] if i
