@@ -816,9 +816,10 @@ module AISketchBridge
       layer = section_tag(model, name)
       result = faces ? build_section_faces(model, sp, layer, hide, fill) : {}
       sp.activate
+      # First: on the scene on screen this switches the tag off in the view as well.
+      model.pages.each { |p| p.set_visibility(layer, false) }
       hide.each { |l| l.visible = false }
       model.layers.each { |l| l.visible = l == layer if l.name.start_with?(SECTION_TAG_PREFIX) }
-      model.pages.each { |p| p.set_visibility(layer, false) }
       model.commit_operation
     rescue StandardError
       model.abort_operation
