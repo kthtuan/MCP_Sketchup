@@ -348,8 +348,10 @@ module AISketchBridge
         return js('plansFound', list.merge('path' => path)) if list['plans'].size > 1
 
         js('told', { 'text' => 'File này chỉ có một mặt bằng.' }) if asked
-      rescue ArgumentError
+      rescue ArgumentError => e
         raise if asked
+
+        js('told', { 'text' => e.message }) if e.message.include?('quá nhiều nét')
       end
 
       def lay_out(request)

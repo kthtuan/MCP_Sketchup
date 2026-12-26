@@ -6,14 +6,16 @@ module AISketchBridge
   # tests/test_sheet_plans.rb. Everything here is a suggestion the user or the AI client can change.
   module SheetPlans
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[NOT_FLOORS EXTRA NUMBER TITLE_REACH BIN NEAR ENOUGH CLEAR Plan].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[NOT_FLOORS EXTRA FALSE_FRIENDS NUMBER TITLE_REACH BIN NEAR ENOUGH CLEAR Plan].each { |c| remove_const(c) if const_defined?(c, false) }
     # Words of titles, without accents. A drawing of these is no floor plan.
     NOT_FLOORS = /MAT (DUNG|CAT|BEN)|CHI TIET|TRICH DOAN|PHOI CANH|SO DO|ELEVATION|SECTION|DETAIL/
     # A plan of a floor, but not the one that shows its walls and doors best.
     EXTRA = /DIEN|NUOC|CHIEU SANG|DIEU HOA|KET CAU|DINH VI|MONG|\bCOT\b|\bDAM\b|\bTRAN\b|LAT (SAN|GACH)|NOI THAT|CEILING|ELECTRIC|PLUMBING|LIGHTING|FURNITURE|STRUCT|FOUNDATION/
+    # Words that turn into one of the above when their accents go: MẠI and MÁI, DIỆN and ĐIỆN, CỐT (a level) and CỘT.
+    FALSE_FRIENDS = /(?<!\p{L})(MẠI|DIỆN|CỐTE?|MÔNG|MỎNG|HÀM|TRÀN|ĐẠM|ĐẬM)(?!\p{L})/
     NUMBER = { 'MOT' => 1, 'HAI' => 2, 'BA' => 3, 'BON' => 4, 'TU' => 4, 'NAM' => 5, 'SAU' => 6, 'BAY' => 7, 'TAM' => 8, 'CHIN' => 9,
                'FIRST' => 1, 'SECOND' => 2, 'THIRD' => 3, 'FOURTH' => 4 }.freeze
-    TITLE_REACH = 6000.0 # mm around a plan
+    TITLE_REACH = 6000.0 # mm around a plan; the name of a floor may stand further off, by the size of the plan
     BIN = 20.0           # mm, moves this close are the same move
     NEAR = 30.0          # mm, walls and columns this close lie over one another
     ENOUGH = 0.4         # share of the smaller plan that has to fit
@@ -40,9 +42,11 @@ module AISketchBridge
       # The plans among walls that PlanReader has found already.
       def of_sheet(walls, flat, file_mm, turn)
         columns = PlanReader.find_columns(flat)
-        list = PlanReader.plan_groups(walls).map do |box|
-          title = title_of(box, flat[:texts])
-          words = PlanReader.plain(title)
+        boxes = PlanReader.plan_groups(walls)
+        titles = titles_of(boxes, flat[:texts])
+        list = boxes.each_with_index.map do |box, i|
+          title = titles[i]
+          words = plain(title)
           Plan.new(box, walls.map(&:rect).select { |r| inside?(r, box) }, columns.select { |r| inside?(r, box) }, title,
                    words.match?(NOT_FLOORS) ? [] : floors(words), words.match?(NOT_FLOORS) || words.match?(EXTRA),
                    PlanReader.plan_entry(box, flat, file_mm, turn)['region_mm'])
@@ -127,6 +131,12 @@ module AISketchBridge
         box && Plan.new(box, walls, columns)
       end
 
+      # A title without accents, levels (+3.600) and words that only look like others without them.
+      def plain(title)
+        text = PlanReader.plain(title.to_s.unicode_normalize(:nfc).upcase.gsub(FALSE_FRIENDS, ' '))
+        text.gsub(/THUONG MAI|DIEN TICH/, ' ').gsub(/(?:\bCOTE?\b\s*)?[+\-±]?\s*\d+[.,]\d{3}\b|\bCOTE?\s*[+\-±]\s*\d+/, ' ')
+      end
+
       # Ranks named in a title without accents: 0 ground floor, 1 the one above, -1 basement, 90 and up the roof.
       def floors(words)
         return [-1] if words.match?(/\bHAM\b|BASEMENT/)
@@ -152,16 +162,26 @@ module AISketchBridge
         NUMBER[text] || text.to_i
       end
 
-      # Titles stand under a plan more often than over it, and are written larger than anything in it.
-      def title_of(box, texts)
-        around = texts.select do |t, p, _, _|
-          t.match?(/\p{L}{3}/) && p[0].between?(box[0] - 1000, box[2] + 1000) && p[1].between?(box[1] - TITLE_REACH, box[3] + TITLE_REACH) && !(p[0].between?(box[0], box[2]) && p[1].between?(box[1], box[3]))
+      # The title of each plan. Titles stand under a plan more often than over it, and are written larger than anything
+      # in it. A floor that is set back stands far from a title written in one line with the others, so the name of a
+      # drawing goes to the plan it is nearest to; other words count only close by.
+      def titles_of(boxes, texts)
+        found = boxes.map { [] }
+        texts.each do |t, p, h, _|
+          next if !t.match?(/\p{L}{3}/) || boxes.any? { |b| p[0].between?(b[0], b[2]) && p[1].between?(b[1], b[3]) }
+
+          words = plain(t)
+          named = words.match?(NOT_FLOORS) || floors(words).any?
+          near = boxes.each_with_index.filter_map do |b, i|
+            under = p[1] < b[1]
+            away = under ? b[1] - p[1] : p[1] - b[3]
+            reach = named ? [TITLE_REACH, [b[2] - b[0], b[3] - b[1]].max * 1.5].max : TITLE_REACH
+            [away * (under ? 1 : 3), i, under, away] if p[0].between?(b[0] - 1000, b[2] + 1000) && away <= reach
+          end
+          _, i, under, away = near.min_by(&:first)
+          found[i] << [[named ? 1 : 0, under ? 1 : 0, h, -away], t] if i
         end
-        best = around.max_by do |t, p, h, _|
-          words = PlanReader.plain(t)
-          [words.match?(NOT_FLOORS) || floors(words).any? ? 1 : 0, p[1] < box[1] ? 1 : 0, h]
-        end
-        best && best[0].to_s[0, 80]
+        found.map { |list| list.max_by(&:first)&.last&.slice(0, 80) }
       end
 
       def inside?(r, box)

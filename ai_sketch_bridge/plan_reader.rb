@@ -94,7 +94,7 @@ module AISketchBridge
         if groups.size > 1 && !request['region']
           plans, named = SheetPlans.entries(SheetPlans.of_sheet(walls, flat, doc[:scale] / scale, turn), doc[:scale] / scale, turn)
           return { 'status' => 'choose_region', 'plans' => plans, 'storeys_from' => named ? 'titles' : 'the order on the sheet',
-                   'next_step' => 'The file holds several plans. storeys says which floor each one seems to be, origin_mm lays them over one another by shared columns and walls. Tell the user what you take each plan for; ask when storeys_from is the order on the sheet or lines_up is a guess. Plans without storeys are sections, wiring and the like. Then either put them under the 2D plan panel with underlays of edit_plan2d, or call again once per floor with its region_mm as region, its storey number and its origin_mm.' }
+                   'next_step' => 'The file holds several plans. storeys says which floor each one seems to be, origin_mm lays them over one another by shared columns and walls. Tell the user what you take each plan for; ask when storeys_from is the order on the sheet or lines_up is a guess. A plan without storeys has a title that names no floor (a section, wiring) or no title at all: say so to the user instead of leaving it out silently. Then either put them under the 2D plan panel with underlays of edit_plan2d, or call again once per floor with its region_mm as region, its storey number and its origin_mm.' }
         end
 
         raise ArgumentError, "More than #{MAX_WALLS} wall pieces here. Name the wall layers in layer_roles." if walls.size > MAX_WALLS

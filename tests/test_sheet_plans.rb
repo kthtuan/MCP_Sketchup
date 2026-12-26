@@ -13,11 +13,12 @@ def check(label, got = nil)
 end
 
 def words(title)
-  SP.floors(AISketchBridge::PlanReader.plain(title))
+  SP.floors(SP.plain(title))
 end
 
 { 'MẶT BẰNG TẦNG TRỆT' => [0], 'MẶT BẰNG LẦU 1' => [1], 'Mặt bằng tầng 3' => [3], 'MẶT BẰNG TẦNG 2-4 ĐIỂN HÌNH' => [2, 3, 4], 'MB LẦU 2, 3 VÀ 5' => [2, 3, 5], 'MẶT BẰNG LẦU 2 ĐẾN LẦU 4' => [2, 3, 4],
-  'TẦNG LỬNG' => [0.5], 'TẦNG HẦM' => [-1], 'MẶT BẰNG MÁI' => [99], 'SÂN THƯỢNG' => [90], 'MẶT BẰNG TẦNG HAI' => [2], 'GROUND FLOOR PLAN' => [0], '2ND FLOOR' => [2], 'PHÒNG NGỦ' => [] }.each do |title, want|
+  'TẦNG LỬNG' => [0.5], 'TẦNG HẦM' => [-1], 'MẶT BẰNG MÁI' => [99], 'SÂN THƯỢNG' => [90], 'MẶT BẰNG TẦNG HAI' => [2], 'GROUND FLOOR PLAN' => [0], '2ND FLOOR' => [2], 'PHÒNG NGỦ' => [],
+  'MẶT BẰNG TẦNG 1 THƯƠNG MẠI' => [1], 'MAT BANG TANG 1 THUONG MAI' => [1], 'TẦNG 2 CỐT +3.600' => [2], 'TẦNG 1 (DIỆN TÍCH 120M2)' => [1], 'TẦNG 2 (+3.600)' => [2], 'TẦNG 3 - TL 1:100' => [3] }.each do |title, want|
   check("#{title}: #{want.join(', ')}", words(title)) { words(title) == want }
 end
 
@@ -74,6 +75,17 @@ s.plan([0, 0], GROUND, [], nil)
 s.plan([20_000, 0], FIRST, [], nil)
 got, named, = placed(s)
 check('without columns the walls do it; without titles the order is a guess', got) { !named && got.map { |r| r[2] } == [[0.0, 0.0], [-20_000.0, 0.0]] }
+
+{ 'TẦNG 2 CỐT +3.600' => false, 'TẦNG 1 (DIỆN TÍCH 120M2)' => false, 'MẶT BẰNG CỘT TẦNG 2' => true, 'MẶT BẰNG ĐIỆN TẦNG 1' => true, 'MAT BANG DIEN TANG 1' => true }.each do |title, extra|
+  check("#{title}: #{extra ? 'not a wall plan' : 'a wall plan'}") { SP.plain(title).match?(SP::EXTRA) == extra }
+end
+
+# Two rows. The upper floors are set back, their titles stay in line: far from their plan, nearer to the row below.
+s = Sheet.new
+s.plan([0, 0], GROUND, COLUMNS, 'MẶT BẰNG TẦNG 1')
+s.plan([20_000, 0], FIRST, COLUMNS, 'MẶT BẰNG TẦNG 2')
+s.plan([0, 26_000], FIRST.map { |r| [r[0], [r[1], 8000].max, r[2], [r[3], 8200].max] }, [], 'MẶT BẰNG TẦNG 3')
+check('a title far under a floor that is set back is found', SP.find(s.doc)[:plans].map(&:title)) { SP.find(s.doc)[:plans].map(&:floors) == [[3], [1], [2]] }
 
 s = Sheet.new
 s.plan([0, 0], GROUND, COLUMNS, 'MẶT BẰNG TẦNG 1')

@@ -204,7 +204,13 @@ module AISketchBridge
         doc = drawing(model, path_of(path))
         return @plans[:found] if @plans && @plans[:doc].equal?(doc)
 
-        found = SheetPlans.find(doc)
+        begin
+          found = SheetPlans.find(doc)
+        rescue ArgumentError => e
+          raise unless e.message.start_with?('More than')
+
+          raise ArgumentError, 'Bản vẽ quá nhiều nét nên chưa tách được các mặt bằng. Xóa các bản vẽ không cần trong file CAD rồi chọn lại.'
+        end
         @plans = { doc: doc, found: found }
         found
       end

@@ -112,7 +112,10 @@ function changed() {
   if (inSketchUp) { sketchup.save(json); clearTimeout(waiting); if (id('live').checked) waiting = setTimeout(function () { sketchup.build(JSON.stringify(doc), 'live'); }, 150); return; }
   try { localStorage.setItem('plan2d', json); } catch (e) { /* no storage here: the drawing lasts until the page closes */ }
 }
-function undo() { marks = null; if (!past.length) return say('Không còn bước nào để hoàn tác.'); doc = JSON.parse(past.pop()); if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (s) { return s.storey === floor; })) floor = doc.storeys[0].storey; bars(); changed(); }
+function undo() { marks = null; if (!past.length) return say('Không còn bước nào để hoàn tác.'); doc = JSON.parse(past.pop()); if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (s) { return s.storey === floor; })) floor = doc.storeys[0].storey;
+  // Back at a whole file with several plans: its list comes back too.
+  var u = underOf(floor), h = sheetOf(u); if (h && h.found) h.plans = u.clip ? null : h.found; say(''); bars(); changed();
+}
 
 // ---- editing the list
 function touching(a, b, slack) { return ['x', 'y'].every(function (k) { return Math.min(a[hi(k)], b[hi(k)]) - Math.max(a[lo(k)], b[lo(k)]) > -(slack || 0) - 0.01; }); }
@@ -515,11 +518,13 @@ function index(h) {
   });
 }
 function near2(map, at, reach, key) { var out = []; for (var i = Math.floor((at - reach) / CELL); i <= Math.floor((at + reach) / CELL); i++) out = out.concat(map.get(key ? key(i) : i) || []); return out; }
+// Whether a point of the file, from its lower left corner, belongs to the plan of this floor.
+function within(b, u, e) { var c = u.clip && underBox(), x = b.x_from + e[0] * u.mm, y = b.y_from + e[1] * u.mm; return !c || (x >= c.x_from && x <= c.x_to && y >= c.y_from && y <= c.y_to); }
 function underEnd(pt, near) {
   var u = underOf(floor), h = sheetOf(u); if (!h || !h.ends) return null;
   var off = u.off || [], b = fileBox(), x = (pt.x - b.x_from) / u.mm, y = (pt.y - b.y_from) / u.mm, r = near / u.mm, best = r, hit = null;
   for (var j = Math.floor((y - r) / CELL); j <= Math.floor((y + r) / CELL); j++) near2(h.ends, x, r, function (i) { return i + ',' + j; }).forEach(function (e) {
-    var d = Math.hypot(e[0] - x, e[1] - y); if (d < best && off.indexOf(e[2]) < 0) { best = d; hit = e; }
+    var d = Math.hypot(e[0] - x, e[1] - y); if (d < best && off.indexOf(e[2]) < 0 && within(b, u, e)) { best = d; hit = e; }
   });
   return hit && { x: round(b.x_from + hit[0] * u.mm), y: round(b.y_from + hit[1] * u.mm) };
 }
@@ -532,7 +537,7 @@ function underSnap(pt, near, out, best) {
     var o = k === 'x' ? 'y' : 'x', zero = b[lo(k)], at = (pt[k] - zero) / u.mm, side = (pt[o] - b[lo(o)]) / u.mm, r = near / u.mm;
     var wide = !t ? 0 : tool === 'wall' ? t.thick : tool === 'beam' ? t.wide : tool === 'column' ? (k === 'x' ? t.wide : t.deep) : 0;
     // At a corner the inner line of a wall ends a wall's thickness before the outer one.
-    var reach = r + wide / u.mm, lines = near2(h.faces[k], at, reach).filter(function (f) { return f[1] - reach <= side && f[2] + reach >= side && off.indexOf(f[3]) < 0; }).map(function (f) { return f[0]; });
+    var reach = r + wide / u.mm, lines = near2(h.faces[k], at, reach).filter(function (f) { return f[1] - reach <= side && f[2] + reach >= side && off.indexOf(f[3]) < 0 && within(b, u, k === 'x' ? [f[0], (Math.max(f[1], side - reach) + Math.min(f[2], side + reach)) / 2] : [(Math.max(f[1], side - reach) + Math.min(f[2], side + reach)) / 2, f[0]]); }).map(function (f) { return f[0]; });
     if (wide) {
       var mid = null, away = wide / 2 + near;
       lines.forEach(function (a) { lines.forEach(function (c) { if (Math.abs((c - a) * u.mm - wide) > 2) return; var m = zero + (a + c) / 2 * u.mm, d = Math.abs(m - pt[k]); if (d < away) { away = d; mid = m; } }); });
@@ -574,11 +579,12 @@ function underSide(s) {
   s.appendChild(all);
 }
 // The plans of a file with several floors: which one goes to which floor, guessed from the titles.
-function plansFound(d) { var h = sheets[d.path + '#1']; if (!h) return; h.plans = d.plans.map(function (p) { p.to = p.storeys.join(', '); return p; }); h.named = d.named; picked = null; side(); draw(); say('Tìm thấy ' + d.plans.length + ' mặt bằng, chọn tầng ở bên phải.'); }
+function plansFound(d) { var h = sheets[d.path + '#1']; if (!h) return; h.plans = h.found = d.plans.map(function (p) { p.to = p.storeys.join(', '); return p; }); h.named = d.named; picked = null; side(); draw(); say('Tìm thấy ' + d.plans.length + ' mặt bằng, chọn tầng ở bên phải.'); }
 function floorsOf(text) { var out = []; String(text).split(/[,;\s]+/).forEach(function (t) { var m = t.match(/^(\d+)(?:-(\d+))?$/); if (m) for (var i = +m[1]; i <= Math.min(+(m[2] || m[1]), 60); i++) out.push(i); else if (t) out.push(NaN); }); return out; }
 function plansSide(s, u, h) {
   s.appendChild(el('h2', { text: 'File có ' + h.plans.length + ' mặt bằng' }));
   s.appendChild(el('p', { 'class': 'muted', text: (h.named ? 'Tầng đoán theo tên bản vẽ. ' : 'File không có tên tầng, đang đoán theo thứ tự trên bản vẽ. ') + 'Ghi 2-4 nếu một mặt bằng dùng cho nhiều tầng, để trống nếu không dùng.' }));
+  var blank = h.plans.filter(function (p) { return !p.title && !p.storeys.length; }).length; if (h.named && blank) s.appendChild(el('p', { 'class': 'bad', text: blank + ' mặt bằng không thấy tên, kiểm lại trước khi xếp.' }));
   h.plans.forEach(function (p, i) {
     var name = (i + 1) + '. ' + (p.title || 'Không tên'), box = el('input', { type: 'text', value: p.to, 'aria-label': 'Tầng của ' + name, placeholder: 'bỏ qua', onchange: function () { p.to = box.value; } });
     box.addEventListener('focus', function () { h.look = i; draw(); }); box.addEventListener('blur', function () { h.look = null; draw(); });
@@ -634,7 +640,10 @@ function underDone(d) {
 // Another page may have another paper size: the printed scale stays, not the size of a pixel.
 function reprint(u) { var h = sheetOf(u); if (!u.print || !h || !h.ready) return false; if (h.paper) u.mm = u.print * h.paper; delete u.print; return true; }
 function placeUnder(h, d) {
-  var page = h.page || d.page; h.page = page; h.ready = true; sheets[d.path + '#' + page] = h;
+  var page = Math.min(h.page || d.page, h.pages || Infinity); h.page = page;
+  // A page the PDF does not have (an AI client may ask for one) shows the last one, and says so.
+  if (page !== d.page) (doc.under || []).forEach(function (q) { if (q.path === d.path && q.page === d.page) { q.page = page; say('PDF chỉ có ' + h.pages + ' trang, tầng ' + q.storey + ' đang để trang ' + page + '.', true); } });
+  h.ready = true; sheets[d.path + '#' + page] = h;
   if (d.fresh) {
     // A drawing in lines keeps its size; a PDF starts at 1:100, an image fills the view until it is scaled.
     var u = { storey: floor, path: d.path, name: d.name, page: page, mm: h.layers ? 1 : h.paper ? h.paper * 100 : (cv.clientWidth - 120) / view.s / h.size[0] };
