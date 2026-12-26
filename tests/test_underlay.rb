@@ -146,11 +146,12 @@ Dir.mktmpdir do |dir|
   File.binwrite(dwg, "AC1032#{dir}")
   runs = 0
   U.define_singleton_method(:autocad) { 'C:/accoreconsole.exe' }
-  U.define_singleton_method(:to_dxf) { |_, from, work| (runs += 1) && from == dwg && FileUtils.cp(two, File.join(work, 'sheet.dxf')) }
+  U.define_singleton_method(:to_dxf) { |_, from, work| (runs += 1) && puts("#{from} #{File.stat(from).mtime.to_f}").nil? && from == dwg && FileUtils.cp(two, File.join(work, 'sheet.dxf')) }
   U.define_singleton_method(:import) { |*| raise 'SketchUp must not read it' }
   check('a DWG keeps its texts by way of AutoCAD') { U.plan_list(nil, dwg)['plans'].map { |p| p['floors'] } == ['Tầng 1', 'Tầng 2'] }
   U.instance_variable_set(:@dwg, nil)
-  check('and is not converted twice') { U.drawing(nil, dwg)[:file]['name'] == 'nha.dwg' && runs == 1 }
+  second = U.drawing(nil, dwg)[:file]['name']
+  check("and is not converted twice (#{second}, #{runs} runs, #{Dir.children(File.join(Dir.tmpdir, 'asb-dwg'))}, #{File.stat(dwg).mtime.to_f})") { second == 'nha.dwg' && runs == 1 }
   File.binwrite(dwg, "AC1032 #{dir}")
   U.define_singleton_method(:to_dxf) { |*| nil }
   U.define_singleton_method(:import) { |*| { entities: [], blocks: {}, scale: 1.0 } }
