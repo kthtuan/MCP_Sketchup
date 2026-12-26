@@ -27,9 +27,9 @@
   #kinds label { display: block; margin-bottom: 4px; color: #5d6a73; }
   #kinds select { width: 100%; padding: 4px 2px; border: 1px solid #aab4bb; border-radius: 4px; background: #fff; }
   #kinds button { width: 100%; margin-top: 6px; }
-  #aligns { margin-top: 10px; }
-  #aligns span { color: #5d6a73; }
-  #aligns button { display: block; width: 100%; margin-top: 4px; }
+  #aligns, #edges { margin-top: 10px; }
+  #aligns span, #edges span { color: #5d6a73; }
+  #aligns button, #edges button { display: block; width: 100%; margin-top: 4px; }
   aside { width: 290px; overflow: auto; border-left: 1px solid #d3d9dd; padding: 10px 12px; }
   aside h2 { font-size: 13px; margin: 14px 0 6px; }
   aside h2:first-child { margin-top: 0; }
@@ -52,7 +52,10 @@
   .floor.wrong { border-color: #a3261b; background: #fdf0ee; }
   .floor .bad { margin: 4px 0 0; color: #a3261b; }
   p.bad { color: #a3261b; }
-  #typed { position: absolute; pointer-events: none; padding: 2px 6px; background: #243B4A; color: #fff; border-radius: 3px; }
+  #tools kbd { margin-left: auto; font: 11px "Segoe UI", sans-serif; opacity: .55; }
+  #dimIn { position: absolute; width: 74px; padding: 2px 4px; border: 2px solid #C7861F; border-radius: 3px; background: #fff; text-align: center; }
+  #dimIn::-webkit-inner-spin-button { display: none; }
+  #typed { position: absolute; white-space: nowrap; pointer-events: none; padding: 2px 6px; background: #243B4A; color: #fff; border-radius: 3px; }
   #look { position: absolute; right: 10px; bottom: 10px; width: 300px; height: 220px; background: #eef1f3; border: 1px solid #aab4bb; border-radius: 6px; overflow: hidden; }
   #look span { position: absolute; left: 8px; top: 5px; color: #3d4a53; }
 </style>
@@ -62,6 +65,7 @@
   <span class="gap"></span>
   <button id="loadUnder" title="Lót bản vẽ DWG, DXF, PDF hoặc ảnh dưới tầng đang vẽ">Nạp DWG, DXF, PDF</button>
   <button id="undo" title="Ctrl+Z">Hoàn tác</button>
+  <button id="redo" title="Ctrl+Y">Làm lại</button>
   <button id="fit">Vừa màn hình</button>
   <label id="follows" title="Vẽ tới đâu, SketchUp hiện 3D tới đó"><input type="checkbox" id="live" checked> 3D theo nét vẽ</label>
   <button id="build" class="main">Dựng 3D</button>
@@ -70,9 +74,10 @@
   <nav>
     <div id="tools" role="toolbar" aria-orientation="vertical" aria-label="Công cụ vẽ"></div>
     <div id="kinds"><label for="kind">Loại</label><select id="kind"></select><button id="editKind">Sửa loại</button></div>
-    <div id="aligns" title="Phím Tab để đổi"><span>Nét vẽ là (Tab)</span><div id="alignList" role="group" aria-label="Nét vẽ là"></div></div>
+    <div id="aligns"><span>Cách vẽ (R)</span><div id="shapeList" role="group" aria-label="Cách vẽ"></div></div>
+    <div id="edges" title="Phím Tab để đổi"><span>Nét vẽ là (Tab)</span><div id="alignList" role="group" aria-label="Nét vẽ là"></div></div>
   </nav>
-  <div id="sheet"><canvas id="c" tabindex="0" aria-label="Mặt bằng"></canvas><div id="typed" hidden></div>
+  <div id="sheet"><canvas id="c" tabindex="0" aria-label="Mặt bằng"></canvas><div id="typed" hidden></div><input id="dimIn" type="number" aria-label="Kích thước" hidden>
     <div id="begin" hidden><b>Tầng này chưa có gì</b><button id="beginDraw" class="main">Vẽ tường ngay trên bảng</button><button id="beginUnder">Nạp bản vẽ DWG, DXF, PDF để vẽ theo</button></div>
     <div id="say" role="status" hidden></div>
     <div id="look" hidden><canvas id="v"></canvas><span>Xem thử 3D (kéo để xoay)</span></div></div>
@@ -111,7 +116,8 @@ function ready(data) {
   return out;
 }
 var doc = starter(), floor = 1, tool = 'select', chosen = { wall: 'Tường 200', column: 'Cột 200x200', beam: 'Dầm 200x400', slab: 'Sàn 120', door: 'Cửa 900x2200', window: 'Sổ 1200x1400' };
-var picked = null, start = null, mouse = null, typed = '', past = [], drag = null, sheets = {}, marks = null, pressed = null, first = null, spin = 0.7;
+var KEYS = { KeyV: 'select', KeyG: 'grid', KeyW: 'wall', KeyC: 'column', KeyB: 'beam', KeyS: 'slab', KeyD: 'door', KeyF: 'window', KeyX: 'cut', KeyK: 'frame' };
+var picked = null, start = null, trail = [], rect = false, mouse = null, typed = '', past = [], ahead = [], dims = [], drag = null, sheets = {}, marks = null, pressed = null, first = null, spin = 0.7;
 var cv = document.getElementById('c'), g = cv.getContext('2d'), view = { x: -1500, y: 7500, s: 0.06 };
 function id(n) { return document.getElementById(n); }
 function el(tag, attrs, kids) {
@@ -121,7 +127,7 @@ function el(tag, attrs, kids) {
   return e;
 }
 // The bar on the sheet: what just happened, else what to do with the tool in hand.
-var HINTS = { wall: 'Bấm điểm đầu rồi điểm cuối của tường, hoặc giữ chuột kéo. Gõ 1000,500 rồi Enter để đặt điểm đầu cách hai mốc xanh. Tab đổi giữa, mép ngoài, mép trong.', beam: 'Bấm điểm đầu rồi điểm cuối, hoặc giữ chuột kéo. Dầm vẽ ở đây đỡ nền của tầng này.', slab: 'Bấm hai góc đối diện, hoặc giữ chuột kéo. Sàn vẽ ở đây là nền của tầng này.',
+var HINTS = { wall: 'Bấm điểm đầu rồi điểm cuối của tường, hoặc giữ chuột kéo. Gõ 1000,500 rồi Enter để đặt điểm đầu cách hai mốc xanh. Tab đổi giữa, mép ngoài, mép trong. R vẽ bốn tường một lần.', beam: 'Bấm điểm đầu rồi điểm cuối, hoặc giữ chuột kéo. Dầm vẽ ở đây đỡ nền của tầng này.', slab: 'Bấm hai góc đối diện, hoặc giữ chuột kéo. Sàn vẽ ở đây là nền của tầng này.',
   column: 'Bấm chỗ đặt cột.', door: 'Bấm lên một bức tường để đặt cửa đi.', window: 'Bấm lên một bức tường để đặt cửa sổ.', grid: 'Bấm để đặt trục đứng, giữ Alt để đặt trục ngang.', cut: 'Bấm hai điểm để vẽ đường cắt.', frame: 'Bấm hai góc của vùng muốn thấy trên bản vẽ.' };
 function say(text, bad) { var s = id('say'); s.textContent = text || HINTS[tool] || ''; s.className = bad ? 'bad' : ''; s.hidden = !s.textContent; }
 function type(p) { return (doc.types[p.type] || []).find(function (t) { return t.id === p.kind; }); }
@@ -134,14 +140,26 @@ function hi(k) { return k + '_to'; }
 function taken(i) { return find(i) || (offer && (offer.doc.parts.concat(offer.doc.grids)).some(function (p) { return p.id === i; })); }
 function fresh(prefix) { var n = 1; while (taken(prefix + n)) n++; return prefix + n; }
 function round(n) { return Math.round(n * 10) / 10; }
-function keep() { past.push(JSON.stringify(doc)); if (past.length > 100) past.shift(); }
-var waiting = null;
+function keep() { past.push(JSON.stringify(doc)); ahead = []; if (past.length > 100) past.shift(); }
+var waiting = null, asked = 0, moved = 0;
+function calm() { clearTimeout(waiting); asked = 0; }
+// SketchUp stands still while it draws a stroke, and the pointer with it: it waits until the hand rests, 1.5 s at most.
+function buildSoon() {
+  clearTimeout(waiting); asked = asked || performance.now();
+  waiting = setTimeout(function () { var now = performance.now(); if (now - moved < 250 && now - asked < 1500) return buildSoon(); calm(); sketchup.build(JSON.stringify(doc), 'live'); }, 150);
+}
 function changed() {
   side(); draw(); var json = JSON.stringify(doc);
-  if (inSketchUp) { sketchup.save(json); clearTimeout(waiting); if (id('live').checked) waiting = setTimeout(function () { sketchup.build(JSON.stringify(doc), 'live'); }, 150); return; }
+  if (inSketchUp) { sketchup.save(json); if (id('live').checked) buildSoon(); else calm(); return; }
   try { localStorage.setItem('plan2d', json); } catch (e) { /* no storage here: the drawing lasts until the page closes */ }
 }
-function undo() { marks = null; if (!past.length) return say('Không còn bước nào để hoàn tác.'); doc = JSON.parse(past.pop()); if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (s) { return s.storey === floor; })) floor = doc.storeys[0].storey;
+function undo() { stepTo(past, ahead, 'Không còn bước nào để hoàn tác.'); }
+function redo() { stepTo(ahead, past, 'Không còn bước nào để làm lại.'); }
+function stepTo(from, to, none) {
+  marks = null; if (!from.length) return say(none); to.push(JSON.stringify(doc)); doc = JSON.parse(from.pop());
+  // In the middle of a chain of walls, one back goes on from the corner before.
+  start = start && from === past && trail.length ? trail.pop() : null; typed = ''; id('typed').hidden = true;
+  if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (s) { return s.storey === floor; })) floor = doc.storeys[0].storey;
   // Back at a whole file with several plans: its list comes back too.
   var u = underOf(floor), h = sheetOf(u); if (h && h.found) h.plans = u.clip ? null : h.found; say(''); bars(); changed();
 }
@@ -171,6 +189,21 @@ function addWall(a, b) {
   });
   if (w[hi(k)] - w[lo(k)] < 50) return say('Tường này nằm trọn trong tường khác.', true);
   doc.parts.push(w); return w;
+}
+// Four walls from two corners, clockwise, so that the outer face is outside. A side that has a wall already, also one it only touches, keeps it: two rooms share it.
+function addRoom(a, b) {
+  var x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y), t = type({ type: 'wall', kind: chosen.wall }).thick, last = null, ring = [[x0, y1], [x1, y1], [x1, y0], [x0, y0]];
+  if (x1 - x0 < 2 * t + 50 || y1 - y0 < 2 * t + 50) return say('Hình quá nhỏ.', true);
+  for (var i = 0; i < 4; i++) {
+    var p = { x: ring[i][0], y: ring[i][1] }, q = { x: ring[(i + 1) % 4][0], y: ring[(i + 1) % 4][1] };
+    if (walled(p, q, t)) continue;
+    var w = addWall(p, q); if (!w) return; last = w;
+  }
+  return last || say('Bốn cạnh này đã có tường.', true);
+}
+function walled(a, b, t) {
+  var k = a.x === b.x ? 'y' : 'x', o = k === 'x' ? 'y' : 'x', m = middle(a, b, k, t);
+  return doc.parts.some(function (q) { return q.type === 'wall' && here(q) && along(q)[0] === k && m > q[lo(o)] - t / 2 - 1 && m < q[hi(o)] + t / 2 + 1 && q[lo(k)] <= Math.min(a[k], b[k]) + t && q[hi(k)] >= Math.max(a[k], b[k]) - t; });
 }
 function addOpening(kind, pt) {
   var w = wallAt(pt, 250); if (!w) return say('Bấm lên một bức tường để đặt cửa.', true);
@@ -352,13 +385,13 @@ function shapeOf(p, fill, stroke, width, dash) {
 function line(x1, y1, x2, y2, color, width, dash) { g.setLineDash(dash || []); g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.strokeStyle = color; g.lineWidth = width || 1; g.stroke(); g.setLineDash([]); }
 function size() { var d = window.devicePixelRatio || 1; cv.width = cv.clientWidth * d; cv.height = cv.clientHeight * d; g.setTransform(d, 0, 0, d, 0, 0); draw(); }
 // The pointer reports more often than the screen shows.
-var due = false;
-function drawSoon() { if (due) return; due = true; requestAnimationFrame(function () { if (due) draw(); }); }
+var due = false, sideDue = false;
+function drawSoon() { if (due) return; due = true; requestAnimationFrame(function () { if (sideDue) { sideDue = false; side(); } if (due) draw(); }); }
 // While the view moves, the lines below move as a picture; they are drawn sharp when it rests.
 var gliding = null;
 function glide() { clearTimeout(gliding); gliding = setTimeout(function () { gliding = null; draw(); }, 120); drawSoon(); }
 function draw() {
-  due = false;
+  due = false; dims = [];
   id('begin').hidden = tool !== 'select' || !!offer || !!underOf(floor) || doc.parts.some(here) || doc.grids.length > 0 || doc.cuts.length > 0;
   var W = cv.clientWidth, H = cv.clientHeight, parts = doc.parts.filter(here);
   g.clearRect(0, 0, W, H);
@@ -389,12 +422,15 @@ function draw() {
   parts.filter(function (p) { return p.type === 'beam'; }).forEach(function (p) { box(p, 'rgba(120,90,160,.10)', '#6d4f96', 1.2, [8, 4]); });
   parts.filter(function (p) { return p.type === 'column'; }).forEach(function (p) { box(p, '#3d4a53', '#1f2a33', 1); });
   var p = picked && find(picked);
+  var over = tool === 'select' && !drag && !marks && mouse && mouse.raw && hit(mouse.raw);
+  if (over && over !== p && over.type) shapeOf(over, 'rgba(45,111,148,.10)', '#2d6f94', 1.5);
   if (p && !p.axis && !p.size && here(p)) { shapeOf(p, 'rgba(232,163,61,.25)', '#C7861F', 2); measure(p); }
   doc.cuts.forEach(function (q) { drawCut(q.a, q.b, facing(q), q.name, q.id === picked ? '#C7861F' : '#7a2f8f'); });
   doc.frames.filter(here).forEach(drawFrame);
   if (p && tool === 'select' && (p.look || (p.size && here(p)))) drawHandles(p);
   if (offer) offerDraw();
   plansDraw();
+  if (mouse && mouse.from && tool !== 'select' && !marks) guides();
   if (start && mouse) preview();
   else if (mouse && !marks && !drag && STARTS.indexOf(tool) >= 0) rulers();
   else if (mouse && !marks && !drag && (tool === 'door' || tool === 'window')) openingAhead();
@@ -417,18 +453,78 @@ function opening(p) {
   }
   if (view.s > 0.035) text(p.id, a.x + wide / 2 + (k === 'x' ? 0 : wide / 2 + 6), a.y + deep / 2 + (k === 'x' ? deep / 2 + 10 : 0), '#2d5f7d', k === 'x' ? 'center' : 'left');
 }
+// From what the pointer is lined up with, to the pointer.
+function guides() {
+  ['x', 'y'].forEach(function (k) {
+    var f = mouse.from[k], o = k === 'x' ? 'y' : 'x'; if (!f || f.at !== mouse[k]) return;
+    var v = Math.max(f.p[lo(o)], Math.min(mouse[o], f.p[hi(o)])); if (Math.abs(v - mouse[o]) * view.s < 12) return;
+    if (k === 'x') line(sx(f.at), sy(v), sx(f.at), sy(mouse.y), '#C7861F', 1, [4, 4]); else line(sx(v), sy(f.at), sx(mouse.x), sy(f.at), '#C7861F', 1, [4, 4]);
+  });
+}
+// Sizes that the drawing and the side panel both change. Each returns why it cannot be.
+function setLong(p, v) { var k = along(p)[0]; if (!(v >= 50)) return 'Dài ít nhất 50.'; if (doc.parts.some(function (q) { return q.in === p.id && q[hi(k)] > p[lo(k)] + v - 10; })) return 'Có cửa nằm ngoài chiều dài mới.'; p[hi(k)] = p[lo(k)] + v; }
+function setGap(p, v) { var w = find(p.in), k = along(w)[0], size = p[hi(k)] - p[lo(k)], old = p[lo(k)]; if (v == null || !(v >= 0) || w[lo(k)] + v + size > w[hi(k)]) return 'Cửa ra ngoài tường.'; p[lo(k)] = w[lo(k)] + v; p[hi(k)] = p[lo(k)] + size; if (clash(p)) { p[lo(k)] = old; p[hi(k)] = old + size; return 'Đè lên cửa khác.'; } }
+function setWide(p, v) { var w = find(p.in), k = along(w)[0], old = p[hi(k)]; if (!(v >= 100) || p[lo(k)] + v > w[hi(k)]) return 'Cửa ra ngoài tường.'; p[hi(k)] = p[lo(k)] + v; if (clash(p)) { p[hi(k)] = old; return 'Đè lên cửa khác.'; } }
+// The nearest wall on each side that runs along this one, and how far its face is.
+function besides(p) {
+  var k = along(p)[0], o = along(p)[1], out = [];
+  [-1, 1].forEach(function (s) {
+    var best = null;
+    doc.parts.forEach(function (q) {
+      if (q.type !== 'wall' || q === p || !here(q) || along(q)[0] !== k) return;
+      var a = Math.max(p[lo(k)], q[lo(k)]), b = Math.min(p[hi(k)], q[hi(k)]), d = s < 0 ? p[lo(o)] - q[hi(o)] : q[lo(o)] - p[hi(o)];
+      if (b - a > 1 && d > 1 && (!best || d < best.d)) best = { d: d, mid: a + (b - a) / 4, s: s };
+    });
+    if (best) out.push(best);
+  });
+  return out;
+}
 function measure(p) {
   var c = '#a3261b';
   if (p.in) {
     var w = find(p.in), k = along(w)[0], y = k === 'x' ? sy(w.y_from) + 26 : sx(w.x_from) - 26;
-    [[w[lo(k)], p[lo(k)]], [p[lo(k)], p[hi(k)]], [p[hi(k)], w[hi(k)]]].forEach(function (d) { dim(k, d[0], d[1], y, c); });
-  } else { dim('x', p.x_from, p.x_to, sy(p.y_from) + 26, c); dim('y', p.y_from, p.y_to, sx(p.x_from) - 26, c); }
+    dim(k, w[lo(k)], p[lo(k)], y, c, function (v) { return setGap(p, v); });
+    dim(k, p[lo(k)], p[hi(k)], y, c, function (v) { return setWide(p, v); });
+    dim(k, p[hi(k)], w[hi(k)], y, c, function (v) { return v == null ? 'Nhập một số.' : setGap(p, w[hi(k)] - w[lo(k)] - (p[hi(k)] - p[lo(k)]) - v); });
+    return;
+  }
+  var long = p.type === 'wall' || p.type === 'beam' ? along(p)[0] : null, slab = p.type === 'slab' && !p.points_mm && !(p.holes_mm || []).length;
+  ['x', 'y'].forEach(function (k) {
+    var set = long === k ? function (v) { return setLong(p, v); } : slab ? function (v) { if (!(v >= 50)) return 'Ít nhất 50.'; p[hi(k)] = p[lo(k)] + v; } : null;
+    dim(k, p[lo(k)], p[hi(k)], k === 'x' ? sy(p.y_from) + 26 : sx(p.x_from) - 26, c, set);
+  });
+  if (p.type !== 'wall' || tool !== 'select') return;
+  var o = along(p)[1];
+  besides(p).forEach(function (b) {
+    var a = b.s < 0 ? p[lo(o)] - b.d : p[hi(o)];
+    dim(o, a, a + b.d, o === 'x' ? sy(b.mid) : sx(b.mid), '#2d6f94', function (v) { if (!(v >= 0)) return 'Nhập một số không âm.'; var by = (b.d - v) * b.s; move(p, o === 'x' ? by : 0, o === 'y' ? by : 0, Object.assign({}, p)); });
+  });
 }
-function dim(k, a, b, off, c) {
+// set: what a click on the number does with the new one.
+function dim(k, a, b, off, c, set) {
   if (b - a < 1) return;
-  if (k === 'x') { line(sx(a), off, sx(b), off, c); [a, b].forEach(function (v) { line(sx(v) - 4, off + 4, sx(v) + 4, off - 4, c, 1.5); }); text(String(round(b - a)), sx((a + b) / 2), off + 11, c, 'center'); }
-  else { line(off, sy(a), off, sy(b), c); [a, b].forEach(function (v) { line(off - 4, sy(v) + 4, off + 4, sy(v) - 4, c, 1.5); }); text(String(round(b - a)), off - 6, sy((a + b) / 2), c, 'right'); }
+  var n = String(round(b - a)), x = k === 'x' ? sx((a + b) / 2) : off - 6, y = k === 'x' ? off + 11 : sy((a + b) / 2);
+  if (k === 'x') { line(sx(a), off, sx(b), off, c); [a, b].forEach(function (v) { line(sx(v) - 4, off + 4, sx(v) + 4, off - 4, c, 1.5); }); }
+  else { line(off, sy(a), off, sy(b), c); [a, b].forEach(function (v) { line(off - 4, sy(v) + 4, off + 4, sy(v) - 4, c, 1.5); }); }
+  if (set && tool === 'select' && !drag) {
+    g.font = '12px "Segoe UI", sans-serif'; var w = g.measureText(n).width + 10, left = k === 'x' ? x - w / 2 : x - w + 5;
+    // Numbers never cover each other: each can be clicked.
+    while (dims.some(function (d) { return Math.abs(d.y + 9 - y) < 20 && left < d.x + d.w + 2 && left + w + 2 > d.x; })) y += 20;
+    g.beginPath(); g.rect(left, y - 9, w, 18); g.fillStyle = '#fff'; g.fill(); g.strokeStyle = c; g.lineWidth = 1; g.stroke(); dims.push({ x: left, y: y - 9, w: w, h: 18, n: round(b - a), set: set });
+  }
+  text(n, x, y, c, k === 'x' ? 'center' : 'right');
 }
+function dimAt(e) { var b = cv.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; return dims.find(function (d) { return x >= d.x - 2 && x <= d.x + d.w + 2 && y >= d.y - 2 && y <= d.y + d.h + 2; }); }
+var closeDim = null;
+function askDim(d) {
+  var i = id('dimIn'); i.value = d.n; i.hidden = false; i.style.left = Math.max(0, Math.min(d.x + d.w / 2 - 37, cv.clientWidth - 76)) + 'px'; i.style.top = d.y - 4 + 'px'; i.focus(); i.select();
+  closeDim = function (take) {
+    closeDim = null; i.hidden = true; var v = i.value === '' ? null : Number(i.value); if (!take || v === d.n) return cv.focus();
+    var was = ahead; keep(); var why = d.set(v); if (why) { past.pop(); ahead = was; say(why, true); draw(); } else { say(''); changed(); } cv.focus();
+  };
+}
+id('dimIn').addEventListener('keydown', function (e) { if (e.key === 'Enter' && closeDim) { e.preventDefault(); closeDim(true); } else if (e.key === 'Escape' && closeDim) closeDim(false); });
+id('dimIn').addEventListener('blur', function () { if (closeDim) closeDim(true); });
 // The grid line, wall face or axis nearest to the pointer, on each side.
 var STARTS = ['wall', 'beam', 'slab', 'column', 'frame', 'cut'], RULER = '#1c7a34';
 function marksNear(pt) {
@@ -443,7 +539,8 @@ function marksNear(pt) {
   return out;
 }
 function rulers() {
-  var m = marksNear(mouse), tag = id('typed');
+  var m = marksNear(mouse), tag = id('typed'), t = type({ type: tool, kind: chosen[tool] });
+  if (t && tool !== 'slab') { var hw = (t.thick || t.wide) / 2, hd = (t.deep || t.thick || t.wide) / 2; box({ x_from: mouse.x - hw, x_to: mouse.x + hw, y_from: mouse.y - hd, y_to: mouse.y + hd }, 'rgba(232,163,61,.3)', '#C7861F', 1); }
   [['x', 'y'], ['y', 'x']].forEach(function (q) {
     var k = q[0], far = Math.round(Math.abs(mouse[k] - m[k])); if (far < 1) return;
     var a = k === 'x' ? [sx(m.x), sy(mouse.y)] : [sx(mouse.x), sy(m.y)], b = [sx(mouse.x), sy(mouse.y)];
@@ -452,7 +549,7 @@ function rulers() {
     var x = Math.min(Math.max((a[0] + b[0]) / 2, b[0] - 160), b[0] + 160), y = Math.min(Math.max((a[1] + b[1]) / 2, b[1] - 110), b[1] + 110);
     number(far, k === 'x' ? x : x + (far * view.s < 60 ? 30 : 0), k === 'x' ? y - 12 : y);
   });
-  tag.hidden = !typed; if (typed) { tag.textContent = typed + (typed.indexOf(',') < 0 ? ' , dọc' : '') + ' (ngang, dọc) rồi Enter'; tag.style.left = sx(mouse.x) + 14 + 'px'; tag.style.top = sy(mouse.y) + 14 + 'px'; }
+  tag.hidden = !typed; if (typed) tagAt(typed + (typed.indexOf(',') < 0 ? ' , dọc' : '') + ' (ngang, dọc) rồi Enter');
 }
 function number(n, x, y) { g.font = '12px "Segoe UI", sans-serif'; var w = g.measureText(String(n)).width + 8; g.fillStyle = 'rgba(255,255,255,.92)'; g.fillRect(x - w / 2, y - 9, w, 18); text(String(n), x, y, RULER, 'center'); }
 // Before the click: the door in its wall, with what is left on both sides.
@@ -471,47 +568,65 @@ function typedPoint() {
 }
 function preview() {
   var a = start, b = target();
-  if (tool === 'slab' || tool === 'frame') return box({ x_from: Math.min(a.x, b.x), x_to: Math.max(a.x, b.x), y_from: Math.min(a.y, b.y), y_to: Math.max(a.y, b.y) }, 'rgba(232,163,61,.2)', '#C7861F', 1.5);
+  if (corners()) {
+    var r = { x_from: Math.min(a.x, b.x), x_to: Math.max(a.x, b.x), y_from: Math.min(a.y, b.y), y_to: Math.max(a.y, b.y) }, thick = tool === 'wall' && type({ type: 'wall', kind: chosen.wall }).thick;
+    if (thick) [thick, 0].forEach(function (inner) { var by = (align === 'out' ? 0 : align === 'in' ? thick : thick / 2) - inner; box({ x_from: r.x_from - by, x_to: r.x_to + by, y_from: r.y_from - by, y_to: r.y_to + by }, inner ? null : 'rgba(232,163,61,.2)', '#C7861F', 1.5); });
+    else box(r, 'rgba(232,163,61,.2)', '#C7861F', 1.5);
+    return tagAt(typed ? typed + (typed.indexOf(',') < 0 ? ' , dọc' : '') + ' (ngang, dọc) rồi Enter' : Math.round(r.x_to - r.x_from) + ' x ' + Math.round(r.y_to - r.y_from));
+  }
   if (tool === 'cut') return drawCut([a.x, a.y], [b.x, b.y], null, '', '#7a2f8f');
   if (tool !== 'wall' && tool !== 'beam') return;
   var t = type({ type: tool, kind: chosen[tool] }), half = (t.thick || t.wide) / 2, k = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? 'x' : 'y', o = k === 'x' ? 'y' : 'x', p = {};
   p[lo(k)] = Math.min(a[k], b[k]); p[hi(k)] = Math.max(a[k], b[k]); p[lo(o)] = middle(a, b, k, half * 2) - half; p[hi(o)] = p[lo(o)] + half * 2;
   box(p, 'rgba(232,163,61,.3)', '#C7861F', 1.5);
-  var tag = id('typed'); tag.hidden = false; tag.textContent = typed ? typed + ' mm' : String(Math.round(p[hi(k)] - p[lo(k)])) + ' mm'; tag.style.left = sx(mouse.x) + 14 + 'px'; tag.style.top = sy(mouse.y) + 14 + 'px';
+  tagAt((typed || String(Math.round(p[hi(k)] - p[lo(k)]))) + ' mm');
 }
+function tagAt(words) { var tag = id('typed'); tag.hidden = false; tag.textContent = words; tag.style.left = Math.min(sx(mouse.x) + 14, cv.clientWidth - tag.offsetWidth - 4) + 'px'; tag.style.top = Math.min(sy(mouse.y) + 14, cv.clientHeight - 30) + 'px'; }
+// Drawn from corner to corner rather than along a line.
+function corners() { return tool === 'slab' || tool === 'frame' || (tool === 'wall' && rect); }
 // Where the second point goes: straight from the first one, at the typed length when there is one.
 function target() {
-  if (tool === 'slab' || tool === 'frame') return mouse;
+  if (corners()) {
+    var v = typed.split(','), c = { x: mouse.x, y: mouse.y };
+    ['x', 'y'].forEach(function (k, i) { if (v[i]) c[k] = start[k] + (Math.sign(mouse[k] - start[k]) || (i ? -1 : 1)) * Number(v[i]); });
+    return c;
+  }
   var k = Math.abs(mouse.x - start.x) >= Math.abs(mouse.y - start.y) ? 'x' : 'y', b = { x: start.x, y: start.y };
   b[k] = typed ? start[k] + Math.sign(mouse[k] - start[k] || 1) * Number(typed) : mouse[k];
   return b;
 }
 function below() { var i = doc.storeys.findIndex(function (s) { return s.storey === floor; }); return i > 0 ? doc.storeys[i - 1].storey : null; }
+// The finest round step that is still at most 4 pixels, so the pointer glides however far the view is zoomed in.
+function gridStep() { return [50, 10, 5].find(function (n) { return n * view.s <= 4; }) || 1; }
 function snap(pt) {
-  var out = { x: Math.round(pt.x / 50) * 50, y: Math.round(pt.y / 50) * 50 }, near = 9 / view.s, best = { x: near, y: near };
-  function tryAt(k, v) { var d = Math.abs(pt[k] - v); if (d < best[k]) { best[k] = d; out[k] = v; out.snap = true; } }
+  // Lengths come out round, also from a start that is not.
+  var st = gridStep(), zero = start || { x: 0, y: 0 }, out = { x: round(zero.x + Math.round((pt.x - zero.x) / st) * st), y: round(zero.y + Math.round((pt.y - zero.y) / st) * st) }, near = 9 / view.s, best = { x: near, y: near };
+  out.from = {};
+  function tryAt(k, v, src) { var d = Math.abs(pt[k] - v); if (d < best[k]) { best[k] = d; out[k] = v; out.snap = true; out.from[k] = src && { at: v, p: src }; } }
   function grids() { doc.grids.forEach(function (q) { if (tool !== 'slab' || best[q.axis] === near) tryAt(q.axis, q.at); }); }
   if (tool !== 'slab') grids();
   // Beams and slabs carry this floor, so they also catch the walls and columns under it.
   var low = below(), carries = tool === 'slab' || tool === 'beam';
   doc.parts.filter(function (p) { return (here(p) || (carries && p.storey === low)) && !p.in; }).forEach(function (p) {
     if (away(p, pt) > 60 / view.s && !start) return;
-    ['x', 'y'].forEach(function (k) { if (p.type === 'wall' || p.type === 'beam') { if (along(p)[0] === k) { tryAt(k, p[lo(k)]); tryAt(k, p[hi(k)]); } } tryAt(k, (p[lo(k)] + p[hi(k)]) / 2); if (p.type === 'slab' || tool === 'slab' || (align !== 'mid' && (tool === 'wall' || tool === 'beam'))) { tryAt(k, p[lo(k)]); tryAt(k, p[hi(k)]); } });
+    ['x', 'y'].forEach(function (k) { if (p.type === 'wall' || p.type === 'beam') { if (along(p)[0] === k) { tryAt(k, p[lo(k)], p); tryAt(k, p[hi(k)], p); } } tryAt(k, (p[lo(k)] + p[hi(k)]) / 2, p); if (p.type === 'slab' || tool === 'slab' || (align !== 'mid' && (tool === 'wall' || tool === 'beam'))) { tryAt(k, p[lo(k)], p); tryAt(k, p[hi(k)], p); } });
   });
   if (tool === 'slab') grids();
   if (!marks) underSnap(pt, near, out, best);
-  if (start) ['x', 'y'].forEach(function (k) { tryAt(k, start[k]); });
+  if (start) ['x', 'y'].forEach(function (k) { tryAt(k, start[k], { x_from: start.x, x_to: start.x, y_from: start.y, y_to: start.y }); });
   return out;
 }
 
 // ---- mouse and keys
 cv.addEventListener('pointerdown', function (e) {
+  if (closeDim) closeDim(true);
   cv.focus(); cv.setPointerCapture(e.pointerId);
   if (e.button === 1 || e.button === 2 || e.shiftKey) { drag = { pan: true, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; return; }
   var raw = at(e), pt = snap(raw);
   if (marks && marks.plan) { marks.push(raw); pressed = { x: e.clientX, y: e.clientY }; if (marks.length === 2) { pressed = null; markPlan(); } return draw(); }
   if (marks) { marks.push(marks.length && marks.move ? pt : underEnd(raw, 12 / view.s) || raw); if (marks.length === 2) { if (marks.move) shiftUnder(); else scale(); } else if (marks.move) say('Bấm nơi điểm đó phải nằm, ví dụ góc tường hoặc giao trục đã vẽ.'); return draw(); }
   if (tool === 'select') {
+    var d = dimAt(e); if (d) { e.preventDefault(); return askDim(d); }
     var n = planAt(raw); if (n >= 0) { drag = { pan: true, plan: n, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; return; }
     var h = handleAt(raw); if (h) { var o = find(picked); drag = { p: o, from: JSON.parse(JSON.stringify(o)), at: raw, handle: h, doc: JSON.stringify(doc) }; return; }
     var p = hit(raw); picked = p ? p.id : null;
@@ -529,42 +644,46 @@ function begin(pt) {
   if (tooFar(pt)) return;
   typed = ''; id('typed').hidden = true;
   if (tool === 'column') { keep(); picked = addBox('column', pt).id; return changed(); }
-  first = start = pt; mouse = pt; say(tool === 'slab' || tool === 'frame' ? 'Bấm góc đối diện.' : 'Bấm điểm cuối, hoặc gõ chiều dài rồi Enter. Esc để dừng.'); draw();
+  first = start = pt; mouse = pt; trail = []; say(corners() ? 'Bấm góc đối diện, hoặc gõ ngang,dọc (ví dụ 4000,3000) rồi Enter.' : 'Bấm điểm cuối, hoặc gõ chiều dài rồi Enter. Esc để dừng.'); draw();
 }
 cv.addEventListener('pointermove', function (e) {
+  moved = performance.now();
   if (drag && drag.pan) { view.x = drag.vx - (e.clientX - drag.x) / view.s; view.y = drag.vy + (e.clientY - drag.y) / view.s; return glide(); }
   var raw = at(e);
   if (drag) {
-    var dx = Math.round((raw.x - drag.at.x) / 10) * 10, dy = Math.round((raw.y - drag.at.y) / 10) * 10;
-    if (drag.moved || Math.hypot(dx, dy) * view.s > 3) { drag.moved = true; if (drag.handle) pull(drag, raw); else move(drag.p, dx, dy, drag.from); side(); drawSoon(); }
+    var st = Math.min(10, gridStep()), dx = Math.round((raw.x - drag.at.x) / st) * st, dy = Math.round((raw.y - drag.at.y) / st) * st;
+    if (drag.moved || Math.hypot(dx, dy) * view.s > 3) { drag.moved = true; if (drag.handle) pull(drag, raw); else move(drag.p, dx, dy, drag.from); sideDue = true; drawSoon(); }
     return;
   }
-  mouse = marks && marks.plan ? raw : snap(raw); mouse.raw = raw; drawSoon();
+  mouse = marks && marks.plan ? raw : snap(raw); mouse.raw = raw; if (tool === 'select') cv.style.cursor = dimAt(e) ? 'text' : ''; drawSoon();
 });
 cv.addEventListener('pointerleave', function () { if (drag || start) return; mouse = null; id('typed').hidden = true; drawSoon(); });
 cv.addEventListener('pointerup', function (e) {
-  var d = drag, p = pressed; drag = pressed = null; if (d && d.moved) { past.push(d.doc); changed(); }
+  var d = drag, p = pressed; drag = pressed = null; if (d && d.moved) { past.push(d.doc); ahead = []; changed(); } else if (d) drawSoon();
   if (d && d.plan >= 0 && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) { var box = document.querySelectorAll('.floor input')[d.plan]; if (box) { box.focus(); box.select(); } }
   // Held and pulled: the line ends where the button is let go. Two clicks do the same.
   if (p && start && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 12) { mouse = snap(at(e)); finish(); if (start) { start = null; id('typed').hidden = true; if (id('say').className !== 'bad') say(''); draw(); } }
   if (p && marks && marks.length === 1 && marks.plan && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 12) { marks.push(at(e)); markPlan(); draw(); }
 });
+// The number that was just opened keeps the keyboard.
+cv.addEventListener('mousedown', function (e) { if (closeDim) e.preventDefault(); });
 cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 cv.addEventListener('wheel', function (e) {
   e.preventDefault(); var p = at(e), k = Math.exp(-e.deltaY * 0.0015), s = Math.min(Math.max(view.s * k, 0.004), 2);
   view.x = p.x - (p.x - view.x) * view.s / s; view.y = p.y - (p.y - view.y) * view.s / s; view.s = s; glide();
 }, { passive: false });
 function finish() {
-  var b = target(), a = start; if (tooFar(b)) return; keep();
-  var made = tool === 'cut' ? addCut(a, b) : tool === 'frame' ? addFrame(a, b) : tool === 'wall' ? addWall(a, b) : addBox(tool, a, b);
-  if (!made) { past.pop(); typed = ''; return; }
-  picked = made.id; typed = ''; var closed = Math.hypot(b.x - first.x, b.y - first.y) < 1; start = tool === 'wall' && !closed ? b : null; id('typed').hidden = true; say(tool === 'wall' && closed ? 'Đã khép vòng tường.' : tool === 'wall' ? 'Vẽ tiếp từ điểm này, Esc để dừng.' : ''); changed();
+  var b = target(), a = start, room = tool === 'wall' && rect; if (tooFar(b)) return; keep();
+  var made = tool === 'cut' ? addCut(a, b) : tool === 'frame' ? addFrame(a, b) : room ? addRoom(a, b) : tool === 'wall' ? addWall(a, b) : addBox(tool, a, b);
+  if (!made) { doc = JSON.parse(past.pop()); typed = ''; return draw(); }
+  trail.push(a); picked = made.id; typed = ''; var closed = Math.hypot(b.x - first.x, b.y - first.y) < 1; start = tool === 'wall' && !room && !closed ? b : null; id('typed').hidden = true; say(room ? 'Đã vẽ bốn tường.' : tool === 'wall' && closed ? 'Đã khép vòng tường.' : tool === 'wall' ? 'Vẽ tiếp từ điểm này, Esc để dừng.' : ''); changed();
   if (made.size) { use('select'); picked = made.id; side(); draw(); say('Kéo ô vuông để co giãn, kéo nút tròn để xoay.'); }
   if (made.look) { use('select'); picked = made.id; side(); draw(); say('Chọn hướng nhìn rồi bấm Cắt trong SketchUp ở bên phải.'); }
 }
 document.addEventListener('keydown', function (e) {
   if (/INPUT|SELECT/.test(e.target.tagName)) return;
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); return undo(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? redo() : undo(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); return redo(); }
   if (e.key === 'Tab' && (tool === 'wall' || tool === 'beam')) { e.preventDefault(); return turnAlign(); }
   if (e.key === 'Escape') { if (start || marks || typed) { start = null; marks = null; side(); typed = ''; id('typed').hidden = true; say(''); draw(); } else use('select'); return; }
   if (!start && mouse && !marks && STARTS.indexOf(tool) >= 0) {
@@ -572,10 +691,18 @@ document.addEventListener('keydown', function (e) {
     if (e.key === 'Backspace' && typed) { typed = typed.slice(0, -1); return draw(); }
     if (e.key === 'Enter' && typed) { e.preventDefault(); return begin(typedPoint()); }
   }
-  if (start && /^[0-9]$/.test(e.key)) { typed += e.key; return draw(); }
+  if (start && (/^[0-9]$/.test(e.key) || (e.key === ',' && corners() && typed.indexOf(',') < 0))) { typed += e.key; return draw(); }
   if (start && e.key === 'Backspace') { typed = typed.slice(0, -1); return draw(); }
   if (start && e.key === 'Enter') return finish();
-  if (e.key === 'Delete' && picked) remove(find(picked));
+  if (e.key === 'Delete' && picked) return remove(find(picked));
+  // By the place of the key: Vietnamese typing turns some letters into others.
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // What such typing sends itself may have no place at all, only the letter: W comes as ư.
+  var place = e.code || 'Key' + ({ 'ư': 'W', 'đ': 'D' }[e.key.toLowerCase()] || e.key.toUpperCase());
+  if (place === 'KeyR' && tool === 'wall') return turnRect(!rect);
+  if (KEYS[place]) { marks = null; return use(KEYS[place]); }
+  var to = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key], q = to && tool === 'select' && !drag && picked && find(picked);
+  if (q && !q.size && !q.look) { e.preventDefault(); keep(); var by = e.shiftKey ? 100 : 10; move(q, to[0] * by, to[1] * by, JSON.parse(JSON.stringify(q))); changed(); }
 });
 function hit(pt) {
   var order = { door: 0, window: 0, opening: 0, column: 1, wall: 2, beam: 3, slab: 5 }, near = 5 / view.s;
@@ -587,15 +714,18 @@ function hit(pt) {
 }
 
 // ---- bars and the side panel
-function use(name) { tool = name; start = null; typed = ''; id('typed').hidden = true; if (name !== 'select') picked = null; bars(); side(); draw(); say(''); }
+function turnRect(on) { rect = on; start = null; typed = ''; id('typed').hidden = true; bars(); draw(); say(rect ? 'Bấm hai góc đối diện để có bốn tường, hoặc giữ chuột kéo.' : ''); cv.focus(); }
+function use(name) { tool = name; cv.style.cursor = name === 'select' ? '' : 'crosshair'; start = null; typed = ''; id('typed').hidden = true; if (name !== 'select') picked = null; bars(); side(); draw(); say(''); }
 function bars() {
   var box = id('tools'); box.innerHTML = '';
   Object.keys(NAMES).forEach(function (n) {
-    var b = el('button', { 'aria-pressed': tool === n, onclick: function () { marks = null; use(n); } }); b.innerHTML = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="' + ICONS[n] + '"/></svg>'; b.appendChild(el('span', { text: NAMES[n] })); box.appendChild(b);
+    var b = el('button', { 'aria-pressed': tool === n, onclick: function () { marks = null; use(n); } }); b.innerHTML = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="' + ICONS[n] + '"/></svg>'; b.appendChild(el('span', { text: NAMES[n] })); b.appendChild(el('kbd', { text: Object.keys(KEYS).find(function (k) { return KEYS[k] === n; }).slice(3), 'aria-hidden': 'true' })); box.appendChild(b);
   });
   var list = doc.types[tool], sel = id('kind'); sel.innerHTML = ''; id('kinds').hidden = !list;
   (list || []).forEach(function (t) { sel.appendChild(el('option', { value: t.id, text: t.name, selected: chosen[tool] === t.id ? '' : false })); });
-  id('aligns').hidden = tool !== 'wall' && tool !== 'beam'; id('alignList').innerHTML = '';
+  id('aligns').hidden = tool !== 'wall'; id('shapeList').innerHTML = '';
+  [['Từng đoạn', false], ['Hình chữ nhật', true]].forEach(function (m) { id('shapeList').appendChild(el('button', { text: m[0], 'aria-pressed': rect === m[1], onclick: function () { turnRect(m[1]); } })); });
+  id('edges').hidden = tool !== 'wall' && tool !== 'beam'; id('alignList').innerHTML = '';
   Object.keys(ALIGN).forEach(function (n) { id('alignList').appendChild(el('button', { text: ALIGN[n], 'aria-pressed': align === n, onclick: function () { align = n; bars(); draw(); cv.focus(); } })); });
   var tabs = id('floors'); tabs.innerHTML = '';
   doc.storeys.forEach(function (s) { tabs.appendChild(el('button', { role: 'tab', text: s.name || 'Tầng ' + s.storey, 'aria-selected': s.storey === floor, onclick: function () { floor = s.storey; picked = null; start = null; bars(); side(); draw(); } })); });
@@ -613,6 +743,10 @@ function side() {
   // Sorting the plans of a file comes before anything else on this floor.
   if (!p && h && h.plans && !offer) return underSide(s);
   if (p) return p.look ? cutSide(s, p) : p.size ? frameSide(s, p) : p.axis ? gridSide(s, p) : partSide(s, p);
+  if (left && left.storey === floor) {
+    s.appendChild(el('h2', { text: 'Cần xem lại sau khi đọc bản vẽ' })); s.appendChild(el('p', { text: left.note }));
+    s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Đã xem', onclick: function () { left = null; side(); } })]));
+  }
   var f = doc.storeys.find(function (q) { return q.storey === floor; });
   s.appendChild(el('h2', { text: 'Tầng đang vẽ' }));
   s.appendChild(field('Tên', f.name || '', function (v) { f.name = v || 'Tầng ' + f.storey; }));
@@ -720,11 +854,11 @@ function partSide(s, p) {
   var sel = el('select', { 'aria-label': 'Loại', onchange: function () { keep(); p.kind = sel.value; shape(p, type(p)); changed(); } });
   doc.types[p.type].forEach(function (q) { sel.appendChild(el('option', { value: q.id, text: q.name, selected: q === t ? '' : false })); });
   s.appendChild(el('label', { 'class': 'row' }, [el('span', { text: 'Loại' }), sel]));
-  if (p.type === 'wall' || p.type === 'beam') s.appendChild(field('Dài', p[hi(k)] - p[lo(k)], function (v) { if (!(v >= 50)) return 'Dài ít nhất 50.'; if (doc.parts.some(function (q) { return q.in === p.id && q[hi(k)] > p[lo(k)] + v - 10; })) return 'Có cửa nằm ngoài chiều dài mới.'; p[hi(k)] = p[lo(k)] + v; }));
+  if (p.type === 'wall' || p.type === 'beam') s.appendChild(field('Dài', p[hi(k)] - p[lo(k)], function (v) { return setLong(p, v); }));
   if (p.type === 'wall') s.appendChild(field('Cao riêng', p.height_mm, function (v) { if (v == null) delete p.height_mm; else if (v < 50) return 'Cao ít nhất 50.'; else p.height_mm = v; }, { placeholder: 'theo tầng' }));
   if (p.in) {
-    s.appendChild(field('Cách đầu tường', p[lo(k)] - w[lo(k)], function (v) { var size = p[hi(k)] - p[lo(k)], old = p[lo(k)]; if (!(v >= 0) || w[lo(k)] + v + size > w[hi(k)]) return 'Cửa ra ngoài tường.'; p[lo(k)] = w[lo(k)] + v; p[hi(k)] = p[lo(k)] + size; if (clash(p)) { p[lo(k)] = old; p[hi(k)] = old + size; return 'Đè lên cửa khác.'; } }));
-    s.appendChild(field('Rộng', p[hi(k)] - p[lo(k)], function (v) { if (!(v >= 100) || p[lo(k)] + v > w[hi(k)]) return 'Cửa ra ngoài tường.'; var old = p[hi(k)]; p[hi(k)] = p[lo(k)] + v; if (clash(p)) { p[hi(k)] = old; return 'Đè lên cửa khác.'; } }));
+    s.appendChild(field('Cách đầu tường', p[lo(k)] - w[lo(k)], function (v) { return setGap(p, v); }));
+    s.appendChild(field('Rộng', p[hi(k)] - p[lo(k)], function (v) { return setWide(p, v); }));
   } else ['x', 'y'].forEach(function (c) { if ((p.type === 'slab' && !p.points_mm) || p.type === 'column') s.appendChild(field(c === 'x' ? 'Rộng X' : 'Rộng Y', p[hi(c)] - p[lo(c)], function (v) { if (!(v >= 50)) return 'Ít nhất 50.'; p[hi(c)] = p[lo(c)] + v; })); s.appendChild(field(c === 'x' ? 'Từ X' : 'Từ Y', p[lo(c)], function (v) { if (v == null) return 'Nhập một số.'; var from = Object.assign({}, p); move(p, c === 'x' ? v - p.x_from : 0, c === 'y' ? v - p.y_from : 0, from); })); });
   if (p.type !== 'wall' && p.type !== 'column') s.appendChild(field(p.type === 'slab' ? 'Dày' : 'Cao', p.height_mm, function (v) { if (!(v >= 20)) return 'Nhập số lớn hơn 20.'; p.height_mm = v; }));
   if (p.type === 'window') s.appendChild(field('Bậu cửa', p.base_mm, function (v) { if (!(v >= 0)) return 'Bậu không được âm.'; p.base_mm = v; }));
@@ -746,6 +880,7 @@ function kindSide(kind, name) {
 id('kind').onchange = function () { chosen[tool] = this.value; cv.focus(); draw(); };
 id('editKind').onclick = function () { picked = null; kindSide(tool, chosen[tool]); };
 id('undo').onclick = undo;
+id('redo').onclick = redo;
 id('fit').onclick = whole;
 id('addFloor').onclick = function () {
   keep(); floor = addStorey(); picked = null; bars(); changed();
@@ -756,7 +891,7 @@ function addStorey() {
   doc.storeys.push({ storey: n, name: 'Tầng ' + (last ? +last[1] + 1 : n), base_mm: top + 120, top_mm: top + 120 + high }); return n;
 }
 id('build').onclick = function () {
-  if (inSketchUp) { say('Đang dựng...'); clearTimeout(waiting); return sketchup.build(JSON.stringify(doc), ''); }
+  if (inSketchUp) { say('Đang dựng...'); calm(); return sketchup.build(JSON.stringify(doc), ''); }
   id('look').hidden = !id('look').hidden; draw();
 };
 function whole(list) {
@@ -1040,11 +1175,11 @@ id('look').addEventListener('pointerup', function () { id('look').onpointermove 
 
 // ---- called by SketchUp
 function companyTypes(types) { company = types; }
-function setPlan(data) { doc = ready(data); past = []; floor = doc.storeys[0].storey; picked = null; bars(); side(); whole(); opened = view.x; fetchAll(); }
+function setPlan(data) { doc = ready(data); past = []; ahead = []; floor = doc.storeys[0].storey; picked = null; bars(); side(); whole(); opened = view.x; fetchAll(); }
 function drawn(text) { if (text) say(text, true); }
 // SketchUp went back or forward one step. Grid lines, section lines and new types show only here, so they stay.
 function follow(data) {
-  keep(); clearTimeout(waiting); var old = doc, now = ready(data); start = null; id('typed').hidden = true;
+  keep(); calm(); var old = doc, now = ready(data); start = null; id('typed').hidden = true;
   doc = Object.assign({}, now, { grids: old.grids, cuts: old.cuts, frames: old.frames, under: old.under });
   Object.keys(old.types).forEach(function (k) { old.types[k].forEach(function (t) { if (!doc.types[k].some(function (q) { return q.id === t.id; })) doc.types[k].push(t); }); });
   if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (f) { return f.storey === floor; })) floor = doc.storeys[0].storey;
@@ -1070,11 +1205,13 @@ function take(data) {
   var had = {}; doc.parts.forEach(function (p) { had[p.id] = 1; });
   var more = data.doc.parts.filter(function (p) { return !had[p.id]; }); if (more.length && !more.some(here)) floor = more[0].storey;
   var at = floor; hideStoreys(); floor = at;
+  if (offer && offer.title && offer.note) left = { storey: floor, note: offer.note };
   keep(); offer = null; doc = ready(data.doc); start = null; id('typed').hidden = true;
   if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (s) { return s.storey === floor; })) floor = doc.storeys[0].storey;
   if (more.length > 20) whole();
   fetchAll(); bars(); if (data.built) { side(); draw(); say('AI vừa sửa bản vẽ. Hoàn tác để lấy lại bản trước.'); } else { say('Đã nhận đề xuất.'); changed(); }
 }
+var left = null;
 function takeTypes(types) { keep(); doc.types = types; doc = ready(doc); bars(); changed(); }
 function offerSide(s) {
   function count(list, word) { return list.length ? word + ' ' + list.length + ': ' + list.slice(0, 8).join(', ') + (list.length > 8 ? '...' : '') : null; }
