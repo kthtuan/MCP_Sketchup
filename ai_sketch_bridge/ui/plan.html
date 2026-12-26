@@ -542,6 +542,15 @@ function side() {
   s.appendChild(field('Tên', f.name || '', function (v) { f.name = v || 'Tầng ' + f.storey; }));
   s.appendChild(field('Cao độ nền', f.base_mm, function (v) { if (v == null || f.top_mm - v < 300) return 'Nền phải thấp hơn đỉnh tường ít nhất 300.'; f.base_mm = v; }));
   s.appendChild(field('Đỉnh tường', f.top_mm, function (v) { if (v == null || v - f.base_mm < 300) return 'Đỉnh tường phải cao hơn nền ít nhất 300.'; f.top_mm = v; }));
+  // From floor to floor. The storeys above keep their own heights and move along.
+  var above = doc.storeys.slice(doc.storeys.indexOf(f) + 1), pitch = f.floors ? f.pitch_mm : above.length ? above[0].base_mm - f.base_mm : f.top_mm - f.base_mm + 120;
+  s.appendChild(field('Cao tầng', pitch, function (v) {
+    if (v == null || f.top_mm - f.base_mm + v - pitch < 300) return 'Cao tầng quá thấp.';
+    var by = (v - pitch) * (f.floors || 1); f.top_mm = round(f.top_mm + v - pitch); if (f.floors) f.pitch_mm = v;
+    above.forEach(function (q) { q.base_mm = round(q.base_mm + by); q.top_mm = round(q.top_mm + by); });
+  }, { title: 'Từ nền tầng này tới nền tầng trên. Các tầng phía trên tự dời theo.' }));
+  if (f.floors) s.appendChild(el('p', { 'class': 'muted', text: 'Tầng điển hình cho ' + f.floors + ' tầng: vẽ, sửa một lần ở đây, dựng 3D rồi chép lên các tầng còn lại.' }));
+  if (f.floors && inSketchUp) s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Chép 3D lên ' + (f.floors - 1) + ' tầng còn lại', onclick: function () { say('Đang chép...'); sketchup.repeat(f.storey); } })]));
   s.appendChild(el('p', { 'class': 'muted', text: 'Có sàn hoặc dầm phía trên thì tường tự dừng dưới sàn, dầm.' }));
   s.appendChild(el('h2', { text: 'Trong tầng này' }));
   var n = {}; doc.parts.filter(here).forEach(function (q) { n[q.type] = (n[q.type] || 0) + 1; });
@@ -667,8 +676,8 @@ id('addFloor').onclick = function () {
 };
 function addStorey() {
   // Basements that came in later have numbers above those of the floors over them.
-  var l = doc.storeys[doc.storeys.length - 1], n = Math.max.apply(0, doc.storeys.map(function (f) { return f.storey; })) + 1, high = l.top_mm - l.base_mm, last = /^Tầng (\d+)$/.exec(l.name || '');
-  doc.storeys.push({ storey: n, name: 'Tầng ' + (last ? +last[1] + 1 : n), base_mm: l.top_mm + 120, top_mm: l.top_mm + 120 + high }); return n;
+  var l = doc.storeys[doc.storeys.length - 1], n = Math.max.apply(0, doc.storeys.map(function (f) { return f.storey; })) + 1, high = l.top_mm - l.base_mm, last = /^Tầng (?:\d+-)?(\d+)$/.exec(l.name || ''), top = l.top_mm + (l.floors ? (l.floors - 1) * l.pitch_mm : 0);
+  doc.storeys.push({ storey: n, name: 'Tầng ' + (last ? +last[1] + 1 : n), base_mm: top + 120, top_mm: top + 120 + high }); return n;
 }
 id('build').onclick = function () {
   if (inSketchUp) { say('Đang dựng...'); clearTimeout(waiting); return sketchup.build(JSON.stringify(doc), ''); }
@@ -828,7 +837,7 @@ function plansDraw() {
 function plansPlaced(d) {
   var h = sheets[d.path + '#1'], old = underOf(floor) || {};
   if (d.why) { if (h) h.wrong = d; side(); draw(); say('Mặt bằng số ' + (d.row + 1) + ': ' + d.why, true); var wrong = document.querySelector('.floor.wrong'); if (wrong) wrong.scrollIntoView({ block: 'center' }); return; }
-  keep(); if (h) h.plans = null; doc.storeys = d.storeys;
+  keep(); if (h) h.plans = null; doc.storeys = d.storeys; if (!doc.storeys.some(function (f) { return f.storey === floor; })) floor = doc.storeys[0].storey;
   d.list.forEach(function (p) {
     var u = { storey: p.storey, path: d.path, name: old.name || d.path.split('/').pop(), page: 1, x: p.x, y: p.y, mm: p.mm, clip: p.clip, off: (old.off || []).slice() }; if (p.title) u.title = p.title;
     doc.under = (doc.under || []).filter(function (q) { return q.storey !== p.storey; }).concat(u);

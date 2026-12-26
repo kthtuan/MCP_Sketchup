@@ -131,6 +131,10 @@ Dir.mktmpdir do |dir|
   check('names go to storeys, basements under the first floor') do
     laid['storeys'].map { |f| f.values_at('storey', 'name', 'base_mm') } == [[1, 'Hầm B1', -3600.0], [2, 'Tầng 1', 0], [3, 'Tầng 2', 3600], [4, 'Tầng 3', 7000.0]] && laid['list'].map { |u| [u['storey'], u['x']] } == [[1, 0.0], [3, -20_000.0], [4, -20_000.0]]
   end
+  tower = U.lay_out(nil, two, rows.('Tầng 1', 'Tầng 5-33'), start)
+  check('a typical floor is one storey') { tower['storeys'].map { |f| f.values_at('name', 'floors', 'pitch_mm') }.last == ['Tầng 5-33', 29, 3600.0] && tower['storeys'].size == 5 && tower['list'].map { |u| u['storey'] } == [1, 5] }
+  again = U.lay_out(nil, two, rows.('Mái', '5-33'), start.merge('storeys' => tower['storeys'], 'under' => [{ 'storey' => 5, 'path' => two, 'clip' => [0, 0, 1, 1] }]))
+  check('laid out again it stays one, the roof stands on its last floor') { again['storeys'].size == 6 && again['storeys'].last.values_at('name', 'base_mm') == ['Mái', tower['storeys'].last['base_mm'] + 29 * 3600] }
   check('a name that is no floor points at its row') { U.lay_out(nil, two, rows.('Tầng 1', 'Phòng 3'), start).then { |r| r['row'] == 1 && r['why'].include?('Phòng 3') } }
   check('so does a floor that is there twice') { U.lay_out(nil, two, rows.('1-3', 'T2'), start).then { |r| r['row'] == 1 && r['why'].include?('Tầng 2') } }
   raises('nothing filled in', 'ít nhất một') { U.lay_out(nil, two, rows.('', 'bỏ qua'), start) }

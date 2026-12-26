@@ -67,7 +67,7 @@ module AISketchBridge
         return [[], []] if parts.empty?
         raise ArgumentError, "Bản vẽ 2D chỉ giữ được #{MAX_PARTS} cấu kiện. Các tầng giống nhau thì vẽ một tầng, dựng xong rồi chép nhóm của tầng đó trong SketchUp." if parts.size > MAX_PARTS
 
-        plan = WallPlan.read(parts, doc['storeys'], {}, [0, 0], fit: true, most: MAX_PARTS)
+        plan = WallPlan.read(parts, doc['storeys'].map { |s| s.slice(*WallPlan::STOREY_KEYS) }, {}, [0, 0], fit: true, most: MAX_PARTS)
         [plan[:bodies], plan[:notes]]
       end
 
@@ -186,6 +186,37 @@ module AISketchBridge
 
       def same_one(list, name, axes)
         list.select { |g| g.name == name }.min_by { |g| g.transformation.to_a.zip(axes).sum { |a, b| (a - b).abs } }
+      end
+
+      # Copies the 3D of a storey that stands for several floors onto the others. Copies made before are replaced.
+      # Returns how many floors were filled.
+      def repeat(model, doc, number)
+        storey = doc['storeys'].find { |s| s['storey'] == number }
+        floors, pitch = storey&.values_at('floors', 'pitch_mm')
+        raise ArgumentError, 'Tầng này không phải tầng điển hình.' unless floors.to_i.between?(2, 60) && pitch.to_f >= 300
+
+        AISketchBridge.ensure_root_editing_context(model)
+        ids = doc['parts'].select { |p| p['storey'] == number }.map { |p| p['id'] }
+        rows = PlanCheck.stored(model).select { |e| e['house'] == HOUSE && ids.include?(e['id']) }
+        level = homes(model, rows).values.map { |chain, _| chain[1] }.compact.first
+        raise ArgumentError, 'Tầng này chưa có 3D. Bấm Dựng 3D trước.' unless level
+
+        model.start_operation('Copy Storey', true)
+        begin
+          around = level.parent.entities
+          around.grep(Sketchup::Group).select { |g| g != level && g.get_attribute(PlanCheck::DICT, 'copy_of') == number }.each(&:erase!)
+          (1...floors).each do |i|
+            copy = level.copy
+            copy.transform!(Geom::Transformation.translation([0, 0, (pitch * i).mm]))
+            copy.name = "#{storey['name']} (#{i + 1})"
+            copy.set_attribute(PlanCheck::DICT, 'copy_of', number)
+          end
+          model.commit_operation
+        rescue StandardError
+          model.abort_operation
+          raise
+        end
+        floors - 1
       end
 
       # Returns { changed: } when the user has to choose first, or { drawn:, erased:, kept:, notes: }.
@@ -349,6 +380,7 @@ module AISketchBridge
         @dialog.add_action_callback('read_under') { |_c, json| guard { read_under(JSON.parse(json)) } }
         @dialog.add_action_callback('find_plans') { |_c, path| guard { find_plans(path, true) } }
         @dialog.add_action_callback('lay_out') { |_c, json| guard { lay_out(JSON.parse(json)) } }
+        @dialog.add_action_callback('repeat') { |_c, storey| guard { repeat_now(storey.to_i) } }
         @dialog.add_action_callback('cut') { |_c, json| guard { cut(JSON.parse(json)) } }
         @dialog.add_action_callback('take_sections') { |_c, json| guard { take_sections(JSON.parse(json)) } }
         @dialog.add_action_callback('cut_scene') { |_c, id| guard { cut_scene(id) } }
@@ -612,6 +644,15 @@ module AISketchBridge
         text += ". Khối hở: #{result[:open].first(5).join(', ')}" if result[:open].any?
         text += ". Cần xem lại: #{said(result[:notes].first(2).join(' ')).chomp('.')}" if result[:notes].any?
         js('told', { 'text' => "#{text}." })
+      end
+
+      def repeat_now(number)
+        same_model?
+        doc = @doc || stored(@model, KEY)
+        raise ArgumentError, 'Tầng này chưa có 3D. Bấm Dựng 3D trước.' unless doc
+
+        count = repeat(@model, doc, number)
+        js('told', { 'text' => "Đã chép 3D lên #{count} tầng phía trên. Sửa tầng này xong thì bấm chép lại." })
       end
 
       def live_text(result)

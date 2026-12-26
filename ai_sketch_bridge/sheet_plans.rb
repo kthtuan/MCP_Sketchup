@@ -6,7 +6,7 @@ module AISketchBridge
   # tests/test_sheet_plans.rb. Everything here is a suggestion the user or the AI client can change.
   module SheetPlans
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[NOT_FLOORS EXTRA FALSE_FRIENDS NUMBER TITLE_REACH BIN NEAR ENOUGH CLEAR SCATTER SLAB HIGH Plan].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[NOT_FLOORS EXTRA FALSE_FRIENDS NUMBER TITLE_REACH BIN NEAR ENOUGH CLEAR SCATTER SLAB HIGH MANY Plan].each { |c| remove_const(c) if const_defined?(c, false) }
     # Words of titles, without accents. A drawing of these is no floor plan.
     NOT_FLOORS = /MAT (DUNG|CAT|BEN)|CHI TIET|TRICH DOAN|PHOI CANH|SO DO|ELEVATION|SECTION|DETAIL/
     # A plan of a floor, but not the one that shows its walls and doors best.
@@ -22,6 +22,7 @@ module AISketchBridge
     SCATTER = 100_000.0  # mm, the pieces of a floor that holds little more than columns lie this near its title
     SLAB = 120.0         # mm between the walls of two storeys
     HIGH = 3480.0        # mm, walls of a storey nobody gave a height
+    MANY = 4             # floors in a row on one plan that are drawn once
     CLEAR = 0.9          # a second place that fits nearly as well makes the first a guess
 
     # box, walls and columns in mm of the sheet, title as written, floors: ranks from the title (0 = ground floor).
@@ -162,8 +163,8 @@ module AISketchBridge
       # keeps its number and level, and only what is missing comes in.
       def stack(floors, storeys, fresh)
         known = {}
-        storeys.each { |s| f = read_floors(s['name']) and f.size == 1 and known[f[0]] ||= s }
-        fresh &&= known.size == storeys.size
+        storeys.each { |s| f = read_floors(s['name']) and (f.size == 1 || s['floors']) and f.each { |n| known[n] ||= s } }
+        fresh &&= known.size == storeys.size && storeys.none? { |s| s['floors'] }
         known = {} if fresh && floors.include?(0) && !known.key?(0)
         all = floors | known.keys
         ground = all.include?(0)
@@ -177,6 +178,23 @@ module AISketchBridge
         list = storeys.map(&:dup)
         order.each { |f| known[f] ||= between(list, order.select { |q| known[q] }, known, f, rank) }
         [list.sort_by { |s| s['base_mm'] }, floors.to_h { |f| [f, known[f]['storey']] }]
+      end
+
+      # Floors 5 to 33 on one plan are one storey of the panel, drawn once and copied in SketchUp: 29 tabs with the same
+      # walls would only be slow. in_use: storeys that hold something already. Changes storeys and at.
+      def join_typical(storeys, at, run, in_use)
+        ids = run.map { |f| at[f] }
+        return if run.size < MANY || run != (run[0]..run[-1]).to_a || run[0] < 1 || ids.uniq.size < run.size || (ids & in_use).any?
+
+        first, last = ids.values_at(0, -1).map { |n| storeys.find { |s| s['storey'] == n } }
+        first.update('name' => label(run), 'floors' => run.size, 'pitch_mm' => ((last['base_mm'] - first['base_mm']) / (run.size - 1).to_f).round(1))
+        storeys.reject! { |s| ids.drop(1).include?(s['storey']) }
+        run.each { |f| at[f] = ids[0] }
+      end
+
+      # Where the walls of the highest floor of a storey end.
+      def top_of(storey)
+        storey['top_mm'] + (storey['floors'].to_i > 1 ? (storey['floors'] - 1) * storey['pitch_mm'] : 0)
       end
 
       # A part of the sheet the user marked by hand, as a plan.
@@ -279,7 +297,7 @@ module AISketchBridge
         under = known[under] if under
         over = known[over] if over
         under ||= list.max_by { |s| s['base_mm'] } unless over
-        base = under ? under['top_mm'] + SLAB : over['base_mm'] - SLAB - HIGH
+        base = under ? top_of(under) + SLAB : over['base_mm'] - SLAB - HIGH
         top = over ? [over['base_mm'] - SLAB, base + HIGH].min : base + HIGH
         raise ArgumentError, "Giữa #{under['name']} và #{over['name']} không còn chỗ cho #{floor_name(floor)}. Sửa cao độ hai tầng này trước." if top - base < 300
 

@@ -305,7 +305,9 @@ module AISketchBridge
 
         storeys, at = SheetPlans.stack(taken.keys, doc['storeys'], fresh?(doc, path))
         drawn = rows.map { |row| found[:plans].find { |p| p.region.values_at('min_mm', 'max_mm').flatten == row['clip'] } || SheetPlans.marked(found, row['clip']) }
-        chosen = taken.map { |f, i| [at[f], drawn[i]] }.sort_by(&:first)
+        in_use = %w[parts frames].flat_map { |k| (doc[k] || []).map { |p| p['storey'] } }.uniq
+        taken.keys.group_by { |f| taken[f] }.each_value { |run| SheetPlans.join_typical(storeys, at, run.sort, in_use) }
+        chosen = taken.map { |f, i| [at[f], drawn[i]] }.uniq(&:first).sort_by(&:first)
         below = doc['parts'].group_by { |p| p['storey'] }.transform_values { |list| SheetPlans.of_parts(list) }.compact
         spots = SheetPlans.place(chosen, below)
         list = chosen.map do |storey, plan|
