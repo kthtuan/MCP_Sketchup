@@ -57,8 +57,17 @@ module AISketchBridge
         back = plane_key(n.map(&:-@), edge[:a])
         shut = []
         cells(near) { |c| (-2..2).each { |s| shut.concat(planes.fetch(back[0..2] + [back[3] + s] + c, [])) } }
-        shut = shut.uniq(&:object_id).map { |row| row[1] }.select { |f| !f[:skin] && on_plane?(f, edge[:a], n, SUNK) }.map { |f| f[:rings].map { |r| r.map(&flat) } }
-        shut = [STEP, -STEP].map { |h| shut.flat_map { |rings| spans(rings, h) } }
+        shut = shut.uniq(&:object_id).select { |_, f, _| !f[:skin] && on_plane?(f, edge[:a], n, SUNK) }
+        shut = [STEP, -STEP].map do |h|
+          at = ->(f) { spans(f[:rings].map { |r| r.map(&flat) }, h) }
+          shut.flat_map do |i, f, _|
+            next at.(f) if on_plane?(f, edge[:a], n)
+
+            # The end of a wall sunk into its neighbour does not cover the jamb of its own window, 1 mm before it.
+            jambs = around.uniq(&:object_id).select { |k, o, _| k == i && dot(o[:normal], n) > 0.99999 && on_plane?(o, edge[:a], n) }
+            less(at.(f), jambs.flat_map { |_, o, _| at.(o) })
+          end
+        end
         shut = face[:skin] ? less(shut[0], shut[1]) + less(shut[1], shut[0]) : shut.flatten(1)
         found = around.uniq(&:object_id).flat_map do |i, other, room|
           next [] if i == own || other[:look] != face[:look] || dot(other[:normal], n) < 0.99999

@@ -53,6 +53,11 @@ under[:edges] = [{ id: 'sill', a: [0.0, 200.0, 900.0], b: [200.0, 200.0, 900.0],
 under[:faces] << { normal: [0.0, 1.0, 0.0], rings: [[[0.0, 200.0, 900.0], [0.0, 200.0, 2100.0], [200.0, 200.0, 2100.0], [200.0, 200.0, 900.0]]], look: nil }
 check('a sill keeps its line at the column') { !S.find([post, under]).key?('sill') }
 
+# Its jamb lies in one plane with a wall that goes on beside it: that line is a seam.
+jambs = { faces: under[:faces], edges: [{ id: 'jamb', a: [0.0, 200.0, 900.0], b: [0.0, 200.0, 2100.0], faces: [6] }] }
+high_end = { normal: [0.0, -1.0, 0.0], rings: [[[0.0, 199.0, 0.0], [200.0, 199.0, 0.0], [200.0, 199.0, 3000.0], [0.0, 199.0, 3000.0]]], look: nil }
+check('a window beside a wall in the plane of its jamb leaves no line') { S.find([jambs.merge(faces: jambs[:faces] + [high_end]), part('t', -2000, 0, 0, 0, 200, 3000)])['jamb'] == [[0.0, 1200.0]] }
+
 # The same storey twice, the slab lies on the upper one only.
 low, high = [0, 3000].map { |z| part('c', 0, 0, z, 200, 200, z + 3000) }
 check('a line of a copied storey is a seam only where it is one in every copy') { !S.find([low, high, part('s', -500, 0, 6000, 900, 900, 6100)]).key?('c04') }
