@@ -20,7 +20,7 @@ module AISketchBridge
     FILE_NAME = 'receipts.json'
     EDIT_TOOLS = %w[create_boxes create_extrusions create_walls create_finishes hide_seams edit_openings fit_to_part place_doors create_mesh create_curves setup_tags follow_me boolean_solid
                     apply_materials group_entities transform_entities clone_entities delete_entities place_component
-                    create_section update_section create_key_board place_entourage run_ruby extrude_svg
+                    create_section update_section create_scene_set create_key_board place_entourage run_ruby extrude_svg
                     save_project edit_plan2d].freeze
     ID_KEYS = %w[id created created_ids ids results clones placements sections].freeze
 

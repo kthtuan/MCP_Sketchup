@@ -30,7 +30,7 @@ LOCAL_TOOLS = frozenset({
     "create_boxes", "create_extrusions", "create_walls", "create_finishes", "hide_seams", "edit_openings", "fit_to_part", "place_doors", "create_mesh", "follow_me", "boolean_solid",
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
     "delete_entities", "place_component", "read_drawing", "check_clashes",
-    "check_model", "create_section", "update_section", "create_key_board",
+    "check_model", "create_section", "update_section", "create_scene_set", "create_key_board",
     "place_entourage", "run_ruby", "extrude_svg", "save_project", "read_project", "crop_image",
     "cover_doors", "read_plan2d", "edit_plan2d",
 })
@@ -1251,6 +1251,38 @@ def place_component(
     if parent_path is not None:
         payload["parent_path"] = parent_path
     return exchange("place_component", 45, request_id=request_id, **payload)
+
+
+class SceneSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=40)
+    line_mm: tuple[tuple[float, float], tuple[float, float]]
+    look: Literal["left", "right"] | None = None
+
+
+@mcp.tool()
+def create_scene_set(
+    model_token: str,
+    house: str | None = Field(default=None, min_length=1, max_length=64),
+    storeys: list[str] | None = Field(default=None, max_length=20),
+    elevations: list[Literal["front", "back", "left", "right"]] | None = Field(default=None, max_length=4),
+    views: list[Literal["front_right", "front_left", "back_right", "back_left"]] | None = Field(default=None, max_length=4),
+    roof: bool | None = None,
+    sections: list[SceneSection] | None = Field(default=None, max_length=10),
+    cut_height_mm: float | None = Field(default=None, ge=1, le=10000),
+    scale: float | None = Field(default=None, ge=1, le=2000),
+    cut_line_mm: float | None = Field(default=None, ge=0, le=2),
+    fill: Literal["hatch", "material", "white", "black"] | None = None,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
+) -> dict:
+    """Make the scenes of a drawing set in one call from a house built with create_walls or the 2D plan: a plan of every storey, the roof from above, four elevations, the sections given, and two views from outside. Every plan and section comes as a pair on one cut: a flat scene for LayOut and one in perspective (its name ends with - PC), both with hatched cut faces. Names: MB plan, MĐ elevation, MC section, PC perspective. storeys limits the plans to these storey groups; elevations (front, back, left, right) and views (front_right, front_left, back_right, back_left) choose others, an empty list leaves them out; roof false leaves the roof out. sections: name and line_mm, two points in the mm of the plan, look left or right of that line; ask the user where to cut, for example through the stairs and a bathroom. scale is the print scale (default 100). Sizes on paper are returned for each cut. Do it last, after the finishes, doors and hide_seams. Call it again after the model changed: scenes that exist stay as they are and their cuts are drawn again. Undo does not take scenes away: tell the user to delete a section together with its scenes."""
+    payload: dict = {"model_token": model_token}
+    given = {"house": house, "storeys": storeys, "elevations": elevations, "views": views, "roof": roof, "cut_height_mm": cut_height_mm,
+             "scale": scale, "cut_line_mm": cut_line_mm, "fill": fill}
+    payload.update({key: value for key, value in given.items() if value is not None})
+    if sections is not None:
+        payload["sections"] = [s.model_dump(mode="json", exclude_none=True) for s in sections]
+    return exchange("create_scene_set", 120, request_id=request_id, **payload)
 
 
 @mcp.tool()

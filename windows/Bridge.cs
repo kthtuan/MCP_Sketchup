@@ -498,7 +498,7 @@ static partial class Bridge
         "list_extensions", "select_entities", "read_drawing", "check_clashes", "check_model",
         "create_boxes", "create_extrusions", "create_walls", "create_finishes", "hide_seams", "edit_openings", "fit_to_part", "place_doors", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
-        "delete_entities", "place_component", "create_section", "update_section", "create_key_board",
+        "delete_entities", "place_component", "create_section", "update_section", "create_scene_set", "create_key_board",
         "place_entourage", "extrude_svg", "cover_doors", "crop_image", "read_plan2d", "edit_plan2d", "read_project", "save_project", "run_ruby"
     };
     static readonly string[] SaveProjectKeys = { "model_token", "record", "base_revision", "image_paths", "locked_sizes", "request_id" };
@@ -552,7 +552,7 @@ static partial class Bridge
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
             || tool == "delete_entities" || tool == "place_component"
-            || tool == "create_section" || tool == "update_section" || tool == "create_key_board"
+            || tool == "create_section" || tool == "update_section" || tool == "create_scene_set" || tool == "create_key_board"
             || tool == "place_entourage" || tool == "run_ruby" || tool == "extrude_svg" || tool == "edit_plan2d" || tool == "save_project";
         Require(readOnly || edit, "Unknown tool.");
         Require(args != null, "Invalid tool arguments.");
@@ -572,7 +572,7 @@ static partial class Bridge
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby" || tool == "edit_plan2d" || tool == "read_drawing") ? 120 : (tool == "save_project" || tool == "place_doors") ? 90 : (tool == "read_project" || tool == "read_plan2d") ? 30 : (tool == "crop_image" || tool == "cover_doors") ? 60 : edit ? 45 : ((tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" && args.ContainsKey("views") ? 60 : tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
+        int seconds = (tool == "create_section" || tool == "create_scene_set" || tool == "update_section" || tool == "run_ruby" || tool == "edit_plan2d" || tool == "read_drawing") ? 120 : (tool == "save_project" || tool == "place_doors") ? 90 : (tool == "read_project" || tool == "read_plan2d") ? 30 : (tool == "crop_image" || tool == "cover_doors") ? 60 : edit ? 45 : ((tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" && args.ContainsKey("views") ? 60 : tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
             if (tool == "model_info") {
@@ -718,6 +718,9 @@ static partial class Bridge
             } else if(tool == "place_component") {
                 Require(Read(args, "placements") is object[], "Provide model_token and placements.");
                 payload["placements"] = args["placements"];
+            } else if(tool == "create_scene_set") {
+                foreach (string key in new[]{"house","storeys","elevations","views","roof","sections","cut_height_mm","scale","cut_line_mm","fill"})
+                    if (args.ContainsKey(key)) payload[key] = args[key];
             } else if(tool == "create_section") {
                 string kind = Read(args, "kind") as string;
                 Require(Read(args, "name") is string && (kind == "plan" || kind == "section"), "Provide model_token, name and kind (plan or section).");
@@ -1164,6 +1167,18 @@ static partial class Bridge
                           crop_mm = new {type="array", minItems=2, maxItems=2, items=new {type="array", minItems=2, maxItems=2, items=new {type="number"}}},
                           scale = new {type="number", minimum=1, maximum=2000}, cut_line_mm = new {type="number", minimum=0, maximum=2},
                           rotate_deg = new {type="number", minimum=-360, maximum=360}, scene = new {type="boolean"}, extra_scenes = new {type="array", maxItems=12, items=new {type="object", additionalProperties=false, required=new[]{"name"}, properties=new { name = tagSchema, hide_tags = new {type="array", maxItems=64, items=tagSchema} }}} } },
+                  annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "create_scene_set", description = "Make the scenes of a drawing set in one call from a house built with create_walls or the 2D plan: a plan of every storey, the roof from above, four elevations, the sections given, and two views from outside. Every plan and section comes as a pair on one cut: a flat scene for LayOut and one in perspective (its name ends with - PC), both with hatched cut faces. Names: MB plan, MĐ elevation, MC section, PC perspective. storeys limits the plans to these storey groups; elevations (front, back, left, right) and views (front_right, front_left, back_right, back_left) choose others, an empty list leaves them out; roof false leaves the roof out. sections: name and line_mm, two points in the mm of the plan, look left or right of that line; ask the user where to cut, for example through the stairs and a bathroom. scale is the print scale (default 100). Sizes on paper are returned for each cut. Do it last, after the finishes, doors and hide_seams. Call it again after the model changed: scenes that exist stay as they are and their cuts are drawn again. Undo does not take scenes away: tell the user to delete a section together with its scenes.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token"},
+                      properties = new { model_token = new {type="string"}, house = tagSchema, storeys = new {type="array", maxItems=20, items=tagSchema},
+                          elevations = new {type="array", maxItems=4, items=new {type="string", @enum=new[]{"front","back","left","right"}}},
+                          views = new {type="array", maxItems=4, items=new {type="string", @enum=new[]{"front_right","front_left","back_right","back_left"}}},
+                          roof = new {type="boolean"},
+                          sections = new {type="array", maxItems=10, items=new {type="object", additionalProperties=false, required=new[]{"name","line_mm"},
+                              properties = new { name = new {type="string", minLength=1, maxLength=40}, line_mm = new {type="array", minItems=2, maxItems=2, items=new {type="array", minItems=2, maxItems=2, items=new {type="number"}}},
+                                  look = new {type="string", @enum=new[]{"left","right"}} } }},
+                          cut_height_mm = new {type="number", minimum=1, maximum=10000}, scale = new {type="number", minimum=1, maximum=2000}, cut_line_mm = new {type="number", minimum=0, maximum=2},
+                          fill = new {type="string", @enum=new[]{"hatch","material","white","black"}} } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
             new { name = "update_section", description = "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane. scale and cut_line_mm work as in create_section and are remembered. crop_mm crops a plane that is already there, also one drawn by hand, and reframes its scene: [x, y] corners in a plan; in a section [position along the cut, height], the position being model X, or model Y for a cut that runs along Y; [] takes the crop away. rotate_deg turns a plan crop as in create_section. paper_size_mm in the answer is the LayOut viewport size that ends exactly at the crop. Scenes keep showing or hiding the cut faces as before; show_in_scenes names the only scenes that show them. hatch_overrides: per-material settings saved in the model and used by every section, keyed like the materials list update_section returns: an m_* tag (m_brick…), or for a part without one its tag and material joined by · (A-WALL · Concrete): pattern (ansi31, ansi32, ansi33, ansi37, concrete, plaster, insulation, wood, earth, stone, glass, membrane, solid), scale_mm, background and line (#rrggbb), fill; an empty object {} resets a material to the automatic hatch. The user can set the same in Extensions > AI Sketch Bridge > Section Hatch.",
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token"},

@@ -870,24 +870,7 @@ module AISketchBridge
     # scene shows a section plane or a style that Undo took away. So scenes are made only when asked for, after the step.
     model.start_operation('Create Section', true)
     begin
-      sp = model.entities.add_section_plane([origin, normal])
-      sp.name = name
-      sp.symbol = name[0, 3] if sp.respond_to?(:symbol=)
-      sp.set_attribute(SECTION_DICT, 'section_kind', kind)
-      sp.set_attribute(SECTION_DICT, 'panel_cut', panel_cut) if panel_cut
-      sp.set_attribute(SECTION_DICT, 'hide_tags', hide.map(&:name))
-      sp.set_attribute(SECTION_DICT, 'fill', fill)
-      sp.set_attribute(SECTION_DICT, 'crop', JSON.generate(crop)) if crop
-      sp.set_attribute(SECTION_DICT, 'scene', name)
-      sp.set_attribute(SECTION_DICT, 'scene_tags', extra.flat_map { |x| x[:hide].map(&:name) }.uniq) unless extra.empty?
-      store_section_pen(sp, pen)
-      layer = section_tag(model, name)
-      result = faces ? build_section_faces(model, sp, layer, hide, fill) : {}
-      sp.activate
-      # First: on the scene on screen this switches the tag off in the view as well.
-      model.pages.each { |p| p.set_visibility(layer, false) }
-      hide.each { |l| l.visible = false }
-      model.layers.each { |l| l.visible = l == layer if l.name.start_with?(SECTION_TAG_PREFIX) }
+      sp, layer, result = place_section(model, name: name, kind: kind, origin: origin, normal: normal, crop: crop, hide: hide, fill: fill, pen: pen, faces: faces, extra: extra, panel_cut: panel_cut)
       model.commit_operation
     rescue StandardError
       model.abort_operation
@@ -898,6 +881,29 @@ module AISketchBridge
     own = scene ? section_scenes(model, sp, name, layer, hide, extra) : []
     result.merge!(crop_sizes(sp))
     { 'section_id' => sp.persistent_id.to_s, 'scene' => own.first&.name, 'scenes' => own.map(&:name), 'faces_tag' => layer.name }.merge(result)
+  end
+
+  # A section plane with its cut faces, shown alone. Runs inside the operation of whoever calls it.
+  def self.place_section(model, name:, kind:, origin:, normal:, crop:, fill:, pen:, hide: [], faces: true, extra: [], panel_cut: nil)
+    sp = model.entities.add_section_plane([origin, normal])
+    sp.name = name
+    sp.symbol = name[0, 3] if sp.respond_to?(:symbol=)
+    sp.set_attribute(SECTION_DICT, 'section_kind', kind)
+    sp.set_attribute(SECTION_DICT, 'panel_cut', panel_cut) if panel_cut
+    sp.set_attribute(SECTION_DICT, 'hide_tags', hide.map(&:name))
+    sp.set_attribute(SECTION_DICT, 'fill', fill)
+    sp.set_attribute(SECTION_DICT, 'crop', JSON.generate(crop)) if crop
+    sp.set_attribute(SECTION_DICT, 'scene', name)
+    sp.set_attribute(SECTION_DICT, 'scene_tags', extra.flat_map { |x| x[:hide].map(&:name) }.uniq) unless extra.empty?
+    store_section_pen(sp, pen)
+    layer = section_tag(model, name)
+    result = faces ? build_section_faces(model, sp, layer, hide, fill) : {}
+    sp.activate
+    # First: on the scene on screen this switches the tag off in the view as well.
+    model.pages.each { |p| p.set_visibility(layer, false) }
+    hide.each { |l| l.visible = false }
+    model.layers.each { |l| l.visible = l == layer if l.name.start_with?(SECTION_TAG_PREFIX) }
+    [sp, layer, result]
   end
 
   def self.update_section(model, request)

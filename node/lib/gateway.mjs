@@ -149,6 +149,7 @@ export const KNOWN_TOOLS = [
   'setup_tags',
   'create_section',
   'update_section',
+  'create_scene_set',
   'create_key_board',
   'place_entourage',
   'run_ruby',
@@ -1356,6 +1357,42 @@ export function buildCatalog() {
       annotations: wr,
     },
     {
+      name: 'create_scene_set',
+      description: "Make the scenes of a drawing set in one call from a house built with create_walls or the 2D plan: a plan of every storey, the roof from above, four elevations, the sections given, and two views from outside. Every plan and section comes as a pair on one cut: a flat scene for LayOut and one in perspective (its name ends with - PC), both with hatched cut faces. Names: MB plan, MĐ elevation, MC section, PC perspective. storeys limits the plans to these storey groups; elevations (front, back, left, right) and views (front_right, front_left, back_right, back_left) choose others, an empty list leaves them out; roof false leaves the roof out. sections: name and line_mm, two points in the mm of the plan, look left or right of that line; ask the user where to cut, for example through the stairs and a bathroom. scale is the print scale (default 100). Sizes on paper are returned for each cut. Do it last, after the finishes, doors and hide_seams. Call it again after the model changed: scenes that exist stay as they are and their cuts are drawn again. Undo does not take scenes away: tell the user to delete a section together with its scenes.",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token'],
+        properties: {
+          model_token: { type: 'string' },
+          house: tagSchema,
+          storeys: { type: 'array', maxItems: 20, items: tagSchema },
+          elevations: { type: 'array', maxItems: 4, items: { type: 'string', enum: ['front', 'back', 'left', 'right'] } },
+          views: { type: 'array', maxItems: 4, items: { type: 'string', enum: ['front_right', 'front_left', 'back_right', 'back_left'] } },
+          roof: { type: 'boolean' },
+          sections: {
+            type: 'array',
+            maxItems: 10,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['name', 'line_mm'],
+              properties: {
+                name: { type: 'string', minLength: 1, maxLength: 40 },
+                line_mm: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } },
+                look: { type: 'string', enum: ['left', 'right'] },
+              },
+            },
+          },
+          cut_height_mm: { type: 'number', minimum: 1, maximum: 10000 },
+          scale: { type: 'number', minimum: 1, maximum: 2000 },
+          cut_line_mm: { type: 'number', minimum: 0, maximum: 2 },
+          fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] },
+        },
+      },
+      annotations: wr,
+    },
+    {
       name: 'update_section',
       description: "Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: \"hatch\" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; \"material\" uses the flat material colour; \"white\" or \"black\" fill every cut. The fill is remembered on the section plane. scale and cut_line_mm work as in create_section and are remembered. crop_mm crops a plane that is already there, also one drawn by hand, and reframes its scene: [x, y] corners in a plan; in a section [position along the cut, height], the position being model X, or model Y for a cut that runs along Y; [] takes the crop away. rotate_deg turns a plan crop as in create_section. paper_size_mm in the answer is the LayOut viewport size that ends exactly at the crop. Scenes keep showing or hiding the cut faces as before; show_in_scenes names the only scenes that show them. hatch_overrides: per-material settings saved in the model and used by every section, keyed like the materials list update_section returns: an m_* tag (m_brick…), or for a part without one its tag and material joined by · (A-WALL · Concrete): pattern (ansi31, ansi32, ansi33, ansi37, concrete, plaster, insulation, wood, earth, stone, glass, membrane, solid), scale_mm, background and line (#rrggbb), fill; an empty object {} resets a material to the automatic hatch. The user can set the same in Extensions > AI Sketch Bridge > Section Hatch.",
       inputSchema: {
@@ -1846,7 +1883,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' || tool === 'edit_plan2d' || tool === 'read_drawing' ? 120 : tool === 'save_project' || tool === 'place_doors' ? 90 : tool === 'read_project' || tool === 'read_plan2d' ? 30 : tool === 'crop_image' || tool === 'cover_doors' ? 60 : edit ? 45 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'create_scene_set' || tool === 'update_section' || tool === 'run_ruby' || tool === 'edit_plan2d' || tool === 'read_drawing' ? 120 : tool === 'save_project' || tool === 'place_doors' ? 90 : tool === 'read_project' || tool === 'read_plan2d' ? 30 : tool === 'crop_image' || tool === 'cover_doors' ? 60 : edit ? 45 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -1977,6 +2014,8 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'place_component') {
       requireCond(Array.isArray(args.placements), 'Provide model_token and placements.');
       payload.placements = args.placements;
+    } else if (tool === 'create_scene_set') {
+      for (const k of ['house', 'storeys', 'elevations', 'views', 'roof', 'sections', 'cut_height_mm', 'scale', 'cut_line_mm', 'fill']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_section') {
       requireCond(typeof args.name === 'string' && ['plan', 'section'].includes(args.kind), 'Provide model_token, name and kind (plan or section).');
       for (const k of ['name', 'kind', 'elevation_mm', 'cut_height_mm', 'line_mm', 'look', 'hide_tags', 'faces', 'fill', 'crop_mm', 'scale', 'cut_line_mm', 'rotate_deg', 'scene', 'extra_scenes']) if (k in args) payload[k] = args[k];
