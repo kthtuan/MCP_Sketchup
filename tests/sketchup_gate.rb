@@ -198,6 +198,9 @@ module AISketchBridgeGate
       check.call('scenes: flat and in perspective', own.size == 2 && own.all? { |a, c| !a.camera.perspective? && c.camera.perspective? }, own.flatten.map(&:name))
       cut_tags = ->(page) { model.layers.select { |l| l.name.start_with?('SF-') } - page.layers.to_a }
       check.call('scenes: a pair shows its own cut faces, an elevation none', own.all? { |a, c| cut_tags.call(a).size == 1 && cut_tags.call(a) == cut_tags.call(c) } && cut_tags.call(model.pages['MĐ trước']).empty?)
+      style_of = ->(page) { page.style&.name.to_s }
+      check.call('scenes: one style for flat, one for perspective', own.all? { |a, c| style_of.call(a).include?('2D') && style_of.call(c).include?('3D') } && style_of.call(model.pages['MĐ trước']).include?('2D'), own.flatten.map { |x| style_of.call(x) })
+      check.call('scenes: a whole copy is kept', set['copy_with_scenes'] && File.file?(set['copy_with_scenes']), set['copy_with_scenes'])
       more = b.create_scene_set(model, t.merge('house' => 'Gate_Frame', 'elevations' => ['front'], 'views' => ['front_right'], 'sections' => [{ 'name' => 'A', 'line_mm' => [[2000, -500], [2000, 4500]] }]))
       check.call('scenes: the second time only the cuts are drawn again', more['scenes'].empty? && more['cuts_drawn_again'].size == 2 && model.entities.grep(Sketchup::SectionPlane).count { |s| s.name.start_with?('MB ', 'MC ') } == 2, more)
 

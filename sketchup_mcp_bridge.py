@@ -1268,6 +1268,8 @@ def create_scene_set(
     elevations: list[Literal["front", "back", "left", "right"]] | None = Field(default=None, max_length=4),
     views: list[Literal["front_right", "front_left", "back_right", "back_left"]] | None = Field(default=None, max_length=4),
     roof: bool | None = None,
+    hide_tags_2d: list[str] | None = Field(default=None, max_length=64),
+    hide_tags_3d: list[str] | None = Field(default=None, max_length=64),
     sections: list[SceneSection] | None = Field(default=None, max_length=10),
     cut_height_mm: float | None = Field(default=None, ge=1, le=10000),
     scale: float | None = Field(default=None, ge=1, le=2000),
@@ -1275,9 +1277,9 @@ def create_scene_set(
     fill: Literal["hatch", "material", "white", "black"] | None = None,
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Make the scenes of a drawing set in one call from a house built with create_walls or the 2D plan: a plan of every storey, the roof from above, four elevations, the sections given, and two views from outside. Every plan and section comes as a pair on one cut: a flat scene for LayOut and one in perspective (its name ends with - PC), both with hatched cut faces. Names: MB plan, MĐ elevation, MC section, PC perspective. storeys limits the plans to these storey groups; elevations (front, back, left, right) and views (front_right, front_left, back_right, back_left) choose others, an empty list leaves them out; roof false leaves the roof out. sections: name and line_mm, two points in the mm of the plan, look left or right of that line; ask the user where to cut, for example through the stairs and a bathroom. scale is the print scale (default 100). Sizes on paper are returned for each cut. Do it last, after the finishes, doors and hide_seams. Call it again after the model changed: scenes that exist stay as they are and their cuts are drawn again. Undo does not take scenes away: tell the user to delete a section together with its scenes."""
+    """Make the scenes of a drawing set in one call from a house built with create_walls or the 2D plan: a plan of every storey, the roof from above, four elevations, the sections given, and two views from outside. Every plan and section comes as a pair on one cut: a flat scene for LayOut and one in perspective (its name ends with - PC), both with hatched cut faces. Names: MB plan, MĐ elevation, MC section, PC perspective. storeys limits the plans to these storey groups; elevations (front, back, left, right) and views (front_right, front_left, back_right, back_left) choose others, an empty list leaves them out; roof false leaves the roof out. sections: name and line_mm, two points in the mm of the plan, look left or right of that line; ask the user where to cut, for example through the stairs and a bathroom. hide_tags_2d are tags to hide in the flat scenes (such as 3D furniture that has a 2D symbol), hide_tags_3d in the perspective ones; ANNO- tags are hidden there anyway. A storey whose cut would lie above the house gets no plan. scale is the print scale (default 100). Sizes on paper are returned for each cut. Do it last, after the finishes, doors and hide_seams. Call it again after the model changed: scenes that exist stay as they are and their cuts are drawn again. Undo right after it breaks the file, as SketchUp 2025 cannot save a scene without its section: tell the user to delete a section together with its scenes, and where copy_with_scenes, the copy kept beside the file, is."""
     payload: dict = {"model_token": model_token}
-    given = {"house": house, "storeys": storeys, "elevations": elevations, "views": views, "roof": roof, "cut_height_mm": cut_height_mm,
+    given = {"house": house, "storeys": storeys, "elevations": elevations, "views": views, "roof": roof, "hide_tags_2d": hide_tags_2d, "hide_tags_3d": hide_tags_3d, "cut_height_mm": cut_height_mm,
              "scale": scale, "cut_line_mm": cut_line_mm, "fill": fill}
     payload.update({key: value for key, value in given.items() if value is not None})
     if sections is not None:

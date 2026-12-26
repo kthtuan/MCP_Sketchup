@@ -22,11 +22,14 @@ all = S.list({}, FLOORS, BOX)
 check('views, elevations, roof, then the storeys from the ground up') { all.map { |v| v[:name] } == ['PC trước phải', 'PC sau trái', 'MĐ trước', 'MĐ sau', 'MĐ trái', 'MĐ phải', 'MB mái', 'MB LVL-01', 'MB LVL-02'] }
 check('every cut has a pair, nothing else has') { all.map { |v| v[:pair] }.compact == ['MB LVL-01 - PC', 'MB LVL-02 - PC'] }
 check('a plan is cut 1200 above its floor and shows the house with an edge') { all.last[:level] == 4800 && all.last[:crop] == [[-1500, -1500], [7500, 13_500]] }
+check('a storey above the house has no plan') { S.list({}, FLOORS.merge('ROOF' => 6500.0), BOX).none? { |v| v[:name] == 'MB ROOF' } && S.over_top({}, FLOORS.merge('ROOF' => 6500.0), BOX) == ['ROOF'] }
+corners = [-3, 3].product([-6, 6], [-2, 2])
+check('the front fills the height, the long side the width') { [[[0, -1, 0], [0, 0, 1], 4.4], [[1, 0, 0], [0, 0, 1], 6.6], [[0, 0, 1], [0, 1, 0], 13.2]].all? { |b, u, h| (S.picture_height(corners, b, u, 2.0) - h).abs < 1e-9 } }
 cut = S.list({ 'storeys' => [], 'views' => [], 'elevations' => [], 'roof' => false, 'sections' => [{ 'name' => 'A-A', 'line_mm' => [[3000, 5000], [3000, 1000]] }] }, FLOORS, BOX)
 check('a section is as long as the house, however short its line', cut) { cut.size == 1 && cut[0][:name] == 'MC A-A' && cut[0][:crop] == [[-8500.0, -2000.0], [6500.0, 8500.0]] }
 refused('a line beside the house', /does not go through/) { S.list({ 'sections' => [{ 'name' => 'B', 'line_mm' => [[9000, 0], [9000, 100]] }] }, FLOORS, BOX) }
 refused('a storey that is not there', /storeys must be a list of LVL-02, LVL-01/) { S.list({ 'storeys' => ['T9'] }, FLOORS, BOX) }
 refused('two sections of one name', /come twice: MC A/) { S.list({ 'sections' => [{ 'name' => 'A', 'line_mm' => [[1, 0], [1, 9]] }] * 2 }, FLOORS, BOX) }
 refused('nothing at all', /every list is empty/) { S.list({ 'storeys' => [], 'views' => [], 'elevations' => [], 'roof' => false }, FLOORS, BOX) }
-refused('too many cuts', /At most 20/) { S.list({}, (1..21).to_h { |i| ["T#{i}", i * 3000.0] }, BOX) }
+refused('too many cuts', /At most 20/) { S.list({}, (1..21).to_h { |i| ["T#{i}", i * 3000.0] }, BOX[0, 5] + [70_000.0]) }
 puts "scene set: #{$checks} checks passed"

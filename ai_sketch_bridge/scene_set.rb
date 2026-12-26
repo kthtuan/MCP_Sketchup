@@ -4,10 +4,10 @@ module AISketchBridge
   # What to show is worked out in plain Ruby: tests/test_scene_set.rb.
   module SceneSet
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[SIDES CORNERS MAX_CUTS EDGE FROM_ABOVE].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[SIDES CORNERS MAX_CUTS EDGE PAPER].each { |c| remove_const(c) if const_defined?(c, false) }
     SIDES = { 'front' => ['MĐ trước', [0, -1, 0]], 'back' => ['MĐ sau', [0, 1, 0]], 'left' => ['MĐ trái', [-1, 0, 0]], 'right' => ['MĐ phải', [1, 0, 0]] }.freeze
     CORNERS = { 'front_right' => ['PC trước phải', [1, -1.4, 0.5]], 'front_left' => ['PC trước trái', [-1, -1.4, 0.5]], 'back_right' => ['PC sau phải', [1, 1.4, 0.5]], 'back_left' => ['PC sau trái', [-1, 1.4, 0.5]] }.freeze
-    FROM_ABOVE = [0.5, -1.0, 1.7].freeze
+    PAPER = { 'DrawHorizon' => false, 'DrawGround' => false, 'DisplaySectionPlanes' => false }.freeze # look of the flat scenes
     MAX_CUTS = 20
     EDGE = 1500.0 # mm of paper left around the house
 
@@ -16,12 +16,10 @@ module AISketchBridge
       # Returns the scenes in order: { name:, pair:, kind: 'view', 'elevation', 'roof', 'plan' or 'section', ... }.
       def list(request, floors, box)
         lines = sections(request['sections'])
-        cut = request['cut_height_mm'] || 1200
-        raise ArgumentError, 'cut_height_mm must be between 1 and 10000.' unless cut.is_a?(Numeric) && cut.between?(1, 10_000)
-
+        cut = cut_height(request)
         views = pick(request, 'views', CORNERS, %w[front_right back_left]).map { |k| { name: CORNERS[k][0], kind: 'view', direction: CORNERS[k][1] } }
         flat = pick(request, 'elevations', SIDES, SIDES.keys).map { |k| { name: SIDES[k][0], kind: 'elevation', direction: SIDES[k][1] } }
-        wanted = pick(request, 'storeys', floors, floors.keys)
+        wanted = pick(request, 'storeys', floors, floors.keys) - over_top(request, floors, box)
         plans = wanted.sort_by { |n| floors[n] }.map do |n|
           { name: "MB #{n}"[0, 50], kind: 'plan', level: floors[n] + cut, crop: [[box[0] - EDGE, box[1] - EDGE], [box[3] + EDGE, box[4] + EDGE]] }
         end
@@ -39,7 +37,27 @@ module AISketchBridge
         all
       end
 
+      # Storeys whose plan would be cut above the house, such as a roof slab: the roof scene shows them.
+      def over_top(request, floors, box)
+        floors.select { |_, level| level + cut_height(request) >= box[5] }.keys
+      end
+
+      # Points from the middle of a box, seen along back with up on top: the height that shows them all in a picture of this
+      # width to height, and a tenth more.
+      def picture_height(points, back, up, ratio)
+        right = [up[1] * back[2] - up[2] * back[1], up[2] * back[0] - up[0] * back[2], up[0] * back[1] - up[1] * back[0]]
+        wide, high = [right, up].map { |axis| points.map { |p| p.zip(axis).sum { |a, b| a * b } }.minmax.then { |a, b| b - a } }
+        [high, wide / ratio].max * 1.1
+      end
+
       private
+
+      def cut_height(request)
+        cut = request['cut_height_mm'] || 1200
+        raise ArgumentError, 'cut_height_mm must be between 1 and 10000.' unless cut.is_a?(Numeric) && cut.between?(1, 10_000)
+
+        cut
+      end
 
       def pick(request, key, known, usual)
         list = request.key?(key) ? request[key] : usual
@@ -87,17 +105,21 @@ module AISketchBridge
 
     lows, highs = solids.map { |s| s[:box] }.then { |b| [b.map { |x| x[0, 3] }.transpose.map(&:min), b.map { |x| x[3, 3] }.transpose.map(&:max)] }
     list = SceneSet.list(request, floors, lows + highs)
+    hidden = { flat: validate_tags(model, request['hide_tags_2d']), deep: validate_tags(model, request['hide_tags_3d']) | model.layers.select { |l| l.name.start_with?('ANNO-') } }
     planes = model.entities.grep(Sketchup::SectionPlane).to_h { |s| [s.name, s] }
     # What is there already keeps its scene; only its cut faces are drawn again.
     old, fresh = list.partition { |v| model.pages[v[:name]] }
     taken = fresh.flat_map { |v| [v[:pair] && model.pages[v[:pair]] && v[:pair], v[:pair] && planes[v[:name]] && v[:name]] }.compact
     raise ArgumentError, "These names are in use already, by a scene or a section plane: #{taken.join(', ')}. Rename or delete them first." if taken.any?
 
+    bare = old.select { |v| v[:pair] && !planes[v[:name]] }.map { |v| v[:name] }
+    raise "These scenes lost their section: #{bare.join(', ')}. If Undo took it away, SketchUp cannot save this file any more: tell the user to close it without saving and open the copy or the last saved file." if bare.any?
+
     old = old.filter_map { |v| planes[v[:name]] if v[:pair] }
     fill = section_fill_of(request)
     pen = section_pen({ 'scale' => 100 }.merge(request.slice('scale', 'cut_line_mm')))
     names = fresh.flat_map { |v| [v[:name], v[:pair]].compact }
-    raise 'User declined in SketchUp.' unless confirm_edit("Make #{names.size} scenes of #{house || 'this model'}#{" and draw #{old.size} cuts again" if old.any?}?\n\n#{names.first(30).join("\n")}\n\nTo take a section away later, delete its scene and the section. Do not use Undo for it.")
+    raise 'User declined in SketchUp.' unless confirm_edit("Make #{names.size} scenes of #{house || 'this model'}#{" and draw #{old.size} cuts again" if old.any?}?\n\n#{names.first(30).join("\n")}\n\nTo take a section away later, delete its scene and the section. Do not use Undo for it: SketchUp could not save the file any more. A copy with the scenes is kept beside the file.")
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
@@ -111,7 +133,7 @@ module AISketchBridge
       old.each { |sp| redrawn[sp.name] = rebuild_section(model, sp, sp.get_attribute(SECTION_DICT, 'fill') || fill) }
       cuts.each do |v|
         origin, normal, crop = scene_cut(v, at)
-        v[:plane], v[:layer], v[:faces] = place_section(model, name: v[:name], kind: v[:kind], origin: origin, normal: normal, crop: crop, fill: fill, pen: pen)
+        v[:plane], v[:layer], v[:faces] = place_section(model, name: v[:name], kind: v[:kind], origin: origin, normal: normal, crop: crop, fill: fill, pen: pen, hide: hidden[:flat])
         # Its frame is seen only where the section is.
         v[:plane].layer = v[:layer]
       end
@@ -124,18 +146,33 @@ module AISketchBridge
       model.abort_operation
       raise
     end
-    (fresh - cuts).each do |v|
-      frame_box(model.active_view, { direction: v[:direction], up: v[:kind] == 'roof' ? [0, 1, 0] : [0, 0, 1], perspective: v[:kind] == 'view', fov: 35.0 }, box)
-      model.pages.add(v[:name])
+    tags = ->(page, kind) { hidden.values.flatten.uniq.each { |l| page.set_visibility(l, !hidden[kind].include?(l)) } }
+    look = { 'DisplaySectionPlanes' => false }
+    line = cuts.map { |v| v[:faces]['cut_line_mm'] }.compact.first
+    # The one in perspective first: it takes over the sky and ground on screen, the flat one goes without.
+    looks = { deep: -> { use_cut_style(model, line, '3D', look) }, flat: -> { use_cut_style(model, line, '2D', SceneSet::PAPER.merge('BackgroundColor' => Sketchup::Color.new(255, 255, 255))) } }
+    outside, flat = (fresh - cuts).partition { |v| v[:kind] == 'view' }
+    outside.each do |v|
+      frame_box(model.active_view, { direction: v[:direction], up: [0, 0, 1], perspective: true, fov: 35.0 }, box)
+      tags.call(model.pages.add(v[:name]), :deep)
     end
-    styles = cuts.map { |v| cut_scenes(model, v, box) }.compact.uniq
+    styles = fresh.size > outside.size ? %i[deep flat].map { |k| looks[k].call } : []
+    flat.each do |v|
+      up = v[:kind] == 'roof' ? Y_AXIS : Z_AXIS
+      back = Geom::Vector3d.new(*v[:direction])
+      frame_box(model.active_view, { direction: v[:direction], up: up.to_a, perspective: false }, box)
+      model.active_view.camera.height = seen_height(model.active_view, box, back, up)
+      tags.call(model.pages.add(v[:name]), :flat)
+    end
+    cuts.each { |v| cut_scenes(model, v, box, looks, tags) }
     first = fresh.first && model.pages[fresh.first[:name]]
     model.pages.selected_page = first if first
+    copy = copy_with_scenes(model)
     missing = (cuts.map { |v| v[:faces] } + redrawn.values).flat_map { |r| r['missing_hatch_materials'] || [] }.uniq
     { 'scenes' => names, 'cuts_drawn_again' => redrawn.keys, 'without_cut_faces' => (cuts.select { |v| v[:faces]['empty_cut'] }.map { |v| v[:name] } + redrawn.select { |_, r| r['empty_cut'] }.keys), 'missing_hatch_materials' => missing,
-      'style' => styles.first, 'paper_size_mm' => cuts.to_h { |v| [v[:name], crop_sizes(v[:plane])['paper_size_mm']] }, 'seams_hidden' => !model.layers[SEAM_TAG].nil?,
+      'plans_left_out_above_the_house' => SceneSet.over_top(request, floors, lows + highs), 'styles' => styles.map { |x| x['style'] }, 'style_warning' => styles.map { |x| x['style_warning'] }.compact.first, 'copy_with_scenes' => copy, 'paper_size_mm' => cuts.to_h { |v| [v[:name], crop_sizes(v[:plane])['paper_size_mm']] }, 'seams_hidden' => !model.layers[SEAM_TAG].nil?,
       'note' => 'MB plans, MĐ elevations, MC sections, PC perspectives; a name with - PC is the same cut in perspective. After the model changed, call it again: the scenes stay and their cuts are drawn again. ' \
-                'Tell the user to delete a section with its scenes, not to undo past this step: SketchUp 2025 may no longer save a file whose scene lost its section.' }
+                'Tell the user to delete a section with its scenes, not to undo past this step: after Undo SketchUp 2025 cannot save the file any more. Tell the user where copy_with_scenes is.' }
   end
 
   # Plane and crop of a plan or a section of the set, in the model.
@@ -152,30 +189,49 @@ module AISketchBridge
   end
 
   # The two scenes of a cut. Outside of the step that made it, as in create_section.
-  def self.cut_scenes(model, view, box)
+  def self.cut_scenes(model, view, box, looks, tags)
     sp = view[:plane]
     model.start_operation('Show Section', true, false, true)
     sp.activate
     show_only_tag(model, view[:layer].name)
     model.commit_operation
     aim_section(model, sp)
-    style = use_cut_style(model, view[:faces]['cut_line_mm'])['style']
-    options = model.rendering_options
-    if style && options['DisplaySectionPlanes']
-      options['DisplaySectionPlanes'] = false
-      model.styles.update_selected_style
-    end
+    looks[:flat].call
     flat = add_section_scene(model, view[:name], view[:layer], [])
-    _, normal = plane_of(sp)
-    from = view[:kind] == 'plan' ? SceneSet::FROM_ABOVE : normal.to_a.then { |x, y, _| [-x - 0.45 * y, -y + 0.45 * x, 0.35] }
-    shown = view[:kind] == 'plan' ? Geom::BoundingBox.new.add(box.min, Geom::Point3d.new(box.max.x, box.max.y, sp_height(sp))) : box
-    frame_box(model.active_view, { direction: from, up: [0, 0, 1], perspective: true, fov: 35.0 }, shown)
+    tags.call(flat, :flat)
+    looks[:deep].call
+    aim_deep(model.active_view, sp, box)
     deep = add_section_scene(model, view[:pair], view[:layer], [])
+    tags.call(deep, :deep)
     watch_section(model, sp, [flat, deep])
-    style
   end
 
-  def self.sp_height(plane)
-    plane_of(plane)[0].z
+  # Straight at the cut in perspective, near enough for the house to fill the picture.
+  def self.aim_deep(view, plane, box)
+    origin, normal = plane_of(plane)
+    back = normal.reverse.normalize
+    up = back.z.abs > 0.999 ? Y_AXIS : Z_AXIS
+    middle = box.center.project_to_plane([origin, normal])
+    away = seen_height(view, box, back, up) / (2 * Math.tan(35.0.degrees / 2))
+    camera = Sketchup::Camera.new(middle.offset(back, away), middle, up, true)
+    camera.fov = 35.0
+    view.camera = camera
+  end
+
+  # Height of a picture that shows the whole box from this direction, with a small edge.
+  def self.seen_height(view, box, back, up)
+    SceneSet.picture_height((0..7).map { |i| (box.corner(i) - box.center).to_a }, back.to_a, up.to_a, view.vpwidth.to_f / [view.vpheight, 1].max)
+  end
+
+  # A copy beside the model, made while its scenes and sections are whole: the way back when Undo has broken the file.
+  def self.copy_with_scenes(model)
+    folder = model.path.empty? ? File.join(Dir.home, '.ai_sketch_bridge') : File.dirname(model.path)
+    name = model.path.empty? ? 'Untitled' : File.basename(model.path, '.*')
+    path = File.join(folder, "#{name} - ban sao co scene.skp")
+    return unless model.save_copy(path)
+
+    (@scene_copies ||= {})[model.object_id] = path
+  rescue StandardError
+    nil
   end
 end
