@@ -131,6 +131,7 @@ module AISketchBridge
       'loose_geometry_at_root' => loose,
       'issues' => report,
       'clean' => report.values.all? { |r| r['count'].zero? } && loose.zero? && size_fails.zero? && off_plan.zero?,
+      'standard' => check_standard(model, parts).transform_values { |rows| { 'count' => rows.size, 'sample' => rows.first([limit, 10].min).map { |p| part_label(p) } } },
       'size_checks' => size_checks,
       'plan_check' => plan,
       'shapes' => shape_mix(parts.count { |p| !p[:nested] }, boxes),
@@ -144,6 +145,8 @@ module AISketchBridge
                 'Rebuild square-headed doors and windows with plan_door_window and arched ones with plan_arch_opening instead of placing bars by hand; parts inside a leaf are not measured. ' \
                 'molding_inside_wall_or_opening: a moulding or casing grouped inside a wall, door or window; keep it a group of its own. ' \
                 'unnamed_top_level: a top-level group with no name. ' \
+                'standard: how the model is organised, no fault in the shape and not part of clean. no_material_tag: no m_* tag, so a section cannot hatch it; no_name; no_storey: not inside a storey group; ' \
+                'colour_on_structure: a colour on walls, columns, beams or slabs, which belongs on a finish in front of them. Put right what you built yourself; in a file with a system of its own ask first. ' \
                 'size_checks: the approved sizes kept by save_project locked_sizes, measured again (pass, fail, unverified with a reason). ' \
                 'plan_check: every wall, column and opening built with create_walls, compared with the plan it was built from (null when there is none); a change the user wants goes through edit_openings or create_walls, which update the plan. moved_as_a_whole and deleted_as_a_whole name a house that was moved or removed as one: no fault, but tell the user. ' \
                 'gap_below and gap_above: a column or wall that stops 1–300 mm short of the part below or above it, measured on its faces. ' \
@@ -621,7 +624,7 @@ module AISketchBridge
           own.explode
         end
       end
-      missing << key if key && !key_material_name(model, key)
+      missing << key if key && !key_material_name(model, key) && HATCH_RULES.none? { |re, _| key.match?(re) }
       mat = section_fill_material(model, key, group_parts.first, fill, pen[:scale])
       grp.entities.grep(Sketchup::Face).each do |f|
         f.reverse! if f.normal.dot(normal).negative?

@@ -1,6 +1,6 @@
 module AISketchBridge
   # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-  %i[OPENING_TAG_RE FRAME_NAME_RE BAR_NAME_RE GLASS_NAME_RE MOLDING_NAME_RE HOST_TAG_RE LEAF_NAME_RE DEFAULT_DEF_RE ASSEMBLY_TOL_MM FRAME_REACH_MM ASSEMBLY_ISSUES].each { |c| remove_const(c) if const_defined?(c, false) }
+  %i[OPENING_TAG_RE FRAME_NAME_RE BAR_NAME_RE GLASS_NAME_RE MOLDING_NAME_RE HOST_TAG_RE LEAF_NAME_RE DEFAULT_DEF_RE ASSEMBLY_TOL_MM FRAME_REACH_MM ASSEMBLY_ISSUES BUILT_TAG_RE STOREY_NAME_RE].each { |c| remove_const(c) if const_defined?(c, false) }
   # Construction checks for doors and windows, and the structure of the model, used by check_model.
   # Both work from names and tags, so they are hints for the AI: each row says what to look at.
   OPENING_TAG_RE = /\A(A-DOOR|A-WINDOW|A-GLAZ|A-CURTWALL)/i
@@ -10,6 +10,8 @@ module AISketchBridge
   MOLDING_NAME_RE = /molding|moulding|casing|trim|cornice|phào|phao|nẹp|nep|chỉ tường/i
   HOST_TAG_RE = /\A(A-WALL|A-DOOR|A-WINDOW)/i
   LEAF_NAME_RE = /leaf|cánh|canh/i
+  BUILT_TAG_RE = /\A(A-(WALL|FINISH|DOOR|WINDOW|STAIR|RAILING)|S-)/i
+  STOREY_NAME_RE = /\A(L\d\d?|B\d|LVL-|ROOF|tầng|hầm|trệt|lửng|mái|sân thượng|storey|level|floor)/i
   DEFAULT_DEF_RE = /\A(Group|Component|Nhóm)\d*(#\d+)*\z/i
   ASSEMBLY_TOL_MM = 1.0
   FRAME_REACH_MM = 500.0 # a frame further off in depth belongs to another opening
@@ -27,9 +29,14 @@ module AISketchBridge
     "#{e.name} #{e.definition.name}"
   end
 
+  # What a part is: the nearest tag that says more than its material. A wall is an m_brick#1 inside an A-WALL.
   def self.part_tag_name(model, part)
-    tagged = part[:chain].reverse.find { |e| e.layer && e.layer != model.layers[0] }
-    tagged ? tagged.layer.name : ''
+    tags = part[:chain].reverse.map(&:layer).compact.reject { |l| l == model.layers[0] }.map(&:name)
+    tags.find { |n| !n.start_with?('m_') } || tags.first || ''
+  end
+
+  def self.part_material_tag(part)
+    part[:chain].reverse.map(&:layer).compact.map(&:name).find { |n| n.start_with?('m_') }
   end
 
   def self.world_box_mm(part)
@@ -125,6 +132,19 @@ module AISketchBridge
     around.reduce(part_own_name(part)) { |own, n| own.gsub(n, ' ') }
   end
 
+  # How the model is put together, not whether a part is wrong: what a section or a schedule would miss.
+  # A company file may have a system of its own, so it is told apart from the faults.
+  def self.check_standard(model, parts)
+    single = parts.reject { |p| p[:nested] }
+    named = ->(e) { !e.name.to_s.strip.empty? || e.definition.name !~ DEFAULT_DEF_RE }
+    built = ->(p) { part_tag_name(model, p) =~ BUILT_TAG_RE }
+    inside = ->(p) { p[:chain].any? { |e| e.is_a?(Sketchup::ComponentInstance) } }
+    { 'no_material_tag' => single.reject { |p| part_material_tag(p) || inside.(p) },
+      'no_name' => single.reject { |p| named.(p[:entity]) || inside.(p) },
+      'no_storey' => single.select { |p| built.(p) && p[:chain].none? { |e| e.layer&.name.to_s.start_with?('LVL-') || e.name =~ STOREY_NAME_RE } },
+      'colour_on_structure' => single.select { |p| part_tag_name(model, p) =~ /\AS-(BEAM|COLUMN|SLAB)|\AA-WALL\z/ && p[:chain].any?(&:material) } }
+  end
+
   # Structure: mouldings kept apart from walls and openings, and parts carrying real names.
   def self.check_structure(model, parts)
     found = Hash.new { |h, k| h[k] = [] }
@@ -185,7 +205,8 @@ module AISketchBridge
       # The posts of a truss are members too: their ends are checked by bar_end_open.
       standing = s[:tag] =~ /COLUMN|COL\b|A-WALL/i || (s[:own_name] =~ CONTACT_NAME_RE && s[:tag] !~ /S-BEAM/i)
       next [] unless standing || s[:tag] =~ CONTACT_TAG_RE
-      next [] if Joints.railing?(s)
+      # Tiles that end half way up a wall are meant to.
+      next [] if Joints.railing?(s) || s[:tag] =~ /A-FINISH/i
 
       lo = s[:lo]
       hi = s[:hi]
@@ -232,7 +253,7 @@ module AISketchBridge
       budget -= tris.sum { |f| f[:tris].size }
       holder = part[:chain].reverse.find(&:material)
       { i: i, name: part_names(part), own_name: part_own_name(part), tag: part_tag_name(model, part),
-        material: holder ? holder.material.name : '', lo: lo, hi: hi, faces: tris, approx: approx }
+        material: [holder&.material&.name, part_material_tag(part)].compact.join(' '), lo: lo, hi: hi, faces: tris, approx: approx }
     end
   end
 

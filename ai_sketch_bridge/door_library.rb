@@ -288,6 +288,28 @@ module AISketchBridge
         { origin: [ox + ax * u - ay * back, oy + ay * u + ax * back, oz + opening[:sill]], x_axis: front ? [ax, ay] : [-ax, -ay] }
       end
 
+      # Where a unit stands in a wall that is finished already: on the floor that runs through its opening, and as deep as
+      # the wall with its tiles. finishes: [{ kind: 'floor' or 'wall', corners: [[x, y, z], ...] }] in world mm.
+      # Returns { flat: the wall with its finish, lift: mm the floor lies above the sill }.
+      def seat(wall, opening, finishes)
+        ox, oy, oz = wall[:origin]
+        ax, ay = wall[:along]
+        lift = front = back = 0.0
+        finishes.each do |f|
+          u, d, z = f[:corners].map { |x, y, h| [(x - ox) * ax + (y - oy) * ay, (y - oy) * ax - (x - ox) * ay, h - oz] }.transpose.map(&:minmax)
+          if f[:kind] == 'floor'
+            next unless opening[:kind] == 'door' && opening[:shape] != 'round' && u[0] < opening[:to] - 20 && u[1] > opening[:from] + 20 && d[0] < wall[:thickness] - 1 && d[1] > 1
+
+            up = z[1] - opening[:sill]
+            lift = [lift, up].max if up.between?(0.5, 150) && z[0] <= opening[:sill] + 1
+          elsif u[0] < opening[:to] + 30 && u[1] > opening[:from] - 30 && z[0] < opening[:head] - 100 && z[1] > opening[:sill] + 100
+            front = [front, -d[0]].max if d[1].abs <= 1 && d[0] > -100
+            back = [back, d[1] - wall[:thickness]].max if (d[0] - wall[:thickness]).abs <= 1 && d[1] < wall[:thickness] + 100
+          end
+        end
+        { flat: wall.merge(origin: [ox + ay * front, oy - ax * front, oz], thickness: wall[:thickness] + front + back), lift: lift }
+      end
+
       # Left jamb of a new opening with its middle near u: on whole centimetres from the start of the
       # wall, and clear of both ends. Nil when the wall is too short.
       def jamb_near(wall, u, width, margin = 50)

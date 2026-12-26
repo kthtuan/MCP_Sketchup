@@ -220,6 +220,9 @@ module AISketchBridge
     end
   end
 
+  remove_const(:MADE_OF) if const_defined?(:MADE_OF, false)
+  MADE_OF = { 'wall' => 'm_brick#1', 'column' => 'm_concrete#1', 'beam' => 'm_concrete#1', 'slab' => 'm_concrete#1' }.freeze
+
   def self.create_walls(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
     ensure_root_editing_context(model)
@@ -230,7 +233,7 @@ module AISketchBridge
       raise ArgumentError, 'origin_mm must be [x, y] in mm.'
     end
     plan = WallPlan.read(request['parts'], request['storeys'], request['defaults'], origin, fit: request['fit'])
-    specs = structure_specs(plan[:bodies], parent, request)
+    specs = structure_specs(plan[:bodies], parent, request, material_tags(model))
 
     # Two versions of one wall in one place are never wanted: say so instead of drawing over it.
     # Everything is measured in the axes of the parent group, so a house that was moved or turned stays its own frame.
@@ -260,10 +263,12 @@ module AISketchBridge
     in_house = path_transform(model, parent.first(1)).inverse * frame
     model.start_operation(sorts.keys == ['wall'] ? 'Create Walls' : 'Create Structure', true)
     begin
+      structure_tags(model, specs)
       specs.group_by { |_, _, path| path }.each do |path, list|
         target = resolve_parent_path_entities(model, path)
         list.each { |b, spec, _| made << [b, extrude_group(model, target, spec, []), spec] }
       end
+      tag_storeys(model, specs)
       PlanCheck.remember(model, made.map { |b, group, spec| structure_entry(b, group, spec, parent.first, origin, in_house) })
       model.commit_operation
     rescue StandardError
@@ -289,11 +294,13 @@ module AISketchBridge
   end
 
   # What each body of a WallPlan is drawn from: [body, extrusion spec, group path]. request may name other tags and materials.
-  def self.structure_specs(bodies, parent, request = {})
+  # storey group > group of the kind (A-WALL) > the part, tagged with what it is made of, which gives the hatch of a section.
+  # made_of: { 'wall' => 'm_brick#1', ... } as material_tags gives it for the open file.
+  def self.structure_specs(bodies, parent, request = {}, made_of = MADE_OF)
     tags = { 'wall' => 'A-WALL', 'column' => 'S-COLUMN', 'beam' => 'S-BEAM', 'slab' => 'S-SLAB' }.to_h { |type, tag| [type, request["#{type}_tag"] || tag] }
     problems = []
     specs = bodies.map do |b|
-      profile = { 'name' => b[:id], 'plane' => b[:plane], 'origin_mm' => b[:origin], 'points_mm' => b[:outer], 'holes_mm' => b[:holes], 'depth_mm' => b[:depth], 'tag' => tags[b[:type]] }
+      profile = { 'name' => b[:id], 'plane' => b[:plane], 'origin_mm' => b[:origin], 'points_mm' => b[:outer], 'holes_mm' => b[:holes], 'depth_mm' => b[:depth], 'tag' => made_of[b[:type]] }
       profile['material'] = request["#{b[:type]}_material"] if request["#{b[:type]}_material"]
       path = validate_parent_path(nil, parent + [b[:level], tags[b[:type]]])
       [b, extrusion_spec(profile), path]
@@ -304,6 +311,30 @@ module AISketchBridge
     raise ArgumentError, "Nothing was drawn. Correct these first: #{problems.first(20).join(' ')}" if problems.any?
 
     specs
+  end
+
+  # The m_* tags of the open file for brick and concrete; a company template may number them otherwise.
+  def self.material_tags(model)
+    names = model.layers.map(&:name)
+    MADE_OF.transform_values { |tag| names.include?(tag) ? tag : names.select { |n| n.start_with?(tag[/\A[^#]+/]) }.min || tag }
+  end
+
+  # The groups of the kinds take the tag of their name when they are made, so a new file needs these tags first.
+  def self.structure_tags(model, specs)
+    specs.map { |_, _, path| path.last }.uniq.each { |kind| model.layers[kind] || model.layers.add(kind) }
+  end
+
+  # A storey group is filtered by its own tag: LVL-01, or LVL- and the name the user gave the storey.
+  def self.tag_storeys(model, specs)
+    specs.map { |_, _, path| path[0..-2] }.uniq.each do |path|
+      group = path.reduce(nil) do |held, seg|
+        (held ? held.definition.entities : model.entities).grep(Sketchup::Group).find { |g| g.name == seg } || break
+      end
+      next unless group && (group.layer.nil? || group.layer == model.layers[0])
+
+      name = path.last.start_with?('LVL-') ? path.last : "LVL-#{path.last}"
+      group.layer = model.layers[name] || model.layers.add(name)
+    end
   end
 
   # The row PlanCheck keeps for a part that was drawn.

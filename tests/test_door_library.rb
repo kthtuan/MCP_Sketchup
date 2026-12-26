@@ -253,6 +253,15 @@ check('a type on the floor is planned without a sill, unless asked for', L.plan_
 south = { origin: [0, 0, 0], along: [1, 0], length: 6000, thickness: 200 }
 north = { origin: [0, 5000, 0], along: [1, 0], length: 6000, thickness: 200 }
 opening = { from: 1000.0, to: 1900.0, sill: 500.0, head: 2000.0 }
+tiles = ->(kind, x0, x1, y0, y1, z0, z1) { { kind: kind, corners: [x0, x1].product([y0, y1], [z0, z1]) } }
+door = { from: 1000, to: 1900, sill: 0, head: 2200, kind: 'door' }
+bare = { origin: [0, 5000, 0], along: [1, 0], length: 6000, height: 3000, thickness: 100 }
+done = [tiles.('floor', 1000, 1900, 5000, 5100, 0, 10), tiles.('floor', 0, 6000, 5100, 9000, 0, 10), tiles.('wall', 0, 6000, 5100, 5112, 10, 2400), tiles.('wall', 3000, 6000, 4990, 5000, 10, 2400)]
+sat = L.seat(bare, door, done)
+check('a door stands on the floor that runs through it and is as deep as the wall with its tiles', sat == { flat: bare.merge(origin: [0.0, 5000.0, 0], thickness: 112.0), lift: 10.0 })
+check('tiles in front move the front of the unit', L.seat(bare, door, [tiles.('wall', 0, 6000, 4990, 5000, 10, 2400)])[:flat].values_at(:origin, :thickness) == [[0.0, 4990.0, 0], 110.0])
+check('a floor beside the wall lifts nothing', L.seat(bare, door, [done[1]])[:lift].zero?)
+check('a window is not lifted', L.seat(bare, door.merge(kind: 'window', sill: 5), done)[:lift].zero?)
 check('front outside: the left jamb on the front face', L.place(south, opening, 1) == { origin: [1000, 0, 500], x_axis: [1, 0] })
 check('back outside: the other jamb on the back face', close(L.place(north, opening, -1).values, [[1900, 5200, 500], [-1, 0]]))
 east = { origin: [6000, 0, 0], along: [0, 1], length: 5000, thickness: 200 }

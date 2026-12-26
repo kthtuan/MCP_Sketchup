@@ -67,7 +67,20 @@ module AISketchBridge
                            height: wall[:height], thickness: wall[:thickness].to_mm } }
       end
     end
-    { nodes: nodes, walls: walls, doors: doors }
+    { nodes: nodes, walls: walls, doors: doors, finishes: door_finishes(nodes) }
+  end
+
+  # Floors and wall finishes, as eight corners in world mm: a unit stands on the one and is as deep as the other.
+  def self.door_finishes(nodes)
+    nodes.filter_map do |entity, parent_tr|
+      holder = entity.parent
+      group = holder.is_a?(Sketchup::ComponentDefinition) && holder.instances.first
+      kind = group && [group.layer&.name, group.name].compact.find { |n| n =~ /\AA-FINISH-(FLOOR|WALL)/i }
+      next unless kind
+
+      tr = parent_tr * entity.transformation
+      { kind: kind =~ /FLOOR/i ? 'floor' : 'wall', corners: (0..7).map { |i| entity.definition.bounds.corner(i).transform(tr).to_a.map(&:to_mm) } }
+    end
   end
 
   def self.door_record(definition)
@@ -113,12 +126,12 @@ module AISketchBridge
               else
                 DoorLibrary.outward(wall[:flat], door_centre(scene, wall))
               end
-    { wall: wall, opening: opening, kind: opening[:kind], door: door, outward: outward }
+    { wall: wall, finishes: scene[:finishes], opening: opening, kind: opening[:kind], door: door, outward: outward }
   end
 
   # A target for an opening that is cut together with the unit.
   def self.door_new_target(scene, wall, opening)
-    { wall: wall, opening: opening, kind: opening[:kind], door: nil, new: true, outward: DoorLibrary.outward(wall[:flat], door_centre(scene, wall)) }
+    { wall: wall, finishes: scene[:finishes], opening: opening, kind: opening[:kind], door: nil, new: true, outward: DoorLibrary.outward(wall[:flat], door_centre(scene, wall)) }
   end
 
   # selected: what counts as the selection, when it was noted before a group was closed.
@@ -200,7 +213,9 @@ module AISketchBridge
       o = WallOpenings.adjusted(o, *change, base)
       o = WallOpenings.refined(o, base) || o
       target[:opening] = o
-      thickness = target[:wall][:flat][:thickness]
+      seat = target[:seat] = DoorLibrary.seat(target[:wall][:flat], o, target[:finishes] || [])
+      thickness = seat[:flat][:thickness]
+      lift = seat[:lift]
       floor = o[:kind] == 'door'
     else
       s = target[:door][:stand] ||= door_stand(target[:door])
@@ -209,7 +224,7 @@ module AISketchBridge
       thickness = old['wall_mm']
       floor = old['at_floor'] == true && o[:shape] != 'round'
     end
-    target[:spec] = DoorLibrary.spec(type, o[:to] - o[:from], o[:head] - o[:sill], thickness, settings, floor, WallOpenings.shape_row(o))
+    target[:spec] = DoorLibrary.spec(type, o[:to] - o[:from], o[:head] - o[:sill] - lift.to_f, thickness, settings, floor, WallOpenings.shape_row(o))
   end
 
   # Walls whose outline has to change before the units go in: an opening is new, got another size or
@@ -509,7 +524,7 @@ module AISketchBridge
     tag = map[tag] || tag
     door = target[:door]
     world = if target[:wall]
-              at = DoorLibrary.place(target[:wall][:flat], target[:opening], target[:outward])
+              at = DoorLibrary.place(target[:seat][:flat], target[:opening].merge(sill: target[:opening][:sill] + target[:seat][:lift]), target[:outward])
               door_transformation(at[:origin], at[:x_axis])
             else
               s = door[:stand]
@@ -542,7 +557,7 @@ module AISketchBridge
     entity = wall[:entity]
     holder = entity.parent
     beside = holder.is_a?(Sketchup::ComponentDefinition) && holder.instances.first
-    unless beside && (beside.name == entity.layer.name || beside.name =~ /\AA-WALL/i)
+    unless beside && (beside.name == entity.layer.name || (beside.layer && beside.name == beside.layer.name && beside.name !~ /\A(LVL-|m_)/) || beside.name =~ /\AA-WALL/i)
       return [entity.parent.entities, wall[:parent_tr]]
     end
 
