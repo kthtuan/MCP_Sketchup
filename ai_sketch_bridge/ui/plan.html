@@ -648,8 +648,8 @@ id('build').onclick = function () {
   if (inSketchUp) { say('Đang dựng...'); clearTimeout(waiting); return sketchup.build(JSON.stringify(doc), ''); }
   id('look').hidden = !id('look').hidden; draw();
 };
-function whole() {
-  var all = doc.parts.filter(here), W = cv.clientWidth, H = cv.clientHeight; if (!all.length) all = [underBox() || { x_from: 0, x_to: 8000, y_from: 0, y_to: 6000 }];
+function whole(list) {
+  var all = (Array.isArray(list) ? list : doc.parts).filter(here), W = cv.clientWidth, H = cv.clientHeight; if (!all.length) all = [underBox() || { x_from: 0, x_to: 8000, y_from: 0, y_to: 6000 }];
   var x0 = Math.min.apply(0, all.map(function (p) { return p.x_from; })), x1 = Math.max.apply(0, all.map(function (p) { return p.x_to; })), y0 = Math.min.apply(0, all.map(function (p) { return p.y_from; })), y1 = Math.max.apply(0, all.map(function (p) { return p.y_to; }));
   view.s = Math.min((W - 170) / (x1 - x0), (H - 170) / (y1 - y0)); view.x = (x0 + x1) / 2 - W / 2 / view.s; view.y = (y0 + y1) / 2 + H / 2 / view.s; draw();
 }
@@ -917,13 +917,14 @@ function follow(data) {
 function propose(data) {
   offer = data; picked = null; start = null;
   var first = data.doc.parts.find(function (p) { return data.added.concat(data.changed).indexOf(p.id) >= 0; }) || (data.underlays && { storey: data.underlays[0] }); if (first && doc.storeys.some(function (s) { return s.storey === first.storey; })) floor = first.storey;
-  bars(); side(); draw(); say((data.title ? 'Đã đọc xong' : 'AI đề xuất thay đổi') + ', xem nét đứt trên bản vẽ.');
+  bars(); side(); if (data.added.length > 20) whole(data.doc.parts); else draw(); say((data.title ? 'Đã đọc xong' : 'AI đề xuất thay đổi') + ', xem nét đứt trên bản vẽ.');
 }
 function take(data) {
   var had = {}; doc.parts.forEach(function (p) { had[p.id] = 1; });
   var more = data.doc.parts.filter(function (p) { return !had[p.id]; }); if (more.length && !more.some(here)) floor = more[0].storey;
   keep(); offer = null; doc = ready(data.doc); start = null; id('typed').hidden = true;
   if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (s) { return s.storey === floor; })) floor = doc.storeys[0].storey;
+  if (more.length > 20) whole();
   fetchAll(); bars(); if (data.built) { side(); draw(); say('AI vừa sửa bản vẽ. Hoàn tác để lấy lại bản trước.'); } else { say('Đã nhận đề xuất.'); changed(); }
 }
 function takeTypes(types) { keep(); doc.types = types; doc = ready(doc); bars(); changed(); }

@@ -411,6 +411,23 @@ r = R.recognise(sheet.doc)
 said = r['check'].grep(/drawn dashed/)
 check('dashed walls are not read but said', r['counts']['wall'] == 6 && said.size == 1 && said[0].start_with?('2 pieces') && said[0].include?('x 1000..1300 y 7000..9600'), [r['counts'], r['check']].inspect)
 
+# Windows in front of the facade, with no wall on their line, and one whose frame reaches 50 mm into its wall.
+sheet = Sheet.new
+draw(sheet)
+frame = ->(x0, y0, x1, y1) { sheet.poly('KINH', [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]); sheet.line('KINH', x0, (y0 + y1) / 2.0, x1, (y0 + y1) / 2.0) }
+frame.(1000, -700, 3200, -550)
+frame.(5000, -700, 7200, -550)
+(0..6).each { |i| sheet.line('BAC', 4500, 6000 + i * 150, 6500, 6000 + i * 150) }
+r = R.recognise(sheet.doc)
+said = r['check'].grep(/window frames/)
+check('windows that stand in no wall are said, steps are not', said.size == 1 && said[0].start_with?('2 window') && said[0].include?('x 1000..3200 y -700..-550') && r['counts']['window'] == 3, [r['counts'], r['check']].inspect)
+sheet = Sheet.new
+[[0, 0, 200, 3000], [0, 5200, 200, 8000], [200, 0, 6000, 200], [200, 7800, 6000, 8000], [5800, 200, 6000, 7800]].each { |a, b, c, d| sheet.poly('TUONG', [[a, b], [c, b], [c, d], [a, d]]) }
+sheet.poly('KINH', [[0, 2950], [150, 2950], [150, 5250], [0, 5250]])
+sheet.line('KINH', 75, 2950, 75, 5250)
+r = R.recognise(sheet.doc)
+check('a frame that reaches into the wall is a window', rects(r, 'window').any? { |b| close?(b[2, 2], [3000, 5200]) }, r['parts'].inspect)
+
 # More parts than one answer holds.
 sheet = Sheet.new
 (0..15).each { |i| sheet.poly('TUONG', [[0, i * 2000], [30_200, i * 2000], [30_200, i * 2000 + 200], [0, i * 2000 + 200]]) }

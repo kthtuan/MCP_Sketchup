@@ -138,7 +138,8 @@ Dir.mktmpdir do |dir|
   out = U.outlines(loose)
   check('loose edges of a DWG become an outline again') { out.map { |e| [e[:type], e[:layer]] } == [%w[POLYLINE COT], %w[LINE COT], %w[LINE TUONG]] && out[0][:pts] == [[0, 0], [200, 0], [200, 400], [0, 400]] }
   check('what was unclear is said in Vietnamese') { U.said('Openings read from unclear lines: D1, S2.', 'D1' => 'D7') == 'Cửa đọc từ nét chưa rõ: D7, S2.' }
-  check('dashed walls too') { U.said('2 pieces of wall are drawn dashed and were not read: x 10..20 y -5..9; x 1..2 y 3..4. Ask the user.') == '2 đoạn tường, vách vẽ nét đứt chưa đọc, đoạn đầu ở x 10..20 y -5..9. Có thể là vách của tầng trên.' }
+  check('dashed walls too') { U.said('2 pieces of wall are drawn dashed and were not read: x 10..20 y -5..9; x 1..2 y 3..4. Ask the user.') == '2 đoạn tường, vách vẽ nét đứt chưa đọc, đoạn dài nhất ở x 10..20 y -5..9. Có thể là vách của tầng trên.' }
+  check('and windows without a wall') { U.said('4 window frames stand in no wall and were not read: x 10..20 y -5..9; x 1..2 y 3..4. Show them.') == '4 cửa sổ nằm ngoài tường nên chưa đọc, cái đầu ở x 10..20 y -5..9. Cần vẽ đoạn tường chứa nó.' }
   check('other notes stay with the AI') { U.said('Heights, sills and head heights are not in a floor plan.').nil? }
   raises('other files are refused', 'DXF, DWG') { U.open(nil, File.join(dir, 'a.txt')) }
   raises('a missing file is named', 'mat.png') { U.open(nil, File.join(dir, 'mat.png')) }

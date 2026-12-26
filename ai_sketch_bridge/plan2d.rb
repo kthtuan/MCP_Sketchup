@@ -322,7 +322,7 @@ module AISketchBridge
           r = reads[item['storey']]
           [{ 'door' => { 'height_mm' => r['door_height_mm'] }, 'window' => { 'height_mm' => r['window_height_mm'], 'base_mm' => r['window_sill_mm'] } }, r['layer_roles']]
         end
-        add, merged, _, left_out, unclear = parts_under(model, doc, doc['under'].select { |u| reads[u['storey']] }, nil, sizes)
+        add, merged, _, left_out, _, unclear = parts_under(model, doc, doc['under'].select { |u| reads[u['storey']] }, nil, sizes)
         ops = ops.merge('underlays' => ops['underlays'].map { |u| u.reject { |k, _| k == 'read' } }, 'add' => Array(ops['add']) + add)
         ids = add.map { |p| p['id'] }
         [ops, merged, did.merge('added' => did['added'] + ids, 'read' => counts(add), 'left_out' => left_out, 'check' => unclear.first(30))]
@@ -493,15 +493,18 @@ module AISketchBridge
       end
 
       # What the drawings under some storeys show, fitted into doc: [parts, doc with them, what was added, ids that would
-      # not fit, notes]. sizes_of gives for an underlay the heights of its doors and windows and the roles of its layers.
+      # not fit, notes for the panel, notes for an AI client]. sizes_of gives for an underlay the heights of its doors and windows and the roles of its layers.
       def parts_under(model, doc, items, region, sizes_of)
         add = []
         unclear = []
+        full = []
         failed = {}
         items.sort_by { |u| u['storey'] }.each do |item|
-          more, notes = Underlay.walls(model, item, doc.merge('parts' => doc['parts'] + add), region, *sizes_of.(item))
+          more, notes, all = Underlay.walls(model, item, doc.merge('parts' => doc['parts'] + add), region, *sizes_of.(item))
           add += more
-          unclear += notes.map { |t| items.size > 1 ? "Tầng #{item['storey']}: #{t}" : t }
+          name = items.size > 1 ? "Tầng #{item['storey']}: " : ''
+          unclear += notes.map { |t| name + t }
+          full += all.map { |t| name + t }
         rescue ArgumentError => e
           raise if items.size == 1
 
@@ -509,7 +512,7 @@ module AISketchBridge
         end
         raise ArgumentError, failed.map { |n, why| "Tầng #{n}: #{why}" }.join(' ') if add.empty?
 
-        unclear = failed.map { |n, why| "Tầng #{n} chưa đọc được: #{why}" } + unclear
+        unclear = failed.map { |n, why| "Tầng #{n} chưa đọc được: #{why}" }.tap { |list| full = list + full } + unclear
         left_out = []
         begin
           merged, did = PlanEdit.merge(doc, { 'add' => add })
@@ -524,7 +527,7 @@ module AISketchBridge
           raise if add.empty?
           retry
         end
-        [add, merged, did, left_out, unclear]
+        [add, merged, did, left_out, unclear, full]
       end
 
       # ---- the types of the company: one .json file, on a shared drive if they like

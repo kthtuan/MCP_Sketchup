@@ -26,7 +26,8 @@ module AISketchBridge
       /\AWalls that touch nothing, possibly furniture or a fence: (.+)\.\z/ => 'Tường không nối với đâu, có thể là đồ đạc: \1.',
       /\A(\d+) curved wall lines.*/m => 'Có \1 nét tường cong chưa đọc được.',
       /\AAbout ([\d.]+) m of wall lines run at another angle.*/m => 'Khoảng \1 m nét tường xiên chưa đọc được.',
-      /\A(\d+) pieces of wall are drawn dashed and were not read: ([^;.]+(?:\.\.[^;.]+)*).*/m => '\1 đoạn tường, vách vẽ nét đứt chưa đọc, đoạn đầu ở \2. Có thể là vách của tầng trên.',
+      /\A(\d+) pieces of wall are drawn dashed and were not read: ([^;.]+(?:\.\.[^;.]+)*).*/m => '\1 đoạn tường, vách vẽ nét đứt chưa đọc, đoạn dài nhất ở \2. Có thể là vách của tầng trên.',
+      /\A(\d+) window frames stand in no wall and were not read: ([^;.]+(?:\.\.[^;.]+)*).*/m => '\1 cửa sổ nằm ngoài tường nên chưa đọc, cái đầu ở \2. Cần vẽ đoạn tường chứa nó.',
       /\ANo layer name says wall\..*were used: (.+)\. Confirm.*/m => 'Không lớp nào mang tên tường, đã lấy lớp \1.',
       /\AOnly the first (\d+) parts.*/m => 'Chỉ đọc \1 cấu kiện đầu. Phóng to vào một mặt bằng rồi đọc lại.'
     }.freeze
@@ -277,7 +278,7 @@ module AISketchBridge
         [kept, notes]
       end
 
-      # What PlanReader finds, as changes for PlanEdit. sizes: heights of doors and windows, which no plan shows.
+      # What PlanReader finds, as changes for PlanEdit, with what to check as the panel says it and in full for AI clients. sizes: heights of doors and windows, which no plan shows.
       def walls(model, item, plan, region, sizes, roles = nil)
         doc = drawing(model, path_of(item['path']))
         x, y, mm = item.values_at('x', 'y', 'mm').map(&:to_f)
@@ -299,7 +300,7 @@ module AISketchBridge
         raise ArgumentError, 'Phần đang nhìn không có tường hay cửa nào mới.' if add.empty?
 
         add, tight = keep_ends(add)
-        [add, tight + found['check'].filter_map { |t| said(t, ids) }]
+        [add, tight + found['check'].filter_map { |t| said(t, ids) }, tight + found['check'].map { |t| renamed(t, ids) }]
       end
 
       # Only what is not on the sheet yet, under ids that are free.
@@ -330,7 +331,11 @@ module AISketchBridge
 
       def said(text, ids = {})
         rule = CHECKS.find { |from, _| text.match?(from) }
-        rule && text.sub(*rule).gsub(/\b(?:F\d+_)?[WDSC]\d+\b/) { |id| ids[id] || id }
+        rule && renamed(text.sub(*rule), ids)
+      end
+
+      def renamed(text, ids)
+        text.gsub(/\b(?:F\d+_)?[WDSC]\d+\b/) { |id| ids[id] || id }
       end
 
       private
