@@ -30,7 +30,9 @@ module AISketchBridge
         problems = []
         doors = {}
         rooms.each { |r| attempt(r, problems) { room(r, solids, floors, doors, out) } }
-        faces.each { |f| attempt(f, problems) { face(f, solids, floors, out, faces) } }
+        # Front and back sheets fit themselves to those of the sides, so these come first.
+        first = faces.select { |f| f.is_a?(Hash) && f['whole'] && %w[left right].include?(f['side']) }
+        (first + faces.reject { |f| first.any? { |g| g.equal?(f) } }).each { |f| attempt(f, problems) { face(f, solids, floors, out) } }
         twice = out[:pieces].map { |p| p[:name] }.tally.select { |_, n| n > 1 }.keys
         problems << "These names come twice, give other ids: #{twice.first(10).join(', ')}." if twice.any?
         raise ArgumentError, "Nothing was drawn. Correct these first: #{problems.first(20).join(' ')}" if problems.any?
@@ -152,13 +154,9 @@ module AISketchBridge
         open = 'the room is not closed by walls. Give points_mm, its outline as the user sees it.'
         raise ArgumentError, open unless within?(edge, *at)
 
-        xs, ys = [0, 1].map { |k| ticks(boxes.flat_map { |b| b.values_at(k, k + 2) }, edge.values_at(k, k + 2)) }
-        blocked = Array.new(xs.size - 1) { Array.new(ys.size - 1, false) }
-        boxes.each { |b| span(xs, b[0], b[2]).each { |i| span(ys, b[1], b[3]).each { |j| blocked[i][j] = true } } }
+        xs, ys, blocked = plan_grid(boxes, edge)
         cell = [[xs, at[0]], [ys, at[1]]].map { |list, v| (list.index { |t| t > v } || list.size - 1) - 1 }
-        column = xs.each_cons(2).to_a.each_with_index.to_h { |(a, b), i| [(a + b) / 2.0, i] }
-        row = ys.each_cons(2).to_a.each_with_index.to_h { |(a, b), j| [(a + b) / 2.0, j] }
-        found = regions(xs, ys, cell) { |x, y| !blocked[column[x]][row[y]] }
+        found = regions(xs, ys, cell) { |x, y| !blocked.(x, y) }
         raise ArgumentError, open if found.empty? || found[0][:outer].any? { |x, y| x < around[0] || y < around[1] || x > around[2] || y > around[3] }
 
         found
@@ -277,7 +275,7 @@ module AISketchBridge
         raise ArgumentError, 'no wall was found to put the finish on.' if n.zero?
       end
 
-      def face(f, solids, floors, out, all)
+      def face(f, solids, floors, out)
         known!(f, FACE_KEYS, 'the face')
         level, base = level!(f, floors)
         tag = tag!(f['kind'])
@@ -291,18 +289,30 @@ module AISketchBridge
         at = wall[:box][way.positive? ? axis + 3 : axis]
         start = wall[:box][along]
         flush = f['whole'] ? flush_with(at, axis, way, base, solids, floors) : [wall]
-        ends = whole_ends(flush.map { |s| s[:box] }, f, along, solids, all) if f['whole']
+        others = solids.reject { |s| flush.any? { |b| b[:id] == s[:id] && b[:type] == s[:type] } }
+        air = nil
+        if f['whole']
+          if along.zero?
+            carry, stop = corners_with(out[:sheets] || [], at, way, thick)
+            flush += carry
+            others += stop
+          end
+          standing = solids.select { |s| %w[wall column].include?(s[:type]) && s[:box][2] <= base + 100 && s[:box][5] >= base + STANDS }
+          air = air_before(wall, standing, along, at + way * 5) if standing.any?
+          ends = [flush.map { |s| s[:box][along] }.min, flush.map { |s| s[:box][along + 3] }.max]
+        end
         from = f['from_mm'] ? number!(f['from_mm'], 'from_mm', -1000..1_000_000) : (ends ? ends[0] - start : 0.0)
         to = f['to_mm'] ? number!(f['to_mm'], 'to_mm', 0..1_001_000) : (ends ? ends[1] : wall[:box][along + 3]) - start
-        low = base + (f['base_mm'] ? number!(f['base_mm'], 'base_mm', -5000..50_000) : wall[:box][2] - base)
+        low = base + (f['base_mm'] ? number!(f['base_mm'], 'base_mm', -5000..50_000) : (f['whole'] ? 0.0 : wall[:box][2] - base))
         high = f['height_mm'] ? low + number!(f['height_mm'], 'height_mm', 20..50_000) : flush.map { |s| s[:box][5] }.max
-        made = panel(along, at, way, start + from, start + to, low, high, thick, flush, solids.reject { |s| flush.any? { |b| b[:id] == s[:id] && b[:type] == s[:type] } })
+        made = panel(along, at, way, start + from, start + to, low, high, thick, flush, others, air)
         made.select! { |p| overlap?([p[:at][along], p[:at][2], p[:at][along] + p[:outer].map(&:first).max, p[:at][2] + p[:outer].map(&:last).max], wall[:box].values_at(along, 2, along + 3, 5)) } if f['whole']
         raise ArgumentError, 'nothing of this face is free.' if made.empty?
 
         made.each_with_index do |p, i|
           out[:pieces] << p.merge(name: "#{f['id']}#{".#{i + 1}" if i.positive?}", layer: 'walls', storey: level, tag: tag, material: f['material'])
         end
+        out[:sheets] = (out[:sheets] || []) + made if f['whole'] && along == 1
         out[:rooms] << { 'id' => f['id'], 'storey' => level, 'walls_m2' => m2(made.sum { |p| p[:area] }) }
       end
 
@@ -330,27 +340,59 @@ module AISketchBridge
         parts.map { |s| s[:box][5] > over ? s.merge(box: s[:box][0, 5] + [over]) : s }
       end
 
-      # From where to where the sheet over a whole side runs. Where the sheet of the next side starts, one of them has to
-      # give way: front and back run past an outer corner and stop short in an inner one.
-      def whole_ends(boxes, f, along, solids, all)
-        low, high = boxes.map { |b| b[along] }.min, boxes.map { |b| b[along + 3] }.max
-        return [low, high] unless along.zero?
+      # A whole side of the house has the open air before it. A wall of a closed court has not: then all of it counts.
+      # Returns { stops: where walls and columns begin and end along the face, free: whether a spot along it is outside }.
+      def air_before(wall, standing, along, across)
+        ground = outside(standing) or return
+        free = ->(u) { free?(ground, *(along.zero? ? [u, across] : [across, u])) }
+        stops = standing.flat_map { |s| s[:box].values_at(along, along + 3) }
+        middles = ticks(stops, wall[:box].values_at(along, along + 3)).each_cons(2).map { |a, b| (a + b) / 2.0 }
+        middles.any?(&free) ? { stops: stops, free: free } : nil
+      end
 
-        all.each do |g|
-          next unless g.is_a?(Hash) && g['whole'] && g['storey'] == f['storey'] && %w[left right].include?(g['side']) && g['thick_mm'].is_a?(Numeric)
-
-          side = solids.find { |s| s[:id] == g['wall'] && s[:type] != 'slab' } or next
-          left = g['side'] == 'left'
-          x = side[:box][left ? 0 : 3]
-          low += left ? -g['thick_mm'] : g['thick_mm'] if (x - low).abs <= TOL
-          high += left ? -g['thick_mm'] : g['thick_mm'] if (x - high).abs <= TOL
+      # Where the sheets of front and back meet those of left and right: they run past an outer corner over the edge of the
+      # other sheet, and stop at it in an inner one. sheets: the left and right pieces drawn already.
+      # Returns [what carries the sheet past the corner, what stands in its way].
+      def corners_with(sheets, at, way, thick)
+        carry = []
+        stop = []
+        near, far = [at, at + way * thick].minmax
+        sheets.each do |p|
+          x, y, z = p[:at]
+          up = ->(v) { runs_at([p[:outer], *p[:holes]], v - y).map { |a, b| [z + a, z + b] } }
+          up.((near + far) / 2.0).each { |a, b| stop << { box: [x, near, a, x + p[:depth], far, b] } }
+          up.(at - way * 0.5).each { |a, b| carry << { type: 'sheet', box: [x, at - 1, a, x + p[:depth], at + 1, b], openings: [] } }
         end
-        [low, high]
+        [carry, stop]
+      end
+
+      # Where an upright line at u runs through a piece: [[from, to], ...].
+      def runs_at(rings, u)
+        rings.flat_map do |ring|
+          ring.each_index.filter_map { |i| ring[i][1] if (ring[i - 1][0] > u) != (ring[i][0] > u) }
+        end.sort.each_slice(2).select { |pair| pair.size == 2 }
+      end
+
+      # The ground around the house on a storey, as far as walls and columns leave it open.
+      def outside(standing)
+        boxes = standing.map { |s| s[:box].values_at(0, 1, 3, 4) }
+        around = boxes.transpose.each_with_index.map { |v, i| i < 2 ? v.min - 1000 : v.max + 1000 }
+        xs, ys, blocked = plan_grid(boxes, around)
+        regions(xs, ys, [0, 0]) { |x, y| !blocked.(x, y) }[0]
+      end
+
+      # Grid lines at every side of the boxes, and whether a cell lies in one of them.
+      def plan_grid(boxes, edge)
+        xs, ys = [0, 1].map { |k| ticks(boxes.flat_map { |b| b.values_at(k, k + 2) }, edge.values_at(k, k + 2)) }
+        full = Array.new(xs.size - 1) { Array.new(ys.size - 1, false) }
+        boxes.each { |b| span(xs, b[0], b[2]).each { |i| span(ys, b[1], b[3]).each { |j| full[i][j] = true } } }
+        column, row = [xs, ys].map { |list| list.each_cons(2).each_with_index.to_h { |(a, b), i| [(a + b) / 2.0, i] } }
+        [xs, ys, ->(x, y) { full[column[x]][row[y]] }]
       end
 
       # What of a face is free: axis it runs along, at: where it lies across, way: the side the panel goes to. behind: what
       # carries it, less its openings; others: what stands in its way. A panel past the end of its wall goes round a corner.
-      def panel(axis, at, way, from, to, low, high, thick, behind, others)
+      def panel(axis, at, way, from, to, low, high, thick, behind, others, air = nil)
         return [] if to - from < MIN_SIDE || high - low < MIN_SIDE
 
         across = 1 - axis
@@ -365,9 +407,11 @@ module AISketchBridge
           s[:openings].map { |a, b, sill, head| [s[:box][axis] + a, s[:box][2] + sill, s[:box][axis] + b, s[:box][2] + head] }
         end
         all = solid + cut + holes
-        xs = ticks(all.flat_map { |b| b.values_at(0, 2) }, [from, to])
+        xs = ticks(all.flat_map { |b| b.values_at(0, 2) } + (air ? air[:stops] : []), [from, to])
         zs = ticks(all.flat_map { |b| b.values_at(1, 3) }, [low, high])
         found = regions(xs, zs) do |u, z|
+          next if air && !air[:free].(u)
+
           back = u.clamp(ends[0] + 0.01, ends[1] - 0.01)
           solid.any? { |b| within?(b, back, z) } && (holes + cut).none? { |b| within?(b, u, z) }
         end

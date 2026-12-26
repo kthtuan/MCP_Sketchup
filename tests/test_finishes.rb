@@ -101,8 +101,17 @@ FACADE = [solid('C1', 'column', 0, 200, 0, 200, 0, 3000), solid('W1', 'wall', 20
           solid('W1b', 'wall', 0, 3200, 0, 200, 3000, 6000), solid('W9', 'wall', 5000, 8000, 0, 200, 0, 3000)].freeze
 two = { 'LVL-01' => 0.0, 'LVL-02' => 3000.0 }
 sides = F.read([], [{ 'id' => 'F', 'storey' => 'LVL-01', 'wall' => 'W1', 'side' => 'front' }.merge(stone), { 'id' => 'L', 'storey' => 'LVL-01', 'wall' => 'W2', 'side' => 'left' }.merge(stone)], FACADE, two)
-check('one sheet over walls, columns, beam and slab, up to the next storey, not over another wing', names.(sides)) { names.(sides) == %w[F L] && box(by.(sides, 'F')) == [-20, -20, 0, 3200, 0, 3000] && by.(sides, 'F')[:holes].size == 1 }
+check('one sheet over walls, columns, beam and slab, up to the next storey, not over another wing', names.(sides)) { names.(sides).sort == %w[F L] && box(by.(sides, 'F')) == [-20, -20, 0, 3200, 0, 3000] && by.(sides, 'F')[:holes].size == 1 }
 check('the next side closes the corner without running into it') { box(by.(sides, 'L')) == [-20, 0, 0, 0, 4000, 3000] }
+
+# An L-shaped house: the wing goes back at x = 6000, a wall is half outside and half in a room, a beam runs on over the wing.
+ell = [solid('A', 'wall', 0, 6000, 0, 200, 0, 3000), solid('B', 'wall', 0, 200, 200, 8000, 0, 3000), solid('C', 'wall', 5800, 6000, 200, 8000, 0, 2700), solid('D', 'wall', 6000, 9000, 4000, 4200, 0, 2700),
+       solid('E', 'wall', 0, 9000, 8000, 8200, 0, 3000), solid('G', 'wall', 8800, 9000, 4200, 8000, 0, 3000), solid('BE', 'beam', 5800, 6000, 200, 8000, 2700, 3000), solid('BF', 'beam', 6000, 9000, 4000, 4200, 2700, 3000)]
+row = ->(id, wall, side) { { 'id' => id, 'wall' => wall, 'side' => side }.merge(stone) }
+coat = F.read([], [row.('SA', 'A', 'front'), row.('SB', 'B', 'left'), row.('SC', 'C', 'right'), row.('SD', 'D', 'front'), row.('SE', 'E', 'back'), row.('SG', 'G', 'right')], ell, FLOORS)
+all = coat[:pieces].map { |p| box(p) }
+check('sheets of an L-shaped house: one each, none in a room, none in another', names.(coat)) { coat[:pieces].size == 6 && all.combination(2).all? { |a, b| overlap(a, b).zero? } && all.none? { |b| ell.any? { |s| overlap(b, s[:box]).positive? } } }
+check('the side of the wing ends at the inner corner, the front past the outer one') { box(by.(coat, 'SC')) == [6000, 0, 0, 6020, 4000, 3000] && box(by.(coat, 'SA')) == [-20, -20, 0, 6020, 0, 3000] && box(by.(coat, 'SD')) == [6020, 3980, 0, 9020, 4000, 3000] }
 
 # A tower floor: 20 x 20 rooms.
 many = (0..20).flat_map { |i| [solid("X#{i}", 'wall', 0, 80_000, i * 4000, i * 4000 + 200, 0, 3000), *(0..20).map { |k| solid("Y#{i}_#{k}", 'wall', k * 3990, k * 3990 + 200, i * 4000 + 200, i * 4000 + 4000, 0, 3000) }] }

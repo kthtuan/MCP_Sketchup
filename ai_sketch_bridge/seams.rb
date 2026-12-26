@@ -51,13 +51,22 @@ module AISketchBridge
         key = plane_key(n, edge[:a])
         around = []
         cells(near) { |c| [-1, 0, 1].each { |s| around.concat(planes.fetch(key[0..2] + [key[3] + s] + c, [])) } }
-        around.uniq(&:object_id).flat_map do |i, other, room|
+        # A third part that stands against this plane beside the edge covers it: the line is an inner corner, not a seam.
+        shut = []
+        cells(near) { |c| back = plane_key(n.map(&:-@), edge[:a]); [-1, 0, 1].each { |s| shut.concat(planes.fetch(back[0..2] + [back[3] + s] + c, [])) } }
+        shut = shut.uniq(&:object_id).flat_map { |i, other, _| i != own && on_plane?(other, edge[:a], n) ? [STEP, -STEP].flat_map { |h| spans(other[:rings].map { |r| r.map(&flat) }, h) } : [] }
+        found = around.uniq(&:object_id).flat_map do |i, other, room|
           next [] if i == own || other[:look] != face[:look] || dot(other[:normal], n) < 0.99999
           next [] if near.zip(room).any? { |(lo, hi), (from, to)| lo > to + 1 || hi < from - 1 }
-          next [] if dot(other[:rings][0][0].zip(edge[:a]).map { |x, y| x - y }, n).abs > FLAT
+          next [] unless on_plane?(other, edge[:a], n)
 
           spans(other[:rings].map { |r| r.map(&flat) }, STEP)
         end
+        shut.reduce(found) { |runs, (from, to)| runs.flat_map { |a, b| [[a, [b, from].min], [[a, to].max, b]].select { |x, y| y - x > 0 } } }
+      end
+
+      def on_plane?(face, point, normal)
+        dot(face[:rings][0][0].zip(point).map { |x, y| x - y }, normal).abs <= FLAT
       end
 
       # Where a line beside the edge runs through a face: [[from, to], ...].
@@ -178,7 +187,7 @@ module AISketchBridge
     end
     @run_parts.record(own) unless own.empty?
     { 'hidden_lines' => now, 'lines_cut_in_two' => split, 'parts_read' => held.size, 'tag' => SEAM_TAG,
-      'note' => "Lines between parts of one plane and one colour are hidden, all others stay. Turn on the tag #{SEAM_TAG}, or call hide_seams with show true, to see them. Call hide_seams again after walls, structure or finishes were changed." }
+      'note' => "Lines between parts of one plane and one colour are hidden, all others stay. Turn on the tag #{SEAM_TAG}, or call hide_seams with show true, to see them. Call hide_seams again after walls, structure or finishes were changed. A copied storey shares its shape with the one it was copied from, so a line stays where one of the copies needs it." }
   end
 
   # A solid as SeamPlan reads it, in world mm. look: the colour a face shows, its own or that of the groups around it.

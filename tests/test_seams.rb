@@ -34,6 +34,11 @@ part_way = S.find([column, part('w', 200, 0, 500, 2000, 100, 1500)])
 check('a line is a seam only as far as the wall reaches') { part_way['c45'] == [[500.0, 1500.0]] }
 check('two walls one over the other join into one') { S.find([column, part('w', 200, 0, 0, 2000, 100, 1500), part('v', 200, 0, 1500, 2000, 100, 3000)])['c45'] == [[0.0, 3000.0]] }
 
+inner = S.find([column, wall, part('t', 0, -2000, 0, 200, 0, 3000)])
+check('the inner corner where another wall stands against the column keeps its line', inner.keys) { %w[c45 w01 t67].none? { |k| inner.key?(k) } }
+half = S.find([column, wall, part('t', 0, -2000, 0, 200, 0, 1200)])
+check('above that wall the line is a seam again') { half['c45'] == [[1200.0, 3000.0]] && half['w01'] == [[1200.0, 3000.0]] }
+
 # The same storey twice, the slab lies on the upper one only.
 low, high = [0, 3000].map { |z| part('c', 0, 0, z, 200, 200, z + 3000) }
 check('a line of a copied storey is a seam only where it is one in every copy') { !S.find([low, high, part('s', -500, 0, 6000, 900, 900, 6100)]).key?('c04') }
