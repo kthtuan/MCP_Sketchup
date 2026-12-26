@@ -270,15 +270,17 @@ module AISketchBridge
         # Grid lines and the like: no step to undo in SketchUp for something that does not show there.
         return { drawn: 0, erased: 0, kept: changed.keys, notes: notes, open: [], unsaved: true }.merge(asked) if live && todo[:draw].empty? && todo[:erase].empty?
 
-        specs = AISketchBridge.structure_specs(list.select { |b| todo[:draw].include?(b[:id]) }, [HOUSE])
+        specs = AISketchBridge.structure_specs(list.select { |b| todo[:draw].include?(b[:id]) }, [HOUSE], {}, AISketchBridge.material_tags(model))
         model.start_operation('Build 2D Plan', true)
         begin
+          AISketchBridge.structure_tags(model, specs)
           into = part_from_copies(model, rows, todo[:erase], specs.map(&:last).uniq)
           old = rows.select { |e| todo[:erase].include?(e['id']) }.to_h { |e| [e['id'], model.find_entity_by_persistent_id(e['entity'].to_i)] }.compact
           made = specs.group_by { |_, _, path| path }.flat_map do |path, some|
             target = into[path] || AISketchBridge.resolve_parent_path_entities(model, path)
             some.map { |b, spec, _| [b, AISketchBridge.extrude_group(model, target, spec, []), spec] }
           end
+          AISketchBridge.tag_storeys(model, specs)
           # A colour put on the whole part stays on the part that replaces it.
           made.each { |b, group, _| group.material = old[b[:id]].material if old[b[:id]]&.material }
           old.each_value { |e| e.erase! if e.valid? }

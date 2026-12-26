@@ -698,6 +698,11 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
     const storeys = [{ storey: 1, base_mm: 0, top_mm: 3300 }];
     await mod.callLocalTool('create_walls', { model_token: 'd'.repeat(32) + ':1', parts, storeys, defaults: { door_height_mm: 2200 }, origin_mm: [100, 0] });
     assert.deepEqual([seen[2].parts, seen[2].storeys, seen[2].defaults, seen[2].origin_mm], [parts, storeys, { door_height_mm: 2200 }, [100, 0]]);
+    const rooms = [{ id: 'WC1', at_mm: [1000, 1000], floor: { thick_mm: 10, kind: 'tile', threshold: false }, walls: { thick_mm: 10, kind: 'tile', height_mm: 2400 } }];
+    await mod.callLocalTool('create_finishes', { model_token: 'd'.repeat(32) + ':1', house: 'H', rooms });
+    const finish = seen.pop();
+    assert.deepEqual([finish.house, finish.rooms, 'faces' in finish], ['H', rooms, false]);
+    await assert.rejects(() => mod.callLocalTool('create_finishes', { model_token: 'd'.repeat(32) + ':1', rooms: [] }), /rooms or faces/);
     await assert.rejects(() => mod.callLocalTool('create_walls', { model_token: 'd'.repeat(32) + ':1', parts }), /storeys/);
     const add = [{ id: 'W9', type: 'wall', storey: 1, x_from: 0, x_to: 900, y_from: 0, y_to: 100 }];
     await mod.callLocalTool('edit_plan2d', { model_token: 'd'.repeat(32) + ':1', add, remove: ['W2'], note: 'Thêm tường' });
@@ -739,7 +744,7 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
   const description = catalog.edit_openings.description;
   assert.ok(read('sketchup_mcp_bridge.py').includes(description));
   assert.ok(read('windows/Bridge.cs').includes(description));
-  for (const name of ['create_walls', 'read_plan2d', 'edit_plan2d']) {
+  for (const name of ['create_walls', 'create_finishes', 'read_plan2d', 'edit_plan2d']) {
     for (const rel of ['sketchup_mcp_bridge.py', 'windows/Bridge.cs']) assert.ok(read(rel).includes(catalog[name].description), `${name} ${rel}`);
   }
   assert.ok(read('sketchup_mcp_bridge.py').includes(catalog.capture_view.description));

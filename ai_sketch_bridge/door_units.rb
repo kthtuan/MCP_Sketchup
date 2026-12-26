@@ -542,7 +542,7 @@ module AISketchBridge
     entity = wall[:entity]
     holder = entity.parent
     beside = holder.is_a?(Sketchup::ComponentDefinition) && holder.instances.first
-    unless beside && (beside.name == entity.layer.name || beside.name =~ /\AA-WALL/i)
+    unless beside && (beside.name == entity.layer.name || (beside.layer && beside.name == beside.layer.name && beside.name !~ /\A(LVL-|m_)/) || beside.name =~ /\AA-WALL/i)
       return [entity.parent.entities, wall[:parent_tr]]
     end
 

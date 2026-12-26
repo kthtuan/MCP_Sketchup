@@ -27,7 +27,7 @@ SESSION_NAME = re.compile(r"[0-9a-f]{32}")
 DEFAULT_REMOTE_URL = "https://mcp.ktsdata.com/mcp"
 LOCAL_TOOLS = frozenset({
     "model_info", "list_materials", "list_entities", "inspect_entities", "capture_view",
-    "create_boxes", "create_extrusions", "create_walls", "edit_openings", "fit_to_part", "place_doors", "create_mesh", "follow_me", "boolean_solid",
+    "create_boxes", "create_extrusions", "create_walls", "create_finishes", "edit_openings", "fit_to_part", "place_doors", "create_mesh", "follow_me", "boolean_solid",
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
     "delete_entities", "place_component", "read_drawing", "check_clashes",
     "check_model", "create_section", "update_section", "create_key_board",
@@ -295,7 +295,7 @@ def check_clashes(
 
 @mcp.tool()
 def check_model(limit: int = Field(default=50, ge=1, le=200)) -> dict:
-    """Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag. It also checks doors and windows (A-DOOR/A-WINDOW tags, Frame/Mullion/Transom/Glass names): bars or glass outside the depth of their frame, bars running past their frame and bars with no frame; then rebuild that opening with plan_arch_opening or plan_opening. It lists mouldings grouped inside a wall, door or window (keep each one a group of its own) and top-level groups with no name. It also checks joints on the real faces (5 mm tolerance, each row with the measured distance_mm): railing balusters whose top misses the handrail or whose foot misses the tread or slab, neighbouring parts 5-50 mm apart, parts hanging with nothing under or beside them within 300 mm, soil or water not touching its container on every side, and railings with no floor under them. plan_check compares every wall, column and opening built with create_walls with the plan it was built from: what moved, changed size, is missing or was added."""
+    """Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag. It also checks doors and windows (A-DOOR/A-WINDOW tags, Frame/Mullion/Transom/Glass names): bars or glass outside the depth of their frame, bars running past their frame and bars with no frame; then rebuild that opening with plan_arch_opening or plan_opening. It lists mouldings grouped inside a wall, door or window (keep each one a group of its own) and top-level groups with no name. It also checks joints on the real faces (5 mm tolerance, each row with the measured distance_mm): railing balusters whose top misses the handrail or whose foot misses the tread or slab, neighbouring parts 5-50 mm apart, parts hanging with nothing under or beside them within 300 mm, soil or water not touching its container on every side, and railings with no floor under them. plan_check compares every wall, column and opening built with create_walls with the plan it was built from: what moved, changed size, is missing or was added. standard tells how the model is organised, apart from faults: parts with no m_* material tag, no name, outside a storey group, and colours on walls, beams, columns or slabs that belong on a finish."""
     return exchange("check_model", 40, limit=limit)
 
 
@@ -378,7 +378,7 @@ def create_walls(
     fit: bool | None = None,
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Build all walls, columns, beams and slabs of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Beams and slabs go in the same list and hang from the floor they carry: a slab of storey 2 has its top at base_mm of storey 2 (top_mm shifts it, e.g. -50 under a screed), height_mm is its thickness, points_mm and holes_mm give an outline that is not a rectangle and stair holes; a beam has its box in plan and height_mm = its depth from the top of the slab, as written 200x400 on drawings. A roof slab needs a storey of its own. With a beam or slab in the list the parts are made to meet (fit): columns run up to the slab, beams stop at columns and deeper beams, walls are cut at columns and end under the beam or slab above, unless they have height_mm or top_points_mm. fit: true does the same for walls and columns alone. Give all parts of a house in one call, or parts drawn before are not taken into account. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built."""
+    """Build all walls, columns, beams and slabs of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Beams and slabs go in the same list and hang from the floor they carry: a slab of storey 2 has its top at base_mm of storey 2 (top_mm shifts it, e.g. -50 under a screed), height_mm is its thickness, points_mm and holes_mm give an outline that is not a rectangle and stair holes; a beam has its box in plan and height_mm = its depth from the top of the slab, as written 200x400 on drawings. A roof slab needs a storey of its own. With a beam or slab in the list the parts are made to meet (fit): columns run up to the slab, beams stop at columns and deeper beams, walls are cut at columns and end under the beam or slab above, unless they have height_mm or top_points_mm. fit: true does the same for walls and columns alone. Give all parts of a house in one call, or parts drawn before are not taken into account. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built. Storeys, kinds and materials are grouped and tagged by themselves (LVL-xx, A-WALL or S-*, m_brick or m_concrete); leave the frame without colours, they come with create_finishes."""
     dump = lambda m: m.model_dump(mode="json", exclude_none=True, by_alias=True)
     payload: dict = {"model_token": model_token, "parts": [dump(p) for p in parts], "storeys": [dump(s) for s in storeys]}
     for key, value in {"defaults": defaults, "wall_material": wall_material, "column_material": column_material,
@@ -390,6 +390,79 @@ def create_walls(
         if value is not None:
             payload[key] = list(value) if isinstance(value, tuple) else value
     return exchange("create_walls", 45, request_id=request_id, **payload)
+
+
+FinishKind = Literal["tile", "stone", "wood", "gypsum", "paint", "board", "metal"]
+
+
+class FloorFinish(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    thick_mm: float = Field(ge=1, le=300)
+    kind: FinishKind
+    material: MaterialSpec | None = None
+    threshold: bool | None = None
+
+
+class WallFinish(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    thick_mm: float = Field(ge=1, le=300)
+    kind: FinishKind
+    material: MaterialSpec | None = None
+    height_mm: float | None = None
+
+
+class CeilingFinish(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    thick_mm: float = Field(ge=1, le=300)
+    kind: FinishKind
+    material: MaterialSpec | None = None
+    height_mm: float
+
+
+class FinishRoom(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=64)
+    storey: str | None = Field(default=None, min_length=1, max_length=64)
+    at_mm: tuple[float, float] | None = None
+    points_mm: list[tuple[float, float]] | None = Field(default=None, min_length=4, max_length=200)
+    floor: FloorFinish | None = None
+    walls: WallFinish | None = None
+    ceiling: CeilingFinish | None = None
+
+
+class FinishFace(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=64)
+    storey: str | None = Field(default=None, min_length=1, max_length=64)
+    wall: str = Field(min_length=1, max_length=64)
+    side: Literal["front", "back", "left", "right"]
+    from_mm: float | None = None
+    to_mm: float | None = None
+    base_mm: float | None = None
+    height_mm: float | None = None
+    thick_mm: float = Field(ge=1, le=300)
+    kind: FinishKind
+    material: MaterialSpec | None = None
+
+
+@mcp.tool()
+def create_finishes(
+    model_token: str,
+    house: str | None = Field(default=None, min_length=1, max_length=64),
+    rooms: list[FinishRoom] | None = Field(default=None, min_length=1, max_length=60),
+    faces: list[FinishFace] | None = Field(default=None, min_length=1, max_length=100),
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
+) -> dict:
+    """Draw floor finishes, wall tiles, ceilings and cladding in one call (one question to the user, one Undo) on walls, columns, beams and slabs built with create_walls or the 2D plan. Sizes and points are the same mm as the parts of that plan. rooms: give at_mm, a point inside the room, and the plugin finds the outline between the walls by itself; for an open room give points_mm, its outline. Per room: floor (thick_mm, kind), which lies on the slab, leaves stair holes open and runs through the doors unless threshold is false; walls (thick_mm, kind, height_mm above the floor, else up to the beam, slab or ceiling), one panel per stretch of wall with doors and windows cut out; ceiling (thick_mm, kind, height_mm above the floor). faces: cladding on one side of one wall or column, such as stone outside: wall, side (front has the smaller y, back the larger, left the smaller x, right the larger), from_mm and to_mm along it, base_mm above the start of the storey, height_mm; from_mm may be negative and to_mm longer than the wall, to go round a corner. kind gives the tag a section is hatched by: tile, stone, wood, gypsum, paint, board, metal. material is what the picture shows; give a texture its real tile size in size_mm, and it starts in the corner of each room. Colours belong here, not on the walls and slabs behind. Do this after the walls and before the doors, which stand on the finished floor. Do not guess thicknesses, heights or which rooms are tiled: read them from the drawing or ask. No wall plaster unless the user wants it. Everything is checked first; if something does not fit, nothing is drawn and every problem is listed. Returns the measured square metres per room."""
+    if not rooms and not faces:
+        raise ValueError("Provide model_token and rooms or faces.")
+    payload: dict = {"model_token": model_token}
+    if house is not None:
+        payload["house"] = house
+    for key, value in {"rooms": rooms, "faces": faces}.items():
+        if value:
+            payload[key] = [v.model_dump(mode="json", exclude_none=True) for v in value]
+    return exchange("create_finishes", 45, request_id=request_id, **payload)
 
 
 class OpeningChange(BaseModel):

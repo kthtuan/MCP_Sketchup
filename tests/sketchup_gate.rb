@@ -25,7 +25,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials scene curves geometry extrusions wall_openings structure_fit create_walls plan_check plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes hatch sections approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials scene curves geometry extrusions wall_openings structure_fit create_walls plan_check finishes plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes hatch sections approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -166,6 +166,17 @@ module AISketchBridgeGate
       check.call('structure: cut at the columns', frame['split'] == { 'Gate_B1' => %w[Gate_B1 Gate_B1.2], 'Gate_FW1' => %w[Gate_FW1 Gate_FW1.2] } && frame['to_look_at'].empty?, frame.slice('split', 'to_look_at'))
       plan = AISketchBridge::PlanCheck.check(model)
       check.call('structure: matches its plan', plan['fail_count'].zero? && plan['missing_count'].zero? && !plan['openings_not_read'], plan)
+
+      # Finishes on that frame, and stone on the house that was moved and turned. Overlaps come out in 10.
+      tile = { 'thick_mm' => 10, 'kind' => 'tile' }
+      done = b.create_finishes(model, t.merge('house' => 'Gate_Frame', 'rooms' => [{ 'id' => 'Gate_R1', 'points_mm' => [[100, 100], [3000, 100], [3000, 2050], [100, 2050]], 'floor' => tile, 'walls' => tile.merge('height_mm' => 2400), 'ceiling' => { 'thick_mm' => 10, 'kind' => 'gypsum', 'height_mm' => 2700 } }]))
+      check.call('finishes: closed solids, named and counted', done['not_solid'].empty? && done['created'].size == done['names'].size && done['names'].size >= 5 && done['rooms'][0]['floor_m2'] == 5.04, done)
+      stone = b.create_finishes(model, t.merge('house' => 'Gate_House', 'faces' => [{ 'id' => 'Gate_ST1', 'wall' => 'Gate_W1', 'side' => 'front', 'thick_mm' => 20, 'kind' => 'stone' }]))
+      clad = b.collect_instances_with_tr(model.entities).find { |e, _| e.name == 'Gate_ST1' }
+      wall1 = b.collect_instances_with_tr(model.entities).find { |e, _| e.name == 'Gate_W1' }
+      gap = clad && (clad[1] * Geom::Point3d.new(0, 20.mm, 0)).distance(wall1[1] * Geom::Point3d.new(0, 0, 0)).to_mm
+      check.call('finishes: stone follows a house that was turned', stone['not_solid'].empty? && gap && gap < 0.1, [stone, gap])
+      check.call('finishes: tags are there to hatch by', %w[m_ceramic m_gypsum m_stone].all? { |n| model.layers.any? { |l| l.name.start_with?(n) } }, model.layers.map(&:name))
 
       # 9. The 2D plan: build, change one door, then a part moved by hand in 3D is asked about before anything is drawn.
       p2 = AISketchBridge::Plan2d

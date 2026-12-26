@@ -19,6 +19,7 @@ Sketchup.require('ai_sketch_bridge/door_units')
 Sketchup.require('ai_sketch_bridge/structure_fit')
 Sketchup.require('ai_sketch_bridge/create_walls')
 Sketchup.require('ai_sketch_bridge/plan_check')
+Sketchup.require('ai_sketch_bridge/finishes')
 Sketchup.require('ai_sketch_bridge/plan_edit')
 Sketchup.require('ai_sketch_bridge/plan2d')
 Sketchup.require('ai_sketch_bridge/views')
@@ -71,6 +72,7 @@ module AISketchBridge
     File.expand_path('structure_fit.rb', EXTENSION_ROOT),
     File.expand_path('create_walls.rb', EXTENSION_ROOT),
     File.expand_path('plan_check.rb', EXTENSION_ROOT),
+    File.expand_path('finishes.rb', EXTENSION_ROOT),
     File.expand_path('plan_edit.rb', EXTENSION_ROOT),
     File.expand_path('plan2d.rb', EXTENSION_ROOT),
     File.expand_path('views.rb', EXTENSION_ROOT),
@@ -99,7 +101,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.21.0'
+    '1.23.0'
   end
 
   def self.protocol_version
@@ -110,7 +112,7 @@ module AISketchBridge
     %w[
       model_info list_materials list_entities inspect_entities capture_view
       list_extensions select_entities read_drawing check_clashes check_model
-      create_boxes create_extrusions create_walls edit_openings fit_to_part place_doors create_mesh create_curves follow_me boolean_solid
+      create_boxes create_extrusions create_walls create_finishes edit_openings fit_to_part place_doors create_mesh create_curves follow_me boolean_solid
       apply_materials group_entities transform_entities clone_entities
       delete_entities place_component setup_tags
       create_section update_section create_key_board
@@ -600,6 +602,8 @@ module AISketchBridge
       create_extrusions(model, request)
     when 'create_walls'
       create_walls(model, request)
+    when 'create_finishes'
+      create_finishes(model, request)
     when 'edit_openings'
       edit_openings(model, request)
     when 'fit_to_part'

@@ -131,6 +131,7 @@ export const KNOWN_TOOLS = [
   'create_boxes',
   'create_extrusions',
   'create_walls',
+  'create_finishes',
   'edit_openings',
   'fit_to_part',
   'place_doors',
@@ -699,6 +700,13 @@ export function buildCatalog() {
       alpha: { type: 'number', minimum: 0.0, maximum: 1.0 },
     },
   };
+  const finishKind = { type: 'string', enum: ['tile', 'stone', 'wood', 'gypsum', 'paint', 'board', 'metal'] };
+  const finishSchema = (more, need = []) => ({
+    type: 'object',
+    additionalProperties: false,
+    required: ['thick_mm', 'kind', ...need],
+    properties: { thick_mm: { type: 'number', minimum: 1, maximum: 300 }, kind: finishKind, material: matSchema, ...more },
+  });
   const tagSchema = { type: 'string', minLength: 1, maxLength: 64 };
   const parentPathSchema = { type: 'array', minItems: 1, maxItems: 6, items: tagSchema };
   const idList12 = { type: 'array', minItems: 1, maxItems: 12, items: tagSchema };
@@ -924,7 +932,7 @@ export function buildCatalog() {
     },
     {
       name: 'check_model',
-      description: "Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag. It also checks doors and windows (A-DOOR/A-WINDOW tags, Frame/Mullion/Transom/Glass names): bars or glass outside the depth of their frame, bars running past their frame and bars with no frame; then rebuild that opening with plan_arch_opening or plan_opening. It lists mouldings grouped inside a wall, door or window (keep each one a group of its own) and top-level groups with no name. It also checks joints on the real faces (5 mm tolerance, each row with the measured distance_mm): railing balusters whose top misses the handrail or whose foot misses the tread or slab, neighbouring parts 5-50 mm apart, parts hanging with nothing under or beside them within 300 mm, soil or water not touching its container on every side, and railings with no floor under them. plan_check compares every wall, column and opening built with create_walls with the plan it was built from: what moved, changed size, is missing or was added.",
+      description: "Check the model before making sections or handing it over. Read-only. Lists parts that are not solid, closed parts whose faces point inwards, parts with no tag on them or any group above, faces loose beside nested groups, and edges that only split a flat face, each with id, path and tag. It also checks doors and windows (A-DOOR/A-WINDOW tags, Frame/Mullion/Transom/Glass names): bars or glass outside the depth of their frame, bars running past their frame and bars with no frame; then rebuild that opening with plan_arch_opening or plan_opening. It lists mouldings grouped inside a wall, door or window (keep each one a group of its own) and top-level groups with no name. It also checks joints on the real faces (5 mm tolerance, each row with the measured distance_mm): railing balusters whose top misses the handrail or whose foot misses the tread or slab, neighbouring parts 5-50 mm apart, parts hanging with nothing under or beside them within 300 mm, soil or water not touching its container on every side, and railings with no floor under them. plan_check compares every wall, column and opening built with create_walls with the plan it was built from: what moved, changed size, is missing or was added. standard tells how the model is organised, apart from faults: parts with no m_* material tag, no name, outside a storey group, and colours on walls, beams, columns or slabs that belong on a finish.",
       inputSchema: { type: 'object', additionalProperties: false, properties: { limit: { type: 'integer', minimum: 1, maximum: 200 } } },
       annotations: ro,
     },
@@ -1045,7 +1053,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_walls',
-      description: 'Build all walls, columns, beams and slabs of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Beams and slabs go in the same list and hang from the floor they carry: a slab of storey 2 has its top at base_mm of storey 2 (top_mm shifts it, e.g. -50 under a screed), height_mm is its thickness, points_mm and holes_mm give an outline that is not a rectangle and stair holes; a beam has its box in plan and height_mm = its depth from the top of the slab, as written 200x400 on drawings. A roof slab needs a storey of its own. With a beam or slab in the list the parts are made to meet (fit): columns run up to the slab, beams stop at columns and deeper beams, walls are cut at columns and end under the beam or slab above, unless they have height_mm or top_points_mm. fit: true does the same for walls and columns alone. Give all parts of a house in one call, or parts drawn before are not taken into account. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built.',
+      description: 'Build all walls, columns, beams and slabs of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Beams and slabs go in the same list and hang from the floor they carry: a slab of storey 2 has its top at base_mm of storey 2 (top_mm shifts it, e.g. -50 under a screed), height_mm is its thickness, points_mm and holes_mm give an outline that is not a rectangle and stair holes; a beam has its box in plan and height_mm = its depth from the top of the slab, as written 200x400 on drawings. A roof slab needs a storey of its own. With a beam or slab in the list the parts are made to meet (fit): columns run up to the slab, beams stop at columns and deeper beams, walls are cut at columns and end under the beam or slab above, unless they have height_mm or top_points_mm. fit: true does the same for walls and columns alone. Give all parts of a house in one call, or parts drawn before are not taken into account. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built. Storeys, kinds and materials are grouped and tagged by themselves (LVL-xx, A-WALL or S-*, m_brick or m_concrete); leave the frame without colours, they come with create_finishes.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -1114,6 +1122,62 @@ export function buildCatalog() {
           beam_material: matSchema,
           slab_material: matSchema,
           fit: { type: 'boolean' },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'create_finishes',
+      description: "Draw floor finishes, wall tiles, ceilings and cladding in one call (one question to the user, one Undo) on walls, columns, beams and slabs built with create_walls or the 2D plan. Sizes and points are the same mm as the parts of that plan. rooms: give at_mm, a point inside the room, and the plugin finds the outline between the walls by itself; for an open room give points_mm, its outline. Per room: floor (thick_mm, kind), which lies on the slab, leaves stair holes open and runs through the doors unless threshold is false; walls (thick_mm, kind, height_mm above the floor, else up to the beam, slab or ceiling), one panel per stretch of wall with doors and windows cut out; ceiling (thick_mm, kind, height_mm above the floor). faces: cladding on one side of one wall or column, such as stone outside: wall, side (front has the smaller y, back the larger, left the smaller x, right the larger), from_mm and to_mm along it, base_mm above the start of the storey, height_mm; from_mm may be negative and to_mm longer than the wall, to go round a corner. kind gives the tag a section is hatched by: tile, stone, wood, gypsum, paint, board, metal. material is what the picture shows; give a texture its real tile size in size_mm, and it starts in the corner of each room. Colours belong here, not on the walls and slabs behind. Do this after the walls and before the doors, which stand on the finished floor. Do not guess thicknesses, heights or which rooms are tiled: read them from the drawing or ask. No wall plaster unless the user wants it. Everything is checked first; if something does not fit, nothing is drawn and every problem is listed. Returns the measured square metres per room.",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token'],
+        properties: {
+          model_token: { type: 'string' },
+          house: tagSchema,
+          rooms: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 60,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id'],
+              properties: {
+                id: tagSchema,
+                storey: tagSchema,
+                at_mm: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } },
+                points_mm: { type: 'array', minItems: 4, maxItems: 200, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } },
+                floor: finishSchema({ threshold: { type: 'boolean' } }),
+                walls: finishSchema({ height_mm: { type: 'number' } }),
+                ceiling: finishSchema({ height_mm: { type: 'number' } }, ['height_mm']),
+              },
+            },
+          },
+          faces: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 100,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'wall', 'side', 'thick_mm', 'kind'],
+              properties: {
+                id: tagSchema,
+                storey: tagSchema,
+                wall: tagSchema,
+                side: { type: 'string', enum: ['front', 'back', 'left', 'right'] },
+                from_mm: { type: 'number' },
+                to_mm: { type: 'number' },
+                base_mm: { type: 'number' },
+                height_mm: { type: 'number' },
+                thick_mm: { type: 'number', minimum: 1, maximum: 300 },
+                kind: finishKind,
+                material: matSchema,
+              },
+            },
+          },
         },
       },
       annotations: wr,
@@ -1832,6 +1896,9 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'create_walls') {
       requireCond(Array.isArray(args.parts) && args.parts.length >= 1 && args.parts.length <= 400 && Array.isArray(args.storeys), 'Provide model_token, parts (1 to 400) and storeys.');
       for (const k of ['parts', 'storeys', 'defaults', 'origin_mm', 'wall_tag', 'column_tag', 'beam_tag', 'slab_tag', 'wall_material', 'column_material', 'beam_material', 'slab_material', 'fit']) if (k in args) payload[k] = args[k];
+    } else if (tool === 'create_finishes') {
+      requireCond([args.rooms, args.faces].some((l) => Array.isArray(l) && l.length > 0), 'Provide model_token and rooms or faces.');
+      for (const k of ['house', 'rooms', 'faces']) if (k in args) payload[k] = args[k];
     } else if (tool === 'edit_plan2d') {
       requireCond(EDIT_PLAN2D_LISTS.some((k) => Array.isArray(args[k]) && args[k].length > 0), 'Give at least one of storeys, grids, underlays, add, change, remove.');
       for (const k of [...EDIT_PLAN2D_LISTS, 'note']) if (k in args) payload[k] = args[k];

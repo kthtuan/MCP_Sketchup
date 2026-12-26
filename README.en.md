@@ -80,7 +80,7 @@ The extension has **37 local tools** in the [Node.js server](node/lib/gateway.mj
 | Find, select, measure, capture views | `list_entities`, `select_entities`, `inspect_entities`, `capture_view` |
 | Read drawings and check the model | `read_drawing`, `check_clashes`, `check_model` |
 | Sections and LayOut | `create_section`, `update_section`, `create_key_board` |
-| Build | `create_walls`, `create_boxes`, `create_extrusions`, `extrude_svg`, `create_curves`, `create_mesh`, `follow_me` |
+| Build | `create_walls`, `create_finishes`, `create_boxes`, `create_extrusions`, `extrude_svg`, `create_curves`, `create_mesh`, `follow_me` |
 | Edit | `edit_openings`, `place_doors`, `fit_to_part`, `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Organise the model | `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
 | Project record and images | `save_project`, `read_project`, `crop_image` |
