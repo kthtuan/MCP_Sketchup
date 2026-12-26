@@ -450,6 +450,8 @@ module AISketchBridge
       raise
     end
     @run_parts.record(own) unless own.empty?
+    bare = targets.count { |t| t[:wall] && t[:spec]['at_floor'] == true && t[:seat] && t[:seat][:lift].zero? }
+    notes << "#{bare} doors stand on the slab, no floor finish runs through them. If one is laid later, call place_doors again with their door_ids, as they become lower by its thickness." if bare.positive?
     done = { 'placements' => placements, 'types' => door_schedule(model, placements), 'notes' => notes,
       'tags_added' => model.layers.map(&:name) - layers_before,
       'note' => 'Each unit remembers its type and size. After an opening was moved or resized, or to change type, hinge or options, call place_doors again with door_ids.' }

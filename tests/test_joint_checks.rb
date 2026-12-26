@@ -66,6 +66,8 @@ tread = box(0, 'Stair_T1', 'A-STAIR', [0, 0, 0], [1000, 300, 40])
 good = J.run([tread, sloped_rail(1, 200.0), box(2, 'Baluster_1', 'A-RAILING', [490, 140, 40], [510, 160, 400])])
 check('baluster that meets tread and sloped rail is clean',
       rows(good, 'baluster_top_off_rail').empty? && rows(good, 'baluster_foot_off_floor').empty?)
+kerb = J.run([box(0, 'Kerb', 'A-RAILING', [0, 100, 0], [1000, 200, 40]), sloped_rail(1, 200.0), box(2, 'Baluster_1', 'A-RAILING', [490, 140, 40], [510, 160, 400])])
+check('a baluster may stand on the kerb of its railing', rows(kerb, 'baluster_foot_off_floor').empty?)
 bad = J.run([tread, sloped_rail(1, 200.0), box(2, 'Baluster_1', 'A-RAILING', [490, 140, 60], [510, 160, 360])])
 top_row = rows(bad, 'baluster_top_off_rail').first
 foot_row = rows(bad, 'baluster_foot_off_floor').first

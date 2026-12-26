@@ -288,12 +288,14 @@ module AISketchBridge
 
         at = wall[:box][way.positive? ? axis + 3 : axis]
         start = wall[:box][along]
-        flush = f['whole'] ? flush_with(at, axis, way, base, solids, floors) : [wall]
+        low = base + (f['base_mm'] ? number!(f['base_mm'], 'base_mm', -5000..50_000) : (f['whole'] ? 0.0 : wall[:box][2] - base))
+        # From below its floor a sheet also covers the slab edge and the walls under it.
+        flush = f['whole'] ? flush_with(at, axis, way, base, solids, floors, [low, base].min) : [wall]
         others = solids.reject { |s| flush.any? { |b| b[:id] == s[:id] && b[:type] == s[:type] } }
         air = nil
         if f['whole']
           if along.zero?
-            carry, stop = corners_with(out[:sheets] || [], at, way, thick)
+            carry, stop = corners_with((out[:sheets] || []).select { |p| p[:storey] == level }, at, way, thick)
             flush += carry
             others += stop
           end
@@ -303,24 +305,23 @@ module AISketchBridge
         end
         from = f['from_mm'] ? number!(f['from_mm'], 'from_mm', -1000..1_000_000) : (ends ? ends[0] - start : 0.0)
         to = f['to_mm'] ? number!(f['to_mm'], 'to_mm', 0..1_001_000) : (ends ? ends[1] : wall[:box][along + 3]) - start
-        low = base + (f['base_mm'] ? number!(f['base_mm'], 'base_mm', -5000..50_000) : (f['whole'] ? 0.0 : wall[:box][2] - base))
         high = f['height_mm'] ? low + number!(f['height_mm'], 'height_mm', 20..50_000) : flush.map { |s| s[:box][5] }.max
         made = panel(along, at, way, start + from, start + to, low, high, thick, flush, others, air)
-        made.select! { |p| overlap?([p[:at][along], p[:at][2], p[:at][along] + p[:outer].map(&:first).max, p[:at][2] + p[:outer].map(&:last).max], wall[:box].values_at(along, 2, along + 3, 5)) } if f['whole']
+        made.select! { |p| overlap?([p[:at][along], p[:at][2], p[:at][along] + p[:outer].map(&:first).max, p[:at][2] + p[:outer].map(&:last).max], [wall[:box][along], [low, wall[:box][2]].min, *wall[:box].values_at(along + 3, 5)]) } if f['whole']
         raise ArgumentError, 'nothing of this face is free.' if made.empty?
 
         made.each_with_index do |p, i|
           out[:pieces] << p.merge(name: "#{f['id']}#{".#{i + 1}" if i.positive?}", layer: 'walls', storey: level, tag: tag, material: f['material'])
         end
-        out[:sheets] = (out[:sheets] || []) + made if f['whole'] && along == 1
+        out[:sheets] = (out[:sheets] || []) + made.map { |p| p.merge(storey: level) } if f['whole'] && along == 1
         out[:rooms] << { 'id' => f['id'], 'storey' => level, 'walls_m2' => m2(made.sum { |p| p[:area] }) }
       end
 
       # The walls, columns, beams and slab edges of a storey that lie in one plane with a face, up to the next storey.
-      def flush_with(at, axis, way, base, solids, floors)
+      def flush_with(at, axis, way, base, solids, floors, from)
         along = 1 - axis
         over = floors.values.select { |z| z > base + 500 }.min || Float::INFINITY
-        parts = solids.select { |s| s[:box][5] > base + TOL && s[:box][2] < over - TOL }.flat_map do |s|
+        parts = solids.select { |s| s[:box][5] > from + TOL && s[:box][2] < over - TOL }.flat_map do |s|
           next (s[:box][way.positive? ? axis + 3 : axis] - at).abs <= TOL ? [s] : [] unless s[:type] == 'slab'
 
           ring = (s[:rings] || [corners(s[:box])])[0]
@@ -581,6 +582,8 @@ module AISketchBridge
   # The parts create_walls or the 2D plan built, of one house: its name and its rows.
   def self.finish_house(model, wanted)
     houses = PlanCheck.stored(model).group_by { |e| e['house'] }
+    # A house that was deleted leaves its plan behind.
+    houses = houses.select { |_, own| own.any? { |e| model.find_entity_by_persistent_id(e['entity'].to_i)&.valid? } }
     raise ArgumentError, 'There are no walls built with create_walls or the 2D plan in this model. Build them first, or draw the finishes with create_extrusions.' if houses.empty?
     raise ArgumentError, "There is no house #{wanted}. Houses: #{houses.keys.compact.join(', ')}." if wanted && !houses.key?(wanted)
     raise ArgumentError, "Give house: #{houses.keys.map { |h| h || 'null' }.join(', ')}." if houses.size > 1 && !wanted
