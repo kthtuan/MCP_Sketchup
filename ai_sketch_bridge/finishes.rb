@@ -12,7 +12,7 @@ module AISketchBridge
     MAX_FACES = 100
     MADE_OF = { 'tile' => 'm_ceramic', 'stone' => 'm_stone', 'wood' => 'm_wood', 'gypsum' => 'm_gypsum', 'paint' => 'm_plaster', 'board' => 'm_board', 'metal' => 'm_metal' }.freeze
     ROOM_KEYS = %w[id storey at_mm points_mm floor walls ceiling].freeze
-    FACE_KEYS = %w[id storey wall side from_mm to_mm base_mm height_mm thick_mm kind material].freeze
+    FACE_KEYS = %w[id storey wall side from_mm to_mm base_mm height_mm thick_mm kind material whole].freeze
     LAYER_KEYS = { 'floor' => %w[thick_mm kind material threshold], 'walls' => %w[thick_mm height_mm kind material], 'ceiling' => %w[thick_mm height_mm kind material] }.freeze
     # side of a wall in plan => [axis it faces, which way]
     SIDES = { 'front' => [1, -1], 'back' => [1, 1], 'left' => [0, -1], 'right' => [0, 1] }.freeze
@@ -30,7 +30,7 @@ module AISketchBridge
         problems = []
         doors = {}
         rooms.each { |r| attempt(r, problems) { room(r, solids, floors, doors, out) } }
-        faces.each { |f| attempt(f, problems) { face(f, solids, floors, out) } }
+        faces.each { |f| attempt(f, problems) { face(f, solids, floors, out, faces) } }
         twice = out[:pieces].map { |p| p[:name] }.tally.select { |_, n| n > 1 }.keys
         problems << "These names come twice, give other ids: #{twice.first(10).join(', ')}." if twice.any?
         raise ArgumentError, "Nothing was drawn. Correct these first: #{problems.first(20).join(' ')}" if problems.any?
@@ -277,7 +277,7 @@ module AISketchBridge
         raise ArgumentError, 'no wall was found to put the finish on.' if n.zero?
       end
 
-      def face(f, solids, floors, out)
+      def face(f, solids, floors, out, all)
         known!(f, FACE_KEYS, 'the face')
         level, base = level!(f, floors)
         tag = tag!(f['kind'])
@@ -285,21 +285,67 @@ module AISketchBridge
         wall = solids.find { |s| s[:id] == f['wall'] && s[:type] != 'slab' } || raise(ArgumentError, "there is no wall #{f['wall']}.")
         axis, way = SIDES[f['side']] || raise(ArgumentError, "side must be #{SIDES.keys.join(', ')}: front is the side with the smaller y, left with the smaller x.")
         along = 1 - axis
+        raise ArgumentError, 'whole must be true or false.' unless [nil, true, false].include?(f['whole'])
         raise ArgumentError, "side #{f['side']} is an end of #{f['wall']}, not one of its faces." unless wall[:type] == 'column' || long(wall[:box])[0] == along
 
         at = wall[:box][way.positive? ? axis + 3 : axis]
-        from = f['from_mm'] ? number!(f['from_mm'], 'from_mm', -1000..1_000_000) : 0.0
-        to = f['to_mm'] ? number!(f['to_mm'], 'to_mm', 0..1_001_000) : wall[:box][along + 3] - wall[:box][along]
-        low = base + (f['base_mm'] ? number!(f['base_mm'], 'base_mm', -5000..50_000) : wall[:box][2] - base)
-        high = f['height_mm'] ? low + number!(f['height_mm'], 'height_mm', 20..50_000) : wall[:box][5]
         start = wall[:box][along]
-        made = panel(along, at, way, start + from, start + to, low, high, thick, [wall], solids - [wall])
+        flush = f['whole'] ? flush_with(at, axis, way, base, solids, floors) : [wall]
+        ends = whole_ends(flush.map { |s| s[:box] }, f, along, solids, all) if f['whole']
+        from = f['from_mm'] ? number!(f['from_mm'], 'from_mm', -1000..1_000_000) : (ends ? ends[0] - start : 0.0)
+        to = f['to_mm'] ? number!(f['to_mm'], 'to_mm', 0..1_001_000) : (ends ? ends[1] : wall[:box][along + 3]) - start
+        low = base + (f['base_mm'] ? number!(f['base_mm'], 'base_mm', -5000..50_000) : wall[:box][2] - base)
+        high = f['height_mm'] ? low + number!(f['height_mm'], 'height_mm', 20..50_000) : flush.map { |s| s[:box][5] }.max
+        made = panel(along, at, way, start + from, start + to, low, high, thick, flush, solids.reject { |s| flush.any? { |b| b[:id] == s[:id] && b[:type] == s[:type] } })
+        made.select! { |p| overlap?([p[:at][along], p[:at][2], p[:at][along] + p[:outer].map(&:first).max, p[:at][2] + p[:outer].map(&:last).max], wall[:box].values_at(along, 2, along + 3, 5)) } if f['whole']
         raise ArgumentError, 'nothing of this face is free.' if made.empty?
 
         made.each_with_index do |p, i|
           out[:pieces] << p.merge(name: "#{f['id']}#{".#{i + 1}" if i.positive?}", layer: 'walls', storey: level, tag: tag, material: f['material'])
         end
         out[:rooms] << { 'id' => f['id'], 'storey' => level, 'walls_m2' => m2(made.sum { |p| p[:area] }) }
+      end
+
+      # The walls, columns, beams and slab edges of a storey that lie in one plane with a face, up to the next storey.
+      def flush_with(at, axis, way, base, solids, floors)
+        along = 1 - axis
+        over = floors.values.select { |z| z > base + 500 }.min || Float::INFINITY
+        parts = solids.select { |s| s[:box][5] > base + TOL && s[:box][2] < over - TOL }.flat_map do |s|
+          next (s[:box][way.positive? ? axis + 3 : axis] - at).abs <= TOL ? [s] : [] unless s[:type] == 'slab'
+
+          ring = (s[:rings] || [corners(s[:box])])[0]
+          ring.each_index.filter_map do |i|
+            a, b = ring[i - 1], ring[i]
+            next unless [a, b].all? { |p| (p[axis] - at).abs <= TOL } && (a[along] - b[along]).abs > TOL
+
+            inside = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]
+            inside[axis] -= way * 5
+            next unless on?(s, *inside)
+
+            box = s[:box].dup
+            box[along], box[along + 3] = [a[along], b[along]].minmax
+            s.merge(box: box)
+          end
+        end
+        parts.map { |s| s[:box][5] > over ? s.merge(box: s[:box][0, 5] + [over]) : s }
+      end
+
+      # From where to where the sheet over a whole side runs. Where the sheet of the next side starts, one of them has to
+      # give way: front and back run past an outer corner and stop short in an inner one.
+      def whole_ends(boxes, f, along, solids, all)
+        low, high = boxes.map { |b| b[along] }.min, boxes.map { |b| b[along + 3] }.max
+        return [low, high] unless along.zero?
+
+        all.each do |g|
+          next unless g.is_a?(Hash) && g['whole'] && g['storey'] == f['storey'] && %w[left right].include?(g['side']) && g['thick_mm'].is_a?(Numeric)
+
+          side = solids.find { |s| s[:id] == g['wall'] && s[:type] != 'slab' } or next
+          left = g['side'] == 'left'
+          x = side[:box][left ? 0 : 3]
+          low += left ? -g['thick_mm'] : g['thick_mm'] if (x - low).abs <= TOL
+          high += left ? -g['thick_mm'] : g['thick_mm'] if (x - high).abs <= TOL
+        end
+        [low, high]
       end
 
       # What of a face is free: axis it runs along, at: where it lies across, way: the side the panel goes to. behind: what
@@ -483,9 +529,9 @@ module AISketchBridge
       raise
     end
     sills = (plan[:sills] || []).uniq
-    notes = plan[:notes] + (sills.any? ? ["The floor runs through the doors of #{sills.first(20).join(', ')}: a door that stands there already must start on top of it."] : [])
+    notes = plan[:notes] + (sills.any? ? ["The floor runs through the doors of #{sills.first(20).join(', ')}: call place_doors with the ids of the doors that stand there already, so that they stand on top of it."] : [])
     { 'created' => made.map { |g| g.persistent_id.to_s }, 'names' => plan[:pieces].map { |p| p[:name] }, 'rooms' => plan[:rooms], 'not_solid' => made.reject(&:manifold?).map(&:name), 'to_look_at' => notes,
-      'next_step' => 'rooms gives the measured areas in square metres. Show the user a picture, then run check_clashes and check_model.' }
+      'next_step' => 'rooms gives the measured areas in square metres. Show the user a picture, then run check_clashes and check_model. Before a perspective, hide_seams takes away the lines between parts of one plane.' }
   end
 
   # The parts create_walls or the 2D plan built, of one house: its name and its rows.

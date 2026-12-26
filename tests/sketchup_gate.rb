@@ -25,7 +25,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials scene curves geometry extrusions wall_openings structure_fit create_walls plan_check finishes plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes hatch sections approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials scene curves geometry extrusions wall_openings structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes hatch sections approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -174,9 +174,22 @@ module AISketchBridgeGate
       stone = b.create_finishes(model, t.merge('house' => 'Gate_House', 'faces' => [{ 'id' => 'Gate_ST1', 'wall' => 'Gate_W1', 'side' => 'front', 'thick_mm' => 20, 'kind' => 'stone' }]))
       clad = b.collect_instances_with_tr(model.entities).find { |e, _| e.name == 'Gate_ST1' }
       wall1 = b.collect_instances_with_tr(model.entities).find { |e, _| e.name == 'Gate_W1' }
-      gap = clad && (clad[1] * Geom::Point3d.new(0, 20.mm, 0)).distance(wall1[1] * Geom::Point3d.new(0, 0, 0)).to_mm
-      check.call('finishes: stone follows a house that was turned', stone['not_solid'].empty? && gap && gap < 0.1, [stone, gap])
+      stands = [clad, wall1].map { |e, tr| b.world_bounds_mm(e, tr).values_at('min', 'max') }
+      gap = [0, 2].flat_map { |k| [0, 1].map { |i| (stands[0][i][k] - stands[1][i][k]).abs } }.push((stands[0][0][1] - stands[1][1][1]).abs).max
+      check.call('finishes: stone follows a house that was turned', stone['not_solid'].empty? && gap < 0.1, [stone, gap])
       check.call('finishes: tags are there to hatch by', %w[m_ceramic m_gypsum m_stone].all? { |n| model.layers.any? { |l| l.name.start_with?(n) } }, model.layers.map(&:name))
+
+      # The lines between the parts of the frame: hidden, still closed solids, still the plan, and back on request.
+      before = b.document_parts(model).count { |p| !p[:nested] && p[:entity].manifold? }
+      seams = b.hide_seams(model, t)
+      check.call('seams: hidden on a tag that is off', seams['hidden_lines'] > 20 && !model.layers['A-SEAM'].visible?, seams)
+      check.call('seams: the parts stay closed solids', b.document_parts(model).count { |p| !p[:nested] && p[:entity].manifold? } == before, before)
+      plan = AISketchBridge::PlanCheck.check(model)
+      check.call('seams: the plan and its openings still read', plan['fail_count'].zero? && plan['missing_count'].zero? && !plan['openings_not_read'], plan)
+      again = b.hide_seams(model, t)
+      check.call('seams: the same lines the second time', again['hidden_lines'] == seams['hidden_lines'] && again['lines_cut_in_two'].zero?, again)
+      b.hide_seams(model, t.merge('show' => true))
+      check.call('seams: shown again on request', model.layers['A-SEAM'].visible?)
 
       # 9. The 2D plan: build, change one door, then a part moved by hand in 3D is asked about before anything is drawn.
       p2 = AISketchBridge::Plan2d

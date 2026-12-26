@@ -82,7 +82,7 @@ The extension has **37 local tools** in the [Node.js server](node/lib/gateway.mj
 | Sections and LayOut | `create_section`, `update_section`, `create_key_board` |
 | Build | `create_walls`, `create_finishes`, `create_boxes`, `create_extrusions`, `extrude_svg`, `create_curves`, `create_mesh`, `follow_me` |
 | Edit | `edit_openings`, `place_doors`, `fit_to_part`, `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
-| Organise the model | `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
+| Organise the model | `hide_seams`, `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
 | Project record and images | `save_project`, `read_project`, `crop_image` |
 | Company door samples | `cover_doors` |
 | 2D plan shared with AI | `read_plan2d`, `edit_plan2d` |

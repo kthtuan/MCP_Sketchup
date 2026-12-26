@@ -702,6 +702,8 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
     await mod.callLocalTool('create_finishes', { model_token: 'd'.repeat(32) + ':1', house: 'H', rooms });
     const finish = seen.pop();
     assert.deepEqual([finish.house, finish.rooms, 'faces' in finish], ['H', rooms, false]);
+    await mod.callLocalTool('hide_seams', { model_token: 'd'.repeat(32) + ':1', show: true });
+    assert.equal(seen.pop().show, true);
     await assert.rejects(() => mod.callLocalTool('create_finishes', { model_token: 'd'.repeat(32) + ':1', rooms: [] }), /rooms or faces/);
     await assert.rejects(() => mod.callLocalTool('create_walls', { model_token: 'd'.repeat(32) + ':1', parts }), /storeys/);
     const add = [{ id: 'W9', type: 'wall', storey: 1, x_from: 0, x_to: 900, y_from: 0, y_to: 100 }];
@@ -744,7 +746,7 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
   const description = catalog.edit_openings.description;
   assert.ok(read('sketchup_mcp_bridge.py').includes(description));
   assert.ok(read('windows/Bridge.cs').includes(description));
-  for (const name of ['create_walls', 'create_finishes', 'read_plan2d', 'edit_plan2d']) {
+  for (const name of ['create_walls', 'create_finishes', 'hide_seams', 'read_plan2d', 'edit_plan2d']) {
     for (const rel of ['sketchup_mcp_bridge.py', 'windows/Bridge.cs']) assert.ok(read(rel).includes(catalog[name].description), `${name} ${rel}`);
   }
   assert.ok(read('sketchup_mcp_bridge.py').includes(catalog.capture_view.description));

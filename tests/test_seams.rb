@@ -1,0 +1,50 @@
+# Lines between parts of one plane, without SketchUp: ruby tests/test_seams.rb
+require_relative '../ai_sketch_bridge/seams'
+S = AISketchBridge::SeamPlan
+$checks = 0
+def check(label, got = nil)
+  raise "FAILED: #{label} #{got}" unless yield
+
+  $checks += 1
+  puts "ok - #{label}"
+end
+
+# A box as SketchUp holds it: six faces, twelve edges named by their corners.
+def part(name, x0, y0, z0, x1, y1, z1, look = nil)
+  c = [x0, x1].product([y0, y1], [z0, z1]).map { |p| p.map(&:to_f) }
+  sides = [[[-1, 0, 0], [0, 1, 3, 2]], [[1, 0, 0], [4, 6, 7, 5]], [[0, -1, 0], [0, 4, 5, 1]], [[0, 1, 0], [2, 3, 7, 6]], [[0, 0, -1], [0, 2, 6, 4]], [[0, 0, 1], [1, 5, 7, 3]]]
+  edges = (0..7).to_a.combination(2).select { |a, b| [1, 2, 4].include?(a ^ b) }.map do |a, b|
+    { id: "#{name}#{a}#{b}", a: c[a], b: c[b], faces: sides.each_index.select { |i| ([a, b] - sides[i][1]).empty? } }
+  end
+  { faces: sides.map { |n, k| { normal: n.map(&:to_f), rings: [k.map { |i| c[i] }], look: look } }, edges: edges }
+end
+
+# A wall 100 thick beside a column of 200, flush in front.
+column = part('c', 0, 0, 0, 200, 200, 3000)
+wall = part('w', 200, 0, 0, 2000, 100, 3000)
+got = S.find([column, wall])
+check('the upright between a column and a wall is a seam on both, in front only', got.keys) { %w[c45 w01].all? { |k| got[k] == [[0.0, 3000.0]] } && !got.key?('c67') && !got.key?('w23') }
+check('and where tops and undersides go on') { got['w13'] == [[0.0, 100.0]] && got['c57'] == [[0.0, 100.0]] && got['c46'] == [[0.0, 100.0]] }
+check('nothing else') { got.keys.sort == %w[c45 c46 c57 w01 w02 w13] }
+check('another colour keeps its line') { S.find([column, part('w', 200, 0, 0, 2000, 100, 3000, 'Red')]).empty? }
+check('the same colour does not') { S.find([part('c', 0, 0, 0, 200, 200, 3000, 'Red'), part('w', 200, 0, 0, 2000, 100, 3000, 'Red')]).key?('c45') }
+check('a wall set back keeps its line in front') { !S.find([column, part('w', 200, 10, 0, 2000, 110, 3000)]).key?('c45') }
+check('parts that only come close keep theirs') { S.find([column, part('w', 203, 0, 0, 2000, 100, 3000)]).empty? }
+part_way = S.find([column, part('w', 200, 0, 500, 2000, 100, 1500)])
+check('a line is a seam only as far as the wall reaches') { part_way['c45'] == [[500.0, 1500.0]] }
+check('two walls one over the other join into one') { S.find([column, part('w', 200, 0, 0, 2000, 100, 1500), part('v', 200, 0, 1500, 2000, 100, 3000)])['c45'] == [[0.0, 3000.0]] }
+
+# The same storey twice, the slab lies on the upper one only.
+low, high = [0, 3000].map { |z| part('c', 0, 0, z, 200, 200, z + 3000) }
+check('a line of a copied storey is a seam only where it is one in every copy') { !S.find([low, high, part('s', -500, 0, 6000, 900, 900, 6100)]).key?('c04') }
+
+# A house turned by 30 degrees.
+turn = ->(p) { c, s = Math.cos(Math::PI / 6), Math.sin(Math::PI / 6); [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]] }
+turned = [column, wall].map { |p| { faces: p[:faces].map { |f| f.merge(normal: turn.(f[:normal]), rings: f[:rings].map { |r| r.map(&turn) }) }, edges: p[:edges].map { |e| e.merge(a: turn.(e[:a]), b: turn.(e[:b])) } } }
+check('a turned house reads the same') { S.find(turned).keys.sort == got.keys.sort }
+
+many = (0...40).flat_map { |i| (0...30).flat_map { |k| [part("c#{i}.#{k}.", i * 3000, k * 4000, 0, i * 3000 + 200, k * 4000 + 200, 3000), part("w#{i}.#{k}.", i * 3000 + 200, k * 4000, 0, i * 3000 + 3000, k * 4000 + 100, 3000)] } }
+t = Time.now
+n = S.find(many).size
+check('2400 parts in good time', [n, Time.now - t]) { n > 9000 && Time.now - t < 15 }
+puts "seams: #{$checks} checks passed in #{(Time.now - t).round(1)} s"

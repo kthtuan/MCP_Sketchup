@@ -624,7 +624,7 @@ module AISketchBridge
           own.explode
         end
       end
-      missing << key if key && !key_material_name(model, key)
+      missing << key if key && !key_material_name(model, key) && HATCH_RULES.none? { |re, _| key.match?(re) }
       mat = section_fill_material(model, key, group_parts.first, fill, pen[:scale])
       grp.entities.grep(Sketchup::Face).each do |f|
         f.reverse! if f.normal.dot(normal).negative?

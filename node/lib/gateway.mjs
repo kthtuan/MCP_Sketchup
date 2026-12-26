@@ -132,6 +132,7 @@ export const KNOWN_TOOLS = [
   'create_extrusions',
   'create_walls',
   'create_finishes',
+  'hide_seams',
   'edit_openings',
   'fit_to_part',
   'place_doors',
@@ -1128,7 +1129,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_finishes',
-      description: "Draw floor finishes, wall tiles, ceilings and cladding in one call (one question to the user, one Undo) on walls, columns, beams and slabs built with create_walls or the 2D plan. Sizes and points are the same mm as the parts of that plan. rooms: give at_mm, a point inside the room, and the plugin finds the outline between the walls by itself; for an open room give points_mm, its outline. Per room: floor (thick_mm, kind), which lies on the slab, leaves stair holes open and runs through the doors unless threshold is false; walls (thick_mm, kind, height_mm above the floor, else up to the beam, slab or ceiling), one panel per stretch of wall with doors and windows cut out; ceiling (thick_mm, kind, height_mm above the floor). faces: cladding on one side of one wall or column, such as stone outside: wall, side (front has the smaller y, back the larger, left the smaller x, right the larger), from_mm and to_mm along it, base_mm above the start of the storey, height_mm; from_mm may be negative and to_mm longer than the wall, to go round a corner. kind gives the tag a section is hatched by: tile, stone, wood, gypsum, paint, board, metal. material is what the picture shows; give a texture its real tile size in size_mm, and it starts in the corner of each room. Colours belong here, not on the walls and slabs behind. Do this after the walls and before the doors, which stand on the finished floor. Do not guess thicknesses, heights or which rooms are tiled: read them from the drawing or ask. No wall plaster unless the user wants it. Everything is checked first; if something does not fit, nothing is drawn and every problem is listed. Returns the measured square metres per room.",
+      description: "Draw floor finishes, wall tiles, ceilings and cladding in one call (one question to the user, one Undo) on walls, columns, beams and slabs built with create_walls or the 2D plan. Sizes and points are the same mm as the parts of that plan. rooms: give at_mm, a point inside the room, and the plugin finds the outline between the walls by itself; for an open room give points_mm, its outline. Per room: floor (thick_mm, kind), which lies on the slab, leaves stair holes open and runs through the doors unless threshold is false; walls (thick_mm, kind, height_mm above the floor, else up to the beam, slab or ceiling), one panel per stretch of wall with doors and windows cut out; ceiling (thick_mm, kind, height_mm above the floor). faces: cladding on one side of one wall or column, such as stone outside: wall, side (front has the smaller y, back the larger, left the smaller x, right the larger), from_mm and to_mm along it, base_mm above the start of the storey, height_mm; from_mm may be negative and to_mm longer than the wall, to go round a corner. whole true makes one sheet over everything of that storey that lies in one plane with the wall and is joined to it: walls, columns, beams and slab edges, with the openings cut out; give all sides of the house in one call and the corners are closed. kind gives the tag a section is hatched by: tile, stone, wood, gypsum, paint, board, metal. material is what the picture shows; give a texture its real tile size in size_mm, and it starts in the corner of each room. Colours belong here, not on the walls and slabs behind. Do this after the walls and before the doors, which stand on the finished floor. Do not guess thicknesses, heights or which rooms are tiled: read them from the drawing or ask. No wall plaster unless the user wants it. Everything is checked first; if something does not fit, nothing is drawn and every problem is listed. Returns the measured square metres per room.",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -1172,6 +1173,7 @@ export function buildCatalog() {
                 to_mm: { type: 'number' },
                 base_mm: { type: 'number' },
                 height_mm: { type: 'number' },
+                whole: { type: 'boolean' },
                 thick_mm: { type: 'number', minimum: 1, maximum: 300 },
                 kind: finishKind,
                 material: matSchema,
@@ -1179,6 +1181,17 @@ export function buildCatalog() {
             },
           },
         },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'hide_seams',
+      description: "Hide the lines between walls, columns, beams, slabs and finishes that lie in one plane and have the same colour, so a perspective shows one surface instead of the frame behind it. The parts stay separate solids for sections and quantities: only their shared edges go on the tag A-SEAM, which is turned off. A line that is a seam for part of its length is cut there first; lines at a corner, a step or a change of colour stay. Call it after the walls, structure and finishes are done, and again after they were changed. show true turns the lines back on. One Undo.",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token'],
+        properties: { model_token: { type: 'string' }, show: { type: 'boolean' } },
       },
       annotations: wr,
     },
@@ -1899,6 +1912,8 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'create_finishes') {
       requireCond([args.rooms, args.faces].some((l) => Array.isArray(l) && l.length > 0), 'Provide model_token and rooms or faces.');
       for (const k of ['house', 'rooms', 'faces']) if (k in args) payload[k] = args[k];
+    } else if (tool === 'hide_seams') {
+      if ('show' in args) payload.show = args.show;
     } else if (tool === 'edit_plan2d') {
       requireCond(EDIT_PLAN2D_LISTS.some((k) => Array.isArray(args[k]) && args[k].length > 0), 'Give at least one of storeys, grids, underlays, add, change, remove.');
       for (const k of [...EDIT_PLAN2D_LISTS, 'note']) if (k in args) payload[k] = args[k];

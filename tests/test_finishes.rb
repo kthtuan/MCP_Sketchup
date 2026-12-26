@@ -95,6 +95,15 @@ piece = by.(clad, 'ST')
 check('stone lies outside the wall, round the corner, with the window cut out') { box(piece) == [-20, -20, 0, 6000, 0, 1200] && piece[:outer].size == 8 && piece[:tag] == 'm_stone' }
 refused('the end of a wall is no face', /is an end/) { run([], [{ 'id' => 'ST', 'wall' => 'W1', 'side' => 'left', 'thick_mm' => 20, 'kind' => 'stone' }]) }
 
+stone = { 'thick_mm' => 20, 'kind' => 'stone', 'whole' => true }
+FACADE = [solid('C1', 'column', 0, 200, 0, 200, 0, 3000), solid('W1', 'wall', 200, 3000, 0, 200, 0, 2700, [[500, 1500, 900, 2100]]), solid('C2', 'column', 3000, 3200, 0, 200, 0, 3000),
+          solid('B1', 'beam', 200, 3000, 0, 200, 2700, 2900), solid('S1', 'slab', 0, 3200, 0, 4000, 2900, 3000), solid('W2', 'wall', 0, 200, 200, 4000, 0, 2900),
+          solid('W1b', 'wall', 0, 3200, 0, 200, 3000, 6000), solid('W9', 'wall', 5000, 8000, 0, 200, 0, 3000)].freeze
+two = { 'LVL-01' => 0.0, 'LVL-02' => 3000.0 }
+sides = F.read([], [{ 'id' => 'F', 'storey' => 'LVL-01', 'wall' => 'W1', 'side' => 'front' }.merge(stone), { 'id' => 'L', 'storey' => 'LVL-01', 'wall' => 'W2', 'side' => 'left' }.merge(stone)], FACADE, two)
+check('one sheet over walls, columns, beam and slab, up to the next storey, not over another wing', names.(sides)) { names.(sides) == %w[F L] && box(by.(sides, 'F')) == [-20, -20, 0, 3200, 0, 3000] && by.(sides, 'F')[:holes].size == 1 }
+check('the next side closes the corner without running into it') { box(by.(sides, 'L')) == [-20, 0, 0, 0, 4000, 3000] }
+
 # A tower floor: 20 x 20 rooms.
 many = (0..20).flat_map { |i| [solid("X#{i}", 'wall', 0, 80_000, i * 4000, i * 4000 + 200, 0, 3000), *(0..20).map { |k| solid("Y#{i}_#{k}", 'wall', k * 3990, k * 3990 + 200, i * 4000 + 200, i * 4000 + 4000, 0, 3000) }] }
 t = Time.now

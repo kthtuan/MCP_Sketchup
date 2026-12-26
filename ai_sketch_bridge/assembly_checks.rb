@@ -205,7 +205,8 @@ module AISketchBridge
       # The posts of a truss are members too: their ends are checked by bar_end_open.
       standing = s[:tag] =~ /COLUMN|COL\b|A-WALL/i || (s[:own_name] =~ CONTACT_NAME_RE && s[:tag] !~ /S-BEAM/i)
       next [] unless standing || s[:tag] =~ CONTACT_TAG_RE
-      next [] if Joints.railing?(s)
+      # Tiles that end half way up a wall are meant to.
+      next [] if Joints.railing?(s) || s[:tag] =~ /A-FINISH/i
 
       lo = s[:lo]
       hi = s[:hi]
