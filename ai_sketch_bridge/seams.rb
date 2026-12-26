@@ -4,9 +4,10 @@ module AISketchBridge
   # Plain Ruby on points in mm: tests/test_seams.rb.
   module SeamPlan
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[STEP FLAT SHORT CELL].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[STEP FLAT SHORT CELL SUNK].each { |c| remove_const(c) if const_defined?(c, false) }
     STEP = 0.5   # mm past the edge where the next surface is looked for
     FLAT = 0.3   # mm two surfaces may differ and still be one
+    SUNK = 1.5   # mm a wall may run into the column it stands against
     CELL = 4000  # mm, faces are looked up by the cells of space they lie in
     SHORT = 2.0  # mm, a stretch or a rest shorter than this is not told apart
 
@@ -52,10 +53,13 @@ module AISketchBridge
         around = []
         cells(near) { |c| [-1, 0, 1].each { |s| around.concat(planes.fetch(key[0..2] + [key[3] + s] + c, [])) } }
         # A part that stands against this plane beside the edge covers it: the line is an inner corner, not a seam. A finish
-        # over both sides is no corner, and thin paint would let the line shine through.
+        # is no such part, thin paint would let the line shine through; and the back of a finish lies on the wall anyway.
+        back = plane_key(n.map(&:-@), edge[:a])
         shut = []
-        cells(near) { |c| back = plane_key(n.map(&:-@), edge[:a]); [-1, 0, 1].each { |s| shut.concat(planes.fetch(back[0..2] + [back[3] + s] + c, [])) } }
-        shut = shut.uniq(&:object_id).flat_map { |_, other, _| !other[:skin] && on_plane?(other, edge[:a], n) ? [STEP, -STEP].flat_map { |h| spans(other[:rings].map { |r| r.map(&flat) }, h) } : [] }
+        cells(near) { |c| (-2..2).each { |s| shut.concat(planes.fetch(back[0..2] + [back[3] + s] + c, [])) } }
+        shut = shut.uniq(&:object_id).map { |row| row[1] }.select { |f| !f[:skin] && on_plane?(f, edge[:a], n, SUNK) }.map { |f| f[:rings].map { |r| r.map(&flat) } }
+        shut = [STEP, -STEP].map { |h| shut.flat_map { |rings| spans(rings, h) } }
+        shut = face[:skin] ? less(shut[0], shut[1]) + less(shut[1], shut[0]) : shut.flatten(1)
         found = around.uniq(&:object_id).flat_map do |i, other, room|
           next [] if i == own || other[:look] != face[:look] || dot(other[:normal], n) < 0.99999
           next [] if near.zip(room).any? { |(lo, hi), (from, to)| lo > to + 1 || hi < from - 1 }
@@ -63,11 +67,15 @@ module AISketchBridge
 
           spans(other[:rings].map { |r| r.map(&flat) }, STEP)
         end
-        shut.reduce(found) { |runs, (from, to)| runs.flat_map { |a, b| [[a, [b, from].min], [[a, to].max, b]].select { |x, y| y - x > 0 } } }
+        less(found, shut)
       end
 
-      def on_plane?(face, point, normal)
-        dot(face[:rings][0][0].zip(point).map { |x, y| x - y }, normal).abs <= FLAT
+      def less(runs, cuts)
+        cuts.reduce(runs) { |left, (from, to)| left.flat_map { |a, b| [[a, [b, from].min], [[a, to].max, b]].select { |x, y| y - x > 0 } } }
+      end
+
+      def on_plane?(face, point, normal, off = FLAT)
+        dot(face[:rings][0][0].zip(point).map { |x, y| x - y }, normal).abs <= off
       end
 
       # Where a line beside the edge runs through a face: [[from, to], ...].

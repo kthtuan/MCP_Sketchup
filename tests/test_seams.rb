@@ -43,6 +43,16 @@ paint = ->(p) { p.merge(faces: p[:faces].map { |f| f.merge(skin: true) }) }
 check('a line under paint is a seam as well') { S.find([column, wall, paint.(part('p', 0, -5, 0, 2000, 0, 3000, 'White'))])['c45'] == [[0.0, 3000.0]] }
 check('also where one sheet of paint ends and the next begins') { S.find([part('u', 0, 0, 3000, 200, 200, 6000), column, paint.(part('p', 0, -5, 0, 200, 0, 3000, 'White')), paint.(part('q', 0, -5, 3000, 200, 0, 6000, 'White'))])['c15'] == [[0.0, 200.0]] }
 
+sheets = [column, part('u', 0, 0, 3000, 200, 200, 6000), paint.(part('p', 0, -5, 0, 200, 0, 3000, 'White')), paint.(part('q', 0, -5, 3000, 200, 0, 6000, 'White'))]
+check('the back edge between two sheets does not shine through either') { S.find(sheets).slice('p37', 'q26').values == [[[0.0, 200.0]]] * 2 }
+
+# A wall that runs 1 mm into the column, with a window up to that column: the back edge of the sill is a corner.
+post = part('c', 0, 0, 0, 200, 200, 3000)
+under = part('w', 0, 199, 0, 200, 3000, 900)
+under[:edges] = [{ id: 'sill', a: [0.0, 200.0, 900.0], b: [200.0, 200.0, 900.0], faces: [6] }]
+under[:faces] << { normal: [0.0, 1.0, 0.0], rings: [[[0.0, 200.0, 900.0], [0.0, 200.0, 2100.0], [200.0, 200.0, 2100.0], [200.0, 200.0, 900.0]]], look: nil }
+check('a sill keeps its line at the column') { !S.find([post, under]).key?('sill') }
+
 # The same storey twice, the slab lies on the upper one only.
 low, high = [0, 3000].map { |z| part('c', 0, 0, z, 200, 200, z + 3000) }
 check('a line of a copied storey is a seam only where it is one in every copy') { !S.find([low, high, part('s', -500, 0, 6000, 900, 900, 6100)]).key?('c04') }
