@@ -108,6 +108,7 @@ Trong LayOut, đặt khung nhìn ở chế độ **Hybrid** hoặc **Raster**; c
 
 Plugin có **37 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs). Cách dùng và giới hạn của từng công cụ: [Công cụ MCP](https://github.com/kthtuan/MCP_Sketchup/wiki/Cong-cu-MCP).
 
+| Bảng vẽ 2D dùng chung với AI | `read_plan2d`, `edit_plan2d` |
 | Công việc | Công cụ |
 | --- | --- |
 | Xem thông tin mô hình | `model_info`, `list_materials`, `list_extensions` |

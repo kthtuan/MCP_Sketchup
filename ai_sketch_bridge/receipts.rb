@@ -21,7 +21,7 @@ module AISketchBridge
     EDIT_TOOLS = %w[create_boxes create_extrusions create_walls edit_openings fit_to_part place_doors create_mesh create_curves setup_tags follow_me boolean_solid
                     apply_materials group_entities transform_entities clone_entities delete_entities place_component
                     create_section update_section create_key_board place_entourage run_ruby extrude_svg
-                    save_project].freeze
+                    save_project edit_plan2d].freeze
     ID_KEYS = %w[id created created_ids ids results clones placements sections].freeze
 
     class Error < StandardError; end

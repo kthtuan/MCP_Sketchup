@@ -1,0 +1,218 @@
+require 'json'
+
+module AISketchBridge
+  # Changes to the drawing of the 2D plan panel that come from outside of it: from an AI client (edit_plan2d) and
+  # from a file of element types that a company shares. Plain Ruby on the list of parts: tests/test_plan_edit.rb.
+  module PlanEdit
+    # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
+    %i[KEYS PART_KEYS STOREY_KEYS GRID_KEYS KINDS BOX FORMAT MAX_TYPES].each { |c| remove_const(c) if const_defined?(c, false) }
+    KEYS = %w[storeys grids add change remove].freeze
+    PART_KEYS = %w[id type storey x_from x_to y_from y_to in base_mm height_mm top_mm points_mm holes_mm].freeze
+    STOREY_KEYS = %w[storey name base_mm top_mm].freeze
+    GRID_KEYS = %w[id axis at].freeze
+    # The sizes a type of each kind has, and how it is called when it has to be made.
+    KINDS = {
+      'wall' => [%w[thick], 'Tường %s'], 'column' => [%w[wide deep], 'Cột %sx%s'], 'beam' => [%w[wide height], 'Dầm %sx%s'],
+      'slab' => [%w[thick], 'Sàn %s'], 'door' => [%w[wide height], 'Cửa %sx%s'], 'window' => [%w[wide height sill], 'Sổ %sx%s']
+    }.freeze
+    BOX = %w[x_from x_to y_from y_to].freeze
+    FORMAT = 'ai-sketch-plan-types'
+    MAX_TYPES = 200
+
+    class << self
+      # Returns the drawing with the changes in it and which ids were added, changed and removed. doc itself stays as it is.
+      def merge(doc, ops)
+        doc = doc ? JSON.parse(JSON.generate(doc)) : { 'version' => 1, 'storeys' => [], 'types' => {}, 'grids' => [], 'parts' => [] }
+        %w[storeys grids parts].each { |k| doc[k] ||= [] }
+        doc['types'] ||= {}
+        raise ArgumentError, "Give at least one of #{KEYS.join(', ')}." if KEYS.all? { |k| Array(ops[k]).empty? }
+
+        KEYS.each { |k| raise ArgumentError, "#{k} must be a list." unless ops[k].nil? || ops[k].is_a?(Array) }
+        storeys(doc, ops['storeys'] || [])
+        removed = remove(doc, ops['remove'] || [])
+        grids(doc, ops['grids'] || [])
+        added = (ops['add'] || []).map { |p| add(doc, p) }
+        changed = (ops['change'] || []).map { |p| change(doc, p) }
+        raise ArgumentError, 'The drawing has no storeys yet: send storeys with base_mm and top_mm.' if doc['storeys'].empty?
+
+        openings(doc)
+        doc['parts'].each { |p| p['kind'] = kind(doc, p) if (added + changed).include?(p['id']) || !p['kind'] }
+        [doc, { 'added' => added, 'changed' => changed - added, 'removed' => removed }]
+      end
+
+      # The types of a file into those of a drawing. A name that is there with other sizes keeps the sizes of the drawing.
+      def add_types(types, more)
+        out = JSON.parse(JSON.generate(types || {}))
+        new = 0
+        kept = []
+        more.each do |kind, list|
+          here = (out[kind] ||= [])
+          list.each do |t|
+            old = here.find { |q| q['id'] == t['id'] || q['name'] == t['name'] }
+            if old.nil?
+              here << t
+              new += 1
+            elsif KINDS[kind][0].any? { |k| (old[k].to_f - t[k].to_f).abs > 0.01 }
+              kept << t['name']
+            end
+          end
+        end
+        [out, new, kept]
+      end
+
+      def types_file(types)
+        JSON.pretty_generate('format' => FORMAT, 'version' => 1, 'types' => KINDS.to_h { |kind, (keys, _)| [kind, ((types || {})[kind] || []).map { |t| t.slice('id', 'name', *keys) }] })
+      end
+
+      def read_types(text)
+        data = JSON.parse(text.delete_prefix("\uFEFF"))
+        raise ArgumentError, 'File này không phải bộ loại cấu kiện.' unless data.is_a?(Hash) && data['format'] == FORMAT && data['types'].is_a?(Hash)
+
+        data['types'].slice(*KINDS.keys).to_h do |kind, list|
+          raise ArgumentError, "Bộ loại hỏng ở phần #{kind}." unless list.is_a?(Array) && list.size <= MAX_TYPES
+
+          keys = KINDS[kind][0]
+          [kind, list.map do |t|
+            good = t.is_a?(Hash) && t['name'].is_a?(String) && t['name'].size.between?(1, 64) &&
+                   keys.all? { |k| t[k].is_a?(Numeric) && t[k].between?(k == 'sill' ? 0 : 20, 20_000) }
+            raise ArgumentError, "Bộ loại hỏng ở phần #{kind}: mỗi loại cần tên và kích thước từ 20 mm." unless good
+
+            t.slice('name', *keys).merge('id' => t['id'].is_a?(String) && !t['id'].empty? ? t['id'] : t['name'])
+          end]
+        end
+      rescue JSON::ParserError
+        raise ArgumentError, 'File này không phải bộ loại cấu kiện.'
+      end
+
+      private
+
+      def number?(v)
+        v.is_a?(Numeric) && v.finite? && v.abs <= 1_000_000
+      end
+
+      def known(item, keys, what)
+        raise ArgumentError, "Each of #{what} must be an object." unless item.is_a?(Hash)
+
+        extra = item.keys - keys
+        raise ArgumentError, "Unknown key in #{what}: #{extra.first}" if extra.any?
+      end
+
+      def storeys(doc, list)
+        list.each do |s|
+          known(s, STOREY_KEYS, 'storeys')
+          raise ArgumentError, 'storey must be 1 to 60.' unless s['storey'].is_a?(Integer) && s['storey'].between?(1, 60)
+
+          old = doc['storeys'].find { |q| q['storey'] == s['storey'] }
+          doc['storeys'] << (old = { 'storey' => s['storey'], 'name' => "Tầng #{s['storey']}" }) unless old
+          old.merge!(s)
+          raise ArgumentError, "Storey #{s['storey']} needs base_mm and top_mm." unless number?(old['base_mm']) && number?(old['top_mm'])
+        end
+        doc['storeys'].sort_by! { |s| s['base_mm'] }
+      end
+
+      def grids(doc, list)
+        list.each do |q|
+          known(q, GRID_KEYS, 'grids')
+          raise ArgumentError, 'A grid line needs id, axis "x" (a line at that x) or "y", and at in mm.' unless id?(q['id']) && %w[x y].include?(q['axis']) && number?(q['at'])
+          raise ArgumentError, "#{q['id']} is the id of a part." if doc['parts'].any? { |p| p['id'] == q['id'] }
+
+          doc['grids'].reject! { |g| g['id'] == q['id'] }
+          doc['grids'] << q
+        end
+      end
+
+      def id?(id)
+        id.is_a?(String) && id.size.between?(1, 64)
+      end
+
+      def remove(doc, ids)
+        ids.flat_map do |id|
+          gone = doc['parts'].select { |p| p['id'] == id || p['in'] == id } + doc['grids'].select { |g| g['id'] == id }
+          raise ArgumentError, "Nothing to remove with id #{id}. Call read_plan2d." if gone.empty?
+
+          %w[parts grids].each { |k| doc[k].reject! { |p| gone.include?(p) } }
+          gone.map { |p| p['id'] }
+        end
+      end
+
+      def add(doc, part)
+        known(part, PART_KEYS, 'add')
+        raise ArgumentError, 'A new part needs an id of 1 to 64 characters.' unless id?(part['id'])
+        raise ArgumentError, "#{part['id']} is already in the drawing: use change, or another id." if (doc['parts'] + doc['grids']).any? { |p| p['id'] == part['id'] }
+        raise ArgumentError, "#{part['id']}: type must be #{KINDS.keys.join(', ')}." unless KINDS.key?(part['type'])
+
+        doc['parts'] << checked({ 'storey' => 1 }.merge(part))
+        part['id']
+      end
+
+      def change(doc, part)
+        known(part, PART_KEYS, 'change')
+        old = doc['parts'].find { |p| p['id'] == part['id'] }
+        raise ArgumentError, "No part with id #{part['id']}. Call read_plan2d." unless old
+        raise ArgumentError, "#{part['id']}: the type cannot change. Remove it and add another part." if part['type'] && part['type'] != old['type']
+
+        part.each { |k, v| v.nil? ? old.delete(k) : old[k] = v }
+        checked(old)
+        part['id']
+      end
+
+      def checked(p)
+        if p['type'] == 'slab' && p['points_mm'].is_a?(Array) && p['points_mm'].all? { |q| q.is_a?(Array) && q.size == 2 && q.all? { |v| number?(v) } } && p['points_mm'].any?
+          xs, ys = p['points_mm'].transpose
+          p.merge!('x_from' => xs.min, 'x_to' => xs.max, 'y_from' => ys.min, 'y_to' => ys.max)
+        end
+        # An opening may leave out the sides it shares with its wall.
+        unless KINDS[p['type']][0].include?('sill') || p['type'] == 'door' || (BOX.all? { |k| number?(p[k]) } && p['x_to'] > p['x_from'] && p['y_to'] > p['y_from'])
+          raise ArgumentError, "#{p['id']}: needs x_from < x_to and y_from < y_to in mm."
+        end
+        need = { 'beam' => %w[height_mm], 'slab' => %w[height_mm], 'door' => %w[height_mm in], 'window' => %w[base_mm height_mm in] }[p['type']] || []
+        lacks = need.reject { |k| p[k] }
+        raise ArgumentError, "#{p['id']}: needs #{lacks.join(' and ')}. Ask the user, do not guess." if lacks.any?
+        p
+      end
+
+      def along(p)
+        p['x_to'] - p['x_from'] >= p['y_to'] - p['y_from'] ? %w[x_from x_to y_from y_to] : %w[y_from y_to x_from x_to]
+      end
+
+      # Doors and windows go right through their wall, also after the wall moved.
+      def openings(doc)
+        doc['parts'].each do |p|
+          next unless %w[door window].include?(p['type'])
+
+          wall = doc['parts'].find { |w| w['id'] == p['in'] && w['type'] == 'wall' }
+          raise ArgumentError, "#{p['id']}: \"in\" must name a wall of the drawing." unless wall
+
+          lo, hi, low, high = along(wall)
+          raise ArgumentError, "#{p['id']}: needs #{lo} < #{hi}, measured along wall #{wall['id']}." unless number?(p[lo]) && number?(p[hi]) && p[hi] > p[lo]
+          raise ArgumentError, "#{p['id']}: does not lie in wall #{wall['id']} (#{lo} #{wall[lo]} to #{wall[hi]})." if p[lo] < wall[lo] || p[hi] > wall[hi]
+
+          p.merge!('storey' => wall['storey'], low => wall[low], high => wall[high])
+        end
+      end
+
+      # The type with the sizes of the part; made when there is none.
+      def kind(doc, p)
+        short = [p['x_to'] - p['x_from'], p['y_to'] - p['y_from']].min
+        sizes = case p['type']
+                when 'wall' then [short]
+                when 'column' then [p['x_to'] - p['x_from'], p['y_to'] - p['y_from']]
+                when 'beam' then [short, p['height_mm']]
+                when 'slab' then [p['height_mm']]
+                else
+                  lo, hi = along(doc['parts'].find { |w| w['id'] == p['in'] })
+                  [p[hi] - p[lo], p['height_mm'], p['base_mm']].first(KINDS[p['type']][0].size)
+                end
+        keys, name = KINDS[p['type']]
+        list = (doc['types'][p['type']] ||= [])
+        same = list.select { |t| keys.zip(sizes).all? { |k, v| (t[k].to_f - v).abs <= 0.5 } }
+        return (same.find { |t| t['id'] == p['kind'] } || same.first)['id'] if same.any?
+
+        text = format(name, *sizes.map { |v| (v % 1).zero? ? v.to_i : v.round(1) })
+        id = list.any? { |t| t['id'] == text } ? "#{text} (#{list.size + 1})" : text
+        list << { 'id' => id, 'name' => id }.merge(keys.zip(sizes).to_h)
+        id
+      end
+    end
+  end
+end

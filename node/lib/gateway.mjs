@@ -155,6 +155,8 @@ export const KNOWN_TOOLS = [
   'read_project',
   'crop_image',
   'cover_doors',
+  'read_plan2d',
+  'edit_plan2d',
 ];
 
 
@@ -323,8 +325,65 @@ export const MAX_PROJECT_RECORD_BYTES = 65536;
 export const MAX_REQUEST_BYTES = 131072;
 const PROJECT_IMAGE_PATTERN = /\.(png|jpe?g|webp|pdf)$/i;
 
+export const READ_PLAN2D_DESCRIPTION =
+  "Read the drawing of the 2D plan panel (Extensions > AI Sketch Bridge > 2D Plan) as the user sees it now: plan holds storeys (base_mm, top_mm), grids (grid lines), types (element types with their sizes) and parts (walls, columns, beams, slabs, doors and windows in plan, in mm); null when nothing is drawn yet. changed_in_3d names parts the user changed by hand in the model since they were built. proposal tells whether the user accepted or declined the last edit_plan2d. Read-only.";
+export const EDIT_PLAN2D_DESCRIPTION =
+  "Change the drawing of the 2D plan panel, which the user draws in as well, so both of you work on one plan and SketchUp follows it. The changes show dashed in the panel until the user takes them; with auto-approve on they are drawn at once. Use this instead of create_walls when read_plan2d returns a plan. add takes new parts with the same fields as create_walls (types wall, column, beam, slab, door, window), change takes an id with only the fields that change, remove takes ids of parts or grid lines; a wall takes its doors with it. storeys and grids add new ones or replace those with the same number or id. A door or window needs in, its ends along the wall and height_mm, a window base_mm too. Walls that meet should touch, not cross: end one at the face of the other. Beams and slabs of a storey carry its floor. note tells the user in one or two sentences what changes. Do not guess sizes the user has not given.";
+const EDIT_PLAN2D_LISTS = ['storeys', 'grids', 'add', 'change', 'remove'];
+const planPoint = { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } };
+const planId = { type: 'string', minLength: 1, maxLength: 64 };
+const planPart = (required, extra) => ({
+  type: 'array',
+  minItems: 1,
+  maxItems: 400,
+  items: {
+    type: 'object',
+    additionalProperties: false,
+    required,
+    properties: {
+      id: planId,
+      ...extra,
+      storey: { type: 'integer', minimum: 1, maximum: 60 },
+      ...Object.fromEntries(['x_from', 'x_to', 'y_from', 'y_to', 'base_mm', 'height_mm', 'top_mm'].map((k) => [k, { type: 'number' }])),
+      in: planId,
+      points_mm: { type: 'array', minItems: 3, maxItems: 200, items: planPoint },
+      holes_mm: { type: 'array', maxItems: 20, items: { type: 'array', minItems: 3, maxItems: 200, items: planPoint } },
+    },
+  },
+});
+export const EDIT_PLAN2D_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['model_token'],
+  properties: {
+    model_token: { type: 'string' },
+    note: { type: 'string', maxLength: 400 },
+    storeys: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 60,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['storey', 'base_mm', 'top_mm'],
+        properties: { storey: { type: 'integer', minimum: 1, maximum: 60 }, name: planId, base_mm: { type: 'number' }, top_mm: { type: 'number' } },
+      },
+    },
+    grids: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 200,
+      items: { type: 'object', additionalProperties: false, required: ['id', 'axis', 'at'], properties: { id: planId, axis: { type: 'string', enum: ['x', 'y'] }, at: { type: 'number' } } },
+    },
+    add: planPart(['id', 'type'], { type: { type: 'string', enum: ['wall', 'column', 'beam', 'slab', 'door', 'window'] } }),
+    change: planPart(['id'], {}),
+    remove: { type: 'array', minItems: 1, maxItems: 400, items: planId },
+  },
+};
+
 // cover_doors writes to the folder of the samples, never to the model, so it needs no model_token.
 const READ_ONLY_TOOLS = new Set([
+  'read_plan2d',
   'cover_doors',
   'model_info',
   'list_materials',
@@ -1259,6 +1318,18 @@ export function buildCatalog() {
       annotations: wr,
     },
     {
+      name: 'read_plan2d',
+      description: READ_PLAN2D_DESCRIPTION,
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations: ro,
+    },
+    {
+      name: 'edit_plan2d',
+      description: EDIT_PLAN2D_DESCRIPTION,
+      inputSchema: EDIT_PLAN2D_SCHEMA,
+      annotations: wr,
+    },
+    {
       name: 'read_project',
       description: READ_PROJECT_DESCRIPTION,
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -1602,7 +1673,7 @@ export async function callLocalTool(tool, args) {
     requireCond(typeof args.request_id === 'string' && REQUEST_ID_PATTERN.test(args.request_id), 'request_id must be 32 lowercase hex characters, as named in the timeout error.');
   }
 
-  if (tool === 'read_project') {
+  if (tool === 'read_project' || tool === 'read_plan2d') {
     requireCond(Object.keys(args).length === 0, 'Invalid tool arguments.');
   }
 
@@ -1663,7 +1734,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' || tool === 'place_doors' ? 90 : tool === 'read_project' ? 30 : tool === 'crop_image' || tool === 'cover_doors' ? 60 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' ? 120 : tool === 'save_project' || tool === 'place_doors' ? 90 : tool === 'read_project' || tool === 'read_plan2d' ? 30 : tool === 'crop_image' || tool === 'cover_doors' ? 60 : edit ? 45 : tool === 'read_drawing' ? 60 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -1724,6 +1795,9 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'create_walls') {
       requireCond(Array.isArray(args.parts) && args.parts.length >= 1 && args.parts.length <= 400 && Array.isArray(args.storeys), 'Provide model_token, parts (1 to 400) and storeys.');
       for (const k of ['parts', 'storeys', 'defaults', 'origin_mm', 'wall_tag', 'column_tag', 'beam_tag', 'slab_tag', 'wall_material', 'column_material', 'beam_material', 'slab_material', 'fit']) if (k in args) payload[k] = args[k];
+    } else if (tool === 'edit_plan2d') {
+      requireCond(EDIT_PLAN2D_LISTS.some((k) => Array.isArray(args[k]) && args[k].length > 0), 'Give at least one of storeys, grids, add, change, remove.');
+      for (const k of [...EDIT_PLAN2D_LISTS, 'note']) if (k in args) payload[k] = args[k];
     } else if (tool === 'edit_openings') {
       requireCond(typeof args.wall_id === 'string' && Array.isArray(args.changes), 'Provide model_token, wall_id and changes.');
       payload.wall_id = args.wall_id;

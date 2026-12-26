@@ -7,13 +7,14 @@ module AISketchBridge
   # Reading and comparing are plain Ruby: tests/test_plan2d.rb.
   module Plan2d
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[Watcher KEY BUILT_KEY HOUSE TITLE PANEL_KEYS WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[Watcher KEY BUILT_KEY HOUSE TITLE PANEL_KEYS TYPES_PREF WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
     KEY = 'plan2d'
     BUILT_KEY = 'plan2d_built'
     HOUSE = 'PLAN-2D'
     TITLE = 'Bảng vẽ 2D'.freeze
     # Only the panel uses these keys of a part.
     PANEL_KEYS = %w[kind].freeze
+    TYPES_PREF = 'plan_types_file'
     # The messages of the drawing tools as the panel says them.
     WORDS = {
       /starts below slab (\S+) and runs through it\. .*?as a wall of its own\./ => 'bắt đầu dưới sàn \1 và chạy xuyên sàn. Cho tường bắt đầu từ mặt sàn, phần dưới vẽ thành tường riêng.',
@@ -174,12 +175,55 @@ module AISketchBridge
         model.active_view.zoom(house) if house
       end
 
+      # ---- AI clients
+      # The drawing as it is now, also what is not built yet.
+      def current(model)
+        @doc && model == @model && visible? ? @doc : stored(model, KEY)
+      end
+
+      def visible?
+        !@dialog.nil? && @dialog.visible?
+      end
+
+      def read(model)
+        doc = current(model)
+        rows = PlanCheck.stored(model).select { |e| e['house'] == HOUSE }
+        out = { 'plan' => doc && doc.slice('storeys', 'grids', 'types', 'parts'), 'group' => HOUSE, 'panel_open' => visible? }
+        by_hand = changed_by_hand(model, rows)
+        out['changed_in_3d'] = by_hand if by_hand.any?
+        out['proposal'] = @proposal.slice('status', 'note', 'added', 'changed', 'removed') if @proposal && @proposal['model'] == model.object_id
+        out['next_step'] = doc ? 'edit_plan2d changes it by id. Sizes are mm; a beam or slab of a storey carries the floor of that storey.' : 'There is no drawing yet. edit_plan2d starts one: send storeys and add.'
+        out
+      end
+
+      # The changes wait in the panel, dashed, until the user takes them; with auto-approve on they are drawn at once.
+      def edit(model, request)
+        raise ArgumentError, 'The 2D plan panel belongs to another open file. Ask the user to close it first.' if visible? && @model != model
+
+        ops = request.slice(*PlanEdit::KEYS)
+        doc, did = PlanEdit.merge(current(model), ops)
+        bodies(doc)
+        @proposal = nil
+        if AISketchBridge.auto_approve?
+          result = build(model, doc, 'live', @kept || [])
+          @doc = result[:unsaved] ? doc : nil if visible?
+          store_only(model, doc) if result[:unsaved] && !visible?
+          @seen = model.get_attribute(PlanCheck::DICT, BUILT_KEY) if visible?
+          js('take', { 'doc' => doc, 'built' => true }) if visible?
+          out = { 'status' => 'drawn', 'drawn' => result[:drawn], 'erased' => result[:erased], 'to_look_at' => result[:notes], 'not_solid' => result[:open] }
+          out['kept_as_changed_in_3d'] = result[:kept] if result[:kept].any?
+          return out.merge(did)
+        end
+
+        @proposal = { 'status' => 'waiting', 'note' => request['note'].to_s[0, 400], 'ops' => ops, 'doc' => doc, 'model' => model.object_id }.merge(did)
+        visible? ? push_proposal : open
+        { 'status' => 'waiting_for_user', 'next_step' => 'Nothing is drawn yet: the changes are shown dashed in the 2D plan panel. Ask the user to take or decline them there, then call read_plan2d: proposal.status says accepted or declined. A new edit_plan2d replaces a proposal that still waits.' }.merge(did)
+      end
+
       # ---- the window
       def open
-        if @dialog && @dialog.visible?
-          @dialog.bring_to_front
-          return
-        end
+        return @dialog.bring_to_front if visible?
+
         @doc = nil
         @kept = []
         @dialog = UI::HtmlDialog.new(dialog_title: TITLE, preferences_key: 'AISketchBridge_Plan2d', scrollable: false, resizable: true,
@@ -187,6 +231,10 @@ module AISketchBridge
         @dialog.add_action_callback('ready') { |_c| guard { load_plan } }
         @dialog.add_action_callback('save') { |_c, json| guard { @doc = JSON.parse(json) if same_model? } }
         @dialog.add_action_callback('build') { |_c, json, mode| guard { build_now(JSON.parse(json), mode.to_s) } }
+        @dialog.add_action_callback('accept') { |_c, json| guard { accept(JSON.parse(json)) } }
+        @dialog.add_action_callback('decline') { |_c| @proposal['status'] = 'declined' if @proposal }
+        @dialog.add_action_callback('save_types') { |_c, json| guard { save_types(JSON.parse(json)) } }
+        @dialog.add_action_callback('load_types') { |_c, json| guard { load_types(JSON.parse(json)) } }
         @dialog.set_on_closed { keep_drawing }
         @dialog.set_file(File.join(EXTENSION_ROOT, 'ui', 'plan.html'))
         @dialog.show
@@ -194,7 +242,7 @@ module AISketchBridge
 
       # Called a moment after Undo or Redo: SketchUp must be done with it first.
       def undone
-        return unless @dialog && @dialog.visible? && @model && @model.valid?
+        return unless visible? && @model && @model.valid?
 
         # Undo of something else in the model leaves the panel alone.
         now = built_text
@@ -227,7 +275,70 @@ module AISketchBridge
         @model = Sketchup.active_model
         watch(true)
         @seen = built_text
-        js('setPlan', stored(@model, KEY))
+        doc = stored(@model, KEY)
+        js('companyTypes', company_types) unless doc
+        js('setPlan', doc)
+        push_proposal
+      end
+
+      def push_proposal
+        return unless @proposal && @proposal['status'] == 'waiting' && @proposal['model'] == @model.object_id
+
+        js('propose', @proposal.slice('note', 'doc', 'added', 'changed', 'removed'))
+      end
+
+      # Merged again with what the user has drawn since the AI sent it.
+      def accept(doc)
+        same_model?
+        return unless @proposal && @proposal['status'] == 'waiting'
+
+        doc, = PlanEdit.merge(doc, @proposal['ops'])
+        bodies(doc)
+        @proposal['status'] = 'accepted'
+        js('take', { 'doc' => doc })
+      end
+
+      def store_only(model, doc)
+        model.start_operation('Save 2D Plan', true)
+        store(model, KEY, doc)
+        model.commit_operation
+      end
+
+      # ---- the types of the company: one .json file, on a shared drive if they like
+      def types_path
+        path = Sketchup.read_default('AISketchBridge', TYPES_PREF, '').to_s
+        path.empty? ? nil : path
+      end
+
+      # The file used last starts every new drawing. A drive that is not there now is no reason to stop.
+      def company_types
+        types_path && File.file?(types_path) ? PlanEdit.read_types(File.read(types_path, encoding: 'UTF-8')) : nil
+      rescue StandardError
+        nil
+      end
+
+      def save_types(types)
+        at = types_path ? File.dirname(types_path) : ''
+        path = UI.savepanel('Lưu bộ loại cấu kiện', File.directory?(at) ? at : '', 'bo-loai-cau-kien.json')
+        return unless path
+
+        path += '.json' unless path.downcase.end_with?('.json')
+        File.write(path, PlanEdit.types_file(types), encoding: 'UTF-8')
+        Sketchup.write_default('AISketchBridge', TYPES_PREF, path.tr('\\', '/'))
+        js('told', { 'text' => "Đã lưu bộ loại vào #{File.basename(path)}. Bản vẽ mới sẽ dùng bộ này." })
+      end
+
+      def load_types(types)
+        at = types_path ? File.dirname(types_path) : ''
+        path = UI.openpanel('Chọn bộ loại cấu kiện', File.directory?(at) ? at : '', 'Bộ loại|*.json||')
+        return unless path
+
+        all, new, kept = PlanEdit.add_types(types, PlanEdit.read_types(File.read(path, encoding: 'UTF-8')))
+        Sketchup.write_default('AISketchBridge', TYPES_PREF, path.tr('\\', '/'))
+        js('takeTypes', all)
+        text = "Đã thêm #{new} loại."
+        text += " #{kept.size} loại trùng tên nhưng khác cỡ, giữ cỡ của bản vẽ: #{kept.first(4).join(', ')}." if kept.any?
+        js('told', { 'text' => text })
       end
 
       # The panel belongs to the file it was opened in.
@@ -286,9 +397,7 @@ module AISketchBridge
         @dialog = nil
         return unless doc && doc != (@model && @model.valid? ? stored(@model, KEY) : nil) && @model && @model.valid? && @model == Sketchup.active_model
 
-        @model.start_operation('Save 2D Plan', true)
-        store(@model, KEY, doc)
-        @model.commit_operation
+        store_only(@model, doc)
       end
 
       def guard
@@ -301,5 +410,11 @@ module AISketchBridge
         @dialog&.execute_script("#{name}(#{JSON.generate(data)})")
       end
     end
+  end
+
+  def self.edit_plan2d(model, request)
+    raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
+    ensure_root_editing_context(model)
+    Plan2d.edit(model, request)
   end
 end

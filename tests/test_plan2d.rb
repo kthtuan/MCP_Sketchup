@@ -1,5 +1,5 @@
 # The 2D plan without SketchUp: ruby tests/test_plan2d.rb
-%w[wall_openings structure_fit create_walls plan_check plan2d].each { |f| require_relative "../ai_sketch_bridge/#{f}" }
+%w[wall_openings structure_fit create_walls plan_check plan_edit plan2d].each { |f| require_relative "../ai_sketch_bridge/#{f}" }
 P2 = AISketchBridge::Plan2d
 
 def check(label)

@@ -499,7 +499,7 @@ static partial class Bridge
         "create_boxes", "create_extrusions", "create_walls", "edit_openings", "fit_to_part", "place_doors", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component", "create_section", "update_section", "create_key_board",
-        "place_entourage", "extrude_svg", "cover_doors", "crop_image", "read_project", "save_project", "run_ruby"
+        "place_entourage", "extrude_svg", "cover_doors", "read_plan2d", "edit_plan2d", "crop_image", "read_project", "save_project", "run_ruby"
     };
     static readonly string[] SaveProjectKeys = { "model_token", "record", "base_revision", "image_paths", "locked_sizes", "request_id" };
     const int MaxLockedSizes = 64;
@@ -547,16 +547,16 @@ static partial class Bridge
     static Map Call(string tool, Map args) {
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view"
-            || tool == "list_extensions" || tool == "select_entities" || tool == "cover_doors" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model" || tool == "read_project" || tool == "crop_image";
+            || tool == "list_extensions" || tool == "select_entities" || tool == "cover_doors" || tool == "read_plan2d" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model" || tool == "read_project" || tool == "crop_image";
         bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_walls" || tool == "edit_openings" || tool == "fit_to_part" || tool == "place_doors" || tool == "create_mesh"
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
             || tool == "delete_entities" || tool == "place_component"
             || tool == "create_section" || tool == "update_section" || tool == "create_key_board"
-            || tool == "place_entourage" || tool == "run_ruby" || tool == "extrude_svg" || tool == "save_project";
+            || tool == "place_entourage" || tool == "run_ruby" || tool == "extrude_svg" || tool == "edit_plan2d" || tool == "save_project";
         Require(readOnly || edit, "Unknown tool.");
         Require(args != null, "Invalid tool arguments.");
-        if (tool == "list_materials" || tool == "list_extensions" || tool == "read_project") Require(args.Count == 0, "Invalid tool arguments.");
+        if (tool == "list_materials" || tool == "list_extensions" || tool == "read_project" || tool == "read_plan2d") Require(args.Count == 0, "Invalid tool arguments.");
         if (tool == "model_info") {
             foreach (string key in args.Keys) Require(key == "receipt_id", "Unknown model_info argument: " + key);
             if (args.ContainsKey("receipt_id")) Require(Read(args, "receipt_id") is string && RequestIdPattern.IsMatch((string)args["receipt_id"]), "receipt_id must be 32 lowercase hex characters.");
@@ -568,7 +568,7 @@ static partial class Bridge
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : (tool == "save_project" || tool == "place_doors") ? 90 : tool == "read_project" ? 30 : (tool == "crop_image" || tool == "cover_doors") ? 60 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" && args.ContainsKey("views") ? 60 : tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
+        int seconds = (tool == "create_section" || tool == "update_section" || tool == "run_ruby") ? 120 : (tool == "save_project" || tool == "place_doors") ? 90 : (tool == "read_project" || tool == "read_plan2d") ? 30 : (tool == "crop_image" || tool == "cover_doors") ? 60 : edit ? 45 : (tool == "read_drawing" ? 60 : (tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" && args.ContainsKey("views") ? 60 : tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
             if (tool == "model_info") {
@@ -681,6 +681,11 @@ static partial class Bridge
                 Require(houseParts != null && houseParts.Length >= 1 && houseParts.Length <= 400 && Read(args, "storeys") is object[], "Provide model_token, parts (1 to 400) and storeys.");
                 foreach (string key in new[] { "parts", "storeys", "defaults", "origin_mm", "wall_tag", "column_tag", "beam_tag", "slab_tag", "wall_material", "column_material", "beam_material", "slab_material", "fit" })
                     if (args.ContainsKey(key)) payload[key] = args[key];
+            } else if(tool == "edit_plan2d") {
+                string[] planLists = { "storeys", "grids", "add", "change", "remove" };
+                Require(planLists.Any(k => Read(args, k) is object[] && ((object[])args[k]).Length > 0), "Give at least one of storeys, grids, add, change, remove.");
+                foreach (string key in planLists) if (args.ContainsKey(key)) payload[key] = args[key];
+                if (args.ContainsKey("note")) payload["note"] = args["note"];
             } else if(tool == "edit_openings") {
                 Require(Read(args, "wall_id") is string && Read(args, "changes") is object[], "Provide model_token, wall_id and changes.");
                 payload["wall_id"] = args["wall_id"];
@@ -1171,6 +1176,30 @@ static partial class Bridge
                   inputSchema = new {type="object", additionalProperties=false, required=new[]{"path"},
                       properties = new { path = new {type="string", minLength=1, maxLength=1024}, region = new {type="array", minItems=4, maxItems=4, items=new {type="number", minimum=0, maximum=1}} } },
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=false} },
+            new { name = "read_plan2d", description = "Read the drawing of the 2D plan panel (Extensions > AI Sketch Bridge > 2D Plan) as the user sees it now: plan holds storeys (base_mm, top_mm), grids (grid lines), types (element types with their sizes) and parts (walls, columns, beams, slabs, doors and windows in plan, in mm); null when nothing is drawn yet. changed_in_3d names parts the user changed by hand in the model since they were built. proposal tells whether the user accepted or declined the last edit_plan2d. Read-only.",
+                  inputSchema = new {type="object", additionalProperties=false, properties=new Map()},
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
+            new { name = "edit_plan2d", description = "Change the drawing of the 2D plan panel, which the user draws in as well, so both of you work on one plan and SketchUp follows it. The changes show dashed in the panel until the user takes them; with auto-approve on they are drawn at once. Use this instead of create_walls when read_plan2d returns a plan. add takes new parts with the same fields as create_walls (types wall, column, beam, slab, door, window), change takes an id with only the fields that change, remove takes ids of parts or grid lines; a wall takes its doors with it. storeys and grids add new ones or replace those with the same number or id. A door or window needs in, its ends along the wall and height_mm, a window base_mm too. Walls that meet should touch, not cross: end one at the face of the other. Beams and slabs of a storey carry its floor. note tells the user in one or two sentences what changes. Do not guess sizes the user has not given.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token"},
+                      properties = new { model_token = new {type="string"}, note = new {type="string", maxLength=400},
+                          storeys = new {type="array", minItems=1, maxItems=60, items=new {type="object", additionalProperties=false, required=new[]{"storey","base_mm","top_mm"},
+                              properties = new { storey = new {type="integer", minimum=1, maximum=60}, name = tagSchema, base_mm = new {type="number"}, top_mm = new {type="number"} } } },
+                          grids = new {type="array", minItems=1, maxItems=200, items=new {type="object", additionalProperties=false, required=new[]{"id","axis","at"},
+                              properties = new { id = tagSchema, axis = new {type="string", @enum=new[]{"x","y"}}, at = new {type="number"} } } },
+                          add = new {type="array", minItems=1, maxItems=400, items=new {type="object", additionalProperties=false, required=new[]{"id","type"},
+                              properties = new { id = tagSchema, type = new {type="string", @enum=new[]{"wall","column","beam","slab","door","window"}}, storey = new {type="integer", minimum=1, maximum=60},
+                                  x_from = new {type="number"}, x_to = new {type="number"}, y_from = new {type="number"}, y_to = new {type="number"},
+                                  base_mm = new {type="number"}, height_mm = new {type="number"}, top_mm = new {type="number"}, @in = tagSchema,
+                                  points_mm = new {type="array", minItems=3, maxItems=200, items=new {type="array", minItems=2, maxItems=2, items=new {type="number"}}},
+                                  holes_mm = new {type="array", maxItems=20, items=new {type="array", minItems=3, maxItems=200, items=new {type="array", minItems=2, maxItems=2, items=new {type="number"}}}} } } },
+                          change = new {type="array", minItems=1, maxItems=400, items=new {type="object", additionalProperties=false, required=new[]{"id"},
+                              properties = new { id = tagSchema, storey = new {type="integer", minimum=1, maximum=60},
+                                  x_from = new {type="number"}, x_to = new {type="number"}, y_from = new {type="number"}, y_to = new {type="number"},
+                                  base_mm = new {type="number"}, height_mm = new {type="number"}, top_mm = new {type="number"}, @in = tagSchema,
+                                  points_mm = new {type="array", minItems=3, maxItems=200, items=new {type="array", minItems=2, maxItems=2, items=new {type="number"}}},
+                                  holes_mm = new {type="array", maxItems=20, items=new {type="array", minItems=3, maxItems=200, items=new {type="array", minItems=2, maxItems=2, items=new {type="number"}}}} } } },
+                          remove = new {type="array", minItems=1, maxItems=400, items=tagSchema} } },
+                  annotations = new {readOnlyHint=false, destructiveHint=false, openWorldHint=false, idempotentHint=false} },
             new { name = "read_project", description = "Read the project record kept in this .skp by save_project: record (the JSON object as saved, or null when there is none), revision, saved_at, the reference images with exists and hash_matches (false when the file was moved or changed), and locked_sizes with size_checks: each approved size measured again on the model as pass, fail or unverified. plan_check: the walls, columns and openings built with create_walls, compared with the plan they were built from. Read-only. Call it at the start of every new chat about a model, before building, so work goes on from the saved record instead of starting over.",
                   inputSchema = new {type="object", additionalProperties=false, properties=new Map()},
                   annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },

@@ -62,6 +62,7 @@ var NAMES = { select: 'Chọn', grid: 'Trục', wall: 'Tường', column: 'Cột
 var PREFIX = { wall: 'W', column: 'C', door: 'D', window: 'S', beam: 'B', slab: 'SL' };
 var FIELDS = { wall: { thick: 'Dày' }, column: { wide: 'Rộng (ngang)', deep: 'Rộng (dọc)' }, beam: { wide: 'Rộng', height: 'Cao (tính cả sàn)' }, slab: { thick: 'Dày' },
   door: { wide: 'Rộng', height: 'Cao' }, window: { wide: 'Rộng', height: 'Cao', sill: 'Bậu cửa' } };
+var company = null, offer = null;
 function starter() {
   function t(id, more) { return Object.assign({ id: id, name: id }, more); }
   return { version: 1,
@@ -73,6 +74,13 @@ function starter() {
       door: [t('Cửa 800x2200', { wide: 800, height: 2200 }), t('Cửa 900x2200', { wide: 900, height: 2200 }), t('Cửa 1600x2400', { wide: 1600, height: 2400 })],
       window: [t('Sổ 1200x1400', { wide: 1200, height: 1400, sill: 900 }), t('Sổ 600x600', { wide: 600, height: 600, sill: 1600 })] },
     grids: [], parts: [] };
+}
+// Every kind has types: those of the drawing, else of the company, else the ones above.
+function ready(data) {
+  var s = starter(), out = Object.assign({}, s, data || {}); if (!out.storeys.length) out.storeys = s.storeys; out.types = Object.assign({}, out.types);
+  Object.keys(s.types).forEach(function (k) { var mine = data && data.types && data.types[k]; if (!mine || !mine.length) out.types[k] = company && company[k] && company[k].length ? company[k] : s.types[k]; });
+  Object.keys(chosen).forEach(function (k) { if (!out.types[k].some(function (t) { return t.id === chosen[k]; })) chosen[k] = out.types[k][0].id; });
+  return out;
 }
 var doc = starter(), floor = 1, tool = 'select', chosen = { wall: 'Tường 200', column: 'Cột 200x200', beam: 'Dầm 200x400', slab: 'Sàn 120', door: 'Cửa 900x2200', window: 'Sổ 1200x1400' };
 var picked = null, start = null, mouse = null, typed = '', past = [], drag = null, under = null, marks = null, spin = 0.7;
@@ -167,6 +175,9 @@ function move(p, dx, dy, from) {
   if (p.type === 'wall') d[along(p)[0]] = 0;
   var before = Object.assign({}, p);
   ['x', 'y'].forEach(function (k) { p[lo(k)] = round(from[lo(k)] + d[k]); p[hi(k)] = round(from[hi(k)] + d[k]); });
+  function shift(r) { return r.map(function (q) { return [round(q[0] + d.x), round(q[1] + d.y)]; }); }
+  if (from.points_mm) p.points_mm = shift(from.points_mm);
+  if (from.holes_mm) p.holes_mm = from.holes_mm.map(shift);
   if (p.type !== 'wall') return;
   var o = along(before)[1], step = p[lo(o)] - before[lo(o)];
   doc.parts.forEach(function (q) {
@@ -204,6 +215,14 @@ function box(p, fill, line, width, dash) {
   if (fill) { g.fillStyle = fill; g.fill(); }
   if (line) { g.setLineDash(dash || []); g.lineWidth = width || 1; g.strokeStyle = line; g.stroke(); g.setLineDash([]); }
 }
+// A slab may have any outline and holes; everything else is its box.
+function shapeOf(p, fill, stroke, width, dash) {
+  if (!p.points_mm && !(p.holes_mm || []).length) return box(p, fill, stroke, width, dash);
+  g.beginPath();
+  [p.points_mm || [[p.x_from, p.y_from], [p.x_to, p.y_from], [p.x_to, p.y_to], [p.x_from, p.y_to]]].concat(p.holes_mm || []).forEach(function (r) { r.forEach(function (q, i) { if (i) g.lineTo(sx(q[0]), sy(q[1])); else g.moveTo(sx(q[0]), sy(q[1])); }); g.closePath(); });
+  if (fill) { g.fillStyle = fill; g.fill('evenodd'); }
+  if (stroke) { g.setLineDash(dash || []); g.lineWidth = width || 1; g.strokeStyle = stroke; g.stroke(); g.setLineDash([]); }
+}
 function line(x1, y1, x2, y2, color, width, dash) { g.setLineDash(dash || []); g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.strokeStyle = color; g.lineWidth = width || 1; g.stroke(); g.setLineDash([]); }
 function size() { var d = window.devicePixelRatio || 1; cv.width = cv.clientWidth * d; cv.height = cv.clientHeight * d; g.setTransform(d, 0, 0, d, 0, 0); draw(); }
 function draw() {
@@ -221,7 +240,7 @@ function draw() {
   });
   var low = below();
   doc.parts.filter(function (p) { return p.storey === low && (p.type === 'wall' || p.type === 'column'); }).forEach(function (p) { box(p, 'rgba(93,106,115,.07)', '#c3cbd0', 1); });
-  parts.filter(function (p) { return p.type === 'slab'; }).forEach(function (p) { box(p, 'rgba(80,130,170,.10)', '#6b93ad', 1, [6, 4]); });
+  parts.filter(function (p) { return p.type === 'slab'; }).forEach(function (p) { shapeOf(p, 'rgba(80,130,170,.10)', '#6b93ad', 1, [6, 4]); });
   // Lines first, fills over them: walls that meet read as one outline.
   var walls = parts.filter(function (p) { return p.type === 'wall'; });
   walls.forEach(function (p) { box(p, null, '#1f2a33', 2.4); });
@@ -230,7 +249,8 @@ function draw() {
   parts.filter(function (p) { return p.type === 'beam'; }).forEach(function (p) { box(p, 'rgba(120,90,160,.10)', '#6d4f96', 1.2, [8, 4]); });
   parts.filter(function (p) { return p.type === 'column'; }).forEach(function (p) { box(p, '#3d4a53', '#1f2a33', 1); });
   var p = picked && find(picked);
-  if (p && !p.axis && here(p)) { box(p, 'rgba(232,163,61,.25)', '#C7861F', 2); measure(p); }
+  if (p && !p.axis && here(p)) { shapeOf(p, 'rgba(232,163,61,.25)', '#C7861F', 2); measure(p); }
+  if (offer) offerDraw();
   if (start && mouse) preview();
   if (marks) marks.forEach(function (m) { g.beginPath(); g.arc(sx(m.x), sy(m.y), 5, 0, 7); g.strokeStyle = '#a3261b'; g.lineWidth = 2; g.stroke(); });
   if (mouse && mouse.snap && tool !== 'select') { g.strokeStyle = '#C7861F'; g.lineWidth = 1.5; g.strokeRect(sx(mouse.x) - 4, sy(mouse.y) - 4, 8, 8); }
@@ -367,6 +387,7 @@ function field(label, value, set, more) {
 }
 function side() {
   var s = id('side'), p = picked && find(picked); s.innerHTML = '';
+  if (offer) offerSide(s);
   if (p) return p.axis ? gridSide(s, p) : partSide(s, p);
   var f = doc.storeys.find(function (q) { return q.storey === floor; });
   s.appendChild(el('h2', { text: 'Tầng đang vẽ' }));
@@ -377,6 +398,11 @@ function side() {
   s.appendChild(el('h2', { text: 'Trong tầng này' }));
   var n = {}; doc.parts.filter(here).forEach(function (q) { n[q.type] = (n[q.type] || 0) + 1; });
   s.appendChild(el('p', { 'class': 'muted', text: Object.keys(n).map(function (k) { return n[k] + ' ' + (NAMES[k] || k).toLowerCase(); }).join(', ') || 'Chưa có gì. Chọn Tường rồi bấm hai điểm để vẽ.' }));
+  if (inSketchUp) {
+    s.appendChild(el('h2', { text: 'Bộ loại cấu kiện' }));
+    s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Lưu bộ loại', onclick: function () { sketchup.save_types(JSON.stringify(doc.types)); } }), el('button', { text: 'Nạp bộ loại', onclick: function () { sketchup.load_types(JSON.stringify(doc.types)); } })]));
+    s.appendChild(el('p', { 'class': 'muted', text: 'Lưu trên ổ mạng thì cả công ty dùng chung một bộ.' }));
+  }
   s.appendChild(el('h2', { text: 'Bản vẽ lót' }));
   var pick = el('input', { type: 'file', accept: 'image/png,image/jpeg', hidden: '', onchange: function () { load(pick.files[0]); } }), buttons = [el('button', { text: under ? 'Đổi ảnh' : 'Chọn ảnh', onclick: function () { pick.click(); } })];
   if (under) buttons.push(el('button', { text: 'Chỉnh tỷ lệ', onclick: calibrate }), el('button', { text: 'Bỏ', onclick: function () { under = null; side(); draw(); } }));
@@ -402,7 +428,7 @@ function partSide(s, p) {
   if (p.in) {
     s.appendChild(field('Cách đầu tường', p[lo(k)] - w[lo(k)], function (v) { var size = p[hi(k)] - p[lo(k)], old = p[lo(k)]; if (!(v >= 0) || w[lo(k)] + v + size > w[hi(k)]) return 'Cửa ra ngoài tường.'; p[lo(k)] = w[lo(k)] + v; p[hi(k)] = p[lo(k)] + size; if (clash(p)) { p[lo(k)] = old; p[hi(k)] = old + size; return 'Đè lên cửa khác.'; } }));
     s.appendChild(field('Rộng', p[hi(k)] - p[lo(k)], function (v) { if (!(v >= 100) || p[lo(k)] + v > w[hi(k)]) return 'Cửa ra ngoài tường.'; var old = p[hi(k)]; p[hi(k)] = p[lo(k)] + v; if (clash(p)) { p[hi(k)] = old; return 'Đè lên cửa khác.'; } }));
-  } else ['x', 'y'].forEach(function (c) { if (p.type === 'slab' || p.type === 'column') s.appendChild(field(c === 'x' ? 'Rộng X' : 'Rộng Y', p[hi(c)] - p[lo(c)], function (v) { if (!(v >= 50)) return 'Ít nhất 50.'; p[hi(c)] = p[lo(c)] + v; })); s.appendChild(field(c === 'x' ? 'Từ X' : 'Từ Y', p[lo(c)], function (v) { if (v == null) return 'Nhập một số.'; var from = Object.assign({}, p); move(p, c === 'x' ? v - p.x_from : 0, c === 'y' ? v - p.y_from : 0, from); })); });
+  } else ['x', 'y'].forEach(function (c) { if ((p.type === 'slab' && !p.points_mm) || p.type === 'column') s.appendChild(field(c === 'x' ? 'Rộng X' : 'Rộng Y', p[hi(c)] - p[lo(c)], function (v) { if (!(v >= 50)) return 'Ít nhất 50.'; p[hi(c)] = p[lo(c)] + v; })); s.appendChild(field(c === 'x' ? 'Từ X' : 'Từ Y', p[lo(c)], function (v) { if (v == null) return 'Nhập một số.'; var from = Object.assign({}, p); move(p, c === 'x' ? v - p.x_from : 0, c === 'y' ? v - p.y_from : 0, from); })); });
   if (p.type !== 'wall' && p.type !== 'column') s.appendChild(field(p.type === 'slab' ? 'Dày' : 'Cao', p.height_mm, function (v) { if (!(v >= 20)) return 'Nhập số lớn hơn 20.'; p.height_mm = v; }));
   if (p.type === 'window') s.appendChild(field('Bậu cửa', p.base_mm, function (v) { if (!(v >= 0)) return 'Bậu không được âm.'; p.base_mm = v; }));
   s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Sửa loại này', onclick: function () { kindSide(p.type, p.kind); } }), el('button', { text: 'Xóa', onclick: function () { remove(p); } })]));
@@ -493,15 +519,43 @@ id('look').addEventListener('pointerdown', function (e) { var x = e.clientX, s =
 id('look').addEventListener('pointerup', function () { id('look').onpointermove = null; });
 
 // ---- called by SketchUp
-function setPlan(data) { if (data) doc = data; past = []; floor = doc.storeys[0].storey; picked = null; bars(); side(); whole(); }
+function companyTypes(types) { company = types; }
+function setPlan(data) { doc = ready(data); past = []; floor = doc.storeys[0].storey; picked = null; bars(); side(); whole(); }
 function drawn(text) { if (text) say(text, true); }
 // SketchUp went back or forward one step. Grid lines and new types show only here, so they stay.
 function follow(data) {
-  keep(); clearTimeout(waiting); var old = doc, now = data || starter(); start = null; id('typed').hidden = true;
+  keep(); clearTimeout(waiting); var old = doc, now = ready(data); start = null; id('typed').hidden = true;
   doc = Object.assign({}, now, { grids: old.grids });
   Object.keys(old.types).forEach(function (k) { old.types[k].forEach(function (t) { if (!doc.types[k].some(function (q) { return q.id === t.id; })) doc.types[k].push(t); }); });
   if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (f) { return f.storey === floor; })) floor = doc.storeys[0].storey;
   bars(); side(); draw(); sketchup.save(JSON.stringify(doc));
+}
+// What an AI client proposes: dashed on the sheet, with the choice at the top of the side panel.
+function propose(data) {
+  offer = data; picked = null; start = null;
+  var first = data.doc.parts.find(function (p) { return data.added.concat(data.changed).indexOf(p.id) >= 0; }); if (first && doc.storeys.some(function (s) { return s.storey === first.storey; })) floor = first.storey;
+  bars(); side(); draw(); say('AI đề xuất thay đổi, xem nét đứt trên bản vẽ.');
+}
+function take(data) {
+  keep(); offer = null; doc = ready(data.doc); start = null; id('typed').hidden = true;
+  if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (s) { return s.storey === floor; })) floor = doc.storeys[0].storey;
+  bars(); if (data.built) { side(); draw(); say('AI vừa sửa bản vẽ. Hoàn tác để lấy lại bản trước.'); } else changed();
+}
+function takeTypes(types) { keep(); doc.types = types; doc = ready(doc); bars(); changed(); }
+function offerSide(s) {
+  function count(list, word) { return list.length ? word + ' ' + list.length + ': ' + list.slice(0, 8).join(', ') + (list.length > 8 ? '...' : '') : null; }
+  s.appendChild(el('h2', { text: 'AI đề xuất' }));
+  if (offer.note) s.appendChild(el('p', { text: offer.note }));
+  [count(offer.added, 'Thêm'), count(offer.changed, 'Sửa'), count(offer.removed, 'Xóa')].filter(Boolean).forEach(function (t) { s.appendChild(el('p', { 'class': 'muted', text: t })); });
+  s.appendChild(el('div', { 'class': 'buttons' }, [
+    el('button', { 'class': 'main', text: 'Nhận', onclick: function () { sketchup.accept(JSON.stringify(doc)); } }),
+    el('button', { text: 'Bỏ', onclick: function () { offer = null; sketchup.decline(); say('Đã bỏ đề xuất.'); side(); draw(); } })]));
+}
+function offerDraw() {
+  var fresh = offer.added.concat(offer.changed);
+  offer.doc.parts.forEach(function (p) { if (p.storey === floor && fresh.indexOf(p.id) >= 0) shapeOf(p, 'rgba(199,134,31,.12)', '#C7861F', 2, [7, 4]); });
+  doc.parts.forEach(function (p) { if (here(p) && offer.removed.indexOf(p.id) >= 0) shapeOf(p, 'rgba(163,38,27,.12)', '#a3261b', 2, [7, 4]); });
+  offer.doc.grids.forEach(function (q) { if (doc.grids.some(function (o) { return o.id === q.id && o.at === q.at; })) return; if (q.axis === 'x') line(sx(q.at), 0, sx(q.at), cv.clientHeight, '#C7861F', 1.5, [7, 4]); else line(0, sy(q.at), cv.clientWidth, sy(q.at), '#C7861F', 1.5, [7, 4]); });
 }
 id('live').onchange = function () { if (this.checked) changed(); };
 function told(data) { say(data.text, data.bad); if (!data.bad) side(); }
