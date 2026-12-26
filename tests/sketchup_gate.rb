@@ -205,6 +205,11 @@ module AISketchBridgeGate
       check.call('scenes: flat and in perspective', own.size == 2 && own.all? { |a, c| !a.camera.perspective? && c.camera.perspective? }, own.flatten.map(&:name))
       cut_tags = ->(page) { model.layers.select { |l| l.name.start_with?('SF-') } - page.layers.to_a }
       check.call('scenes: a pair shows its own cut faces, an elevation none', own.all? { |a, c| cut_tags.call(a).size == 1 && cut_tags.call(a) == cut_tags.call(c) } && cut_tags.call(model.pages['MĐ trước']).empty?)
+      paved = model.layers['A-FINISH-FLOOR']
+      bare = model.pages.select { |x| set['scenes'].include?(x.name) && x.layers.to_a.include?(paved) }.map(&:name)
+      rest = set['scenes'].grep(/\AMB (?!mái)/).reject { |n| n.end_with?(' - PC') }
+      # page.layers lists the tags a scene switches from their default, which is on.
+      check.call('scenes: only the flat plans leave the floors out', bare.sort == rest.sort, [bare, rest])
       style_of = ->(page) { page.style&.name.to_s }
       check.call('scenes: one style for flat, one for perspective', own.all? { |a, c| style_of.call(a).include?('2D') && style_of.call(c).include?('3D') } && style_of.call(model.pages['MĐ trước']).include?('2D'), own.flatten.map { |x| style_of.call(x) })
       check.call('scenes: a whole copy is kept', set['copy_with_scenes'] && File.file?(set['copy_with_scenes']), set['copy_with_scenes'])

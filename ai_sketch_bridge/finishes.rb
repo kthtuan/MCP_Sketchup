@@ -68,15 +68,38 @@ module AISketchBridge
 
       # SketchUp lays a texture from the origin of the group, on a face that looks to +y or -x towards what is the left of
       # somebody standing before it. The origin goes to that person's left end, so that the first tile there is a whole one.
-      def from_left(piece)
-        return piece unless piece[:from_end]
-
-        along = piece[:plane] == 'XZ' ? 0 : 1
-        long = piece[:outer].map(&:first).max
-        back = ->(ring) { ring.map { |u, z| [u - long, z] } }
-        at = piece[:at].dup
-        at[along] += long
-        piece.merge(at: at, outer: back.(piece[:outer]), holes: piece[:holes].map(&back))
+      # Facades that touch in one plane share the origin of the lowest and leftmost, so that their joints meet.
+      def from_left(pieces)
+        reach = lambda do |p|
+          us, zs = p[:outer].transpose.map(&:minmax)
+          k = p[:plane] == 'XZ' ? 0 : 1
+          [p[:at][k] + us[0], p[:at][2] + zs[0], p[:at][k] + us[1], p[:at][2] + zs[1]]
+        end
+        upright = pieces.select { |p| p.key?(:from_end) }
+        start = {}.compare_by_identity
+        upright.reject { |p| p[:room] }.group_by { |p| [p[:plane], p[:at][p[:plane] == 'XZ' ? 1 : 0].round, p[:from_end], p[:material]] }.each_value do |list|
+          until list.empty?
+            held = [list.shift]
+            held.each do |p|
+              a = reach.(p)
+              near, list = list.partition { |q| b = reach.(q); [0, 1].all? { |i| a[i] <= b[i + 2] + TOL && b[i] <= a[i + 2] + TOL } }
+              held.concat(near)
+            end
+            all = held.map(&reach).transpose
+            held.each { |p| start[p] = [p[:from_end] ? all[2].max : all[0].min, all[1].min] }
+          end
+        end
+        moved = upright.to_h do |p|
+          own = reach.(p)
+          u, z = start[p] || [own[p[:from_end] ? 2 : 0], own[1]]
+          k = p[:plane] == 'XZ' ? 0 : 1
+          by = [p[:at][k] - u, p[:at][2] - z]
+          shift = ->(ring) { ring.map { |a, b| [a + by[0], b + by[1]] } }
+          at = p[:at].dup
+          at[k], at[2] = u, z
+          [p.object_id, p.merge(at: at, outer: shift.(p[:outer]), holes: p[:holes].map(&shift))]
+        end
+        pieces.map { |p| moved[p.object_id] || p }
       end
 
       private
@@ -551,8 +574,7 @@ module AISketchBridge
     shift = rows.first['origin'] || [0, 0]
     tags = { 'floor' => 'A-FINISH-FLOOR', 'walls' => 'A-FINISH-WALL', 'ceiling' => 'A-FINISH-CEILING' }
     names = model.layers.map(&:name)
-    specs = plan[:pieces].map do |p|
-      p = FinishPlan.from_left(p)
+    specs = FinishPlan.from_left(plan[:pieces]).map do |p|
       # A company template may number its tags otherwise.
       tag = names.include?(p[:tag]) ? p[:tag] : names.select { |n| n.start_with?(p[:tag]) }.min || p[:tag]
       spec = extrusion_spec({ 'name' => p[:name], 'plane' => p[:plane], 'origin_mm' => [0, 0, 0], 'points_mm' => p[:outer], 'holes_mm' => p[:holes], 'depth_mm' => p[:depth], 'tag' => tag }.merge(p[:material] ? { 'material' => p[:material] } : {}))

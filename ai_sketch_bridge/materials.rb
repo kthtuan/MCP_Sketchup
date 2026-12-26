@@ -110,7 +110,10 @@ module AISketchBridge
         end
         mat.set_attribute('AISketchBridge', 'texture_look', look)
       end
-    elsif mat_spec[:rgb] && (!existed || mat.texture.nil?)
+    elsif mat_spec[:rgb] && (!existed || mat.texture.nil? || mat.get_attribute('AISketchBridge', 'texture_look'))
+      # A picture that came with the file stays; one that was put on from here goes with the new colour.
+      mat.texture = nil if mat.texture
+      mat.delete_attribute('AISketchBridge', 'texture_look')
       mat.color = Sketchup::Color.new(*mat_spec[:rgb])
     end
 

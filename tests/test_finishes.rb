@@ -117,7 +117,7 @@ thin = F.read([], [{ 'id' => 'F', 'storey' => 'LVL-01', 'wall' => 'W1', 'side' =
 check('a thin facade is reported') { thin[:notes].size == 1 && sides[:notes].empty? }
 
 room = run([{ 'id' => 'A', 'at_mm' => [1500, 2000], 'walls' => TILE }])[:pieces].select { |p| p[:layer] == 'walls' }
-moved = room.map { |p| [p, F.from_left(p)] }
+moved = room.zip(F.from_left(room))
 check('the pattern starts at the left of whoever looks at the wall, the sheet stays where it was') do
   moved.all? do |p, q|
     k = p[:plane] == 'XZ' ? 0 : 1
@@ -125,6 +125,9 @@ check('the pattern starts at the left of whoever looks at the wall, the sheet st
     same && (q[:outer].map(&:first).max.zero? == (p[:from_end] == true))
   end && moved.count { |p, _| p[:from_end] } == 2
 end
+
+joined = F.from_left(both[:pieces]).map { |p| [p[:name], p[:at]] }.to_h
+check('facades one above the other share the start of their pattern', joined) { joined['LVL-01F'] == joined['LVL-02F'] && joined['LVL-01L'] == joined['LVL-02L'] && joined['LVL-01F'][2].zero? }
 
 # An L-shaped house: the wing goes back at x = 6000, a wall is half outside and half in a room, a beam runs on over the wing.
 ell = [solid('A', 'wall', 0, 6000, 0, 200, 0, 3000), solid('B', 'wall', 0, 200, 200, 8000, 0, 3000), solid('C', 'wall', 5800, 6000, 200, 8000, 0, 2700), solid('D', 'wall', 6000, 9000, 4000, 4200, 0, 2700),

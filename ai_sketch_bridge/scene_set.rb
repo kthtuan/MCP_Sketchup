@@ -170,7 +170,7 @@ module AISketchBridge
     outside, flat = (fresh - cuts).partition { |v| v[:kind] == 'view' }
     outside.each do |v|
       aim_outside(model.active_view, box, Geom::Vector3d.new(*v[:direction]).normalize)
-      tags.call(model.pages.add(v[:name]), :deep)
+      tags.call(by_daylight(model) { model.pages.add(v[:name]) }, :deep)
     end
     styles = fresh.size > outside.size ? %i[deep flat].map { |k| looks[k].call } : []
     flat.each do |v|
@@ -205,6 +205,17 @@ module AISketchBridge
     [origin, normal, section_crop(view[:crop].map { |u, z| [u, z + lift] }, origin, along, Z_AXIS)]
   end
 
+  # What the block makes keeps the light of a clear day; the view gets its own light back.
+  def self.by_daylight(model)
+    light = model.shadow_info
+    before = [*SceneSet::DAYLIGHT.keys, 'ShadowTime'].to_h { |k| [k, light[k]] }
+    SceneSet::DAYLIGHT.each { |k, v| light[k] = v }
+    light['ShadowTime'] = Time.utc(Time.now.year, 6, 21, 11)
+    yield
+  ensure
+    before.each { |k, v| light[k] = v }
+  end
+
   # The two scenes of a cut. Outside of the step that made it, as in create_section.
   def self.cut_scenes(model, view, box, looks, tags)
     sp = view[:plane]
@@ -218,14 +229,14 @@ module AISketchBridge
     tags.call(flat, :flat)
     # The pattern of the floors would lie under the lines and texts of the drawing.
     paved = model.layers['A-FINISH-FLOOR']
-    flat.set_visibility(paved, false) if paved && view[:kind] == 'plan'
+    if paved && view[:kind] == 'plan'
+      flat.set_visibility(paved, false)
+      # On the scene on screen this switched it off in the view as well, and the next scenes would take that over.
+      paved.visible = true
+    end
     looks[:deep].call
     aim_deep(model.active_view, sp, box)
-    before = [*SceneSet::DAYLIGHT.keys, 'ShadowTime'].to_h { |k| [k, model.shadow_info[k]] }
-    SceneSet::DAYLIGHT.each { |k, v| model.shadow_info[k] = v }
-    model.shadow_info['ShadowTime'] = Time.utc(Time.now.year, 6, 21, 11)
-    deep = add_section_scene(model, view[:pair], view[:layer], [])
-    before.each { |k, v| model.shadow_info[k] = v }
+    deep = by_daylight(model) { add_section_scene(model, view[:pair], view[:layer], []) }
     tags.call(deep, :deep)
     watch_section(model, sp, [flat, deep])
   end
