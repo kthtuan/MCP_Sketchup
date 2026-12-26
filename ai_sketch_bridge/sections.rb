@@ -358,7 +358,10 @@ module AISketchBridge
 
   # The part of a drawing a detail shows: two corners measured on the cut, x and y in a plan,
   # distance along line_mm and height in a section.
-  def self.section_crop(value, origin, across, up)
+  # turn: degrees counter-clockwise, about the middle of the crop. The view stands upright on it, the model stays as it is.
+  def self.section_crop(value, origin, across, up, turn = nil)
+    raise ArgumentError, 'rotate_deg must be a number from -360 to 360.' unless turn.nil? || (turn.is_a?(Numeric) && turn.between?(-360, 360))
+    raise ArgumentError, 'rotate_deg needs crop_mm.' if turn && value.nil?
     return nil if value.nil?
     raise ArgumentError, 'crop_mm must hold two corner points.' unless value.is_a?(Array) && value.size == 2
 
@@ -367,12 +370,72 @@ module AISketchBridge
     max = [[a[0], b[0]].max, [a[1], b[1]].max]
     raise ArgumentError, 'crop_mm must be at least 10 mm wide and high.' if max[0] - min[0] < 10 || max[1] - min[1] < 10
 
+    if turn && turn != 0
+      cos = Math.cos(turn * Math::PI / 180)
+      sin = Math.sin(turn * Math::PI / 180)
+      half = (0..1).map { |i| (max[i] - min[i]) / 2.0 }
+      x, y = (0..1).map { |i| (max[i] + min[i]) / 2.0 }
+      mid = [x * cos + y * sin, y * cos - x * sin]
+      min, max = [-1, 1].map { |s| (0..1).map { |i| (mid[i] + s * half[i]).round(3) } }
+      flat = across.to_a.zip(up.to_a)
+      across = Geom::Vector3d.new(*flat.map { |a_, u| a_ * cos + u * sin })
+      up = Geom::Vector3d.new(*flat.map { |a_, u| u * cos - a_ * sin })
+    end
     { 'origin' => origin.to_a.map { |n| n * 25.4 }, 'across' => across.to_a, 'up' => up.to_a, 'min' => min, 'max' => max }
+  end
+
+  # The crop of a plane that is already there. In a section the first number is where the cut runs: X of the model, or Y
+  # when it runs along Y; the second is the height.
+  def self.crop_of_plane(sp, value, turn)
+    return nil if value == []
+
+    _, normal = plane_of(sp)
+    return section_crop(value, ORIGIN, X_AXIS, Y_AXIS, turn) if normal.z.abs > 0.999
+    raise ArgumentError, 'A sloping section plane cannot be cropped.' if normal.z.abs > 0.001
+    raise ArgumentError, 'rotate_deg is for plans.' if turn
+
+    run = Geom::Vector3d.new(-normal.y, normal.x, 0)
+    run = run.reverse if run.x < -0.001 || (run.x.abs <= 0.001 && run.y.negative?)
+    section_crop(value, plane_of(sp).first, run, Z_AXIS)
+  end
+
+  # Points the camera at a section: its crop when it has one, else the whole model.
+  def self.aim_section(model, sp)
+    origin, normal = plane_of(sp)
+    view = model.active_view
+    crop = stored_crop(sp)
+    if crop
+      view.camera = crop_camera(crop, origin, normal, view.vpwidth.to_f / [view.vpheight, 1].max)
+    else
+      view.camera = section_camera(model, normal.z.abs > 0.999 ? 'plan' : 'section', origin, normal)
+      view.zoom_extents
+      view.zoom(0.9)
+    end
+  end
+
+  # What the viewport in LayOut has to measure for the crop to end at its edge.
+  def self.crop_sizes(sp)
+    crop = stored_crop(sp)
+    return {} unless crop
+
+    size = (0..1).map { |i| (crop['max'][i] - crop['min'][i]).round(1) }
+    scale = sp.get_attribute(SECTION_DICT, 'scale')
+    out = { 'crop_size_mm' => size }
+    out['paper_size_mm'] = size.map { |n| (n / scale).round(1) } if scale
+    out
   end
 
   def self.stored_crop(sp)
     raw = sp.get_attribute(SECTION_DICT, 'crop')
     raw.is_a?(String) ? (JSON.parse(raw) rescue nil) : nil
+  end
+
+  def self.store_crop(sp, crop)
+    crop ? sp.set_attribute(SECTION_DICT, 'crop', JSON.generate(crop)) : sp.delete_attribute(SECTION_DICT, 'crop')
+  end
+
+  def self.show_only_tag(model, name)
+    model.layers.each { |l| l.visible = l.name == name if l.name.start_with?(SECTION_TAG_PREFIX) }
   end
 
   # World points are in inches, the crop in mm.
@@ -774,11 +837,13 @@ module AISketchBridge
 
       origin = Geom::Point3d.new(0, 0, (level + cut).mm)
       normal = Z_AXIS.reverse
-      crop = section_crop(request['crop_mm'], ORIGIN, X_AXIS, Y_AXIS)
+      crop = section_crop(request['crop_mm'], ORIGIN, X_AXIS, Y_AXIS, request['rotate_deg'])
       summary = "plan at #{level + cut} mm"
     else
       line = request.fetch('line_mm') { raise ArgumentError, 'Give line_mm for a section.' }
       raise ArgumentError, 'line_mm must hold two points.' unless line.is_a?(Array) && line.size == 2
+
+      raise ArgumentError, 'rotate_deg is for plans.' if request['rotate_deg']
 
       a, b = line.map { |p| validate_xy(p, 'line_mm point') }
       look = request['look'] || 'left'
@@ -825,21 +890,10 @@ module AISketchBridge
       model.abort_operation
       raise
     end
-    view = model.active_view
-    if crop
-      view.camera = crop_camera(crop, origin, normal, view.vpwidth.to_f / [view.vpheight, 1].max)
-    else
-      view.camera = section_camera(model, kind, origin, normal)
-      view.zoom_extents
-      view.zoom(0.9)
-    end
+    aim_section(model, sp)
     result.merge!(use_cut_style(model, result['cut_line_mm'])) if faces
     own = scene ? section_scenes(model, sp, name, layer, hide, extra) : []
-    if crop
-      size = (0..1).map { |i| crop['max'][i] - crop['min'][i] }
-      result['crop_size_mm'] = size
-      result['paper_size_mm'] = size.map { |n| (n / pen[:scale]).round(1) } if pen[:scale]
-    end
+    result.merge!(crop_sizes(sp))
     { 'section_id' => sp.persistent_id.to_s, 'scene' => own.first&.name, 'scenes' => own.map(&:name), 'faces_tag' => layer.name }.merge(result)
   end
 
@@ -851,6 +905,10 @@ module AISketchBridge
     label = sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name
     fill = section_fill_of(request, sp)
     pen = section_pen(request, sp)
+    cropped = request.key?('crop_mm')
+    raise ArgumentError, 'rotate_deg needs crop_mm.' if request['rotate_deg'] && !cropped
+
+    crop = cropped ? crop_of_plane(sp, request['crop_mm'], request['rotate_deg']) : nil
     scenes = request['show_in_scenes']
     unless scenes.nil?
       raise ArgumentError, 'show_in_scenes accepts 1–64 scene names.' unless scenes.is_a?(Array) && (1..64).cover?(scenes.size)
@@ -870,13 +928,25 @@ module AISketchBridge
     begin
       save_hatch_overrides(model, overrides) if overrides
       store_section_pen(sp, pen)
+      if cropped
+        store_crop(sp, crop)
+        sp.activate
+      end
       result = rebuild_section(model, sp, fill, scenes)
+      show_only_tag(model, result['faces_tag']) if cropped
       model.commit_operation
     rescue StandardError
       model.abort_operation
       raise
     end
-    result.merge!(cut_look(model, sp, result['cut_line_mm']))
+    if cropped
+      aim_section(model, sp)
+      # Its scene takes the new frame; nothing else in that scene changes.
+      page = model.pages[sp.get_attribute(SECTION_DICT, 'scene').to_s]
+      page&.update(PAGE_USE_CAMERA)
+      result['scene_reframed'] = page.name if page
+    end
+    result.merge!(cut_look(model, sp, result['cut_line_mm'])).merge!(crop_sizes(sp))
     { 'section_id' => sp.persistent_id.to_s }.merge(result)
   end
 

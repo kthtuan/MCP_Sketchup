@@ -1167,11 +1167,12 @@ def create_section(
     crop_mm: list[tuple[float, float]] | None = None,
     scale: float | None = Field(default=None, ge=1, le=2000),
     cut_line_mm: float | None = Field(default=None, ge=0, le=2),
+    rotate_deg: float | None = Field(default=None, ge=-360, le=360),
     scene: bool = False,
     extra_scenes: list[dict] | None = None,
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Create a named section plane: kind "plan" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind "section" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name>. hide_tags are hidden and left out of the cut. One Undo takes the section away. scene: true also makes a scene of the same name; ask for it only when the drawing set (LayOut) needs it, and tell the user to delete such a section with Delete, not Undo: SketchUp 2025 may no longer save a file whose scene lost its section to Undo. fill: "hatch" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; "material" uses the flat material colour; "white" or "black" fill every cut. The fill is remembered on the section plane. crop_mm makes a detail (an excerpt): two corners of the area to show, [x, y] in a plan, [distance along line_mm, height] in a section; the view frames it and only parts in it get cut faces. scale is the print scale (75 for 1/75): it draws the cut outline as real black bands cut_line_mm wide on paper (default 0.3, thinner on thin layers, 0 for none), hides joints between parts of one material, and sizes the hatch for that scale. extra_scenes makes that scene plus more on the same cut that hide more tags (layout, dimensions, doors, tiling)."""
+    """Create a named section plane: kind "plan" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind "section" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name>. hide_tags are hidden and left out of the cut. One Undo takes the section away. scene: true also makes a scene of the same name; ask for it only when the drawing set (LayOut) needs it, and tell the user to delete such a section with Delete, not Undo: SketchUp 2025 may no longer save a file whose scene lost its section to Undo. fill: "hatch" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; "material" uses the flat material colour; "white" or "black" fill every cut. The fill is remembered on the section plane. crop_mm makes a detail (an excerpt): two corners of the area to show, [x, y] in a plan, [distance along line_mm, height] in a section; the view frames it and only parts in it get cut faces. rotate_deg turns a plan view (needs crop_mm): the frame turns counter-clockwise about its middle and the view stands upright on it, the model itself stays; use 90 for a tall plan on a wide sheet. scale is the print scale (75 for 1/75): it draws the cut outline as real black bands cut_line_mm wide on paper (default 0.3, thinner on thin layers, 0 for none), hides joints between parts of one material, and sizes the hatch for that scale. extra_scenes makes that scene plus more on the same cut that hide more tags (layout, dimensions, doors, tiling)."""
     payload: dict = {"model_token": model_token, "name": name, "kind": kind, "faces": faces}
     for key, value in (("elevation_mm", elevation_mm), ("cut_height_mm", cut_height_mm), ("look", look),
                        ("scale", scale), ("cut_line_mm", cut_line_mm)):
@@ -1185,6 +1186,8 @@ def create_section(
         if len(crop_mm) != 2:
             raise ValueError("crop_mm needs exactly two corner points.")
         payload["crop_mm"] = [list(p) for p in crop_mm]
+    if rotate_deg is not None:
+        payload["rotate_deg"] = rotate_deg
     if scene:
         payload["scene"] = True
     if extra_scenes is not None:
@@ -1207,10 +1210,12 @@ def update_section(
     hatch_overrides: dict[str, dict] | None = None,
     scale: float | None = Field(default=None, ge=1, le=2000),
     cut_line_mm: float | None = Field(default=None, ge=0, le=2),
+    crop_mm: list[tuple[float, float]] | None = None,
+    rotate_deg: float | None = Field(default=None, ge=-360, le=360),
     show_in_scenes: list[str] | None = None,
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: "hatch" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; "material" uses the flat material colour; "white" or "black" fill every cut. The fill is remembered on the section plane. scale and cut_line_mm work as in create_section and are remembered. Scenes keep showing or hiding the cut faces as before; show_in_scenes names the only scenes that show them. hatch_overrides: per-material settings saved in the model and used by every section, keyed like the materials list update_section returns: an m_* tag (m_brick…), or for a part without one its tag and material joined by · (A-WALL · Concrete): pattern (ansi31, ansi32, ansi33, ansi37, concrete, plaster, insulation, wood, earth, stone, glass, membrane, solid), scale_mm, background and line (#rrggbb), fill; an empty object {} resets a material to the automatic hatch. The user can set the same in Extensions > AI Sketch Bridge > Section Hatch."""
+    """Rebuild the cut faces of a section plane (by name or section_id) after the model changed: the old cut faces are removed first, so nothing is duplicated. Works on section planes drawn by hand too. fill: "hatch" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; "material" uses the flat material colour; "white" or "black" fill every cut. The fill is remembered on the section plane. scale and cut_line_mm work as in create_section and are remembered. crop_mm crops a plane that is already there, also one drawn by hand, and reframes its scene: [x, y] corners in a plan; in a section [position along the cut, height], the position being model X, or model Y for a cut that runs along Y; [] takes the crop away. rotate_deg turns a plan crop as in create_section. paper_size_mm in the answer is the LayOut viewport size that ends exactly at the crop. Scenes keep showing or hiding the cut faces as before; show_in_scenes names the only scenes that show them. hatch_overrides: per-material settings saved in the model and used by every section, keyed like the materials list update_section returns: an m_* tag (m_brick…), or for a part without one its tag and material joined by · (A-WALL · Concrete): pattern (ansi31, ansi32, ansi33, ansi37, concrete, plaster, insulation, wood, earth, stone, glass, membrane, solid), scale_mm, background and line (#rrggbb), fill; an empty object {} resets a material to the automatic hatch. The user can set the same in Extensions > AI Sketch Bridge > Section Hatch."""
     if name is None and section_id is None:
         raise ValueError("Provide name or section_id.")
     payload: dict = {"model_token": model_token}
@@ -1224,9 +1229,13 @@ def update_section(
         if len(hatch_overrides) > 64:
             raise ValueError("hatch_overrides takes at most 64 materials.")
         payload["hatch_overrides"] = hatch_overrides
-    for key, value in (("scale", scale), ("cut_line_mm", cut_line_mm), ("show_in_scenes", show_in_scenes)):
+    for key, value in (("scale", scale), ("cut_line_mm", cut_line_mm), ("rotate_deg", rotate_deg), ("show_in_scenes", show_in_scenes)):
         if value is not None:
             payload[key] = value
+    if crop_mm is not None:
+        if len(crop_mm) not in (0, 2):
+            raise ValueError("crop_mm needs exactly two corner points, or [] to take the crop away.")
+        payload["crop_mm"] = [list(p) for p in crop_mm]
     return exchange("update_section", 120, request_id=request_id, **payload)
 
 

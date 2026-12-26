@@ -50,5 +50,15 @@ check('cut_line_mm 0 turns the outline off', B.section_pen({ 'scale' => 75, 'cut
 check('cut_line_mm without scale is refused', raises? { B.section_pen({ 'cut_line_mm' => 0.3 }) })
 check('scale out of range is refused', raises? { B.section_pen({ 'scale' => 0 }) })
 
+# A crop turned about its middle: same middle, same size, axes turned.
+module Geom; Vector3d = Struct.new(:x, :y, :z) unless const_defined?(:Vector3d); end
+turned = B.section_crop([[1000, 2000], [5000, 4000]], [0, 0, 0], [1, 0, 0], [0, 1, 0], 30)
+mid = (0..1).map { |i| (turned['min'][i] + turned['max'][i]) / 2.0 }
+back = (0..1).map { |i| turned['across'][i] * mid[0] + turned['up'][i] * mid[1] }
+check('a turned crop keeps its middle', back.zip([3000, 3000]).all? { |a, b| (a - b).abs < 0.01 }, back)
+check('a turned crop keeps its size', (0..1).map { |i| (turned['max'][i] - turned['min'][i]).round(2) } == [4000.0, 2000.0], turned)
+check('a turned crop stands on axes 30 degrees round', (turned['across'][1] - 0.5).abs < 1e-9 && (turned['up'][0] + 0.5).abs < 1e-9, turned)
+check('turning needs a crop', raises? { B.section_crop(nil, [0, 0, 0], [1, 0, 0], [0, 1, 0], 30) })
+
 abort("#{$failed} failed") if $failed.positive?
 puts 'All section checks passed.'

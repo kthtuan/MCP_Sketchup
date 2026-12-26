@@ -70,9 +70,9 @@
 // One list of parts in mm, the same that create_walls takes: the panel draws it, SketchUp builds it, AI reads it.
 var inSketchUp = typeof sketchup !== 'undefined';
 var OPENINGS = ['door', 'window', 'opening'];
-var NAMES = { select: 'Chọn', grid: 'Trục', wall: 'Tường', column: 'Cột', beam: 'Dầm', slab: 'Sàn', door: 'Cửa đi', window: 'Cửa sổ', cut: 'Mặt cắt' };
+var NAMES = { select: 'Chọn', grid: 'Trục', wall: 'Tường', column: 'Cột', beam: 'Dầm', slab: 'Sàn', door: 'Cửa đi', window: 'Cửa sổ', cut: 'Mặt cắt', frame: 'Khung crop' };
 var ICONS = { select: 'M4 2l10 7-4.5.8 2.5 5-2 1-2.5-5L4 14z', grid: 'M6 2v14M12 2v14M2 6h14M2 12h14', wall: 'M2 6h14v6H2zM6 6v6M11 6v6', column: 'M5 3h8v3H5zM5 12h8v3H5zM7 6v6M11 6v6',
-  beam: 'M2 5h14v4H2zM4 9v7M14 9v7', slab: 'M2 9l7-4 7 4-7 4zM2 9v2l7 4 7-4V9', door: 'M3 15V3M3 15h12M3 3a12 12 0 0 1 12 12', window: 'M3 3h12v12H3zM9 3v12M3 9h12', cut: 'M2 9h14M4 9V4M2.5 5.5L4 4l1.5 1.5M14 9V4M12.5 5.5L14 4l1.5 1.5' };
+  beam: 'M2 5h14v4H2zM4 9v7M14 9v7', slab: 'M2 9l7-4 7 4-7 4zM2 9v2l7 4 7-4V9', door: 'M3 15V3M3 15h12M3 3a12 12 0 0 1 12 12', window: 'M3 3h12v12H3zM9 3v12M3 9h12', cut: 'M2 9h14M4 9V4M2.5 5.5L4 4l1.5 1.5M14 9V4M12.5 5.5L14 4l1.5 1.5', frame: 'M5 1v12h12M1 5h12v12' };
 var PREFIX = { wall: 'W', column: 'C', door: 'D', window: 'S', beam: 'B', slab: 'SL' };
 var FIELDS = { wall: { thick: 'Dày' }, column: { wide: 'Rộng (ngang)', deep: 'Rộng (dọc)' }, beam: { wide: 'Rộng', height: 'Cao (tính cả sàn)' }, slab: { thick: 'Dày' },
   door: { wide: 'Rộng', height: 'Cao' }, window: { wide: 'Rộng', height: 'Cao', sill: 'Bậu cửa' } };
@@ -87,7 +87,7 @@ function starter() {
       slab: [t('Sàn 100', { thick: 100 }), t('Sàn 120', { thick: 120 }), t('Sàn 150', { thick: 150 })],
       door: [t('Cửa 800x2200', { wide: 800, height: 2200 }), t('Cửa 900x2200', { wide: 900, height: 2200 }), t('Cửa 1600x2400', { wide: 1600, height: 2400 })],
       window: [t('Sổ 1200x1400', { wide: 1200, height: 1400, sill: 900 }), t('Sổ 600x600', { wide: 600, height: 600, sill: 1600 })] },
-    grids: [], cuts: [], parts: [] };
+    grids: [], cuts: [], frames: [], parts: [] };
 }
 // Every kind has types: those of the drawing, else of the company, else the ones above.
 function ready(data) {
@@ -109,7 +109,7 @@ function el(tag, attrs, kids) {
 function say(text, bad) { var s = id('say'); s.textContent = text || ''; s.className = bad ? 'bad' : ''; }
 function type(p) { return (doc.types[p.type] || []).find(function (t) { return t.id === p.kind; }); }
 function here(p) { return p.storey === floor; }
-function find(i) { return doc.parts.find(function (p) { return p.id === i; }) || doc.grids.concat(doc.cuts).find(function (p) { return p.id === i; }); }
+function find(i) { return doc.parts.find(function (p) { return p.id === i; }) || doc.grids.concat(doc.cuts, doc.frames).find(function (p) { return p.id === i; }); }
 function along(p) { return p.x_to - p.x_from >= p.y_to - p.y_from ? ['x', 'y'] : ['y', 'x']; }
 function lo(k) { return k + '_from'; }
 function hi(k) { return k + '_to'; }
@@ -190,6 +190,64 @@ function addCut(a, b) {
   // The id is never used again: the section in SketchUp outlives a line that is deleted here.
   var q = { id: 'CUT-' + Date.now().toString(36), name: letter(n), a: [round(a.x), round(a.y)], b: [round(b.x), round(b.y)], look: 'left' }; doc.cuts.push(q); return q;
 }
+// ---- crop frames: a rectangle round a plan, about its middle, turned by angle degrees counter-clockwise
+function addFrame(a, b) {
+  var w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y); if (w < 500 || h < 500) return say('Khung quá nhỏ.', true);
+  var q = { id: 'VIEW-' + Date.now().toString(36), name: frameName(), storey: floor, at: [round((a.x + b.x) / 2), round((a.y + b.y) / 2)], size: [round(w), round(h)], angle: 0, cut: 1200, scale: 100 }; doc.frames.push(q); return q;
+}
+function frameName() { var f = doc.storeys.find(function (q) { return q.storey === floor; }), base = 'Mặt bằng ' + (f.name || 'tầng ' + floor), n = 1, name = base; while (doc.frames.some(function (q) { return (q.title || q.name) === name; })) name = base + ' (' + ++n + ')'; return name; }
+function axesOf(q) { var r = q.angle * Math.PI / 180; return [[Math.cos(r), Math.sin(r)], [-Math.sin(r), Math.cos(r)]]; }
+// A point as seen from the middle of the frame, and back.
+function inFrame(q, pt) { var x = pt.x - q.at[0], y = pt.y - q.at[1]; return axesOf(q).map(function (v) { return x * v[0] + y * v[1]; }); }
+function outFrame(q, u, v) { var m = axesOf(q); return { x: q.at[0] + u * m[0][0] + v * m[1][0], y: q.at[1] + u * m[0][1] + v * m[1][1] }; }
+function handles(q) {
+  if (q.look) return [{ end: 'a', x: q.a[0], y: q.a[1] }, { end: 'b', x: q.b[0], y: q.b[1] }];
+  if (!q.size) return [];
+  var out = []; [-1, 0, 1].forEach(function (i) { [-1, 0, 1].forEach(function (j) { if (i || j) out.push(Object.assign({ i: i, j: j }, outFrame(q, i * q.size[0] / 2, j * q.size[1] / 2))); }); });
+  return out.concat([Object.assign({ turn: true }, outFrame(q, 0, q.size[1] / 2 + 28 / view.s))]);
+}
+function handleAt(pt) { var p = picked && find(picked); if (!p || (p.size && !here(p))) return; return handles(p).find(function (h) { return Math.hypot(h.x - pt.x, h.y - pt.y) < 8 / view.s; }); }
+function pull(d, pt) {
+  var p = d.p, from = d.from, h = d.handle;
+  if (h.end) {
+    var other = p[h.end === 'a' ? 'b' : 'a'], q = snap(pt), near = 8 / view.s;
+    if (Math.abs(q.x - other[0]) < near) q.x = other[0]; if (Math.abs(q.y - other[1]) < near) q.y = other[1];
+    if (Math.hypot(q.x - other[0], q.y - other[1]) >= 300) p[h.end] = [round(q.x), round(q.y)];
+    return;
+  }
+  if (h.turn) {
+    var deg = Math.atan2(pt.y - p.at[1], pt.x - p.at[0]) * 180 / Math.PI - 90, step = Math.round(deg / 45) * 45;
+    p.angle = upright(Math.abs(deg - step) < 4 ? step : Math.round(deg)); return;
+  }
+  // The side across stays where it is.
+  var to = inFrame(from, pt), size = from.size.slice(), mid = [0, 0];
+  [h.i, h.j].forEach(function (s, n) { if (!s) return; size[n] = Math.max(500, Math.round((s * to[n] + from.size[n] / 2) / 10) * 10); mid[n] = s * (size[n] - from.size[n]) / 2; });
+  var c = outFrame(from, mid[0], mid[1]); p.size = size; p.at = [round(c.x), round(c.y)];
+}
+function upright(deg) { while (deg > 180) deg -= 360; while (deg <= -180) deg += 360; return round(deg); }
+// Round everything drawn on its storey, with room for dimensions.
+function wrap(q) {
+  var pts = []; doc.parts.filter(function (p) { return p.storey === q.storey; }).forEach(function (p) { [p.x_from, p.x_to].forEach(function (x) { [p.y_from, p.y_to].forEach(function (y) { pts.push(inFrame(q, { x: x, y: y })); }); }); });
+  if (!pts.length) return 'Tầng này chưa vẽ gì.';
+  var lows = [0, 1].map(function (n) { return Math.min.apply(0, pts.map(function (p) { return p[n]; })); }), highs = [0, 1].map(function (n) { return Math.max.apply(0, pts.map(function (p) { return p[n]; })); });
+  var c = outFrame(q, (lows[0] + highs[0]) / 2, (lows[1] + highs[1]) / 2); q.at = [round(c.x), round(c.y)]; q.size = [0, 1].map(function (n) { return round(highs[n] - lows[n] + 2000); });
+}
+function drawFrame(q) {
+  var on = q.id === picked, c = on ? '#C7861F' : '#7a2f8f', ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(function (k) { return outFrame(q, k[0] * q.size[0] / 2, k[1] * q.size[1] / 2); });
+  function path() { ring.forEach(function (p, i) { if (i) g.lineTo(sx(p.x), sy(p.y)); else g.moveTo(sx(p.x), sy(p.y)); }); g.closePath(); }
+  if (on) { g.beginPath(); g.rect(0, 0, cv.clientWidth, cv.clientHeight); path(); g.fillStyle = 'rgba(31,42,51,.10)'; g.fill('evenodd'); }
+  g.beginPath(); path(); g.setLineDash([10, 5]); g.strokeStyle = c; g.lineWidth = 1.5; g.stroke(); g.setLineDash([]);
+  // The name stands along the top edge, so it shows which way is up.
+  g.save(); g.translate(sx(ring[3].x), sy(ring[3].y)); g.rotate(-q.angle * Math.PI / 180); text((q.title || q.name) + (on ? '   ' + Math.round(q.size[0]) + ' x ' + Math.round(q.size[1]) : ''), 0, -10, c); g.restore();
+}
+function drawHandles(q) {
+  handles(q).forEach(function (h) {
+    if (h.turn) { var t = outFrame(q, 0, q.size[1] / 2); line(sx(t.x), sy(t.y), sx(h.x), sy(h.y), '#C7861F', 1); }
+    g.beginPath(); if (h.turn || h.end) g.arc(sx(h.x), sy(h.y), 5, 0, 7); else g.rect(sx(h.x) - 4, sy(h.y) - 4, 8, 8);
+    g.fillStyle = '#fff'; g.fill(); g.strokeStyle = '#C7861F'; g.lineWidth = 1.5; g.stroke();
+  });
+}
+function onEdge(q, pt, near) { if (!here(q)) return false; var p = inFrame(q, pt), d = [Math.abs(p[0]) - q.size[0] / 2, Math.abs(p[1]) - q.size[1] / 2]; return Math.abs(Math.max(d[0], d[1])) < near; }
 // One step to the side it looks at.
 function facing(q) { var x = q.b[0] - q.a[0], y = q.b[1] - q.a[1], l = Math.hypot(x, y) || 1, s = q.look === 'left' ? 1 : -1; return { x: -y / l * s, y: x / l * s }; }
 function awayFrom(q, pt) { var x = q.b[0] - q.a[0], y = q.b[1] - q.a[1], t = Math.max(0, Math.min(1, ((pt.x - q.a[0]) * x + (pt.y - q.a[1]) * y) / (x * x + y * y || 1))); return Math.hypot(pt.x - q.a[0] - t * x, pt.y - q.a[1] - t * y); }
@@ -208,6 +266,7 @@ function drawCut(a, b, side, name, color) {
 function move(p, dx, dy, from) {
   var d = { x: dx, y: dy };
   if (p.look) { ['a', 'b'].forEach(function (e) { p[e] = [round(from[e][0] + dx), round(from[e][1] + dy)]; }); return; }
+  if (p.size) { p.at = [round(from.at[0] + dx), round(from.at[1] + dy)]; return; }
   if (p.axis) { p.at = Math.round(from.at + d[p.axis]); return; }
   if (p.in) {
     var w = find(p.in), k = along(w)[0], size = from[hi(k)] - from[lo(k)];
@@ -229,7 +288,7 @@ function move(p, dx, dy, from) {
     [lo(o), hi(o)].forEach(function (end) { if (Math.abs(q[end] - before[lo(o)]) < 1 || Math.abs(q[end] - before[hi(o)]) < 1) q[end] = round(q[end] + step); });
   });
 }
-function remove(p) { keep(); if (p.look) doc.cuts = doc.cuts.filter(function (q) { return q !== p; }); else if (p.axis) doc.grids = doc.grids.filter(function (q) { return q !== p; }); else doc.parts = doc.parts.filter(function (q) { return q !== p && q.in !== p.id; }); picked = null; changed(); }
+function remove(p) { keep(); if (p.look) doc.cuts = doc.cuts.filter(function (q) { return q !== p; }); else if (p.size) doc.frames = doc.frames.filter(function (q) { return q !== p; }); else if (p.axis) doc.grids = doc.grids.filter(function (q) { return q !== p; }); else doc.parts = doc.parts.filter(function (q) { return q !== p && q.in !== p.id; }); picked = null; changed(); }
 // Sizes of a type on one part: about its middle line, so a wall made thicker stays on its axis.
 function shape(p, t) {
   var before = Object.assign({}, p);
@@ -298,8 +357,10 @@ function draw() {
   parts.filter(function (p) { return p.type === 'beam'; }).forEach(function (p) { box(p, 'rgba(120,90,160,.10)', '#6d4f96', 1.2, [8, 4]); });
   parts.filter(function (p) { return p.type === 'column'; }).forEach(function (p) { box(p, '#3d4a53', '#1f2a33', 1); });
   var p = picked && find(picked);
-  if (p && !p.axis && here(p)) { shapeOf(p, 'rgba(232,163,61,.25)', '#C7861F', 2); measure(p); }
+  if (p && !p.axis && !p.size && here(p)) { shapeOf(p, 'rgba(232,163,61,.25)', '#C7861F', 2); measure(p); }
   doc.cuts.forEach(function (q) { drawCut(q.a, q.b, facing(q), q.name, q.id === picked ? '#C7861F' : '#7a2f8f'); });
+  doc.frames.filter(here).forEach(drawFrame);
+  if (p && tool === 'select' && (p.look || (p.size && here(p)))) drawHandles(p);
   if (offer) offerDraw();
   plansDraw();
   if (start && mouse) preview();
@@ -335,7 +396,7 @@ function dim(k, a, b, off, c) {
 }
 function preview() {
   var a = start, b = target();
-  if (tool === 'slab') return box({ x_from: Math.min(a.x, b.x), x_to: Math.max(a.x, b.x), y_from: Math.min(a.y, b.y), y_to: Math.max(a.y, b.y) }, 'rgba(232,163,61,.2)', '#C7861F', 1.5);
+  if (tool === 'slab' || tool === 'frame') return box({ x_from: Math.min(a.x, b.x), x_to: Math.max(a.x, b.x), y_from: Math.min(a.y, b.y), y_to: Math.max(a.y, b.y) }, 'rgba(232,163,61,.2)', '#C7861F', 1.5);
   if (tool === 'cut') return drawCut([a.x, a.y], [b.x, b.y], null, '', '#7a2f8f');
   if (tool !== 'wall' && tool !== 'beam') return;
   var t = type({ type: tool, kind: chosen[tool] }), half = (t.thick || t.wide) / 2, k = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? 'x' : 'y', o = k === 'x' ? 'y' : 'x', p = {};
@@ -345,7 +406,7 @@ function preview() {
 }
 // Where the second point goes: straight from the first one, at the typed length when there is one.
 function target() {
-  if (tool === 'slab') return mouse;
+  if (tool === 'slab' || tool === 'frame') return mouse;
   var k = Math.abs(mouse.x - start.x) >= Math.abs(mouse.y - start.y) ? 'x' : 'y', b = { x: start.x, y: start.y };
   b[k] = typed ? start[k] + Math.sign(mouse[k] - start[k] || 1) * Number(typed) : mouse[k];
   return b;
@@ -375,6 +436,7 @@ cv.addEventListener('pointerdown', function (e) {
   var raw = at(e), pt = snap(raw);
   if (marks) { marks.push(marks.length && marks.move ? pt : underEnd(raw, 12 / view.s) || raw); if (marks.length === 2) { if (marks.move) shiftUnder(); else scale(); } else if (marks.move) say('Bấm nơi điểm đó phải nằm, ví dụ góc tường hoặc giao trục đã vẽ.'); return draw(); }
   if (tool === 'select') {
+    var h = handleAt(raw); if (h) { var o = find(picked); drag = { p: o, from: JSON.parse(JSON.stringify(o)), at: raw, handle: h, doc: JSON.stringify(doc) }; return; }
     var p = hit(raw); picked = p ? p.id : null;
     if (p) drag = { p: p, from: Object.assign({}, p), at: raw, doc: JSON.stringify(doc) }; else drag = { pan: true, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
     side(); return draw();
@@ -382,7 +444,7 @@ cv.addEventListener('pointerdown', function (e) {
   if (tool === 'grid') { keep(); picked = addGrid(pt, !e.altKey).id; say('Giữ Alt khi bấm để đặt trục ngang.'); return changed(); }
   if (tool === 'column') { keep(); picked = addBox('column', pt).id; return changed(); }
   if (tool === 'door' || tool === 'window') { keep(); var o = addOpening(tool, raw); if (o) { picked = o.id; say(''); changed(); } else past.pop(); return; }
-  if (!start) { start = pt; mouse = pt; typed = ''; say(tool === 'slab' ? 'Bấm góc đối diện.' : 'Bấm điểm cuối, hoặc gõ chiều dài rồi Enter. Esc để dừng.'); return draw(); }
+  if (!start) { start = pt; mouse = pt; typed = ''; say(tool === 'slab' || tool === 'frame' ? 'Bấm góc đối diện.' : 'Bấm điểm cuối, hoặc gõ chiều dài rồi Enter. Esc để dừng.'); return draw(); }
   finish();
 });
 cv.addEventListener('pointermove', function (e) {
@@ -390,7 +452,7 @@ cv.addEventListener('pointermove', function (e) {
   var raw = at(e);
   if (drag) {
     var dx = Math.round((raw.x - drag.at.x) / 10) * 10, dy = Math.round((raw.y - drag.at.y) / 10) * 10;
-    if (drag.moved || Math.hypot(dx, dy) * view.s > 3) { drag.moved = true; move(drag.p, dx, dy, drag.from); side(); draw(); }
+    if (drag.moved || Math.hypot(dx, dy) * view.s > 3) { drag.moved = true; if (drag.handle) pull(drag, raw); else move(drag.p, dx, dy, drag.from); side(); draw(); }
     return;
   }
   mouse = snap(raw); draw();
@@ -403,9 +465,10 @@ cv.addEventListener('wheel', function (e) {
 }, { passive: false });
 function finish() {
   var b = target(), a = start; keep();
-  var made = tool === 'cut' ? addCut(a, b) : tool === 'wall' ? addWall(a, b) : addBox(tool, a, b);
+  var made = tool === 'cut' ? addCut(a, b) : tool === 'frame' ? addFrame(a, b) : tool === 'wall' ? addWall(a, b) : addBox(tool, a, b);
   if (!made) { past.pop(); typed = ''; return; }
   picked = made.id; typed = ''; start = tool === 'wall' ? b : null; id('typed').hidden = true; say(tool === 'wall' ? 'Vẽ tiếp từ điểm này, Esc để dừng.' : ''); changed();
+  if (made.size) { use('select'); picked = made.id; side(); draw(); say('Kéo ô vuông để co giãn, kéo nút tròn để xoay.'); }
   if (made.look) { use('select'); picked = made.id; side(); draw(); say('Chọn hướng nhìn rồi bấm Cắt trong SketchUp ở bên phải.'); }
 }
 document.addEventListener('keydown', function (e) {
@@ -422,11 +485,12 @@ function hit(pt) {
   var p = doc.parts.filter(function (q) { return here(q) && away(q, pt) < (q.type === 'slab' ? 0.01 : near); }).sort(function (a, b) { return order[a.type] - order[b.type]; })[0];
   var q = doc.grids.find(function (l) { return Math.abs(pt[l.axis] - l.at) < near; });
   var c = doc.cuts.find(function (l) { return awayFrom(l, pt) < near; });
-  return c || (p && p.type !== 'slab' ? p : q || p);
+  var v = doc.frames.find(function (l) { return onEdge(l, pt, near); });
+  return c || v || (p && p.type !== 'slab' ? p : q || p);
 }
 
 // ---- bars and the side panel
-function use(name) { tool = name; start = null; typed = ''; id('typed').hidden = true; if (name !== 'select') picked = null; bars(); side(); draw(); say(name === 'grid' ? 'Bấm để đặt trục đứng, giữ Alt để đặt trục ngang.' : name === 'beam' || name === 'slab' ? 'Dầm, sàn vẽ ở đây là phần đỡ nền của tầng này.' : name === 'cut' ? 'Bấm hai điểm để vẽ đường cắt.' : ''); }
+function use(name) { tool = name; start = null; typed = ''; id('typed').hidden = true; if (name !== 'select') picked = null; bars(); side(); draw(); say(name === 'grid' ? 'Bấm để đặt trục đứng, giữ Alt để đặt trục ngang.' : name === 'beam' || name === 'slab' ? 'Dầm, sàn vẽ ở đây là phần đỡ nền của tầng này.' : name === 'cut' ? 'Bấm hai điểm để vẽ đường cắt.' : name === 'frame' ? 'Bấm hai góc của vùng muốn thấy trên bản vẽ.' : ''); }
 function bars() {
   var box = id('tools'); box.innerHTML = '';
   Object.keys(NAMES).forEach(function (n) {
@@ -445,7 +509,7 @@ function field(label, value, set, more) {
 function side() {
   var s = id('side'), p = picked && find(picked); s.innerHTML = '';
   if (offer) offerSide(s);
-  if (p) return p.look ? cutSide(s, p) : p.axis ? gridSide(s, p) : partSide(s, p);
+  if (p) return p.look ? cutSide(s, p) : p.size ? frameSide(s, p) : p.axis ? gridSide(s, p) : partSide(s, p);
   var f = doc.storeys.find(function (q) { return q.storey === floor; });
   s.appendChild(el('h2', { text: 'Tầng đang vẽ' }));
   s.appendChild(field('Tên', f.name || '', function (v) { f.name = v || 'Tầng ' + f.storey; }));
@@ -459,19 +523,78 @@ function side() {
     s.appendChild(el('h2', { text: 'Bộ loại cấu kiện' }));
     s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Lưu bộ loại', onclick: function () { sketchup.save_types(JSON.stringify(doc.types)); } }), el('button', { text: 'Nạp bộ loại', onclick: function () { sketchup.load_types(JSON.stringify(doc.types)); } })]));
     s.appendChild(el('p', { 'class': 'muted', text: 'Lưu trên ổ mạng thì cả công ty dùng chung một bộ.' }));
+    s.appendChild(el('h2', { text: 'Section có sẵn' }));
+    s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Lấy section trong file', onclick: function () { sketchup.take_sections(JSON.stringify(doc.cuts.concat(doc.frames).map(function (q) { return q.id; }))); } })]));
+    s.appendChild(el('p', { 'class': 'muted', text: 'Section đã đặt trong SketchUp thành đường cắt và khung ở đây, để tô hatch, crop và cập nhật.' }));
   }
   underSide(s);
 }
 function cutSide(s, p) {
-  s.appendChild(el('h2', { text: 'Mặt cắt ' + p.name + '-' + p.name }));
-  s.appendChild(field('Tên', p.name, function (v) { if (!v || v.length > 12 || doc.cuts.some(function (q) { return q !== p && q.name === v; })) return 'Tên này đã có, bỏ trống hoặc dài quá 12 chữ.'; p.name = v; }));
+  s.appendChild(el('h2', { text: p.title || 'Mặt cắt ' + p.name + '-' + p.name }));
+  s.appendChild(field('Tên', p.name, function (v) { if (!v || v.length > 12 || doc.cuts.some(function (q) { return q !== p && q.name === v; })) return 'Tên này đã có, bỏ trống hoặc dài quá 12 chữ.'; p.name = v; delete p.title; }));
   var k = p.a[0] === p.b[0] ? 0 : p.a[1] === p.b[1] ? 1 : -1;
   if (k >= 0) s.appendChild(field(k ? 'Vị trí Y' : 'Vị trí X', p.a[k], function (v) { if (v == null) return 'Nhập một số.'; p.a = p.a.slice(); p.b = p.b.slice(); p.a[k] = p.b[k] = v; }));
   s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Đổi hướng nhìn', onclick: function () { keep(); p.look = p.look === 'left' ? 'right' : 'left'; changed(); } }), el('button', { text: 'Xóa đường', onclick: function () { remove(p); } })]));
+  s.appendChild(el('h2', { text: 'Crop' }));
+  if (p.high == null) s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Crop mặt cắt', onclick: function () { keep(); p.low = Math.min.apply(0, doc.storeys.map(function (f) { return f.base_mm; })) - 1000; p.high = Math.max.apply(0, doc.storeys.map(function (f) { return f.top_mm; })) + 1500; p.scale = p.scale || 100; changed(); } })]));
+  else {
+    s.appendChild(field('Cao độ trên', p.high, function (v) { if (!(v - p.low >= 300)) return 'Cao độ trên phải cao hơn cao độ dưới ít nhất 300.'; p.high = v; }));
+    s.appendChild(field('Cao độ dưới', p.low, function (v) { if (v == null || p.high - v < 300) return 'Cao độ dưới phải thấp hơn cao độ trên ít nhất 300.'; p.low = v; }));
+    paper(s, p, Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[1]), p.high - p.low);
+    s.appendChild(el('p', { 'class': 'muted', text: 'Bề ngang là chiều dài đường cắt: kéo hai nút tròn ở đầu đường.' }));
+    s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Bỏ crop', onclick: function () { keep(); delete p.low; delete p.high; changed(); } })]));
+  }
+  sectionButtons(s, p, p);
+}
+// Print scale, and the size a LayOut viewport needs for the crop to end at its edge.
+function paper(s, p, w, h) {
+  s.appendChild(field('Tỷ lệ in 1/', p.scale, function (v) { if (!(v >= 1 && v <= 2000)) return 'Tỷ lệ từ 1 đến 2000.'; p.scale = v; }));
+  if (p.scale) s.appendChild(el('p', { 'class': 'muted', text: 'Khung nhìn trong LayOut: ' + round(w / p.scale) + ' x ' + round(h / p.scale) + ' mm ở 1/' + p.scale + '.' }));
+}
+function frameSide(s, p) {
+  s.appendChild(el('h2', { text: p.title || p.name }));
+  s.appendChild(field('Tên', p.title || p.name, function (v) { if (!v || v.length > 60 || doc.frames.some(function (q) { return q !== p && (q.title || q.name) === v; })) return 'Tên này đã có, bỏ trống hoặc dài quá 60 chữ.'; p.name = v; delete p.title; }));
+  ['Rộng', 'Cao'].forEach(function (label, n) { s.appendChild(field(label, p.size[n], function (v) { if (!(v >= 500)) return 'Ít nhất 500.'; p.size = p.size.slice(); p.size[n] = v; })); });
+  s.appendChild(field('Góc xoay (độ)', p.angle, function (v) { if (v == null || Math.abs(v) > 360) return 'Nhập góc từ -360 đến 360.'; p.angle = upright(v); }));
+  s.appendChild(field('Cắt cao hơn nền', p.cut, function (v) { if (!(v >= 1 && v <= 10000)) return 'Từ 1 đến 10000.'; p.cut = v; }));
+  paper(s, p, p.size[0], p.size[1]);
+  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Ôm cả tầng', onclick: function () { keep(); var why = wrap(p); if (why) { past.pop(); return say(why, true); } changed(); } }),
+    el('button', { text: 'Xoay view 90°', onclick: function () { keep(); p.angle = upright(p.angle + 90); p.size = [p.size[1], p.size[0]]; changed(); } }), el('button', { text: 'Xóa khung', onclick: function () { remove(p); } })]));
+  s.appendChild(el('p', { 'class': 'muted', text: 'Cạnh có tên khung là phía trên của bản vẽ. Xoay khung chỉ xoay góc nhìn, mô hình đứng yên.' }));
+  sectionButtons(s, p, Object.assign({ base: doc.storeys.find(function (f) { return f.storey === p.storey; }).base_mm }, p));
+}
+var scenes = [];
+function sceneNames(list) { scenes = list; if (picked) side(); }
+function placed(p) { return JSON.stringify([p.at, p.size, p.angle]); }
+function sectionButtons(s, p, data) {
   if (!inSketchUp) return;
-  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Cắt trong SketchUp', onclick: function () { say('Đang cắt...'); sketchup.cut(JSON.stringify(p)); } }), el('button', { text: 'Tạo scene', onclick: function () { sketchup.cut_scene(p.id); } }), el('button', { text: 'Hiện lại cả nhà', onclick: function () { sketchup.uncut(); say(''); } }), el('button', { text: 'Xóa section', onclick: function () { sketchup.drop_cut(p.id); } })]));
-  s.appendChild(el('p', { 'class': 'muted', text: 'SketchUp đặt section đúng đường này và tô hatch. Sửa nhà hoặc dời đường cắt rồi thì bấm lại để cập nhật.' }));
-  s.appendChild(el('p', { 'class': 'muted', text: 'Tạo scene khi mặt cắt đã chốt, để đưa sang LayOut. Có scene rồi thì đừng Ctrl+Z lùi qua lúc cắt: SketchUp 2025 có thể không lưu được file. Muốn bỏ thì bấm Xóa section.' }));
+  if (p.own) {
+    var sel = el('select', { 'aria-label': 'Scene', onchange: function () { keep(); if (sel.value) p.scene = sel.value; else delete p.scene; changed(); } }); sel.appendChild(el('option', { value: '', text: 'Chưa có' }));
+    scenes.forEach(function (n) { sel.appendChild(el('option', { value: n, text: n, selected: n === p.scene ? '' : false })); });
+    s.appendChild(el('label', { 'class': 'row' }, [el('span', { text: 'Scene' }), sel]));
+    s.appendChild(el('p', { 'class': 'muted', text: 'Section này có sẵn trong file. Chọn scene đang dùng nó để hatch hiện trong scene đó.' }));
+  }
+  if (p.was && p.was === placed(p)) data = Object.assign({ keep_view: true }, data);
+  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Cắt trong SketchUp', onclick: function () { say('Đang cắt...'); sketchup.cut(JSON.stringify(data)); } }), el('button', { text: 'Tạo scene', onclick: function () { sketchup.cut_scene(p.id); } }), el('button', { text: 'Hiện lại cả nhà', onclick: function () { sketchup.uncut(); say(''); } }), el('button', { text: p.own ? 'Gỡ hatch' : 'Xóa section', onclick: function () { sketchup.drop_cut(p.id); } })]));
+  s.appendChild(el('p', { 'class': 'muted', text: 'SketchUp đặt section đúng chỗ này và tô hatch. Sửa nhà, dời hoặc đổi khung rồi thì bấm lại để cập nhật.' }));
+  s.appendChild(el('p', { 'class': 'muted', text: 'Tạo scene khi mặt cắt đã chốt, để đưa sang LayOut. Có scene rồi thì đừng Ctrl+Z lùi qua lúc cắt: SketchUp 2025 có thể không lưu được file. Muốn bỏ thì bấm ' + (p.own ? 'Gỡ hatch.' : 'Xóa section.') }));
+}
+// Section planes that were already in the file, now lines and frames here.
+function sectionsTaken(data) {
+  var last = null, got = 0; if (data.list.length) keep();
+  // Undo in SketchUp may have cut the link of one that is here already: it comes in again, so the old one goes.
+  ['cuts', 'frames'].forEach(function (k) { doc[k] = doc[k].filter(function (q) { return data.linked.indexOf(q.id) >= 0 || !data.list.some(function (r) { return r.title === q.title; }); }); });
+  data.list.forEach(function (r) {
+    if (r.size) {
+      var f = doc.storeys.filter(function (q) { return q.base_mm < r.z; }).sort(function (a, b) { return b.base_mm - a.base_mm; })[0]; if (!f || r.z - f.base_mm > 10000) { data.skipped++; return; }
+      got++; doc.frames.push(last = { id: r.id, name: r.title, title: r.title, storey: f.storey, at: r.at, size: r.size, angle: r.angle, cut: round(r.z - f.base_mm), scale: r.scale || 100 }); if (r.own) { last.own = true; if (!r.cropped) last.was = placed(last); } if (r.scene && r.own) last.scene = r.scene;
+    } else {
+      var n = 0; while (doc.cuts.some(function (q) { return q.name === letter(n); })) n++; var c = { id: r.id, name: letter(n), title: r.title, a: r.a, b: r.b, look: r.look };
+      ['low', 'high', 'scale', 'own'].concat(r.own ? 'scene' : []).forEach(function (k) { if (r[k] != null) c[k] = r[k]; }); got++; doc.cuts.push(last = c);
+    }
+  });
+  if (last) { if (last.size) floor = last.storey; use('select'); picked = last.id; changed(); } else if (data.list.length) past.pop();
+  say('Đã lấy ' + got + ' section vào bảng.' + (data.skipped ? ' Bỏ qua ' + data.skipped + ' section nghiêng, nhìn lên hoặc nằm dưới tầng thấp nhất.' : ''), !last);
 }
 function gridSide(s, p) {
   s.appendChild(el('h2', { text: 'Trục ' + p.id }));
@@ -784,7 +907,7 @@ function drawn(text) { if (text) say(text, true); }
 // SketchUp went back or forward one step. Grid lines, section lines and new types show only here, so they stay.
 function follow(data) {
   keep(); clearTimeout(waiting); var old = doc, now = ready(data); start = null; id('typed').hidden = true;
-  doc = Object.assign({}, now, { grids: old.grids, cuts: old.cuts, under: old.under });
+  doc = Object.assign({}, now, { grids: old.grids, cuts: old.cuts, frames: old.frames, under: old.under });
   Object.keys(old.types).forEach(function (k) { old.types[k].forEach(function (t) { if (!doc.types[k].some(function (q) { return q.id === t.id; })) doc.types[k].push(t); }); });
   if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (f) { return f.storey === floor; })) floor = doc.storeys[0].storey;
   bars(); side(); draw(); sketchup.save(JSON.stringify(doc));
