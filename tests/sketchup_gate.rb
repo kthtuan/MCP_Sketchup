@@ -182,7 +182,7 @@ module AISketchBridgeGate
       doc['parts'][2]['x_to'] = 62_100
       check.call('2D plan: a stroke elsewhere is not held up by a part moved by hand', p2.build(model, doc, 'live')[:drawn] == 1)
       doc['parts'][1]['x_to'] = 60_400
-      check.call('2D plan: a stroke on it asks, once', p2.build(model, doc, 'live')[:changed]&.size == 1 && p2.build(model, doc, 'live', ['Gate_PW2'])[:drawn].zero?)
+      check.call('2D plan: a stroke on it asks, once', p2.build(model, doc, 'live')[:changed]&.size == 1 && !p2.build(model, doc, 'live', ['Gate_PW2'])[:changed])
       p2.build(model, doc, 'replace')
       check.call('2D plan: the drawing is kept in the file', p2.stored(model, p2::KEY) == doc)
 

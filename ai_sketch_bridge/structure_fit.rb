@@ -5,9 +5,11 @@ module AISketchBridge
   # Works on the parts WallPlan.read has checked. Plain Ruby: tests/test_structure_fit.rb.
   module StructureFit
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TOL JAMB MIN_HEIGHT].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TOL JAMB IN_COLUMN MIN_HEIGHT].each { |c| remove_const(c) if const_defined?(c, false) }
     TOL = 1.0
-    JAMB = 2.0
+    # The wall a door needs beside a column: nearly all of it inside the column, less than any check calls a clash.
+    JAMB = 1.02
+    IN_COLUMN = 0.98
     MIN_HEIGHT = 50.0
 
     class << self
@@ -19,11 +21,11 @@ module AISketchBridge
         notes = []
         split = {}
         slabs = kinds['slab'].map { |s| slab(s, floors) }
-        beams = kinds['beam'].map { |b| beam(b, slabs, floors, notes, problems) }.compact
+        beams = kinds['beam'].flat_map { |b| beam(b, slabs, floors, notes, problems) }
         columns = kinds['column'].map { |c| column(c, slabs, beams, floors) }
         cut = cut_beams(beams, columns, floors, split, notes)
         walls, held = cut_walls(kinds['wall'], columns, openings, split, notes, problems)
-        walls = walls.map { |w| wall_top(w, slabs + beams, floors) }
+        walls = walls.map { |w| wall_top(w, slabs + beams, floors, notes) }
         { solids: walls + columns + cut + slabs, openings: held, split: split, notes: notes }
       end
 
@@ -40,18 +42,45 @@ module AISketchBridge
       end
 
       # height_mm of a beam is the depth written on drawings: from the top of the slab to the underside of the beam.
+      # Returns one stretch per height: slabs at two levels, or the edge of a stair hole, change the top of a beam.
       def beam(b, slabs, floors, notes, problems)
         top = floors[b['storey']][:base] + (b['top_mm'] || 0)
         bottom = top - b['height_mm']
-        points = spots(b)
-        over = slabs.select { |s| s['z'][0] < top && s['z'][1] > bottom && points.any? { |q| on?(s, q) } }
-        over.each { |s| notes << "#{b['id']}: slab #{s['id']} covers only part of it." unless points.all? { |q| on?(s, q) } } if over.size == 1
-        top = [top, *over.map { |s| s['z'][0] }].min
-        if top - bottom < MIN_HEIGHT
-          problems << "#{b['id']}: only #{(top - bottom).round} mm of it is left under the slab. height_mm of a beam counts from the top of the slab."
-          return nil
+        lo, hi, low, high = axis(b)
+        lines = [b[low] + TOL, (b[low] + b[high]) / 2.0, b[high] - TOL]
+        near = slabs.select { |s| s['z'][0] < top && s['z'][1] > bottom && overlap?(s, b) }
+        marks = near.flat_map { |s| lines.flat_map { |l| crossings(s, lo, l) } }.select { |m| m > b[lo] && m < b[hi] }
+        stops = [b[lo], *marks.sort, b[hi]].map(&:to_f)
+        part = []
+        runs = stops.each_cons(2).reject { |from, to| to - from < 0.01 }.map do |from, to|
+          mid = (from + to) / 2.0
+          over = near.map { |s| [s, lines.count { |l| on?(s, lo == 'x_from' ? [mid, l] : [l, mid]) }] }.reject { |_, n| n.zero? }
+          part.concat(over.map(&:first)) if over.sum(&:last) < lines.size && over.any?
+          [from, to, [top, *over.map { |s, _| s['z'][0] }].min]
         end
-        b.merge('z' => [bottom, top])
+        part.uniq.each { |s| notes << "#{b['id']}: slab #{s['id']} covers only part of its width." }
+        runs = level_runs(runs)
+        thin = runs.map(&:last).min - bottom
+        if thin < MIN_HEIGHT
+          problems << "#{b['id']}: only #{thin.round} mm of it is left under the slab. height_mm of a beam counts from the top of the slab."
+          return []
+        end
+        runs.map { |from, to, z| b.merge(lo => from, hi => to, 'z' => [bottom, z]) }
+      end
+
+      # Joins stretches of one height; one too short to build takes the lower height of its neighbours.
+      def level_runs(runs)
+        out = []
+        runs.each do |from, to, z|
+          last = out.last
+          if last && ((last[2] - z).abs < 0.01 || to - from < MIN_HEIGHT || last[1] - last[0] < MIN_HEIGHT)
+            last[1] = to
+            last[2] = [last[2], z].min
+          else
+            out << [from, to, z]
+          end
+        end
+        out
       end
 
       def column(c, slabs, beams, floors)
@@ -60,25 +89,32 @@ module AISketchBridge
         floor = floors[c['storey']]
         base = floor[:base] + (c['base_mm'] || 0)
         middle = [(c['x_from'] + c['x_to']) / 2.0, (c['y_from'] + c['y_to']) / 2.0]
-        under = slabs.select { |s| s['z'][0] > base + MIN_HEIGHT && on?(s, middle) }.map { |s| s['z'][0] }
+        # A column that starts at its footing runs through the slab of its own floor.
+        above = [base, floor[:base]].max + MIN_HEIGHT
+        under = slabs.select { |s| s['z'][0] > above && on?(s, middle) }.map { |s| s['z'][0] }
         # No slab over it: up to the top of the beams it carries.
-        under = beams.select { |b| b['z'][0] > base + MIN_HEIGHT && overlap?(b, c) }.map { |b| b['z'][1] } if under.empty?
+        under = beams.select { |b| b['z'][0] > above && overlap?(b, c) }.map { |b| b['z'][1] } if under.empty?
         c.merge('height_mm' => (under.min || floor[:top]) - base)
       end
 
       # Deeper beams run through, then longer ones; the others stop at their faces.
       def cut_beams(beams, columns, floors, split, notes)
         done = []
-        beams.sort_by { |b| [-b['height_mm'], -length(b), b['id']] }.each do |b|
-          posts = columns.select do |c|
-            base = floors[c['storey']][:base] + (c['base_mm'] || 0)
-            base < b['z'][1] - TOL && base + c['height_mm'] > b['z'][0] + TOL
+        beams.group_by { |b| b['id'] }.values.sort_by { |runs| [-runs[0]['height_mm'], -runs.sum { |b| length(b) }, runs[0]['id']] }.each do |runs|
+          made = runs.flat_map do |b|
+            posts = columns.select do |c|
+              base = floors[c['storey']][:base] + (c['base_mm'] || 0)
+              base < b['z'][1] - TOL && base + c['height_mm'] > b['z'][0] + TOL
+            end
+            others = done.select { |d| d['z'][0] < b['z'][1] - TOL && d['z'][1] > b['z'][0] + TOL }
+            pieces(b, posts + others, notes)
           end
-          others = done.select { |d| d['z'][0] < b['z'][1] - TOL && d['z'][1] > b['z'][0] + TOL }
-          pieces = pieces(b, posts + others, notes)
-          split[b['id']] = pieces.map { |p| p['id'] } unless pieces.size == 1
-          done.concat(pieces)
+          id = runs[0]['id']
+          made = made.each_with_index.map { |p, i| p.merge('id' => i.zero? ? id : "#{id}.#{i + 1}") }
+          split[id] = made.map { |p| p['id'] } unless made.size == 1
+          done.concat(made)
         end
+        notes.uniq!
         done
       end
 
@@ -97,14 +133,22 @@ module AISketchBridge
           lo, hi = axis(w)
           parts = pieces(w, columns.select { |c| c['storey'] == w['storey'] }, notes)
           split[w['id']] = parts.map { |p| p['id'] } unless parts.size == 1
+          faces = parts.to_h { |p| [p['id'], [p[lo], p[hi]]] }
           mine.each do |o|
             home = parts.find { |p| o[lo] >= p[lo] - TOL && o[hi] <= p[hi] + TOL }
             next problems << "#{o['id']}: runs into a column. Move it or the column." unless home
 
-            doors << o.merge('in' => home['id'])
             # A door right beside a column needs a sliver of wall as its jamb: it goes inside the column.
-            home[lo] = o[lo] - JAMB if o[lo] - home[lo] < JAMB && home[lo] > w[lo]
-            home[hi] = o[hi] + JAMB if home[hi] - o[hi] < JAMB && home[hi] < w[hi]
+            o = o.merge('in' => home['id'])
+            if home[lo] > w[lo] && o[lo] - faces[home['id']][0] < JAMB
+              o[lo] = faces[home['id']][0] + JAMB - IN_COLUMN
+              home[lo] = o[lo] - JAMB
+            end
+            if home[hi] < w[hi] && faces[home['id']][1] - o[hi] < JAMB
+              o[hi] = faces[home['id']][1] - JAMB + IN_COLUMN
+              home[hi] = o[hi] + JAMB
+            end
+            doors << o
           end
           out.concat(parts)
         end
@@ -132,13 +176,18 @@ module AISketchBridge
       end
 
       # The top of a wall follows the lowest beam or slab over each stretch of it.
-      def wall_top(w, above, floors)
+      def wall_top(w, above, floors, notes)
         return w if w['height_mm'] || w['top_points_mm']
 
         floor = floors[w['storey']]
         base = floor[:base] + (w['base_mm'] || 0)
         lo, hi, low, high = axis(w)
-        over = above.select { |a| a['z'][0] > base + MIN_HEIGHT && overlap?(a, w) }
+        over = above.select { |a| a['z'][0] > [base, floor[:base]].max + MIN_HEIGHT && overlap?(a, w) }
+        over.each do |a|
+          next unless a['type'] == 'beam' && axis(a) == axis(w) && (a[low] > w[low] + TOL || a[high] < w[high] - TOL)
+
+          notes << "#{w['id']}: beam #{a['id']} covers only part of its thickness, the whole wall ends under it."
+        end
         middle = (w[low] + w[high]) / 2.0
         marks = over.flat_map { |a| a['type'] == 'slab' ? crossings(a, lo, middle) : [a[lo], a[hi]] }
         stops = [w[lo], *marks.select { |m| m > w[lo] + TOL && m < w[hi] - TOL }.sort, w[hi]]

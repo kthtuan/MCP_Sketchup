@@ -219,6 +219,8 @@ function draw() {
     g.beginPath(); g.arc(q.axis === 'x' ? p : b, q.axis === 'x' ? b : p, 12, 0, 7); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 1.2; g.strokeStyle = c; g.stroke();
     text(q.id, q.axis === 'x' ? p : b, q.axis === 'x' ? b : p, c, 'center');
   });
+  var low = below();
+  doc.parts.filter(function (p) { return p.storey === low && (p.type === 'wall' || p.type === 'column'); }).forEach(function (p) { box(p, 'rgba(93,106,115,.07)', '#c3cbd0', 1); });
   parts.filter(function (p) { return p.type === 'slab'; }).forEach(function (p) { box(p, 'rgba(80,130,170,.10)', '#6b93ad', 1, [6, 4]); });
   // Lines first, fills over them: walls that meet read as one outline.
   var walls = parts.filter(function (p) { return p.type === 'wall'; });
@@ -276,14 +278,19 @@ function target() {
   b[k] = typed ? start[k] + Math.sign(mouse[k] - start[k] || 1) * Number(typed) : mouse[k];
   return b;
 }
+function below() { var i = doc.storeys.findIndex(function (s) { return s.storey === floor; }); return i > 0 ? doc.storeys[i - 1].storey : null; }
 function snap(pt) {
   var out = { x: Math.round(pt.x / 50) * 50, y: Math.round(pt.y / 50) * 50 }, near = 9 / view.s, best = { x: near, y: near };
   function tryAt(k, v) { var d = Math.abs(pt[k] - v); if (d < best[k]) { best[k] = d; out[k] = v; out.snap = true; } }
-  doc.grids.forEach(function (q) { tryAt(q.axis, q.at); });
-  doc.parts.filter(function (p) { return here(p) && !p.in; }).forEach(function (p) {
+  function grids() { doc.grids.forEach(function (q) { if (tool !== 'slab' || best[q.axis] === near) tryAt(q.axis, q.at); }); }
+  if (tool !== 'slab') grids();
+  // Beams and slabs carry this floor, so they also catch the walls and columns under it.
+  var low = below(), carries = tool === 'slab' || tool === 'beam';
+  doc.parts.filter(function (p) { return (here(p) || (carries && p.storey === low)) && !p.in; }).forEach(function (p) {
     if (away(p, pt) > 60 / view.s && !start) return;
     ['x', 'y'].forEach(function (k) { if (p.type === 'wall' || p.type === 'beam') { if (along(p)[0] === k) { tryAt(k, p[lo(k)]); tryAt(k, p[hi(k)]); } } tryAt(k, (p[lo(k)] + p[hi(k)]) / 2); if (p.type === 'slab' || tool === 'slab') { tryAt(k, p[lo(k)]); tryAt(k, p[hi(k)]); } });
   });
+  if (tool === 'slab') grids();
   if (start) ['x', 'y'].forEach(function (k) { tryAt(k, start[k]); });
   return out;
 }
@@ -494,13 +501,14 @@ function follow(data) {
   doc = Object.assign({}, now, { grids: old.grids });
   Object.keys(old.types).forEach(function (k) { old.types[k].forEach(function (t) { if (!doc.types[k].some(function (q) { return q.id === t.id; })) doc.types[k].push(t); }); });
   if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (f) { return f.storey === floor; })) floor = doc.storeys[0].storey;
-  bars(); side(); draw();
+  bars(); side(); draw(); sketchup.save(JSON.stringify(doc));
 }
 id('live').onchange = function () { if (this.checked) changed(); };
 function told(data) { say(data.text, data.bad); if (!data.bad) side(); }
 // Parts changed by hand in 3D: nothing is drawn until the user says which side counts.
-function askChanged(list) {
-  var s = id('side'); s.innerHTML = ''; picked = null; draw(); say('Chưa dựng gì. Chọn cách xử lý ở bảng bên phải.');
+function askChanged(data) {
+  var list = data.list;
+  var s = id('side'); s.innerHTML = ''; picked = null; draw(); say(data.live ? 'Các khối này được giữ nguyên, phần khác vẫn dựng.' : 'Chưa dựng gì. Chọn cách xử lý ở bảng bên phải.');
   s.appendChild(el('h2', { text: list.length + ' khối đã sửa tay trong 3D' }));
   list.slice(0, 30).forEach(function (r) { s.appendChild(el('p', { 'class': 'muted', text: r.id + ': ' + r.what })); });
   if (list.length > 30) s.appendChild(el('p', { 'class': 'muted', text: 'và ' + (list.length - 30) + ' khối nữa.' }));

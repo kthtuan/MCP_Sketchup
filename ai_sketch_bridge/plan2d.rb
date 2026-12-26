@@ -7,14 +7,32 @@ module AISketchBridge
   # Reading and comparing are plain Ruby: tests/test_plan2d.rb.
   module Plan2d
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[Watcher KEY BUILT_KEY HOUSE TITLE PANEL_KEYS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[Watcher KEY BUILT_KEY HOUSE TITLE PANEL_KEYS WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
     KEY = 'plan2d'
     BUILT_KEY = 'plan2d_built'
     HOUSE = 'PLAN-2D'
     TITLE = 'Bảng vẽ 2D'.freeze
     # Only the panel uses these keys of a part.
     PANEL_KEYS = %w[kind].freeze
+    # The messages of the drawing tools as the panel says them.
+    WORDS = {
+      /Nothing was drawn\. Correct these first: / => 'Chưa dựng được. ',
+      /runs into a column\. Move it or the column\./ => 'đang đè lên cột. Dời cửa hoặc dời cột.',
+      /only (-?\d+) mm of it is left under the slab\. height_mm of a beam counts from the top of the slab\./ => 'dầm chỉ còn \1 mm dưới sàn. Chiều cao dầm tính cả sàn.',
+      /(\S+) and (\S+) overlap: \S+ does not cross its whole width\./ => '\1 và \2 chồng nhau: \2 không cắt hết bề rộng.',
+      /slab (\S+) covers only part of its width\./ => 'sàn \1 chỉ phủ một phần bề rộng dầm.',
+      /beam (\S+) covers only part of its thickness, the whole wall ends under it\./ => 'dầm \1 chỉ phủ một phần bề dày, cả tường dừng dưới dầm.',
+      /openings (.+?) overlap or leave the wall\. / => 'cửa \1 đè nhau hoặc ra ngoài tường. ',
+      /(\S+ [\d-]+) and (\S+ [\d-]+) overlap\./ => '\1 và \2 đè nhau.',
+      /must leave at least 1 mm of wall at both ends\./ => 'phải cách đầu tường ít nhất 1 mm.',
+      /does not lie in wall (\S+)\./ => 'không nằm trong tường \1.',
+      /is only (-?\d+) mm high\./ => 'chỉ cao \1 mm.',
+      /opening ([\d-]+) is not there/ => 'mất ô cửa \1', /opening ([\d-]+) is not in the plan/ => 'có thêm ô cửa \1', /opening ([\d-]+):/ => 'ô cửa \1:',
+      /\bleft\b/ => 'mặt trái', /\bright\b/ => 'mặt phải', /\bfront\b/ => 'mặt trước', /\bback\b/ => 'mặt sau', /\bbottom\b/ => 'đáy', /\btop\b/ => 'đỉnh',
+      /\bfrom ([+-])/ => 'đầu \1', /\bto ([+-])/ => 'cuối \1', /\bsill\b/ => 'bậu', /\bhead\b/ => 'đỉnh cửa'
+    }.freeze
 
+    # SketchUp tells it about Undo, Redo and Save.
     class Watcher < (defined?(Sketchup::ModelObserver) ? Sketchup::ModelObserver : Object)
       def onTransactionUndo(_model)
         UI.start_timer(0, false) { Plan2d.undone }
@@ -22,6 +40,11 @@ module AISketchBridge
 
       def onTransactionRedo(_model)
         UI.start_timer(0, false) { Plan2d.undone }
+      end
+
+      # What was drawn since the last build is saved with the file.
+      def onPreSaveModel(model)
+        Plan2d.before_save(model)
       end
     end
 
@@ -32,8 +55,12 @@ module AISketchBridge
         parts = doc['parts'].map { |p| p.reject { |k, _| PANEL_KEYS.include?(k) } }
         return [[], []] if parts.empty?
 
-        plan = WallPlan.read(parts, doc['storeys'], {}, [0, 0])
+        plan = WallPlan.read(parts, doc['storeys'], {}, [0, 0], fit: true)
         [plan[:bodies], plan[:notes]]
+      end
+
+      def said(text)
+        WORDS.reduce(text.to_s) { |all, (from, to)| all.gsub(from, to) }
       end
 
       # One text per part: the same text means the same solid.
@@ -73,7 +100,7 @@ module AISketchBridge
           wall = entry['openings'].any? ? AISketchBridge.read_wall(entity, tr) : nil
           now = { box: box['min'] + box['max'], openings: wall && PlanCheck.openings(WallOpenings.rows(wall[:state][:openings])) }
           list = PlanCheck.differences(entry, now)
-          out[entry['id']] = list.join('; ') if list.any?
+          out[entry['id']] = said(list.join('; ')) if list.any?
         end
       end
 
@@ -94,7 +121,8 @@ module AISketchBridge
       end
 
       # Returns { changed: } when the user has to choose first, or { drawn:, erased:, kept:, notes: }.
-      # mode 'live' follows every stroke: it looks only at the parts the stroke touches, and asks unless they are in kept.
+      # mode 'live' follows every stroke: it looks only at the parts the stroke touches, leaves those changed by hand
+      # as they are, draws the rest, and gives the ones that are not in kept yet as changed: too.
       def build(model, doc, mode = '', kept = [])
         AISketchBridge.ensure_root_editing_context(model)
         list, notes = bodies(doc)
@@ -105,12 +133,15 @@ module AISketchBridge
         touched = live ? steps(prints, built, [], '')[:erase] : built.keys
         changed = changed_by_hand(model, rows.select { |e| touched.include?(e['id']) })
         ask = live ? changed.reject { |id, _| kept.include?(id) } : changed
-        return { changed: ask.map { |id, what| { 'id' => id, 'what' => what } } } if ask.any? && !%w[keep replace].include?(mode)
+        ask = ask.map { |id, what| { 'id' => id, 'what' => what } }
+        return { changed: ask } if ask.any? && !live && !%w[keep replace].include?(mode)
+
+        asked = live && ask.any? ? { changed: ask } : {}
 
         mode = 'keep' if live
         todo = steps(prints, built, changed.keys, mode)
         # Grid lines and the like: no step to undo in SketchUp for something that does not show there.
-        return { drawn: 0, erased: 0, kept: changed.keys, notes: notes, open: [], unsaved: true } if live && todo[:draw].empty? && todo[:erase].empty?
+        return { drawn: 0, erased: 0, kept: changed.keys, notes: notes, open: [], unsaved: true }.merge(asked) if live && todo[:draw].empty? && todo[:erase].empty?
 
         specs = AISketchBridge.structure_specs(list.select { |b| todo[:draw].include?(b[:id]) }, [HOUSE])
         old = rows.select { |e| todo[:erase].include?(e['id']) }.to_h { |e| [e['id'], model.find_entity_by_persistent_id(e['entity'].to_i)] }.compact
@@ -133,7 +164,7 @@ module AISketchBridge
           raise
         end
         show(model) if built.empty? && made.any?
-        { drawn: made.size, erased: todo[:gone].size, kept: mode == 'keep' ? changed.keys : [], notes: notes, open: made.reject { |_, g, _| g.manifold? }.map { |b, _, _| b[:id] } }
+        { drawn: made.size, erased: todo[:gone].size, kept: mode == 'keep' ? changed.keys : [], notes: notes, open: made.reject { |_, g, _| g.manifold? }.map { |b, _, _| b[:id] } }.merge(asked)
       end
 
       # The first parts may lie outside of what the view shows.
@@ -164,16 +195,35 @@ module AISketchBridge
       def undone
         return unless @dialog && @dialog.visible? && @model && @model.valid?
 
+        # Undo of something else in the model leaves the panel alone.
+        now = drawing
+        return if now == @seen
+
+        @seen = now
         @doc = nil
         js('follow', stored(@model, KEY))
       end
 
+      def before_save(model)
+        return unless @doc && model == @model
+
+        store(model, KEY, @doc)
+        @seen = drawing
+        @doc = nil
+      end
+
       private
+
+      # The text in the file, to see whether it changed.
+      def drawing
+        @model.get_attribute(PlanCheck::DICT, KEY)
+      end
 
       def load_plan
         watch(false)
         @model = Sketchup.active_model
         watch(true)
+        @seen = drawing
         js('setPlan', stored(@model, KEY))
       end
 
@@ -189,25 +239,33 @@ module AISketchBridge
         @doc = doc
         live = mode == 'live'
         result = build(@model, doc, mode, @kept)
-        return js('askChanged', result[:changed]) if result[:changed]
+        return js('askChanged', { 'list' => result[:changed] }) if result[:changed] && !live
 
         @doc = nil unless result[:unsaved]
-        @kept = result[:kept] unless live
-        return js('drawn', live_text(result)) if live
+        @seen = drawing
+        @kept = live ? @kept | result[:kept] : result[:kept]
+        if live
+          js('drawn', live_text(result))
+          # Asked once per part; strokes elsewhere go on, and Build asks again.
+          js('askChanged', { 'list' => result[:changed], 'live' => true }) if result[:changed]
+          return
+        end
 
         text = "Đã dựng #{result[:drawn]} khối"
         text += ", xóa #{result[:erased]} khối" if result[:erased].positive?
         text += ", giữ #{result[:kept].size} khối sửa tay" if result[:kept].any?
         text = 'Mô hình đã đúng với bảng, không có gì phải dựng lại' if (result[:drawn] + result[:erased] + result[:kept].size).zero?
         text += ". Khối hở: #{result[:open].first(5).join(', ')}" if result[:open].any?
-        text += ". Cần xem lại: #{result[:notes].first(2).join(' ')}" if result[:notes].any?
+        text += ". Cần xem lại: #{said(result[:notes].first(2).join(' ')).chomp('.')}" if result[:notes].any?
         js('told', { 'text' => "#{text}." })
       end
 
       def live_text(result)
         return "Khối hở: #{result[:open].first(5).join(', ')}." if result[:open].any?
 
-        result[:notes].any? ? "Cần xem lại: #{result[:notes].first(2).join(' ')}" : ''
+        return "Cần xem lại: #{said(result[:notes].first(2).join(' '))}" if result[:notes].any?
+
+        result[:kept].any? ? "Giữ nguyên #{result[:kept].first(5).join(', ')} đã sửa tay trong 3D. Bấm Dựng 3D để chọn lại." : ''
       end
 
       # Undo and Redo in SketchUp take the drawing of that moment back into the panel.
@@ -233,7 +291,7 @@ module AISketchBridge
       def guard
         yield
       rescue StandardError => e
-        js('told', { 'text' => e.message, 'bad' => true })
+        js('told', { 'text' => said(e.message), 'bad' => true })
       end
 
       def js(name, data)

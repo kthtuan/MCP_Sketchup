@@ -72,7 +72,19 @@ cross = plan([SLAB, part('B1', 'beam', 0, 6000, 1000, 1200, UP.merge('height_mm'
 check('the deeper beam runs through', cross[:split]) { cross[:split] == { 'B1' => ['B1', 'B1.2'] } }
 
 near = bodies([SLAB, COLUMNS[2], part('W1', 'wall', 0, 6000, 0, 200), part('D1', 'door', 3100, 4000, 0, 200, 'in' => 'W1')])
-check('a door right beside a column still fits', near.keys) { near['W1.2'][:origin][0] == 3098.0 && W.rows(W.read(near['W1.2'][:outer], near['W1.2'][:holes])[:openings]).size == 1 }
+check('a door right beside a column still fits, and its jamb is no clash', near.keys) { (near['W1.2'][:origin][0] - 3099.02).abs < 0.001 && W.rows(W.read(near['W1.2'][:outer], near['W1.2'][:holes])[:openings]).size == 1 }
+
+door = W.rows(W.read(near['W1.2'][:outer], near['W1.2'][:holes])[:openings])[0]
+check('and keeps its width', door) { (door['to_mm'] - door['from_mm'] - 900).abs < 0.1 }
+deep = bodies([part('S1', 'slab', 0, 6000, 0, 4000, 'height_mm' => 150), SLAB, part('C1', 'column', 0, 200, 0, 200, 'base_mm' => -800), part('W1', 'wall', 200, 6000, 0, 200, 'base_mm' => -300)])
+check('from the footing through the ground slab up to the next one', deep['C1']) { deep['C1'][:depth] == 4280 && deep['W1'][:outer].map(&:last).max == 3780 }
+low = plan([part('S2', 'slab', 0, 3000, 0, 4000, UP.merge('height_mm' => 120)), part('S3', 'slab', 3000, 6000, 0, 4000, UP.merge('height_mm' => 120, 'top_mm' => -50)), BEAM])
+tops = low[:bodies].select { |x| x[:type] == 'beam' }.map { |x| [x[:id], x[:origin][0], x[:origin][2] + x[:depth]] }
+check('a beam under slabs at two levels meets both', tops) { tops == [['B1', 0, 3480], ['B1.2', 3000, 3430]] && clashes(low[:bodies]).zero? }
+open_side = plan([SLAB.merge('holes_mm' => [[[1000, 0], [3000, 0], [3000, 2000], [1000, 2000]]]), BEAM])
+check('a beam beside a stair hole is full height there') { open_side[:split]['B1'].size == 3 && clashes(open_side[:bodies]).zero? }
+wide = plan([SLAB, BEAM.merge('y_to' => 100), part('W1', 'wall', 0, 6000, 0, 200)])
+check('a beam over part of the thickness of a wall is reported', wide[:notes]) { wide[:notes].any? { |n| n.include?('part of its thickness') } }
 
 stair = bodies([SLAB.merge('holes_mm' => [[[1000, 1000], [3000, 1000], [3000, 3000], [1000, 3000]]]), part('W1', 'wall', 0, 6000, 1900, 2000)])
 check('a wall in a stair hole keeps the height of the storey') { stair['S2'][:holes].size == 1 && stair['W1'][:outer].map(&:last).max == 3480 }

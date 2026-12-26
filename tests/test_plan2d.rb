@@ -38,4 +38,13 @@ check('taken out again, its pieces go too') { P2.steps(first, split, [], '')[:go
 check('a part changed by hand is kept') { P2.steps(prints(wider), first, ['W1'], 'keep') == { draw: [], erase: [], gone: [] } }
 check('a part changed by hand is drawn again on request') { P2.steps(first, first, ['W2'], 'replace') == { draw: ['W2'], erase: ['W2'], gone: [] } }
 check('a part changed by hand is not erased when kept') { P2.steps(first.slice('W1'), first, ['W2'], 'keep')[:gone] == [] }
+check('columns cut walls without a slab or beam') { prints(doc(part('C1', 'column', 2900, 3100, -100, 100))).keys.sort == %w[C1 W1 W1.2 W2] }
+begin
+  P2.bodies(doc(part('C1', 'column', 1400, 1600, -100, 100)))
+  raise 'FAILED: a column in a door was accepted'
+rescue ArgumentError => e
+  check('a column in a door is said in Vietnamese') { P2.said(e.message) == 'Chưa dựng được. D1: đang đè lên cột. Dời cửa hoặc dời cột.' }
+end
+moved = AISketchBridge::PlanCheck.differences({ 'box' => [0, 0, 0, 10, 10, 10], 'openings' => [] }, { box: [0, 500, 0, 10, 510, 10], openings: nil })
+check('so is what was changed by hand') { P2.said(moved.join('; ')) == 'mặt trước +500 mm; mặt sau +500 mm' }
 puts 'plan2d: OK'
