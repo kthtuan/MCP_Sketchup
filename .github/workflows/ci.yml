@@ -63,6 +63,8 @@ jobs:
           ruby -c ai_sketch_bridge/plan_check.rb
           ruby -c ai_sketch_bridge/finishes.rb
           ruby -c ai_sketch_bridge/seams.rb
+          ruby -c ai_sketch_bridge/scene_set.rb
+          ruby -c ai_sketch_bridge/surface_patterns.rb
           ruby -c ai_sketch_bridge/views.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby -c ai_sketch_bridge/drawing.rb
@@ -107,6 +109,8 @@ jobs:
           ruby tests/test_plan_check.rb
           ruby tests/test_finishes.rb
           ruby tests/test_seams.rb
+          ruby tests/test_scene_set.rb
+          ruby tests/test_surface_patterns.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_views.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

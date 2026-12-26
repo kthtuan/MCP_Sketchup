@@ -92,6 +92,9 @@ check('a beam over part of the thickness of a wall is reported', wide[:notes]) {
 
 stair = bodies([SLAB.merge('holes_mm' => [[[1000, 1000], [3000, 1000], [3000, 3000], [1000, 3000]]]), part('W1', 'wall', 0, 6000, 1900, 2000)])
 check('a wall in a stair hole keeps the height of the storey') { stair['S2'][:holes].size == 1 && stair['W1'][:outer].map(&:last).max == 3480 }
+tall = P.read([SLAB.merge('holes_mm' => [[[1000, 1000], [3000, 1000], [3000, 3000], [1000, 3000]]]), part('R', 'slab', 0, 6000, 0, 4000, 'storey' => 3, 'height_mm' => 120), part('W1', 'wall', 0, 6000, 1900, 2000), part('C9', 'column', 1500, 1700, 2100, 2300)],
+              [*STOREYS, { 'storey' => 3, 'base_mm' => 7020, 'top_mm' => 9000 }], { 'door_height_mm' => 2200, 'window_base_mm' => 900, 'window_height_mm' => 1400 }, [0, 0])[:bodies].to_h { |x| [x[:id], x] }
+check('through a stair hole a wall or column does not grow into the next storeys', tall['C9']) { tall['W1'][:outer].map(&:last).max == 3480 && tall['C9'][:depth] == 3480 }
 round = bodies([part('S2', 'slab', 0, 1, 0, 1, UP.merge('height_mm' => 100, 'points_mm' => [[500, 0], [4000, 0], [4000, 3000]]))])
 check('a slab of any outline') { round['S2'][:origin][0, 2] == [500, 0] && round['S2'][:outer] == [[0, 0], [3500, 0], [3500, 3000]] }
 check('own heights are kept') { bodies([SLAB, BEAM, part('W1', 'wall', 0, 6000, 0, 200, 'height_mm' => 1100)])['W1'][:outer].map(&:last).max == 1100 }

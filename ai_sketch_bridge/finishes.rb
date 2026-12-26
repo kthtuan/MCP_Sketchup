@@ -66,6 +66,42 @@ module AISketchBridge
         end
       end
 
+      # SketchUp lays a texture from the origin of the group, on a face that looks to +y or -x towards what is the left of
+      # somebody standing before it. The origin goes to that person's left end, so that the first tile there is a whole one.
+      # Facades that touch in one plane share the origin of the lowest and leftmost, so that their joints meet.
+      def from_left(pieces)
+        reach = lambda do |p|
+          us, zs = p[:outer].transpose.map(&:minmax)
+          k = p[:plane] == 'XZ' ? 0 : 1
+          [p[:at][k] + us[0], p[:at][2] + zs[0], p[:at][k] + us[1], p[:at][2] + zs[1]]
+        end
+        upright = pieces.select { |p| p.key?(:from_end) }
+        start = {}.compare_by_identity
+        upright.reject { |p| p[:room] }.group_by { |p| [p[:plane], p[:at][p[:plane] == 'XZ' ? 1 : 0].round, p[:from_end], p[:material]] }.each_value do |list|
+          until list.empty?
+            held = [list.shift]
+            held.each do |p|
+              a = reach.(p)
+              near, list = list.partition { |q| b = reach.(q); [0, 1].all? { |i| a[i] <= b[i + 2] + TOL && b[i] <= a[i + 2] + TOL } }
+              held.concat(near)
+            end
+            all = held.map(&reach).transpose
+            held.each { |p| start[p] = [p[:from_end] ? all[2].max : all[0].min, all[1].min] }
+          end
+        end
+        moved = upright.to_h do |p|
+          own = reach.(p)
+          u, z = start[p] || [own[p[:from_end] ? 2 : 0], own[1]]
+          k = p[:plane] == 'XZ' ? 0 : 1
+          by = [p[:at][k] - u, p[:at][2] - z]
+          shift = ->(ring) { ring.map { |a, b| [a + by[0], b + by[1]] } }
+          at = p[:at].dup
+          at[k], at[2] = u, z
+          [p.object_id, p.merge(at: at, outer: shift.(p[:outer]), holes: p[:holes].map(&shift))]
+        end
+        pieces.map { |p| moved[p.object_id] || p }
+      end
+
       private
 
       def attempt(item, problems)
@@ -288,12 +324,14 @@ module AISketchBridge
 
         at = wall[:box][way.positive? ? axis + 3 : axis]
         start = wall[:box][along]
-        flush = f['whole'] ? flush_with(at, axis, way, base, solids, floors) : [wall]
+        low = base + (f['base_mm'] ? number!(f['base_mm'], 'base_mm', -5000..50_000) : (f['whole'] ? 0.0 : wall[:box][2] - base))
+        # From below its floor a sheet also covers the slab edge and the walls under it.
+        flush = f['whole'] ? flush_with(at, axis, way, base, solids, floors, [low, base].min) : [wall]
         others = solids.reject { |s| flush.any? { |b| b[:id] == s[:id] && b[:type] == s[:type] } }
         air = nil
         if f['whole']
           if along.zero?
-            carry, stop = corners_with(out[:sheets] || [], at, way, thick)
+            carry, stop = corners_with((out[:sheets] || []).select { |p| p[:storey] == level }, at, way, thick)
             flush += carry
             others += stop
           end
@@ -303,24 +341,24 @@ module AISketchBridge
         end
         from = f['from_mm'] ? number!(f['from_mm'], 'from_mm', -1000..1_000_000) : (ends ? ends[0] - start : 0.0)
         to = f['to_mm'] ? number!(f['to_mm'], 'to_mm', 0..1_001_000) : (ends ? ends[1] : wall[:box][along + 3]) - start
-        low = base + (f['base_mm'] ? number!(f['base_mm'], 'base_mm', -5000..50_000) : (f['whole'] ? 0.0 : wall[:box][2] - base))
         high = f['height_mm'] ? low + number!(f['height_mm'], 'height_mm', 20..50_000) : flush.map { |s| s[:box][5] }.max
         made = panel(along, at, way, start + from, start + to, low, high, thick, flush, others, air)
-        made.select! { |p| overlap?([p[:at][along], p[:at][2], p[:at][along] + p[:outer].map(&:first).max, p[:at][2] + p[:outer].map(&:last).max], wall[:box].values_at(along, 2, along + 3, 5)) } if f['whole']
+        made.select! { |p| overlap?([p[:at][along], p[:at][2], p[:at][along] + p[:outer].map(&:first).max, p[:at][2] + p[:outer].map(&:last).max], [wall[:box][along], [low, wall[:box][2]].min, *wall[:box].values_at(along + 3, 5)]) } if f['whole']
         raise ArgumentError, 'nothing of this face is free.' if made.empty?
 
+        out[:notes] << 'A facade thinner than 10 mm lets the edges of columns and beams behind it show as dots from afar. Make it 15 mm.' if f['whole'] && thick < 10
         made.each_with_index do |p, i|
           out[:pieces] << p.merge(name: "#{f['id']}#{".#{i + 1}" if i.positive?}", layer: 'walls', storey: level, tag: tag, material: f['material'])
         end
-        out[:sheets] = (out[:sheets] || []) + made if f['whole'] && along == 1
+        out[:sheets] = (out[:sheets] || []) + made.map { |p| p.merge(storey: level) } if f['whole'] && along == 1
         out[:rooms] << { 'id' => f['id'], 'storey' => level, 'walls_m2' => m2(made.sum { |p| p[:area] }) }
       end
 
       # The walls, columns, beams and slab edges of a storey that lie in one plane with a face, up to the next storey.
-      def flush_with(at, axis, way, base, solids, floors)
+      def flush_with(at, axis, way, base, solids, floors, from)
         along = 1 - axis
         over = floors.values.select { |z| z > base + 500 }.min || Float::INFINITY
-        parts = solids.select { |s| s[:box][5] > base + TOL && s[:box][2] < over - TOL }.flat_map do |s|
+        parts = solids.select { |s| s[:box][5] > from + TOL && s[:box][2] < over - TOL }.flat_map do |s|
           next (s[:box][way.positive? ? axis + 3 : axis] - at).abs <= TOL ? [s] : [] unless s[:type] == 'slab'
 
           ring = (s[:rings] || [corners(s[:box])])[0]
@@ -421,7 +459,7 @@ module AISketchBridge
           spot[axis] = u
           spot[across] = near
           shift = ->(ring) { ring.map { |p| [p[0] - u, p[1] - z] } }
-          { at: spot, plane: axis.zero? ? 'XZ' : 'YZ', outer: shift.(part[:outer]), holes: part[:holes].map(&shift), depth: thick, area: part[:area] }
+          { at: spot, plane: axis.zero? ? 'XZ' : 'YZ', outer: shift.(part[:outer]), holes: part[:holes].map(&shift), depth: thick, area: part[:area], from_end: way.positive? == axis.zero? }
         end
       end
 
@@ -536,7 +574,7 @@ module AISketchBridge
     shift = rows.first['origin'] || [0, 0]
     tags = { 'floor' => 'A-FINISH-FLOOR', 'walls' => 'A-FINISH-WALL', 'ceiling' => 'A-FINISH-CEILING' }
     names = model.layers.map(&:name)
-    specs = plan[:pieces].map do |p|
+    specs = FinishPlan.from_left(plan[:pieces]).map do |p|
       # A company template may number its tags otherwise.
       tag = names.include?(p[:tag]) ? p[:tag] : names.select { |n| n.start_with?(p[:tag]) }.min || p[:tag]
       spec = extrusion_spec({ 'name' => p[:name], 'plane' => p[:plane], 'origin_mm' => [0, 0, 0], 'points_mm' => p[:outer], 'holes_mm' => p[:holes], 'depth_mm' => p[:depth], 'tag' => tag }.merge(p[:material] ? { 'material' => p[:material] } : {}))
@@ -581,6 +619,8 @@ module AISketchBridge
   # The parts create_walls or the 2D plan built, of one house: its name and its rows.
   def self.finish_house(model, wanted)
     houses = PlanCheck.stored(model).group_by { |e| e['house'] }
+    # A house that was deleted leaves its plan behind.
+    houses = houses.select { |_, own| own.any? { |e| model.find_entity_by_persistent_id(e['entity'].to_i)&.valid? } }
     raise ArgumentError, 'There are no walls built with create_walls or the 2D plan in this model. Build them first, or draw the finishes with create_extrusions.' if houses.empty?
     raise ArgumentError, "There is no house #{wanted}. Houses: #{houses.keys.compact.join(', ')}." if wanted && !houses.key?(wanted)
     raise ArgumentError, "Give house: #{houses.keys.map { |h| h || 'null' }.join(', ')}." if houses.size > 1 && !wanted

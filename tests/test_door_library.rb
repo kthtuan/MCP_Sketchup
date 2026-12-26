@@ -327,7 +327,7 @@ stands = beside.entities.map { |e| (storey.transformation * beside.transformatio
 check('each at its own opening, outside on the outside', close(stands, [[[1000, 0, 100], [1, 0, 0]], [[2500, 0, 100], [1, 0, 0]], [[1900, 5200, 100], [-1, 0, 0]], [[3800, 5200, 100], [-1, 0, 0]]]), stands)
 d1 = beside.entities[0].definition
 check('a unit holds frame, leaf and casing, named by its code', d1.entities.map(&:name) == %w[D1_Frame D1_Leaf_1 D1_Casing] && d1.name == 'D1 Cửa mẫu 900 x 2200', d1.entities.map(&:name))
-check('notes of the server come back under the code', r['notes'] == ['D1: 2 leaves'], r['notes'])
+check('notes of the server come back under the code', r['notes'][0] == 'D1: 2 leaves' && r['notes'][1].start_with?('4 doors stand on the slab'), r['notes'])
 
 # another type for one door: replaced where it stands, same entity
 MODEL.log.clear
