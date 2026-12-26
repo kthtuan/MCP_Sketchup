@@ -44,6 +44,7 @@
   <span class="gap"></span>
   <button id="undo" title="Ctrl+Z">Hoàn tác</button>
   <button id="fit">Vừa màn hình</button>
+  <label id="follows" title="Vẽ tới đâu, SketchUp hiện 3D tới đó"><input type="checkbox" id="live" checked> 3D theo nét vẽ</label>
   <button id="build" class="main">Dựng 3D</button>
 </header>
 <div id="room">
@@ -93,9 +94,10 @@ function hi(k) { return k + '_to'; }
 function fresh(prefix) { var n = 1; while (find(prefix + n)) n++; return prefix + n; }
 function round(n) { return Math.round(n * 10) / 10; }
 function keep() { past.push(JSON.stringify(doc)); if (past.length > 100) past.shift(); }
+var waiting = null;
 function changed() {
   side(); draw(); var json = JSON.stringify(doc);
-  if (inSketchUp) return sketchup.save(json);
+  if (inSketchUp) { sketchup.save(json); clearTimeout(waiting); if (id('live').checked) waiting = setTimeout(function () { sketchup.build(JSON.stringify(doc), 'live'); }, 150); return; }
   try { localStorage.setItem('plan2d', json); } catch (e) { /* no storage here: the drawing lasts until the page closes */ }
 }
 function undo() { if (!past.length) return say('Không còn bước nào để hoàn tác.'); doc = JSON.parse(past.pop()); if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (s) { return s.storey === floor; })) floor = doc.storeys[0].storey; bars(); changed(); }
@@ -420,7 +422,7 @@ id('addFloor').onclick = function () {
   doc.storeys.push({ storey: n, name: 'Tầng ' + n, base_mm: l.top_mm + 120, top_mm: l.top_mm + 120 + high }); floor = n; picked = null; bars(); changed();
 };
 id('build').onclick = function () {
-  if (inSketchUp) { say('Đang dựng...'); return sketchup.build(JSON.stringify(doc), ''); }
+  if (inSketchUp) { say('Đang dựng...'); clearTimeout(waiting); return sketchup.build(JSON.stringify(doc), ''); }
   id('look').hidden = !id('look').hidden; draw();
 };
 function whole() {
@@ -485,6 +487,16 @@ id('look').addEventListener('pointerup', function () { id('look').onpointermove 
 
 // ---- called by SketchUp
 function setPlan(data) { if (data) doc = data; past = []; floor = doc.storeys[0].storey; picked = null; bars(); side(); whole(); }
+function drawn(text) { if (text) say(text, true); }
+// SketchUp went back or forward one step. Grid lines and new types show only here, so they stay.
+function follow(data) {
+  keep(); clearTimeout(waiting); var old = doc, now = data || starter(); start = null; id('typed').hidden = true;
+  doc = Object.assign({}, now, { grids: old.grids });
+  Object.keys(old.types).forEach(function (k) { old.types[k].forEach(function (t) { if (!doc.types[k].some(function (q) { return q.id === t.id; })) doc.types[k].push(t); }); });
+  if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (f) { return f.storey === floor; })) floor = doc.storeys[0].storey;
+  bars(); side(); draw();
+}
+id('live').onchange = function () { if (this.checked) changed(); };
 function told(data) { say(data.text, data.bad); if (!data.bad) side(); }
 // Parts changed by hand in 3D: nothing is drawn until the user says which side counts.
 function askChanged(list) {
@@ -502,6 +514,7 @@ function askChanged(list) {
 window.addEventListener('resize', size);
 bars(); side(); size();
 if (inSketchUp) sketchup.ready(); else {
+  id('follows').hidden = true;
   id('build').textContent = 'Xem thử 3D'; whole();
   try { setPlan(JSON.parse(localStorage.getItem('plan2d'))); } catch (e) { say('Không mở lại được bản vẽ lần trước.', true); }
 }

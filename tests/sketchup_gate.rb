@@ -174,8 +174,16 @@ module AISketchBridgeGate
       doc['parts'][1]['x_to'] = 60_300
       asked = p2.build(model, doc)
       check.call('2D plan: a wall moved by hand is asked about', asked[:changed]&.map { |c| c['id'] } == ['Gate_PW2'], asked)
-      check.call('2D plan: kept on request', p2.build(model, doc, 'keep')[:kept] == 1 && find.call('Gate_PW2').first.bounds.width.to_mm.round == 200)
+      check.call('2D plan: kept on request', p2.build(model, doc, 'keep')[:kept] == ['Gate_PW2'] && find.call('Gate_PW2').first.bounds.width.to_mm.round == 200)
       check.call('2D plan: drawn again on request', p2.build(model, doc, 'replace')[:drawn] == 1 && find.call('Gate_PW2').map { |e| e.bounds.width.to_mm.round } == [300])
+      doc['parts'][2]['x_to'] = 62_200
+      check.call('2D plan: a stroke draws only its own wall', p2.build(model, doc, 'live')[:drawn] == 1 && find.call('Gate_PW1').size == 1)
+      find.call('Gate_PW2').first.transform!(Geom::Transformation.translation([0, 500.mm, 0]))
+      doc['parts'][2]['x_to'] = 62_100
+      check.call('2D plan: a stroke elsewhere is not held up by a part moved by hand', p2.build(model, doc, 'live')[:drawn] == 1)
+      doc['parts'][1]['x_to'] = 60_400
+      check.call('2D plan: a stroke on it asks, once', p2.build(model, doc, 'live')[:changed]&.size == 1 && p2.build(model, doc, 'live', ['Gate_PW2'])[:drawn].zero?)
+      p2.build(model, doc, 'replace')
       check.call('2D plan: the drawing is kept in the file', p2.stored(model, p2::KEY) == doc)
 
       # 10. No sample runs into another.

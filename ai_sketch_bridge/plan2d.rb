@@ -7,13 +7,23 @@ module AISketchBridge
   # Reading and comparing are plain Ruby: tests/test_plan2d.rb.
   module Plan2d
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[KEY BUILT_KEY HOUSE TITLE PANEL_KEYS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[Watcher KEY BUILT_KEY HOUSE TITLE PANEL_KEYS].each { |c| remove_const(c) if const_defined?(c, false) }
     KEY = 'plan2d'
     BUILT_KEY = 'plan2d_built'
     HOUSE = 'PLAN-2D'
     TITLE = 'Bảng vẽ 2D'.freeze
     # Only the panel uses these keys of a part.
     PANEL_KEYS = %w[kind].freeze
+
+    class Watcher < (defined?(Sketchup::ModelObserver) ? Sketchup::ModelObserver : Object)
+      def onTransactionUndo(_model)
+        UI.start_timer(0, false) { Plan2d.undone }
+      end
+
+      def onTransactionRedo(_model)
+        UI.start_timer(0, false) { Plan2d.undone }
+      end
+    end
 
     class << self
       def bodies(doc)
@@ -54,31 +64,54 @@ module AISketchBridge
 
       # id => what is different now, for parts the last build drew.
       def changed_by_hand(model, rows)
-        house = AISketchBridge.path_transform(model, [HOUSE]).inverse
-        places = AISketchBridge.collect_instances_with_tr(model.entities).to_h { |e, tr| [e.persistent_id.to_s, [e, tr]] }
         rows.each_with_object({}) do |entry, out|
-          entity, tr = places[entry['entity']]
-          next out[entry['id']] = 'đã bị xóa' unless entity
+          entity = model.find_entity_by_persistent_id(entry['entity'].to_i)
+          tr = entity && axes_of(entity)
+          next out[entry['id']] = 'đã bị xóa hoặc đưa ra khỏi nhóm' unless tr
 
-          box = AISketchBridge.world_bounds_mm(entity, house * tr)
-          wall = entry['openings'].any? ? AISketchBridge.read_wall(entity, house * tr) : nil
+          box = AISketchBridge.world_bounds_mm(entity, tr)
+          wall = entry['openings'].any? ? AISketchBridge.read_wall(entity, tr) : nil
           now = { box: box['min'] + box['max'], openings: wall && PlanCheck.openings(WallOpenings.rows(wall[:state][:openings])) }
           list = PlanCheck.differences(entry, now)
           out[entry['id']] = list.join('; ') if list.any?
         end
       end
 
+      # The axes a part is drawn in, seen from the house: moving the whole house changes nothing. nil outside the house.
+      # Only the groups around the part are read, so a stroke costs the same in a small and a large model.
+      def axes_of(entity)
+        tr = IDENTITY
+        up = entity.parent
+        while up.is_a?(Sketchup::ComponentDefinition)
+          around = up.instances.first
+          return nil unless around
+          return tr if around.name == HOUSE && around.parent.is_a?(Sketchup::Model)
+
+          tr = around.transformation * tr
+          up = around.parent
+        end
+        nil
+      end
+
       # Returns { changed: } when the user has to choose first, or { drawn:, erased:, kept:, notes: }.
-      def build(model, doc, mode = '')
+      # mode 'live' follows every stroke: it looks only at the parts the stroke touches, and asks unless they are in kept.
+      def build(model, doc, mode = '', kept = [])
         AISketchBridge.ensure_root_editing_context(model)
         list, notes = bodies(doc)
         prints = list.to_h { |b| [b[:id], print_of(b)] }
         built = stored(model, BUILT_KEY) || {}
         rows = PlanCheck.stored(model).select { |e| e['house'] == HOUSE && built.key?(e['id']) }
-        changed = changed_by_hand(model, rows)
-        return { changed: changed.map { |id, what| { 'id' => id, 'what' => what } } } if changed.any? && !%w[keep replace].include?(mode)
+        live = mode == 'live'
+        touched = live ? steps(prints, built, [], '')[:erase] : built.keys
+        changed = changed_by_hand(model, rows.select { |e| touched.include?(e['id']) })
+        ask = live ? changed.reject { |id, _| kept.include?(id) } : changed
+        return { changed: ask.map { |id, what| { 'id' => id, 'what' => what } } } if ask.any? && !%w[keep replace].include?(mode)
 
+        mode = 'keep' if live
         todo = steps(prints, built, changed.keys, mode)
+        # Grid lines and the like: no step to undo in SketchUp for something that does not show there.
+        return { drawn: 0, erased: 0, kept: changed.keys, notes: notes, open: [], unsaved: true } if live && todo[:draw].empty? && todo[:erase].empty?
+
         specs = AISketchBridge.structure_specs(list.select { |b| todo[:draw].include?(b[:id]) }, [HOUSE])
         old = rows.select { |e| todo[:erase].include?(e['id']) }.to_h { |e| [e['id'], model.find_entity_by_persistent_id(e['entity'].to_i)] }.compact
         model.start_operation('Build 2D Plan', true)
@@ -99,7 +132,14 @@ module AISketchBridge
           model.abort_operation
           raise
         end
-        { drawn: made.size, erased: todo[:gone].size, kept: mode == 'keep' ? changed.size : 0, notes: notes, open: made.reject { |_, g, _| g.manifold? }.map { |b, _, _| b[:id] } }
+        show(model) if built.empty? && made.any?
+        { drawn: made.size, erased: todo[:gone].size, kept: mode == 'keep' ? changed.keys : [], notes: notes, open: made.reject { |_, g, _| g.manifold? }.map { |b, _, _| b[:id] } }
+      end
+
+      # The first parts may lie outside of what the view shows.
+      def show(model)
+        house = model.entities.grep(Sketchup::Group).find { |g| g.name == HOUSE }
+        model.active_view.zoom(house) if house
       end
 
       # ---- the window
@@ -109,6 +149,7 @@ module AISketchBridge
           return
         end
         @doc = nil
+        @kept = []
         @dialog = UI::HtmlDialog.new(dialog_title: TITLE, preferences_key: 'AISketchBridge_Plan2d', scrollable: false, resizable: true,
                                      width: 1100, height: 760, min_width: 640, min_height: 420, style: UI::HtmlDialog::STYLE_DIALOG)
         @dialog.add_action_callback('ready') { |_c| guard { load_plan } }
@@ -119,10 +160,20 @@ module AISketchBridge
         @dialog.show
       end
 
+      # Called a moment after Undo or Redo: SketchUp must be done with it first.
+      def undone
+        return unless @dialog && @dialog.visible? && @model && @model.valid?
+
+        @doc = nil
+        js('follow', stored(@model, KEY))
+      end
+
       private
 
       def load_plan
+        watch(false)
         @model = Sketchup.active_model
+        watch(true)
         js('setPlan', stored(@model, KEY))
       end
 
@@ -136,22 +187,40 @@ module AISketchBridge
       def build_now(doc, mode)
         same_model?
         @doc = doc
-        result = build(@model, doc, mode)
+        live = mode == 'live'
+        result = build(@model, doc, mode, @kept)
         return js('askChanged', result[:changed]) if result[:changed]
 
-        @doc = nil
+        @doc = nil unless result[:unsaved]
+        @kept = result[:kept] unless live
+        return js('drawn', live_text(result)) if live
+
         text = "Đã dựng #{result[:drawn]} khối"
         text += ", xóa #{result[:erased]} khối" if result[:erased].positive?
-        text += ", giữ #{result[:kept]} khối sửa tay" if result[:kept].positive?
-        text = 'Mô hình đã đúng với bảng, không có gì phải dựng lại' if (result[:drawn] + result[:erased] + result[:kept]).zero?
+        text += ", giữ #{result[:kept].size} khối sửa tay" if result[:kept].any?
+        text = 'Mô hình đã đúng với bảng, không có gì phải dựng lại' if (result[:drawn] + result[:erased] + result[:kept].size).zero?
         text += ". Khối hở: #{result[:open].first(5).join(', ')}" if result[:open].any?
         text += ". Cần xem lại: #{result[:notes].first(2).join(' ')}" if result[:notes].any?
         js('told', { 'text' => "#{text}." })
       end
 
+      def live_text(result)
+        return "Khối hở: #{result[:open].first(5).join(', ')}." if result[:open].any?
+
+        result[:notes].any? ? "Cần xem lại: #{result[:notes].first(2).join(' ')}" : ''
+      end
+
+      # Undo and Redo in SketchUp take the drawing of that moment back into the panel.
+      def watch(on)
+        @model.remove_observer(@observer) if @observer && @model && @model.valid?
+        @observer = on ? Watcher.new : nil
+        @model.add_observer(@observer) if on
+      end
+
       # What was drawn since the last build goes into the file when the panel closes.
       def keep_drawing
         doc = @doc
+        watch(false)
         @doc = nil
         @dialog = nil
         return unless doc && @model && @model.valid? && @model == Sketchup.active_model
