@@ -25,7 +25,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials scene curves geometry extrusions wall_openings create_walls plan_check tags clashes hatch sections approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials scene curves geometry extrusions wall_openings structure_fit create_walls plan_check tags clashes hatch sections approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -142,7 +142,23 @@ module AISketchBridgeGate
       plan = AISketchBridge::PlanCheck.check(model)
       check.call('walls: a house moved and turned still matches', plan['pass'] == 3 && plan['moved_as_a_whole'], plan)
 
-      # 8. No sample runs into another.
+      # 8. Columns, beams, a slab with a stair hole and walls in one call: no part may overlap another (checked in 9).
+      up = { 'storey' => 2 }
+      frame = b.create_walls(model, t.merge('parent_group' => 'Gate_Frame', 'origin_mm' => [40_000, 0],
+                                            'storeys' => [{ 'storey' => 1, 'base_mm' => 0, 'top_mm' => 3480 }, { 'storey' => 2, 'base_mm' => 3600, 'top_mm' => 6900 }], 'parts' => [
+        wall.call('Gate_S2', 0, 6000, 0, 4000).merge(up).merge('type' => 'slab', 'height_mm' => 120, 'holes_mm' => [[[3500, 1000], [5500, 1000], [5500, 3000], [3500, 3000]]]),
+        wall.call('Gate_B1', 0, 6000, 0, 200).merge(up).merge('type' => 'beam', 'height_mm' => 400),
+        wall.call('Gate_B2', 1000, 1200, 200, 4000).merge(up).merge('type' => 'beam', 'height_mm' => 300),
+        *[0, 2900, 5800].each_with_index.map { |x, i| wall.call("Gate_C#{i + 1}", x, x + 200, 0, 200).merge('type' => 'column') },
+        wall.call('Gate_FW1', 0, 6000, 0, 200), wall.call('Gate_FW2', 0, 200, 200, 4000), wall.call('Gate_FW3', 200, 3000, 2000, 2100),
+        { 'id' => 'Gate_FD1', 'type' => 'door', 'storey' => 1, 'x_from' => 3500, 'x_to' => 4400, 'y_from' => 0, 'y_to' => 200, 'in' => 'Gate_FW1', 'height_mm' => 2200 }
+      ]))
+      check.call('structure: closed solids of the right size', frame['not_solid'].empty? && frame['off_size'].empty?, frame.slice('not_solid', 'off_size'))
+      check.call('structure: cut at the columns', frame['split'] == { 'Gate_B1' => %w[Gate_B1 Gate_B1.2], 'Gate_FW1' => %w[Gate_FW1 Gate_FW1.2] } && frame['to_look_at'].empty?, frame.slice('split', 'to_look_at'))
+      plan = AISketchBridge::PlanCheck.check(model)
+      check.call('structure: matches its plan', plan['fail_count'].zero? && plan['missing_count'].zero? && !plan['openings_not_read'], plan)
+
+      # 9. No sample runs into another.
       cl = b.check_clashes(model, t)
       check.call('no clashes between samples', cl['clash_count'].zero?, cl['clashes']&.map { |c| [c['a']['path'], c['b']['path']] })
       check.call('clash check measured solids', cl['method'] == 'solid_intersection', cl['method'])

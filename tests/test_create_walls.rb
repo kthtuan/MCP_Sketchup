@@ -1,5 +1,6 @@
 # From a list of parts to wall outlines, without SketchUp: ruby tests/test_create_walls.rb
 require_relative '../ai_sketch_bridge/wall_openings'
+require_relative '../ai_sketch_bridge/structure_fit'
 require_relative '../ai_sketch_bridge/create_walls'
 P = AISketchBridge::WallPlan
 W = AISketchBridge::WallOpenings

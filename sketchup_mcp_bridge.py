@@ -337,6 +337,9 @@ class HousePart(BaseModel):
     top_points_mm: list[tuple[float, float]] | None = Field(default=None, min_length=2, max_length=40)
     arch_rise_mm: float | None = Field(default=None, ge=0)
     round: bool | None = None
+    top_mm: float | None = None
+    points_mm: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=200)
+    holes_mm: list[list[tuple[float, float]]] | None = Field(default=None, max_length=20)
     from_: str | None = Field(default=None, alias="from", max_length=64)
     note: str | None = Field(default=None, max_length=400)
 
@@ -368,15 +371,22 @@ def create_walls(
     column_tag: str | None = Field(default=None, min_length=1, max_length=64),
     wall_material: MaterialSpec | None = None,
     column_material: MaterialSpec | None = None,
+    beam_tag: str | None = Field(default=None, min_length=1, max_length=64),
+    slab_tag: str | None = Field(default=None, min_length=1, max_length=64),
+    beam_material: MaterialSpec | None = None,
+    slab_material: MaterialSpec | None = None,
+    fit: bool | None = None,
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Build all walls and columns of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built."""
+    """Build all walls, columns, beams and slabs of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Beams and slabs go in the same list and hang from the floor they carry: a slab of storey 2 has its top at base_mm of storey 2 (top_mm shifts it, e.g. -50 under a screed), height_mm is its thickness, points_mm and holes_mm give an outline that is not a rectangle and stair holes; a beam has its box in plan and height_mm = its depth from the top of the slab, as written 200x400 on drawings. A roof slab needs a storey of its own. With a beam or slab in the list the parts are made to meet (fit): columns run up to the slab, beams stop at columns and deeper beams, walls are cut at columns and end under the beam or slab above, unless they have height_mm or top_points_mm. fit: true does the same for walls and columns alone. Give all parts of a house in one call, or parts drawn before are not taken into account. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built."""
     dump = lambda m: m.model_dump(mode="json", exclude_none=True, by_alias=True)
     payload: dict = {"model_token": model_token, "parts": [dump(p) for p in parts], "storeys": [dump(s) for s in storeys]}
-    for key, value in {"defaults": defaults, "wall_material": wall_material, "column_material": column_material}.items():
+    for key, value in {"defaults": defaults, "wall_material": wall_material, "column_material": column_material,
+                       "beam_material": beam_material, "slab_material": slab_material}.items():
         if value is not None:
             payload[key] = dump(value)
-    for key, value in {"origin_mm": origin_mm, "parent_path": parent_path, "wall_tag": wall_tag, "column_tag": column_tag}.items():
+    for key, value in {"origin_mm": origin_mm, "parent_path": parent_path, "wall_tag": wall_tag, "column_tag": column_tag,
+                       "beam_tag": beam_tag, "slab_tag": slab_tag, "fit": fit}.items():
         if value is not None:
             payload[key] = list(value) if isinstance(value, tuple) else value
     return exchange("create_walls", 45, request_id=request_id, **payload)

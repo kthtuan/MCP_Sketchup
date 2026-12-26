@@ -16,6 +16,7 @@ Sketchup.require('ai_sketch_bridge/company_doors')
 Sketchup.require('ai_sketch_bridge/door_reader')
 Sketchup.require('ai_sketch_bridge/door_samples')
 Sketchup.require('ai_sketch_bridge/door_units')
+Sketchup.require('ai_sketch_bridge/structure_fit')
 Sketchup.require('ai_sketch_bridge/create_walls')
 Sketchup.require('ai_sketch_bridge/plan_check')
 Sketchup.require('ai_sketch_bridge/views')
@@ -63,6 +64,7 @@ module AISketchBridge
     File.expand_path('door_reader.rb', EXTENSION_ROOT),
     File.expand_path('door_samples.rb', EXTENSION_ROOT),
     File.expand_path('door_units.rb', EXTENSION_ROOT),
+    File.expand_path('structure_fit.rb', EXTENSION_ROOT),
     File.expand_path('create_walls.rb', EXTENSION_ROOT),
     File.expand_path('plan_check.rb', EXTENSION_ROOT),
     File.expand_path('views.rb', EXTENSION_ROOT),

@@ -956,7 +956,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_walls',
-      description: 'Build all walls and columns of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built.',
+      description: 'Build all walls, columns, beams and slabs of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Beams and slabs go in the same list and hang from the floor they carry: a slab of storey 2 has its top at base_mm of storey 2 (top_mm shifts it, e.g. -50 under a screed), height_mm is its thickness, points_mm and holes_mm give an outline that is not a rectangle and stair holes; a beam has its box in plan and height_mm = its depth from the top of the slab, as written 200x400 on drawings. A roof slab needs a storey of its own. With a beam or slab in the list the parts are made to meet (fit): columns run up to the slab, beams stop at columns and deeper beams, walls are cut at columns and end under the beam or slab above, unless they have height_mm or top_points_mm. fit: true does the same for walls and columns alone. Give all parts of a house in one call, or parts drawn before are not taken into account. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -986,6 +986,9 @@ export function buildCatalog() {
                 top_points_mm: { type: 'array', minItems: 2, maxItems: 40, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } },
                 arch_rise_mm: { type: 'number', minimum: 0 },
                 round: { type: 'boolean' },
+                top_mm: { type: 'number' },
+                points_mm: { type: 'array', minItems: 3, maxItems: 200, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } },
+                holes_mm: { type: 'array', maxItems: 20, items: { type: 'array', minItems: 3, maxItems: 200, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } } },
                 from: { type: 'string', maxLength: 64 },
                 note: { type: 'string', maxLength: 400 },
               },
@@ -1015,8 +1018,13 @@ export function buildCatalog() {
           origin_mm: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } },
           wall_tag: tagSchema,
           column_tag: tagSchema,
+          beam_tag: tagSchema,
+          slab_tag: tagSchema,
           wall_material: matSchema,
           column_material: matSchema,
+          beam_material: matSchema,
+          slab_material: matSchema,
+          fit: { type: 'boolean' },
         },
       },
       annotations: wr,
@@ -1715,7 +1723,7 @@ export async function callLocalTool(tool, args) {
       payload.profiles = args.profiles;
     } else if (tool === 'create_walls') {
       requireCond(Array.isArray(args.parts) && args.parts.length >= 1 && args.parts.length <= 400 && Array.isArray(args.storeys), 'Provide model_token, parts (1 to 400) and storeys.');
-      for (const k of ['parts', 'storeys', 'defaults', 'origin_mm', 'wall_tag', 'column_tag', 'wall_material', 'column_material']) if (k in args) payload[k] = args[k];
+      for (const k of ['parts', 'storeys', 'defaults', 'origin_mm', 'wall_tag', 'column_tag', 'beam_tag', 'slab_tag', 'wall_material', 'column_material', 'beam_material', 'slab_material', 'fit']) if (k in args) payload[k] = args[k];
     } else if (tool === 'edit_openings') {
       requireCond(typeof args.wall_id === 'string' && Array.isArray(args.changes), 'Provide model_token, wall_id and changes.');
       payload.wall_id = args.wall_id;

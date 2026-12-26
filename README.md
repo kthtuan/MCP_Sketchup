@@ -122,7 +122,7 @@ Plugin có **37 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gate
 
 Bốn điểm nên biết trước khi giao việc cho AI:
 
-- **Dựng cả nhà bằng `create_walls`.** Toàn bộ tường và cột được dựng trong một lệnh, lỗ cửa khoét sẵn. Phương án được giữ trong file `.skp`, nên `check_model` luôn so lại được tường, cột và lỗ cửa.
+- **Dựng cả nhà bằng `create_walls`.** Toàn bộ tường, cột, dầm và sàn được dựng trong một lệnh, lỗ cửa khoét sẵn. Khi có dầm hoặc sàn, các cấu kiện tự cắt nhau: cột chạy tới sàn, dầm dừng ở mặt cột, sàn nằm trên dầm, tường dừng dưới dầm hoặc sàn. Phương án được giữ trong file `.skp`, nên `check_model` luôn so lại được từng cấu kiện và lỗ cửa.
 - **Làm tiếp ở cuộc trò chuyện khác bằng hồ sơ dự án.** `save_project` lưu kích thước đã đọc, giả định, câu trả lời của bạn và tiến độ vào file `.skp`. Mở chat mới thì bảo AI gọi `read_project` trước.
 - **Tránh dựng trùng khi lệnh quá thời gian.** Thông báo lỗi có mã lệnh; AI gọi `model_info` với `receipt_id` để biết lệnh đã chạy chưa.
 - **`run_ruby` tắt sẵn.** Script chạy với toàn bộ quyền của bạn và SketchUp không cô lập được, nên chỉ duyệt code bạn hiểu. Trong 30 phút đầu sau khi bật **Auto-approve**, script chạy mà không hỏi. Chi tiết: [An toàn và hồ sơ dự án](https://github.com/kthtuan/MCP_Sketchup/wiki/An-toan-va-ho-so-du-an).
