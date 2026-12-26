@@ -130,14 +130,17 @@ module AISketchBridge
         no_scene = []
         empty = []
         warnings = []
+        cut_lines = {}
         planes.each do |sp|
           AISketchBridge.store_section_pen(sp, AISketchBridge.section_pen(pens[sp.persistent_id.to_s], sp))
           result = AISketchBridge.rebuild_section(model, sp, default_fill || sp.get_attribute(SECTION_DICT, 'fill') || 'hatch')
           empty << sp.name if result['empty_cut']
-          warnings << result['style_warning'] if result['style_warning']
+          cut_lines[sp] = result['cut_line_mm']
           no_scene << (sp.name.empty? ? "Section #{sp.persistent_id}" : sp.name) if result['shown_in_scenes'] == [] && model.pages.count.positive?
         end
         model.commit_operation
+        cut_lines.each { |sp, outlined| warnings << AISketchBridge.cut_look(model, sp, outlined)['style_warning'] }
+        warnings.compact!
         push_state
         note = no_scene.empty? ? '' : " No scene shows #{no_scene.join(', ')} yet: turn on the tag SF-<section name> in its scene and update that scene."
         note += " Nothing visible is cut by #{empty.join(', ')}." unless empty.empty?

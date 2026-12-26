@@ -25,7 +25,7 @@ Trên Windows, biên dịch thêm bridge C# và chạy `Bridge-Setup.exe --test-
 | Gờ chỉ tiết diện cung, tuyến có góc vuông và cung | `follow_me` | Khối kín, 0 cạnh hở, 0 cạnh thừa |
 | Khối hộp bị khoét | `create_boxes` + `boolean_solid` | Kết quả là solid, khối cắt đã bị dùng hết |
 | Đường cong hàn | `create_curves` | Tạo được |
-| Mặt cắt qua tường vòm | `create_section` | Tạo được section, scene và mặt cắt |
+| Mặt cắt qua tường vòm | `create_section` | Tạo được section và mặt cắt; `scene: true` thì có thêm scene |
 | Ba tường có cửa đi và cửa sổ | `create_walls` | Khối kín, đúng cỡ, khớp phương án, cả sau khi dời và xoay nhà |
 | Cả bộ | `check_clashes` | 0 va chạm, đo bằng giao solid |
 

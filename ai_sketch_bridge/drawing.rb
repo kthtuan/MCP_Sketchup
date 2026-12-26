@@ -43,22 +43,28 @@ module AISketchBridge
     class << self
       # Entry point used by the bridge dispatcher.
       def read(request)
-        path = validate_path(request['path'])
         mode = request['mode'] || 'summary'
         raise ArgumentError, 'mode must be "summary", "extract" or "recognize".' unless %w[summary extract recognize].include?(mode)
         return PlanReader.read(request) if mode == 'recognize'
 
-        doc = load(path)
+        doc = open_file(request['path'])
         mode == 'summary' ? summary(doc) : extract(doc, request)
       end
 
+      # A DWG is read by SketchUp itself, which leaves its texts and dimensions out.
+      def open_file(path)
+        return load(validate_path(path)) unless path.is_a?(String) && File.extname(path.strip).casecmp('.dwg').zero?
+
+        Underlay.drawing(Sketchup.active_model, Underlay.path_of(path.strip))
+      end
+
       def validate_path(path)
-        raise ArgumentError, 'Give path: the full path of a .dxf file on this computer.' unless path.is_a?(String) && !path.strip.empty?
+        raise ArgumentError, 'Give path: the full path of a .dxf or .dwg file on this computer.' unless path.is_a?(String) && !path.strip.empty?
         raise ArgumentError, 'path is too long.' if path.length > 1024
         raise ArgumentError, 'path contains control characters.' if path.match?(/[\x00-\x1f]/)
 
         full = File.expand_path(path)
-        raise ArgumentError, 'Only .dxf files can be read. Save DWG files as DXF first.' unless File.extname(full).casecmp('.dxf').zero?
+        raise ArgumentError, 'Only .dxf and .dwg files can be read.' unless File.extname(full).casecmp('.dxf').zero?
         raise ArgumentError, "File not found: #{full}" unless File.file?(full)
         raise ArgumentError, "The file is larger than #{MAX_FILE_BYTES / 1024 / 1024} MB." if File.size(full) > MAX_FILE_BYTES
 

@@ -4,7 +4,7 @@
 # The drawings are synthetic and written by this test.
 require 'json'
 require 'tmpdir'
-%w[wall_openings structure_fit create_walls plan_check plan_edit drawing plan_reader underlay].each { |f| require_relative "../ai_sketch_bridge/#{f}" }
+%w[wall_openings structure_fit create_walls plan_check plan_edit drawing plan_reader sheet_plans underlay].each { |f| require_relative "../ai_sketch_bridge/#{f}" }
 U = AISketchBridge::Underlay
 
 def check(label)
@@ -95,6 +95,11 @@ Dir.mktmpdir do |dir|
   check('ids that are taken are left alone') { again.none? { |p| p['id'] == 'W1' } && again.select { |p| p['in'] }.all? { |p| again.any? { |w| w['id'] == p['in'] } } }
   raises('nothing in view', 'Không thấy cặp nét') { U.walls(nil, item, plan, [20_000, 0, 30_000, 9000], sizes) }
   raises('a sheet at the wrong scale is said', 'phóng') { U.walls(nil, item.merge('mm' => 2, 'x' => -2 * OX, 'y' => -2 * OY), plan, [-1000, -1000, 13_000, 11_000], sizes) }
+
+  tight = [{ 'id' => 'W1', 'type' => 'wall', 'x_from' => 0, 'x_to' => 3000, 'y_from' => 0, 'y_to' => 200 }, { 'id' => 'W2', 'type' => 'wall', 'x_from' => 0, 'x_to' => 200, 'y_from' => 200, 'y_to' => 600 }]
+  doors = [{ 'id' => 'D1', 'type' => 'door', 'in' => 'W1', 'x_from' => 2100, 'x_to' => 3000, 'y_from' => 0, 'y_to' => 200 }, { 'id' => 'D2', 'type' => 'door', 'in' => 'W2', 'x_from' => 0, 'x_to' => 200, 'y_from' => 200, 'y_to' => 600 }]
+  kept, notes = U.keep_ends(tight + doors)
+  check('a door at the end of its wall leaves a little of it, one without room is said') { kept.size == 3 && kept[2]['x_to'] == 2990 && notes.size == 1 && notes[0].include?('D2') }
 
   # A SketchUp matrix turned by 90 degrees and mirrored, 10 inches to the right.
   put = U.insert('A', '0', [0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1])

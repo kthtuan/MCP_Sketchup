@@ -8,7 +8,8 @@ module AISketchBridge
   # Only the path, the place and the scale are kept in the .skp. tests/test_underlay.rb.
   module Underlay
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[LINES PICTURES MAX_SEGMENTS MAX_TEXTS MAX_PICTURE ARC_STEP CHUNK PDF_PIXELS CHECKS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[LINES PICTURES MAX_SEGMENTS MAX_TEXTS MAX_PICTURE ARC_STEP END_GAP CHUNK PDF_PIXELS CHECKS].each { |c| remove_const(c) if const_defined?(c, false) }
+    END_GAP = 10 # mm of wall beside a door at the end of its wall
     LINES = %w[.dxf .dwg].freeze
     PICTURES = { '.png' => 'image/png', '.jpg' => 'image/jpeg', '.jpeg' => 'image/jpeg' }.freeze
     MAX_SEGMENTS = 300_000
@@ -199,11 +200,70 @@ module AISketchBridge
         [head] + sheet['layers'].each_with_index.flat_map { |l, i| l['segs'].each_slice(CHUNK).map { |part| { 'layer' => i, 'segs' => part } } }
       end
 
+      # The floor plans of a file, kept until another file is looked at.
+      def plans(model, path)
+        doc = drawing(model, path_of(path))
+        return @plans[:found] if @plans && @plans[:doc].equal?(doc)
+
+        begin
+          found = SheetPlans.find(doc)
+        rescue ArgumentError => e
+          raise unless e.message.start_with?('More than')
+
+          raise ArgumentError, 'Bản vẽ quá nhiều nét nên chưa tách được các mặt bằng. Xóa các bản vẽ không cần trong file CAD rồi chọn lại.'
+        end
+        @plans = { doc: doc, found: found }
+        found
+      end
+
+      # What the panel shows of them, with the floors the titles name.
+      def plan_list(model, path)
+        found = plans(model, path)
+        floors, named = SheetPlans.storeys(found[:plans])
+        { 'named' => named, 'plans' => found[:plans].map { |p| { 'title' => p.title, 'size' => [p.box[2] - p.box[0], p.box[3] - p.box[1]].map(&:round), 'storeys' => floors[p] || [], 'clip' => p.region.values_at('min_mm', 'max_mm').flatten } } }
+      end
+
+      # floors: [[storey, number of the plan in the list], ...] as the user left them. Returns one underlay per storey.
+      def lay_out(model, path, floors, parts)
+        found = plans(model, path)
+        raise ArgumentError, "Bản vẽ xoay nghiêng #{found[:turn].abs.round(1)} độ. Xoay thẳng trong file gốc rồi chọn lại." if found[:turn].abs > 0.05
+
+        chosen = floors.map { |storey, i| [storey, found[:plans].fetch(i)] }
+        below = parts.group_by { |p| p['storey'] }.transform_values { |list| SheetPlans.of_parts(list) }.compact
+        spots = SheetPlans.place(chosen, below)
+        chosen.sort_by(&:first).map do |storey, plan|
+          (x, y), sure = spots[plan]
+          { 'storey' => storey, 'x' => x.round(1), 'y' => y.round(1), 'mm' => found[:ratio], 'clip' => plan.region.values_at('min_mm', 'max_mm').flatten, 'title' => plan.title, 'sure' => sure }
+        end
+      end
+
+      # A door that reaches the end of its wall would be refused, and the whole floor with it: it gives up the last
+      # centimetre. One that is left without room goes, and is said.
+      def keep_ends(parts)
+        walls = parts.select { |p| p['type'] == 'wall' }.to_h { |w| [w['id'], w] }
+        notes = []
+        kept = parts.filter_map do |p|
+          w = p['in'] && walls[p['in']]
+          next p unless w
+
+          k = w['x_to'] - w['x_from'] >= w['y_to'] - w['y_from'] ? 'x' : 'y'
+          from, to = ["#{k}_from", "#{k}_to"]
+          s = p[from] < w[from] + 1 ? w[from] + END_GAP : p[from]
+          e = p[to] > w[to] - 1 ? w[to] - END_GAP : p[to]
+          next p if s == p[from] && e == p[to]
+
+          whole = s != p[from] && e != p[to]
+          notes << (e - s < 400 ? "Bỏ cửa #{p['id']}: tường #{w['id']} không đủ chỗ." : "Cửa #{p['id']} dài hết tường #{w['id']}, xem lại.") if whole || e - s < 400
+          e - s < 400 ? nil : p.merge(from => s, to => e)
+        end
+        [kept, notes]
+      end
+
       # What PlanReader finds, as changes for PlanEdit. sizes: heights of doors and windows, which no plan shows.
       def walls(model, item, plan, region, sizes)
         doc = drawing(model, path_of(item['path']))
         x, y, mm = item.values_at('x', 'y', 'mm').map(&:to_f)
-        low, high = [region[0, 2], region[2, 2]].map { |p| [(p[0] - x) / mm, (p[1] - y) / mm] }
+        low, high = item['clip'] ? [item['clip'][0, 2], item['clip'][2, 2]] : [region[0, 2], region[2, 2]].map { |p| [(p[0] - x) / mm, (p[1] - y) / mm] }
         found = PlanReader.recognise(doc, 'region' => { 'min_mm' => low, 'max_mm' => high }, 'origin_mm' => [-x, -y], 'storey' => item['storey'])
         raise ArgumentError, 'Không thấy cặp nét tường nào trong phần đang nhìn. Kéo bản vẽ cho mặt bằng nằm gọn trong khung rồi đọc lại.' if found['parts'].nil?
 
@@ -219,7 +279,8 @@ module AISketchBridge
         end
         raise ArgumentError, 'Phần đang nhìn không có tường hay cửa nào mới.' if add.empty?
 
-        [add, found['check'].filter_map { |t| said(t, ids) }]
+        add, tight = keep_ends(add)
+        [add, tight + found['check'].filter_map { |t| said(t, ids) }]
       end
 
       # Only what is not on the sheet yet, under ids that are free.

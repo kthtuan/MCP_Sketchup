@@ -347,7 +347,7 @@ test('read_drawing is a local read-only tool with a strict schema', async () => 
   assert.deepEqual(mod.READ_DRAWING_SCHEMA.required, ['path']);
   assert.equal(mod.READ_DRAWING_SCHEMA.additionalProperties, false);
   assert.deepEqual(mod.READ_DRAWING_SCHEMA.properties.mode.enum, ['summary', 'extract', 'recognize']);
-  await assert.rejects(() => mod.callLocalTool('read_drawing', { path: 'C:/plans/house.dwg' }), /Only \.dxf files/);
+  await assert.rejects(() => mod.callLocalTool('read_drawing', { path: 'C:/plans/house.pdf' }), /Only \.dxf and \.dwg files/);
   await assert.rejects(() => mod.callLocalTool('read_drawing', { path: 'C:/plans/house.dxf', write: true }), /Unknown read_drawing argument/);
 });
 
@@ -703,6 +703,9 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
     await mod.callLocalTool('edit_plan2d', { model_token: 'd'.repeat(32) + ':1', add, remove: ['W2'], note: 'Thêm tường' });
     const drawn = seen.pop();
     assert.deepEqual([drawn.add, drawn.remove, drawn.note, 'change' in drawn], [add, ['W2'], 'Thêm tường', false]);
+    const underlays = [{ storey: 1, path: 'E:/nha.dxf', origin_mm: [20000, 5000], region_mm: { min_mm: [0, 0], max_mm: [9000, 9000] } }];
+    await mod.callLocalTool('edit_plan2d', { model_token: 'd'.repeat(32) + ':1', underlays });
+    assert.deepEqual(seen.pop().underlays, underlays);
     await assert.rejects(() => mod.callLocalTool('edit_plan2d', { model_token: 'd'.repeat(32) + ':1', note: 'x' }), /at least one/);
     await mod.callLocalTool('read_plan2d', {});
     assert.equal(seen.pop().tool, 'read_plan2d');

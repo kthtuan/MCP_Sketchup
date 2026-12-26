@@ -142,7 +142,7 @@ Dir.mktmpdir do |dir|
   nfd = write(dir, 'nfd.dxf', nfd_body.b, binary: true)
   check('combining marks are composed (NFC)', D.read('path' => nfd)['texts'][0]['text'] == 'TẦNG')
 
-  raises('rejects .dwg') { D.read('path' => File.join(dir, 'plan.dwg')) }
+  raises('rejects .pdf') { D.read('path' => File.join(dir, 'plan.pdf')) }
   raises('rejects missing file') { D.read('path' => File.join(dir, 'none.dxf')) }
   raises('rejects empty path') { D.read('path' => ' ') }
   raises('rejects bad mode') { D.read('path' => path, 'mode' => 'write') }

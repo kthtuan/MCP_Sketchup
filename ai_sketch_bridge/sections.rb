@@ -1,6 +1,6 @@
 module AISketchBridge
   # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-  %i[SECTION_DICT SECTION_TAG_PREFIX SECTION_FACE_OFFSET_MM KEY_PREFIXES KEY_SEPARATOR CUT_STYLE CUT_LINE_MM CUT_LINE_DEPTH_MM].each { |c| remove_const(c) if const_defined?(c, false) }
+  %i[SECTION_DICT SECTION_TAG_PREFIX SECTION_FACE_OFFSET_MM KEY_PREFIXES KEY_SEPARATOR CUT_STYLE CUT_LINE_MM CUT_LINE_DEPTH_MM SectionWatcher].each { |c| remove_const(c) if const_defined?(c, false) }
   # Drawings for LayOut: model checks, section planes with scenes, cut faces that carry the
   # material of each m_* tag, and a KEY board of the material tags in use.
   SECTION_DICT = 'ai_sketch_bridge'
@@ -178,7 +178,10 @@ module AISketchBridge
   end
 
   def self.section_tag(model, name)
+    # Never a tag that shows the faces of another section: the scenes of both would hide and show them together.
+    used = model.entities.grep(Sketchup::Group).select { |g| g.get_attribute(SECTION_DICT, 'section_faces') }.map { |g| g.layer.name }
     tag_name = "#{SECTION_TAG_PREFIX}#{name}"[0, 64]
+    tag_name = (2..99).lazy.map { |n| "#{SECTION_TAG_PREFIX}#{name}"[0, 60] + " #{n}" }.find { |t| !used.include?(t) } || tag_name if used.include?(tag_name)
     layer = model.layers[tag_name] || model.layers.add(tag_name)
     folder, = find_or_create_tag_folder(model.layers, 'Section faces')
     folder.add_layer(layer) if folder && layer.folder != folder
@@ -740,7 +743,19 @@ module AISketchBridge
     { 'style' => name }
   end
 
-  def self.create_section(model, request)
+  # The plane through a line drawn in plan, a and b in mm: [origin, normal, direction of the line].
+  def self.section_line(a, b, look)
+    run = Geom::Vector3d.new(b[0] - a[0], b[1] - a[1], 0)
+    raise ArgumentError, 'line_mm points must be at least 1 mm apart.' if run.length < 1
+    raise ArgumentError, 'look must be left or right.' unless %w[left right].include?(look)
+
+    left = Geom::Vector3d.new(-run.y, run.x, 0).normalize
+    # A section plane keeps what lies on the side its normal points to.
+    [Geom::Point3d.new(a[0].mm, a[1].mm, 0), look == 'left' ? left : left.reverse, run.normalize]
+  end
+
+  # panel_cut: the id of a line in the 2D plan panel, whose button the user has just pressed. No second question then.
+  def self.create_section(model, request, panel_cut: nil)
     raise 'The active model changed. Call model_info again.' if request['model_token'] != model_token(model)
 
     ensure_root_editing_context(model)
@@ -766,67 +781,66 @@ module AISketchBridge
       raise ArgumentError, 'line_mm must hold two points.' unless line.is_a?(Array) && line.size == 2
 
       a, b = line.map { |p| validate_xy(p, 'line_mm point') }
-      run = Geom::Vector3d.new(b[0] - a[0], b[1] - a[1], 0)
-      raise ArgumentError, 'line_mm points must be at least 1 mm apart.' if run.length < 1
-
       look = request['look'] || 'left'
-      raise ArgumentError, 'look must be left or right.' unless %w[left right].include?(look)
-
-      left = Geom::Vector3d.new(-run.y, run.x, 0).normalize
-      # A section plane keeps what lies on the side its normal points to.
-      normal = look == 'left' ? left : left.reverse
-      origin = Geom::Point3d.new(a[0].mm, a[1].mm, 0)
-      crop = section_crop(request['crop_mm'], origin, run.normalize, Z_AXIS)
+      origin, normal, along = section_line(a, b, look)
+      crop = section_crop(request['crop_mm'], origin, along, Z_AXIS)
       summary = "section along (#{a.join(', ')}) → (#{b.join(', ')}), looking #{look}"
     end
     hide = validate_tags(model, request['hide_tags'])
     faces = request.key?('faces') ? request['faces'] == true : true
     fill = section_fill_of(request)
     pen = section_pen(request)
-    extra = validate_extra_scenes(model, request['extra_scenes'], name)
+    raise ArgumentError, 'scene must be true or false.' unless [nil, true, false].include?(request['scene'])
 
-    raise 'User declined in SketchUp.' unless confirm_edit("Create section '#{name}' (#{summary}) and #{extra.empty? ? 'a scene' : "#{extra.size + 1} scenes"} in #{model.title.empty? ? 'Untitled' : model.title}?")
+    extra = validate_extra_scenes(model, request['extra_scenes'], name)
+    scene = request['scene'] == true || extra.any?
+
+    raise 'User declined in SketchUp.' unless panel_cut || confirm_edit("Create section '#{name}' (#{summary})#{" and #{extra.size + 1} scene(s)" if scene} in #{model.title.empty? ? 'Untitled' : model.title}?")
     check_deadline(request)
 
+    # One step without scenes: SketchUp 2025 keeps a scene when a step is undone, and can no longer save the file when that
+    # scene shows a section plane or a style that Undo took away. So scenes are made only when asked for, after the step.
     model.start_operation('Create Section', true)
     begin
       sp = model.entities.add_section_plane([origin, normal])
       sp.name = name
       sp.symbol = name[0, 3] if sp.respond_to?(:symbol=)
       sp.set_attribute(SECTION_DICT, 'section_kind', kind)
+      sp.set_attribute(SECTION_DICT, 'panel_cut', panel_cut) if panel_cut
       sp.set_attribute(SECTION_DICT, 'hide_tags', hide.map(&:name))
       sp.set_attribute(SECTION_DICT, 'fill', fill)
       sp.set_attribute(SECTION_DICT, 'crop', JSON.generate(crop)) if crop
+      sp.set_attribute(SECTION_DICT, 'scene', name)
+      sp.set_attribute(SECTION_DICT, 'scene_tags', extra.flat_map { |x| x[:hide].map(&:name) }.uniq) unless extra.empty?
       store_section_pen(sp, pen)
       layer = section_tag(model, name)
-      sp.set_attribute(SECTION_DICT, 'scene_tags', extra.flat_map { |x| x[:hide].map(&:name) }.uniq) unless extra.empty?
       result = faces ? build_section_faces(model, sp, layer, hide, fill) : {}
       sp.activate
-      view = model.active_view
-      if crop
-        view.camera = crop_camera(crop, origin, normal, view.vpwidth.to_f / [view.vpheight, 1].max)
-      else
-        view.camera = section_camera(model, kind, origin, normal)
-        view.zoom_extents
-        view.zoom(0.9)
-      end
-      result.merge!(use_cut_style(model, result['cut_line_mm'])) if faces
-      page = add_section_scene(model, name, layer, hide)
-      sp.set_attribute(SECTION_DICT, 'scene', name)
-      own = [page] + extra.map { |s| add_section_scene(model, s[:name], layer, hide | s[:hide]) }
-      model.pages.each { |p| p.set_visibility(layer, false) unless own.include?(p) }
-      model.pages.selected_page = page if own.size > 1
+      # First: on the scene on screen this switches the tag off in the view as well.
+      model.pages.each { |p| p.set_visibility(layer, false) }
+      hide.each { |l| l.visible = false }
+      model.layers.each { |l| l.visible = l == layer if l.name.start_with?(SECTION_TAG_PREFIX) }
       model.commit_operation
     rescue StandardError
       model.abort_operation
       raise
     end
+    view = model.active_view
+    if crop
+      view.camera = crop_camera(crop, origin, normal, view.vpwidth.to_f / [view.vpheight, 1].max)
+    else
+      view.camera = section_camera(model, kind, origin, normal)
+      view.zoom_extents
+      view.zoom(0.9)
+    end
+    result.merge!(use_cut_style(model, result['cut_line_mm'])) if faces
+    own = scene ? section_scenes(model, sp, name, layer, hide, extra) : []
     if crop
       size = (0..1).map { |i| crop['max'][i] - crop['min'][i] }
       result['crop_size_mm'] = size
       result['paper_size_mm'] = size.map { |n| (n / pen[:scale]).round(1) } if pen[:scale]
     end
-    { 'section_id' => sp.persistent_id.to_s, 'scene' => page.name, 'scenes' => own.map(&:name), 'faces_tag' => layer.name }.merge(result)
+    { 'section_id' => sp.persistent_id.to_s, 'scene' => own.first&.name, 'scenes' => own.map(&:name), 'faces_tag' => layer.name }.merge(result)
   end
 
   def self.update_section(model, request)
@@ -862,6 +876,7 @@ module AISketchBridge
       model.abort_operation
       raise
     end
+    result.merge!(cut_look(model, sp, result['cut_line_mm']))
     { 'section_id' => sp.persistent_id.to_s }.merge(result)
   end
 
@@ -894,17 +909,58 @@ module AISketchBridge
     hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| model.layers[n] }.compact
     sp.set_attribute(SECTION_DICT, 'fill', fill)
     result = build_section_faces(model, sp, layer, hidden, fill)
-    # Only the scene on screen can take a style, and only when it is this section's own.
-    page = model.pages.selected_page
-    if active && (page.nil? || page.name == sp.get_attribute(SECTION_DICT, 'scene'))
-      look = use_cut_style(model, result['cut_line_mm'])
-      page.update(PAGE_USE_RENDERING_OPTIONS) if look['style'] && page
-      result.merge!(look)
-    end
     model.pages.each { |p| p.set_visibility(layer, show_in.include?(p.name)) } if show_in
     result['faces_tag'] = layer.name
     result['shown_in_scenes'] = show_in if show_in
     result
+  end
+
+  # The style of a rebuilt section. Call it after the operation: a scene must not hold a style that Undo can take away.
+  # Only the scene on screen can take a style, and only when it is this section's own.
+  def self.cut_look(model, sp, outlined)
+    page = model.pages.selected_page
+    return {} unless model.entities.active_section_plane == sp && (page.nil? || page.name == sp.get_attribute(SECTION_DICT, 'scene'))
+
+    look = use_cut_style(model, outlined)
+    page.update(PAGE_USE_RENDERING_OPTIONS) if look['style'] && page
+    look
+  end
+
+  # Scenes of the section now on screen. Call it outside of any operation.
+  def self.section_scenes(model, sp, name, layer, hide, extra = [])
+    page = add_section_scene(model, name, layer, hide)
+    own = [page] + extra.map { |x| add_section_scene(model, x[:name], layer, hide | x[:hide]) }
+    model.pages.selected_page = page if own.size > 1
+    watch_section(model, sp, own)
+    own
+  end
+
+  # Says so when Undo takes away a section that a scene still shows. Nothing is repaired: erasing that scene ends SketchUp 2025.
+  class SectionWatcher < (defined?(Sketchup::ModelObserver) ? Sketchup::ModelObserver : Object)
+    def onTransactionUndo(model)
+      UI.start_timer(0, false) { AISketchBridge.section_undone(model) }
+    end
+  end
+
+  def self.watch_section(model, sp, pages)
+    @section_scenes ||= {}
+    @section_scenes[[model.object_id, sp.persistent_id]] = pages.map(&:name)
+    return if @section_watch && @section_watch[0] == model
+
+    @section_watch[0].remove_observer(@section_watch[1]) if @section_watch && @section_watch[0].valid?
+    @section_watch = [model, SectionWatcher.new]
+    model.add_observer(@section_watch[1])
+  end
+
+  def self.section_undone(model)
+    return unless model.valid? && @section_scenes
+
+    here = model.entities.grep(Sketchup::SectionPlane).map(&:persistent_id)
+    lost = @section_scenes.select { |(id, pid), names| id == model.object_id && !here.include?(pid) && names.any? { |n| model.pages[n] } }
+    return if lost.empty?
+
+    lost.each_key { |k| @section_scenes.delete(k) }
+    UI.messagebox("Ctrl+Z đã bỏ section mà scene #{lost.values.flatten.first(3).join(', ')} đang dùng. SketchUp 2025 có thể không lưu được file này nữa, hoặc tự tắt khi lưu. Bản đã lưu trước đó vẫn còn nguyên: nên đóng file, không lưu, rồi mở lại bản đó.")
   end
 
   # Section planes placed inside groups or components: their cut cannot be hatched here.

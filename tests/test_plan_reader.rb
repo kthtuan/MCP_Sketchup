@@ -5,6 +5,7 @@
 require 'json'
 require_relative '../ai_sketch_bridge/drawing'
 require_relative '../ai_sketch_bridge/plan_reader'
+require_relative '../ai_sketch_bridge/sheet_plans'
 
 R = AISketchBridge::PlanReader
 $failures = 0
@@ -343,6 +344,17 @@ check('wall runs on through a column', r['parts'].any? { |p| p['type'] == 'wall'
 check('columns found', r['counts']['column'] == 2, r['counts'].inspect)
 check('break without a door is asked about, not filled', r['check'].any? { |c| c.include?('Break of 1000 mm') }, r['check'].inspect)
 check('door hard against the crossing wall', rects(r, 'door').any? { |b| close?(b, [7100, 8000, 3050, 3150]) || close?(b[0, 2], [7100, 8000]) }, r['parts'].inspect)
+
+# A double door 200 mm from the walls beside it: its open leaves stand as far from them as a wall is thick.
+s = Sheet.new
+[[0, 0, 200, 5000], [3400, 0, 3600, 5000], [200, 4800, 3400, 5000], [200, 0, 400, 200], [3200, 0, 3400, 200]].each { |a, b, c, d| s.poly('TUONG', [[a, b], [c, b], [c, d], [a, d]]) }
+s.line('TUONG', 400, 200, 400, 1600)
+s.line('TUONG', 3200, 200, 3200, 1600)
+s.arc('CUA', 400, 200, 1400, 0, 90)
+s.arc('CUA', 3200, 200, 1400, 90, 180)
+r = R.recognise(s.doc)
+check('open leaves are no walls', r['counts'].values_at('wall', 'door') == [4, 1] || r['counts'].values_at('wall', 'door') == [5, 1], r['parts'].inspect)
+check('the double door is found at its size', rects(r, 'door').any? { |b| close?(b[0, 2], [400, 3200]) }, r['parts'].inspect)
 
 s = Sheet.new
 s.line('TUONG', 0, 0, 5000, 0)

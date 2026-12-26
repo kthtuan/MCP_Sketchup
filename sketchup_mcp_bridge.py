@@ -548,12 +548,13 @@ def read_drawing(
     layer_roles: dict[str, list[str]] | None = None,
     storey: int | None = None,
 ) -> dict:
-    """Read an ASCII DXF drawing on this computer (read-only; save DWG as DXF first).
+    """Read a DXF (ASCII) or DWG drawing on this computer (read-only; a DWG comes without its texts and
+    dimensions, so prefer a DXF when there is one).
 
     mode "recognize" is the first step for a floor plan: it finds walls, doors, windows, columns and
     room names by itself and returns them as a draft in mm, with a list of everything to check with the
     user (layer_roles {"wall": [layer, ...], "door", "window", "column", "ignore"} names the layers when
-    they are unclear, region picks one plan of a sheet, storey numbers the floor, origin_mm is the point of this plan that lies above the origin of storey 1, so that the storeys line up).
+    they are unclear, a file with the plans of several floors is answered with that list first: each plan with its title, the storeys it seems to be, its region and the origin_mm that lays it over the others; region picks one plan of a sheet, storey numbers the floor, origin_mm is the point of this plan that lies above the origin of storey 1, so that the storeys line up).
     mode "summary" lists units, extents, layers with entity counts, blocks with sizes and
     title/attribute texts with positions. mode "extract" returns lines, polylines, circles, arcs,
     texts, dimensions (measured value_mm), block inserts (bbox_mm, attributes) and hatches inside
@@ -563,9 +564,9 @@ def read_drawing(
     when layer names are unclear.
     """
     if not isinstance(path, str) or not path.strip() or len(path) > 1024:
-        raise ValueError("Provide path: the full path of a .dxf file.")
-    if not path.strip().lower().endswith(".dxf"):
-        raise ValueError("Only .dxf files can be read. Save DWG files as DXF first.")
+        raise ValueError("Provide path: the full path of a .dxf or .dwg file.")
+    if not path.strip().lower().endswith((".dxf", ".dwg")):
+        raise ValueError("Only .dxf and .dwg files can be read.")
     payload: dict = {"path": path, "mode": mode}
     for key, value in (("region", region), ("origin_mm", origin_mm), ("layers", layers),
                        ("types", types), ("expand_blocks", expand_blocks), ("limit", limit),
@@ -678,6 +679,23 @@ class PlanGrid(BaseModel):
     at: float
 
 
+class PlanRegion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    min_mm: tuple[float, float]
+    max_mm: tuple[float, float]
+
+
+class PlanUnderlay(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    storey: int = Field(ge=1, le=60)
+    path: str = Field(min_length=1, max_length=1024)
+    page: int | None = Field(default=None, ge=1, le=2000)
+    print_scale: float | None = Field(default=None, gt=0)
+    origin_mm: tuple[float, float] | None = None
+    region_mm: PlanRegion | None = None
+    scaled_by: float | None = Field(default=None, gt=0)
+
+
 @mcp.tool()
 def read_plan2d() -> dict:
     """Read the drawing of the 2D plan panel (Extensions > AI Sketch Bridge > 2D Plan) as the user sees it now: plan holds storeys (base_mm, top_mm), grids (grid lines), types (element types with their sizes) and parts (walls, columns, beams, slabs, doors and windows in plan, in mm); null when nothing is drawn yet. changed_in_3d names parts the user changed by hand in the model since they were built. underlays are the drawings the user put under a storey: give read_drawing a .dxf path with its origin_mm and the result lies in the same place as the plan. proposal tells whether the user accepted or declined the last edit_plan2d. Read-only."""
@@ -689,21 +707,22 @@ def edit_plan2d(
     model_token: str,
     storeys: list[StoreyHeights] | None = Field(default=None, min_length=1, max_length=60),
     grids: list[PlanGrid] | None = Field(default=None, min_length=1, max_length=200),
+    underlays: list[PlanUnderlay] | None = Field(default=None, min_length=1, max_length=60),
     add: list[NewPlanPart] | None = Field(default=None, min_length=1, max_length=400),
     change: list[PlanPart] | None = Field(default=None, min_length=1, max_length=400),
     remove: list[str] | None = Field(default=None, min_length=1, max_length=400),
     note: str | None = Field(default=None, max_length=400),
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Change the drawing of the 2D plan panel, which the user draws in as well, so both of you work on one plan and SketchUp follows it. The changes show dashed in the panel until the user takes them; with auto-approve on they are drawn at once. Use this instead of create_walls when read_plan2d returns a plan. add takes new parts with the same fields as create_walls (types wall, column, beam, slab, door, window), change takes an id with only the fields that change, remove takes ids of parts or grid lines; a wall takes its doors with it. storeys and grids add new ones or replace those with the same number or id. A door or window needs in, its ends along the wall and height_mm, a window base_mm too. Walls that meet should touch, not cross: end one at the face of the other. Beams and slabs of a storey carry its floor. note tells the user in one or two sentences what changes. Do not guess sizes the user has not given."""
+    """Change the drawing of the 2D plan panel, which the user draws in as well, so both of you work on one plan and SketchUp follows it. The changes show dashed in the panel until the user takes them; with auto-approve on they are drawn at once. Use this instead of create_walls when read_plan2d returns a plan. add takes new parts with the same fields as create_walls (types wall, column, beam, slab, door, window), change takes an id with only the fields that change, remove takes ids of parts or grid lines; a wall takes its doors with it. storeys and grids add new ones or replace those with the same number or id. underlays puts a drawing file under a storey for the user to see and draw over: path, page of a PDF with its print_scale (100 for 1:100), or for a DXF or DWG the origin_mm, region_mm and scaled_by of that plan from read_drawing recognize. A door or window needs in, its ends along the wall and height_mm, a window base_mm too. Walls that meet should touch, not cross: end one at the face of the other. Beams and slabs of a storey carry its floor. note tells the user in one or two sentences what changes. Do not guess sizes the user has not given."""
     payload: dict = {"model_token": model_token}
-    for key, items in {"storeys": storeys, "grids": grids, "add": add, "change": change}.items():
+    for key, items in {"storeys": storeys, "grids": grids, "underlays": underlays, "add": add, "change": change}.items():
         if items is not None:
             payload[key] = [m.model_dump(mode="json", exclude_none=True, by_alias=True) for m in items]
     if remove is not None:
         payload["remove"] = remove
     if len(payload) == 1:
-        raise ValueError("Give at least one of storeys, grids, add, change, remove.")
+        raise ValueError("Give at least one of storeys, grids, underlays, add, change, remove.")
     if note is not None:
         payload["note"] = note
     return exchange("edit_plan2d", 45, request_id=request_id, **payload)
@@ -1148,10 +1167,11 @@ def create_section(
     crop_mm: list[tuple[float, float]] | None = None,
     scale: float | None = Field(default=None, ge=1, le=2000),
     cut_line_mm: float | None = Field(default=None, ge=0, le=2),
+    scene: bool = False,
     extra_scenes: list[dict] | None = None,
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Create a named section plane and a scene for it in one undoable step: kind "plan" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind "section" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name> shown only in that scene. hide_tags are hidden in the scene. fill: "hatch" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; "material" uses the flat material colour; "white" or "black" fill every cut. The fill is remembered on the section plane. crop_mm makes a detail (an excerpt): two corners of the area to show, [x, y] in a plan, [distance along line_mm, height] in a section; the scene frames it and only parts in it get cut faces. scale is the print scale (75 for 1/75): it draws the cut outline as real black bands cut_line_mm wide on paper (default 0.3, thinner on thin layers, 0 for none), hides joints between parts of one material, and sizes the hatch for that scale. extra_scenes adds scenes on the same cut that hide more tags (layout, dimensions, doors, tiling)."""
+    """Create a named section plane: kind "plan" cuts horizontally at elevation_mm + cut_height_mm (default 1200) and looks down; kind "section" cuts vertically along line_mm (two plan points) and looks to its left or right. By default it also builds cut faces: one group per material with the material named like the m_* tag of each solid (the office template's hatch material), on a tag SF-<name>. hide_tags are hidden and left out of the cut. One Undo takes the section away. scene: true also makes a scene of the same name; ask for it only when the drawing set (LayOut) needs it, and tell the user to delete such a section with Delete, not Undo: SketchUp 2025 may no longer save a file whose scene lost its section to Undo. fill: "hatch" (default) draws CAD hatch patterns per material (ANSI31 brick, concrete with aggregate, cross-hatch block, dots for plaster, zigzag insulation, timber grain, steel, earth, stone, glass) on a light tint of the material colour; "material" uses the flat material colour; "white" or "black" fill every cut. The fill is remembered on the section plane. crop_mm makes a detail (an excerpt): two corners of the area to show, [x, y] in a plan, [distance along line_mm, height] in a section; the view frames it and only parts in it get cut faces. scale is the print scale (75 for 1/75): it draws the cut outline as real black bands cut_line_mm wide on paper (default 0.3, thinner on thin layers, 0 for none), hides joints between parts of one material, and sizes the hatch for that scale. extra_scenes makes that scene plus more on the same cut that hide more tags (layout, dimensions, doors, tiling)."""
     payload: dict = {"model_token": model_token, "name": name, "kind": kind, "faces": faces}
     for key, value in (("elevation_mm", elevation_mm), ("cut_height_mm", cut_height_mm), ("look", look),
                        ("scale", scale), ("cut_line_mm", cut_line_mm)):
@@ -1165,6 +1185,8 @@ def create_section(
         if len(crop_mm) != 2:
             raise ValueError("crop_mm needs exactly two corner points.")
         payload["crop_mm"] = [list(p) for p in crop_mm]
+    if scene:
+        payload["scene"] = True
     if extra_scenes is not None:
         if len(extra_scenes) > 12:
             raise ValueError("extra_scenes takes at most 12 scenes.")

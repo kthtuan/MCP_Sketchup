@@ -201,11 +201,12 @@ module AISketchBridge
         rows = PlanCheck.stored(model).select { |e| e['house'] == HOUSE }
         out = { 'plan' => doc && doc.slice('storeys', 'grids', 'types', 'parts'), 'group' => HOUSE, 'panel_open' => visible? }
         # origin_mm places what read_drawing finds in a DXF on the same spot as the panel does.
-        under = ((doc && doc['under']) || []).map { |u| u.slice('storey', 'path', 'page').merge('origin_mm' => [-u['x'], -u['y']], 'scaled_by' => u['mm']) }
+        under = ((doc && doc['under']) || []).map { |u| u.slice('storey', 'path', 'page', 'title').merge('origin_mm' => [-u['x'], -u['y']], 'scaled_by' => u['mm']) }
         out['underlays'] = under if under.any?
+        out['section_lines'] = doc['cuts'] if doc && doc['cuts'].is_a?(Array) && doc['cuts'].any?
         by_hand = changed_by_hand(model, rows)
         out['changed_in_3d'] = by_hand if by_hand.any?
-        out['proposal'] = @proposal.slice('status', 'note', 'added', 'changed', 'removed') if @proposal && @proposal['model'] == model.object_id
+        out['proposal'] = @proposal.slice('status', 'note', 'added', 'changed', 'removed', 'underlays') if @proposal && @proposal['model'] == model.object_id
         out['next_step'] = doc ? 'edit_plan2d changes it by id. Sizes are mm; a beam or slab of a storey carries the floor of that storey.' : 'There is no drawing yet. edit_plan2d starts one: send storeys and add.'
         out
       end
@@ -215,6 +216,7 @@ module AISketchBridge
         raise ArgumentError, 'The 2D plan panel belongs to another open file. Ask the user to close it first.' if visible? && @model != model
 
         ops = request.slice(*PlanEdit::KEYS)
+        Array(ops['underlays']).each { |u| Underlay.path_of(u['path']) if u.is_a?(Hash) && !Underlay.elsewhere?(u['path']) }
         doc, did = PlanEdit.merge(current(model), ops)
         check(doc)
         @proposal = nil
@@ -241,6 +243,7 @@ module AISketchBridge
         return @dialog.bring_to_front if visible?
 
         @doc = nil
+        @before_cut = nil
         @kept = []
         @dialog = UI::HtmlDialog.new(dialog_title: TITLE, preferences_key: 'AISketchBridge_Plan2d', scrollable: false, resizable: true,
                                      width: 1100, height: 760, min_width: 640, min_height: 420, style: UI::HtmlDialog::STYLE_DIALOG)
@@ -253,6 +256,12 @@ module AISketchBridge
         @dialog.add_action_callback('pick_under') { |_c| guard { pick_under } }
         @dialog.add_action_callback('load_under') { |_c, path, page, asked| guard { load_under(path, page.to_i, asked) } }
         @dialog.add_action_callback('read_under') { |_c, json| guard { read_under(JSON.parse(json)) } }
+        @dialog.add_action_callback('find_plans') { |_c, path| guard { find_plans(path, true) } }
+        @dialog.add_action_callback('lay_out') { |_c, json| guard { lay_out(JSON.parse(json)) } }
+        @dialog.add_action_callback('cut') { |_c, json| guard { cut(JSON.parse(json)) } }
+        @dialog.add_action_callback('cut_scene') { |_c, id| guard { cut_scene(id) } }
+        @dialog.add_action_callback('drop_cut') { |_c, id| guard { drop_cut(id) } }
+        @dialog.add_action_callback('uncut') { |_c| guard { uncut } }
         @dialog.add_action_callback('load_types') { |_c, json| guard { load_types(JSON.parse(json)) } }
         @dialog.set_on_closed { keep_drawing }
         @dialog.set_file(File.join(EXTENSION_ROOT, 'ui', 'plan.html'))
@@ -273,7 +282,7 @@ module AISketchBridge
       end
 
       def before_save(model)
-        return unless @doc && model == @model
+        return unless @doc && model == @model && @doc != stored(model, KEY)
 
         # Part of the step before it, so Undo is not spent on something that does not show.
         # The drawing stays here as well, in case that step is undone.
@@ -303,7 +312,7 @@ module AISketchBridge
       def push_proposal
         return unless @proposal && @proposal['status'] == 'waiting' && @proposal['model'] == @model.object_id
 
-        js('propose', @proposal.slice('title', 'note', 'doc', 'added', 'changed', 'removed'))
+        js('propose', @proposal.slice('title', 'note', 'doc', 'added', 'changed', 'removed', 'underlays'))
       end
 
       # Merged again with what the user has drawn since the AI sent it.
@@ -336,6 +345,24 @@ module AISketchBridge
         path = path.tr('\\', '/')
         Sketchup.write_default('AISketchBridge', UNDER_PREF, File.dirname(path))
         send_under(path, 1, true)
+        find_plans(path, false) if Underlay::LINES.include?(File.extname(path).downcase)
+      end
+
+      # A file with the plans of several floors: the panel lists them. asked: the user wants to see the list again.
+      def find_plans(path, asked)
+        list = Underlay.plan_list(@model, path)
+        return js('plansFound', list.merge('path' => path)) if list['plans'].size > 1
+
+        js('told', { 'text' => 'File này chỉ có một mặt bằng.' }) if asked
+      rescue ArgumentError => e
+        raise if asked
+
+        js('told', { 'text' => e.message }) if e.message.include?('quá nhiều nét')
+      end
+
+      def lay_out(request)
+        same_model?
+        js('plansPlaced', { 'path' => request['path'], 'list' => Underlay.lay_out(@model, request['path'], request['floors'], request['parts']) })
       end
 
       # asked: the user pressed the button for a file on another computer.
@@ -360,10 +387,24 @@ module AISketchBridge
       def read_under(request)
         same_model?
         doc = request['doc']
-        item = (doc['under'] || []).find { |u| u['storey'] == request['storey'] }
-        raise ArgumentError, 'Tầng này chưa có bản vẽ lót.' unless item
+        items = (doc['under'] || []).select { |u| request['storeys'].include?(u['storey']) }
+        raise ArgumentError, 'Tầng này chưa có bản vẽ lót.' if items.empty?
 
-        add, unclear = Underlay.walls(@model, item, doc, request['region'], request['sizes'])
+        add = []
+        unclear = []
+        failed = {}
+        items.sort_by { |u| u['storey'] }.each do |item|
+          more, notes = Underlay.walls(@model, item, doc.merge('parts' => doc['parts'] + add), request['region'], request['sizes'])
+          add += more
+          unclear += notes.map { |t| items.size > 1 ? "Tầng #{item['storey']}: #{t}" : t }
+        rescue ArgumentError => e
+          raise if items.size == 1
+
+          failed[item['storey']] = e.message
+        end
+        raise ArgumentError, failed.map { |n, why| "Tầng #{n}: #{why}" }.join(' ') if add.empty?
+
+        unclear = failed.map { |n, why| "Tầng #{n} chưa đọc được: #{why}" } + unclear
         left_out = []
         begin
           merged, did = PlanEdit.merge(doc, { 'add' => add })
@@ -463,6 +504,138 @@ module AISketchBridge
         return "Cần xem lại: #{said(result[:notes].first(2).join(' '))}" if result[:notes].any?
 
         result[:kept].any? ? "Giữ nguyên #{result[:kept].first(5).join(', ')} đã sửa tay trong 3D. Bấm Dựng 3D để chọn lại." : ''
+      end
+
+      # ---- section lines
+      # A line of the panel becomes a section plane with hatched faces; pressed again it moves there. Its scene is a button of its own.
+      def cut(line)
+        same_model?
+        house = @model.entities.grep(Sketchup::Group).find { |g| g.name == HOUSE }
+        raise ArgumentError, 'Chưa có 3D để cắt. Bấm Dựng 3D trước.' unless house
+
+        AISketchBridge.ensure_root_editing_context(@model)
+        # The house may have been moved or turned in SketchUp.
+        a, b = line.values_at('a', 'b').map { |p| Geom::Point3d.new(p[0].mm, p[1].mm, 0).transform(house.transformation).to_a.first(2).map { |v| v * 25.4 } }
+        planes = @model.entities.grep(Sketchup::SectionPlane)
+        old = planes.find { |s| s.get_attribute(SECTION_DICT, 'panel_cut') == line['id'] }
+        name = "Mặt cắt #{line['name']}-#{line['name']}"
+        page = cut_page(line['id'], old)
+        raise ArgumentError, "Trong file đã có section hoặc scene khác tên #{name}. Đổi tên đường cắt này." if planes.any? { |s| s != old && s.name == name } || (@model.pages[name] && (old.nil? || @model.pages[name] != page))
+
+        @before_cut ||= { camera: copy_of(@model.active_view.camera), style: @model.styles.selected_style }
+        result = old ? move_cut(old, page, a, b, line['look'], name) : AISketchBridge.create_section(@model, { 'model_token' => AISketchBridge.model_token(@model), 'deadline' => Time.now.to_f + 60, 'name' => name, 'kind' => 'section', 'line_mm' => [a, b], 'look' => line['look'] }, panel_cut: line['id'])
+        (@cut_pages ||= {})[[@model.object_id, line['id']]] = @model.pages[name]
+        text = result['empty_cut'] ? "#{name} không cắt qua khối nào." : "Đã cắt #{name}.#{' Scene cùng tên đã cập nhật.' if @model.pages[name]}"
+        text += " #{result['open_parts_skipped']} khối hở không tô hatch được." if result['open_parts_skipped'].to_i.positive?
+        js('told', { 'text' => text, 'bad' => result['empty_cut'] == true })
+      end
+
+      # The scene of a section line. Undo gives a section its old name back, not its scene, so the scene is kept in mind.
+      def cut_page(id, plane)
+        known = (@cut_pages || {})[[@model.object_id, id]]
+        known = nil unless known && known.valid? && @model.pages.include?(known)
+        known || (plane && @model.pages[plane.get_attribute(SECTION_DICT, 'scene').to_s])
+      end
+
+      def move_cut(plane, page, a, b, look, name)
+        origin, normal, = AISketchBridge.section_line(a, b, look)
+        @model.start_operation('Move Section', true)
+        begin
+          plane.set_plane([origin, normal])
+          plane.name = name
+          plane.set_attribute(SECTION_DICT, 'scene', name)
+          faces = @model.entities.grep(Sketchup::Group).find { |g| g.get_attribute(SECTION_DICT, 'section_faces') == plane.persistent_id.to_s }
+          tag = "#{SECTION_TAG_PREFIX}#{name}"[0, 64]
+          faces.layer.name = tag if faces && faces.layer.name.start_with?(SECTION_TAG_PREFIX) && @model.layers[tag].nil?
+          plane.activate
+          result = AISketchBridge.rebuild_section(@model, plane, AISketchBridge.section_fill_of({}, plane))
+          cut_tags.each { |l| l.visible = l.name == result['faces_tag'] }
+          @model.commit_operation
+        rescue StandardError
+          @model.abort_operation
+          raise
+        end
+        # Outside of the step: a scene must not hold what Undo can take away.
+        AISketchBridge.use_cut_style(@model, result['cut_line_mm'])
+        view = @model.active_view
+        view.camera = AISketchBridge.section_camera(@model, 'section', origin, normal)
+        view.zoom_extents
+        view.zoom(0.9)
+        if page
+          page.name = name if page.name != name
+          page.update(PAGE_USE_CAMERA | PAGE_USE_SECTION_PLANES)
+          AISketchBridge.watch_section(@model, plane, [page])
+        end
+        result
+      end
+
+      # A scene for LayOut, once the section stays. Only for the section on screen: the scene takes the view as it is.
+      def cut_scene(id)
+        same_model?
+        plane = section_of(id)
+        raise ArgumentError, 'Bấm Cắt trong SketchUp trước, rồi tạo scene.' unless plane && @model.entities.active_section_plane == plane
+
+        name = plane.name
+        if cut_page(id, plane)
+          js('told', { 'text' => "#{name} đã có scene. Bấm Cắt trong SketchUp để cập nhật." })
+          return
+        end
+        faces = @model.entities.grep(Sketchup::Group).find { |g| g.get_attribute(SECTION_DICT, 'section_faces') == plane.persistent_id.to_s }
+        layer = faces ? faces.layer : AISketchBridge.section_tag(@model, name)
+        (@cut_pages ||= {})[[@model.object_id, id]] = AISketchBridge.section_scenes(@model, plane, name, layer, []).first
+        js('told', { 'text' => "Đã tạo scene #{name}. Từ đây đừng Ctrl+Z lùi qua lúc cắt." })
+      end
+
+      def section_of(id)
+        @model.entities.grep(Sketchup::SectionPlane).find { |s| s.get_attribute(SECTION_DICT, 'panel_cut') == id }
+      end
+
+      # Back to the whole house, as it looked before the first cut. Section planes and scenes stay.
+      def uncut
+        same_model?
+        @model.start_operation('Hide Section', true)
+        @model.entities.active_section_plane = nil
+        cut_tags.each { |l| l.visible = false }
+        if @before_cut
+          @model.styles.selected_style = @before_cut[:style] if @before_cut[:style] && @model.styles.include?(@before_cut[:style])
+          @model.active_view.camera = @before_cut[:camera]
+        end
+        @model.commit_operation
+        @before_cut = nil
+      end
+
+      # Takes the section of a line away for good: plane, hatch, scene and tag.
+      def drop_cut(id)
+        same_model?
+        plane = section_of(id)
+        raise ArgumentError, 'Đường này chưa có section trong SketchUp.' unless plane
+
+        page = cut_page(id, plane)
+        uncut if @model.entities.active_section_plane == plane
+        @model.start_operation('Delete Section', true)
+        begin
+          faces = @model.entities.grep(Sketchup::Group).find { |g| g.get_attribute(SECTION_DICT, 'section_faces') == plane.persistent_id.to_s }
+          tag = faces&.layer
+          AISketchBridge.erase_section_faces(@model, plane)
+          plane.erase!
+          @model.pages.erase(page) if page
+          @model.layers.remove(tag) if tag && tag.name.start_with?(SECTION_TAG_PREFIX)
+          @model.commit_operation
+        rescue StandardError
+          @model.abort_operation
+          raise
+        end
+        js('told', { 'text' => 'Đã xóa section. Đường cắt vẫn còn trên bảng.' })
+      end
+
+      def cut_tags
+        @model.layers.select { |l| l.name.start_with?(SECTION_TAG_PREFIX) }
+      end
+
+      def copy_of(camera)
+        copy = Sketchup::Camera.new(camera.eye, camera.target, camera.up, camera.perspective?)
+        camera.perspective? ? copy.fov = camera.fov : copy.height = camera.height
+        copy
       end
 
       # Undo and Redo in SketchUp take the drawing of that moment back into the panel.

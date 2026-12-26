@@ -25,7 +25,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials scene curves geometry extrusions wall_openings structure_fit create_walls plan_check plan_edit plan2d drawing plan_reader underlay tags clashes hatch sections approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials scene curves geometry extrusions wall_openings structure_fit create_walls plan_check plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes hatch sections approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -107,7 +107,7 @@ module AISketchBridgeGate
 
       # 6. A section through the arched wall.
       sec = b.create_section(model, t.merge('name' => 'Gate Section', 'kind' => 'section', 'line_mm' => [[1500, -500], [1500, 3500]], 'look' => 'left'))
-      check.call('section: created', !sec.nil? && !sec.key?('error'), sec && sec.keys.first(6))
+      check.call('section: created without a scene', !sec.nil? && !sec.key?('error') && sec['scenes'] == [] && model.pages['Gate Section'].nil?, sec && sec.keys.first(6))
       detail = b.create_section(model, t.merge('name' => 'Gate Detail', 'kind' => 'section', 'line_mm' => [[1500, -500], [1500, 3500]], 'look' => 'left',
                                                'crop_mm' => [[0, 0], [1500, 1000]], 'scale' => 20, 'extra_scenes' => [{ 'name' => 'Gate Detail 2' }]))
       check.call('section detail: outline drawn, two scenes', detail['cut_line_mm'] == 0.3 && detail['scenes'].size == 2 && detail['paper_size_mm'] == [75.0, 50.0], detail)
