@@ -209,6 +209,18 @@ module AISketchBridgeGate
       check.call('2D plan: a new column stays out of the copies', p2.build(model, doc, 'live')[:drawn] == 1 && ups.all? { |g| walls_in.call(g) == was } && find.call('Gate_PC1').size == 1)
       ups.each(&:erase!)
 
+      doc['storeys'][0].update('floors' => 4, 'pitch_mm' => 3120)
+      2.times { p2.repeat(model, doc, 1) }
+      copies = level.parent.entities.grep(Sketchup::Group).select { |g| g.get_attribute(b::PlanCheck::DICT, 'copy_of') == 1 }
+      check.call('2D plan: a typical storey is copied up once, however often it is asked', copies.map { |g| ((g.bounds.min.z - level.bounds.min.z) * 25.4).round }.sort == [3120, 6240, 9360], copies.size)
+      check.call('2D plan: and its copies are not taken for the drawing', p2.build(model, doc).values_at(:drawn, :erased) == [0, 0])
+      doc['storeys'][0].update('base_mm' => 500, 'top_mm' => 3700, 'pitch_mm' => 3320)
+      p2.build(model, doc, 'live')
+      level = p2.level_of(model, doc, 1)
+      copies = p2.copies_of(level.parent.entities, 1)
+      check.call('2D plan: copies follow when the storey gets another height', copies.map { |g| ((g.bounds.min.z - level.bounds.min.z) * 25.4).round }.sort == [3320, 6640, 9960], copies.size)
+      copies.each(&:erase!)
+
       # 10. No sample runs into another.
       cl = b.check_clashes(model, t)
       check.call('no clashes between samples', cl['clash_count'].zero?, cl['clashes']&.map { |c| [c['a']['path'], c['b']['path']] })

@@ -95,12 +95,12 @@ module AISketchBridge
 
         groups = plan_groups(walls)
         if groups.size > 1 && !request['region']
-          # A DWG comes without its texts. The order on the sheet would name floors that are not there, and pieces of a
+          # A DWG that SketchUp reads comes without its texts. The order on the sheet would name floors that are not there, and pieces of a
           # car park that only its title ties together are missing.
           if flat[:texts].empty?
             plans = SheetPlans.of_sheet(walls, flat, doc[:scale] / scale, turn).map { |p| { 'title' => nil, 'size_mm' => [p.box[2] - p.box[0], p.box[3] - p.box[1]].map(&:round), 'region_mm' => p.region, 'columns' => p.columns.size } }
             return { 'status' => 'choose_region', 'plans' => plans, 'storeys_from' => 'nothing: the file came without texts',
-                     'next_step' => 'The file came without any text, as every DWG does, so nothing says which plan is which floor, and plans may be missing. Do not go by their order. Ask the user to save the whole drawing as DXF (AutoCAD: SAVEAS, DXF) and read that; or to name the floor of each plan here.' }
+                     'next_step' => 'The file came without any text (a DWG loses them where there is no AutoCAD), so nothing says which plan is which floor, and plans may be missing. Do not go by their order. Ask the user to save the whole drawing as DXF (AutoCAD: SAVEAS, DXF) and read that; or to name the floor of each plan here.' }
           end
           plans, named = SheetPlans.entries(SheetPlans.of_sheet(walls, flat, doc[:scale] / scale, turn), doc[:scale] / scale, turn)
           return { 'status' => 'choose_region', 'plans' => plans, 'storeys_from' => named ? 'titles' : 'the order on the sheet',
@@ -168,8 +168,8 @@ module AISketchBridge
         dashed = Hash.new { |h, n| h[n] = plain(n).match?(DASHED_LAYER) || plain(doc[:layers][n]&.dig(:ltype)).match?(DASHED_TYPE) }
         marks = 0
 
-        walk = lambda do |ents, chain, parent_layer, parent_role, mark|
-          tp = ->(pt) { chain.reverse.reduce(pt) { |p, ins| Drawing.transform_point(p, ins, doc[:blocks][ins[:name]][:base]) } }
+        walk = lambda do |ents, depth, move, parent_layer, parent_role, mark|
+          tp = Drawing.mover(move)
           ents.each do |ent|
             layer = ent[:layer] == '0' && parent_layer ? parent_layer : ent[:layer]
             if hidden[layer]
@@ -181,14 +181,14 @@ module AISketchBridge
             case ent[:type]
             when 'INSERT'
               block = doc[:blocks][ent[:name]]
-              next if block.nil? || chain.size >= Drawing::MAX_BLOCK_DEPTH
+              next if block.nil? || depth >= Drawing::MAX_BLOCK_DEPTH
 
               box = Drawing.world_bbox(doc, ent)
               corners = [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]].map(&tp)
               kind = parent_role || block_roles[ent[:name]] || (%i[door window opening column ignore].include?(role) ? role : nil)
               out[:shapes] << [corners, kind] if kind == :column && inside.(corners)
               inner = mark || (%i[door window opening].include?(kind) ? marks += 1 : nil)
-              walk.call(block[:entities], chain + [ent], layer, kind, inner)
+              walk.call(block[:entities], depth + 1, Drawing.moving(move, ent, block[:base]), layer, kind, inner)
             when 'LINE'
               add_seg(out, tp.(ent[:p][0, 2]), tp.(ent[:p][2, 2]), role, layer, inside, dash, mark)
             when 'POLYLINE'
@@ -221,7 +221,7 @@ module AISketchBridge
             end
           end
         end
-        walk.call(doc[:entities], [], nil, nil, nil)
+        walk.call(doc[:entities], 0, nil, nil, nil, nil)
         seen_from_above(out, doc[:scale], dashed)
         out
       end

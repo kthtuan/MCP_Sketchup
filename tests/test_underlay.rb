@@ -119,9 +119,49 @@ Dir.mktmpdir do |dir|
 
   room = ->(x) { [[[0, 0], [6000, 0]], [[6000, 0], [6000, 5000]], [[6000, 5000], [0, 5000]], [[0, 5000], [0, 0]], [[200, 200], [5800, 200]], [[5800, 200], [5800, 4800]], [[5800, 4800], [200, 4800]], [[200, 4800], [200, 200]]].flat_map { |a, b| line('A-TUONG', [a[0] + x, a[1]], [b[0] + x, b[1]]) } }
   mute = U.plan_list(nil, file(dir, 'cam.dxf', room.(0) + room.(20_000), blocks: []))
-  check('the panel does not guess floors when the file has no text') { mute['blind'] && mute['plans'].map { |p| p['storeys'] } == [[], []] }
+  check('the panel does not guess floors when the file has no text') { mute['blind'] && mute['plans'].map { |p| p['floors'] } == ['', ''] }
   told = U.plan_list(nil, file(dir, 'co-ten.dxf', room.(0) + room.(20_000) + [0, 'TEXT', 8, 'CHU', 10, 1000, 20, -1500, 40, 400, 1, 'MẶT BẰNG TẦNG 1', 0, 'TEXT', 8, 'CHU', 10, 21_000, 20, -1500, 40, 400, 1, 'MẶT BẰNG TẦNG 2'], blocks: []))
-  check('with titles it does') { !told['blind'] && told['plans'].map { |p| p['storeys'] } == [[1], [2]] }
+  check('with titles it does') { !told['blind'] && told['plans'].map { |p| p['floors'] } == ['Tầng 1', 'Tầng 2'] }
+
+  # The list of the panel as the user filled it in.
+  two = File.join(dir, 'co-ten.dxf')
+  start = { 'storeys' => [{ 'storey' => 1, 'name' => 'Tầng 1', 'base_mm' => 0, 'top_mm' => 3480 }, { 'storey' => 2, 'name' => 'Tầng 2', 'base_mm' => 3600, 'top_mm' => 6880 }], 'parts' => [], 'under' => [{ 'storey' => 1, 'path' => two }] }
+  rows = ->(*names) { names.each_with_index.map { |n, i| { 'floors' => n, 'clip' => told['plans'][i]['clip'] } } }
+  laid = U.lay_out(nil, two, rows.('Hầm B1', 'Tầng 2-3'), start)
+  check('names go to storeys, basements under the first floor') do
+    laid['storeys'].map { |f| f.values_at('storey', 'name', 'base_mm') } == [[1, 'Hầm B1', -3600.0], [2, 'Tầng 1', 0], [3, 'Tầng 2', 3600], [4, 'Tầng 3', 7000.0]] && laid['list'].map { |u| [u['storey'], u['x']] } == [[1, 0.0], [3, -20_000.0], [4, -20_000.0]]
+  end
+  tower = U.lay_out(nil, two, rows.('Tầng 1', 'Tầng 5-33'), start)
+  check('a typical floor is one storey') { tower['storeys'].map { |f| f.values_at('name', 'floors', 'pitch_mm') }.last == ['Tầng 5-33', 29, 3600.0] && tower['storeys'].size == 5 && tower['list'].map { |u| u['storey'] } == [1, 5] }
+  again = U.lay_out(nil, two, rows.('Mái', '5-33'), start.merge('storeys' => tower['storeys'], 'under' => [{ 'storey' => 5, 'path' => two, 'clip' => [0, 0, 1, 1] }]))
+  check('laid out again it stays one, the roof stands on its last floor') { again['storeys'].size == 6 && again['storeys'].last.values_at('name', 'base_mm') == ['Mái', tower['storeys'].last['base_mm'] + 29 * 3600] }
+  check('a name that is no floor points at its row') { U.lay_out(nil, two, rows.('Tầng 1', 'Phòng 3'), start).then { |r| r['row'] == 1 && r['why'].include?('Phòng 3') } }
+  check('so does a floor that is there twice') { U.lay_out(nil, two, rows.('1-3', 'T2'), start).then { |r| r['row'] == 1 && r['why'].include?('Tầng 2') } }
+  raises('nothing filled in', 'ít nhất một') { U.lay_out(nil, two, rows.('', 'bỏ qua'), start) }
+  by_hand = U.lay_out(nil, two, [{ 'floors' => '1', 'clip' => told['plans'][0]['clip'] }, { 'floors' => '2', 'clip' => [19_000, -1000, 27_000, 6000] }], start)
+  check('a plan marked by hand lies over the others too') { by_hand['list'][1].values_at('x', 'y', 'sure', 'clip') == [-20_000.0, 0.0, true, [19_000, -1000, 27_000, 6000]] }
+
+  # A DWG goes through AutoCAD when there is one. Here a script plays AutoCAD.
+  dwg = File.join(dir, 'nha.dwg')
+  File.binwrite(dwg, "AC1032#{dir}")
+  runs = 0
+  U.define_singleton_method(:autocad) { 'C:/accoreconsole.exe' }
+  U.define_singleton_method(:to_dxf) { |_, from, work| (runs += 1) && from == dwg && FileUtils.cp(two, File.join(work, 'sheet.dxf')) }
+  U.define_singleton_method(:import) { |*| raise 'SketchUp must not read it' }
+  check('a DWG keeps its texts by way of AutoCAD') { U.plan_list(nil, dwg)['plans'].map { |p| p['floors'] } == ['Tầng 1', 'Tầng 2'] }
+  U.instance_variable_set(:@dwg, nil)
+  check('and is not converted twice') { U.drawing(nil, dwg)[:file]['name'] == 'nha.dwg' && runs == 1 }
+  U.open(nil, dwg)
+  %i[@dwg @plans].each { |v| U.instance_variable_set(v, nil) }
+  U.define_singleton_method(:drawing) { |*| raise 'not needed again' }
+  check('opened again it needs neither AutoCAD nor the drawing') { U.open(nil, dwg)['kind'] == 'lines' && U.plan_list(nil, dwg)['plans'].map { |p| p['floors'] } == ['Tầng 1', 'Tầng 2'] }
+  U.singleton_class.send(:remove_method, :drawing)
+  load File.expand_path('../ai_sketch_bridge/underlay.rb', __dir__)
+  U.define_singleton_method(:autocad) { 'C:/accoreconsole.exe' }
+  File.binwrite(dwg, "AC1032 #{dir}")
+  U.define_singleton_method(:to_dxf) { |*| nil }
+  U.define_singleton_method(:import) { |*| { entities: [], blocks: {}, scale: 1.0 } }
+  check('SketchUp reads it when AutoCAD could not') { U.drawing(nil, dwg)[:entities] == [] }
 
   tight = [{ 'id' => 'W1', 'type' => 'wall', 'x_from' => 0, 'x_to' => 3000, 'y_from' => 0, 'y_to' => 200 }, { 'id' => 'W2', 'type' => 'wall', 'x_from' => 0, 'x_to' => 200, 'y_from' => 200, 'y_to' => 600 }]
   doors = [{ 'id' => 'D1', 'type' => 'door', 'in' => 'W1', 'x_from' => 2100, 'x_to' => 3000, 'y_from' => 0, 'y_to' => 200 }, { 'id' => 'D2', 'type' => 'door', 'in' => 'W2', 'x_from' => 0, 'x_to' => 200, 'y_from' => 200, 'y_to' => 600 }]
@@ -135,6 +175,13 @@ Dir.mktmpdir do |dir|
     got.zip([254, 100, 354, 0]).all? { |a, b| (a - b).abs < 1e-6 }
   end
   p = [[0, 0], [200, 0], [200, 400], [0, 400], [900, 0]].each_with_index.map { |q, i| [i, q] }
+  turned = [[[300.0, 40.0], 90.0, 1.0, 1.0], [[-20.0, 5.0], 33.0, -1.5, 0.5]].map { |q, a, sx, sy| { p: q, rot: a, sx: sx, sy: sy } }
+  check('a block within a block lands where two steps take it') do
+    d = AISketchBridge::Drawing
+    one = d.mover(d.moving(d.moving(nil, turned[0], [7, 9]), turned[1], [3, 4])).([11, 13])
+    two = d.transform_point(d.transform_point([11, 13], turned[1], [3, 4]), turned[0], [7, 9])
+    one.zip(two).all? { |a, b| (a - b).abs < 1e-6 }
+  end
   loose = [[0, 1], [2, 1], [2, 3], [3, 0]].map { |i, j| ['COT', p[i], p[j]] } + [['COT', p[4], [9, [900, 900]]], ['TUONG', p[0], p[1]]]
   out = U.outlines(loose)
   check('loose edges of a DWG become an outline again') { out.map { |e| [e[:type], e[:layer]] } == [%w[POLYLINE COT], %w[LINE COT], %w[LINE TUONG]] && out[0][:pts] == [[0, 0], [200, 0], [200, 400], [0, 400]] }

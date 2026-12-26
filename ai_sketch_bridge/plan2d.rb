@@ -67,7 +67,7 @@ module AISketchBridge
         return [[], []] if parts.empty?
         raise ArgumentError, "Bản vẽ 2D chỉ giữ được #{MAX_PARTS} cấu kiện. Các tầng giống nhau thì vẽ một tầng, dựng xong rồi chép nhóm của tầng đó trong SketchUp." if parts.size > MAX_PARTS
 
-        plan = WallPlan.read(parts, doc['storeys'], {}, [0, 0], fit: true, most: MAX_PARTS)
+        plan = WallPlan.read(parts, doc['storeys'].map { |s| s.slice(*WallPlan::STOREY_KEYS) }, {}, [0, 0], fit: true, most: MAX_PARTS)
         [plan[:bodies], plan[:notes]]
       end
 
@@ -188,6 +188,65 @@ module AISketchBridge
         list.select { |g| g.name == name }.min_by { |g| g.transformation.to_a.zip(axes).sum { |a, b| (a - b).abs } }
       end
 
+      # Copies the 3D of a storey that stands for several floors onto the others. Copies made before are replaced.
+      # Returns how many floors were filled.
+      def repeat(model, doc, number)
+        storey = doc['storeys'].find { |s| s['storey'] == number }
+        floors, pitch = storey&.values_at('floors', 'pitch_mm')
+        raise ArgumentError, 'Tầng này không phải tầng điển hình.' unless floors.to_i.between?(2, 60) && pitch.to_f >= 300
+
+        AISketchBridge.ensure_root_editing_context(model)
+        level = level_of(model, doc, number)
+        raise ArgumentError, 'Tầng này chưa có 3D. Bấm Dựng 3D trước.' unless level
+
+        model.start_operation('Copy Storey', true)
+        begin
+          copy_up(level, storey)
+          model.commit_operation
+        rescue StandardError
+          model.abort_operation
+          raise
+        end
+        floors - 1
+      end
+
+      # The group in the house that holds the parts of a storey.
+      def level_of(model, doc, number)
+        ids = doc['parts'].select { |p| p['storey'] == number }.to_h { |p| [p['id'], true] }
+        homes(model, PlanCheck.stored(model).select { |e| e['house'] == HOUSE && ids[e['id']] }).values.filter_map { |chain, _| chain[1] }.first
+      end
+
+      def copies_of(around, number)
+        around.grep(Sketchup::Group).select { |g| g.get_attribute(PlanCheck::DICT, 'copy_of') == number }
+      end
+
+      def copy_up(level, storey)
+        copies_of(level.parent.entities, storey['storey']).each { |g| g.erase! unless g == level }
+        (1...storey['floors']).each do |i|
+          copy = level.copy
+          copy.transform!(Geom::Transformation.translation([0, 0, (storey['pitch_mm'] * i).mm]))
+          copy.name = "#{storey['name']} (#{i + 1})"
+          { 'copy_of' => storey['storey'], 'copy_at' => heights(storey) }.each { |k, v| copy.set_attribute(PlanCheck::DICT, k, v) }
+        end
+      end
+
+      def heights(storey)
+        storey.values_at('base_mm', 'top_mm', 'pitch_mm', 'floors').map(&:to_f)
+      end
+
+      # A storey that moved or got another height would run into the copies over it, so they are made again.
+      def follow_up(model, doc)
+        around = nil
+        doc['storeys'].select { |s| s['floors'].to_i > 1 }.each do |s|
+          around ||= model.entities.grep(Sketchup::Group).find { |g| g.name == HOUSE }&.entities or return
+          old = copies_of(around, s['storey'])
+          next if old.empty? || old[0].get_attribute(PlanCheck::DICT, 'copy_at').to_a == heights(s)
+
+          level = level_of(model, doc, s['storey'])
+          copy_up(level, s) if level
+        end
+      end
+
       # Returns { changed: } when the user has to choose first, or { drawn:, erased:, kept:, notes: }.
       # mode 'live' follows every stroke: it looks only at the parts the stroke touches, leaves those changed by hand
       # as they are, draws the rest, and gives the ones that are not in kept yet as changed: too.
@@ -227,6 +286,7 @@ module AISketchBridge
           PlanCheck.remember(model, made.map { |b, group, spec| AISketchBridge.structure_entry(b, group, spec, HOUSE, [0, 0]) }) if made.any?
           store(model, BUILT_KEY, built.reject { |id, _| todo[:gone].include?(id) }.merge(prints.slice(*todo[:draw])))
           store(model, KEY, doc)
+          follow_up(model, doc)
           model.commit_operation
         rescue StandardError
           model.abort_operation
@@ -349,6 +409,7 @@ module AISketchBridge
         @dialog.add_action_callback('read_under') { |_c, json| guard { read_under(JSON.parse(json)) } }
         @dialog.add_action_callback('find_plans') { |_c, path| guard { find_plans(path, true) } }
         @dialog.add_action_callback('lay_out') { |_c, json| guard { lay_out(JSON.parse(json)) } }
+        @dialog.add_action_callback('repeat') { |_c, storey| guard { repeat_now(storey.to_i) } }
         @dialog.add_action_callback('cut') { |_c, json| guard { cut(JSON.parse(json)) } }
         @dialog.add_action_callback('take_sections') { |_c, json| guard { take_sections(JSON.parse(json)) } }
         @dialog.add_action_callback('cut_scene') { |_c, id| guard { cut_scene(id) } }
@@ -437,8 +498,18 @@ module AISketchBridge
 
         path = path.tr('\\', '/')
         Sketchup.write_default('AISketchBridge', UNDER_PREF, File.dirname(path))
-        send_under(path, 1, true)
-        find_plans(path, false) if Underlay::LINES.include?(File.extname(path).downcase)
+        slowly(path) do
+          send_under(path, 1, true)
+          find_plans(path, false) if Underlay::LINES.include?(File.extname(path).downcase)
+        end
+      end
+
+      # SketchUp stands still while a drawing is read, so the panel says first what it is waiting for.
+      def slowly(path)
+        return yield unless Underlay::LINES.include?(File.extname(path).downcase)
+
+        js('say', File.extname(path).casecmp('.dwg').zero? && Underlay.autocad ? 'Đang nhờ AutoCAD đọc file DWG để giữ chữ. File lớn có thể mất một hai phút, SketchUp sẽ đứng yên.' : 'Đang đọc bản vẽ, SketchUp có thể đứng yên một lúc...')
+        UI.start_timer(0.1, false) { guard { yield } }
       end
 
       # A file with the plans of several floors: the panel lists them. asked: the user wants to see the list again.
@@ -455,16 +526,19 @@ module AISketchBridge
 
       def lay_out(request)
         same_model?
-        js('plansPlaced', { 'path' => request['path'], 'list' => Underlay.lay_out(@model, request['path'], request['floors'], request['parts']) })
+        js('plansPlaced', Underlay.lay_out(@model, *request.values_at('path', 'rows', 'doc')).merge('path' => request['path']))
       end
 
       # asked: the user pressed the button for a file on another computer.
       def load_under(path, page, asked)
         return js('noUnder', { 'path' => path, 'page' => page, 'ask' => true }) if Underlay.elsewhere?(path) && !asked
 
-        send_under(path, page, false)
-      rescue ArgumentError => e
-        js('noUnder', { 'path' => path, 'page' => page, 'why' => e.message })
+        slowly(path) do
+          send_under(path, page, false)
+          js('say', '')
+        rescue ArgumentError => e
+          js('noUnder', { 'path' => path, 'page' => page, 'why' => e.message })
+        end
       end
 
       def send_under(path, page, fresh)
@@ -599,6 +673,15 @@ module AISketchBridge
         text += ". Khối hở: #{result[:open].first(5).join(', ')}" if result[:open].any?
         text += ". Cần xem lại: #{said(result[:notes].first(2).join(' ')).chomp('.')}" if result[:notes].any?
         js('told', { 'text' => "#{text}." })
+      end
+
+      def repeat_now(number)
+        same_model?
+        doc = @doc || stored(@model, KEY)
+        raise ArgumentError, 'Tầng này chưa có 3D. Bấm Dựng 3D trước.' unless doc
+
+        count = repeat(@model, doc, number)
+        js('told', { 'text' => "Đã chép 3D lên #{count} tầng phía trên. Sửa tầng này xong thì bấm chép lại." })
       end
 
       def live_text(result)
