@@ -1,5 +1,3 @@
-require 'fileutils'
-
 module AISketchBridge
   # The scenes of a drawing set, from the storeys of a house: a plan of every storey, the roof, the elevations, the sections the
   # user names and views from outside. Every cut comes as a pair, one flat for the drawing and one in perspective on the same cut.
@@ -129,10 +127,12 @@ module AISketchBridge
     raise "These scenes lost their section: #{bare.join(', ')}. If Undo took it away, SketchUp cannot save this file any more: tell the user to close it without saving and open the copy or the last saved file." if bare.any?
 
     old = old.filter_map { |v| planes[v[:name]] if v[:pair] }
+    raise 'Save the model once first (File > Save), then call again: SketchUp cannot copy a model that was never saved, and that copy is the way back if somebody undoes this step.' if model.path.empty? && fresh.any? { |v| v[:pair] }
+
     fill = section_fill_of(request)
     pen = section_pen({ 'scale' => 100 }.merge(request.slice('scale', 'cut_line_mm')))
     names = fresh.flat_map { |v| [v[:name], v[:pair]].compact }
-    raise 'User declined in SketchUp.' unless confirm_edit("Make #{names.size} scenes of #{house || 'this model'}#{" and draw #{old.size} cuts again" if old.any?}?\n\n#{names.first(30).join("\n")}\n\nTo take a section away later, delete its scene and the section. Do not use Undo for it: SketchUp could not save the file any more. A copy with the scenes is kept #{model.path.empty? ? 'in .ai_sketch_bridge in your user folder, as this model was not saved yet' : 'beside the file'}.")
+    raise 'User declined in SketchUp.' unless confirm_edit("Make #{names.size} scenes of #{house || 'this model'}#{" and draw #{old.size} cuts again" if old.any?}?\n\n#{names.first(30).join("\n")}\n\nTo take a section away later, delete its scene and the section. Do not use Undo for it: SketchUp could not save the file any more. A copy with the scenes is kept beside the file.")
 
     check_deadline(request)
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
@@ -249,11 +249,8 @@ module AISketchBridge
 
   # A copy beside the model, made while its scenes and sections are whole: the way back when Undo has broken the file.
   def self.copy_with_scenes(model)
-    folder = model.path.empty? ? File.join(Dir.home, '.ai_sketch_bridge') : File.dirname(model.path)
-    name = model.path.empty? ? 'Untitled' : File.basename(model.path, '.*')
-    FileUtils.mkdir_p(folder)
     # The time keeps an older copy that somebody went on working in.
-    path = File.join(folder, "#{name} - ban sao co scene #{Time.now.strftime('%Y-%m-%d %H%M%S')}.skp").tr('\\', '/')
+    path = File.join(File.dirname(model.path), "#{File.basename(model.path, '.*')} - ban sao co scene #{Time.now.strftime('%Y-%m-%d %H%M%S')}.skp").tr('\\', '/')
     return unless model.save_copy(path)
 
     (@scene_copies ||= {})[model.object_id] = path
