@@ -364,7 +364,9 @@ module AISketchBridge
           arrow(out, spot.(5.75, 0), spot.(5.75, 4), 2 * scale, 0.7 * scale)
           high_mm = name.size > 3 ? 2.0 : name.size > 1 ? TEXT_MM : NAME_MM
           wide = (cut[:look][0].abs * name.size * 0.4 + cut[:look][1].abs * 0.5) * high_mm
-          out[:texts] << { s: name, at: spot.(3, 1 + wide), h: high_mm * scale, turn: 0, bold: true, tag: 'ANNO-SYMBOL' }
+          # Beside the arrow, or past its tip where the name would run into it.
+          long = (run[0].abs * name.size * 0.4 + run[1].abs * 0.5) * high_mm
+          out[:texts] << { s: name, at: spot.(3, (long > 2 ? 4.4 : 1) + wide), h: high_mm * scale, turn: 0, bold: true, tag: 'ANNO-SYMBOL' }
         end
       end
 
