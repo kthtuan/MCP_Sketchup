@@ -149,6 +149,7 @@ export const KNOWN_TOOLS = [
   'setup_tags',
   'create_section',
   'update_section',
+  'create_scene_set',
   'create_key_board',
   'place_entourage',
   'run_ruby',
@@ -699,6 +700,20 @@ export function buildCatalog() {
         items: { type: 'number', minimum: 1, maximum: 1000000 },
       },
       alpha: { type: 'number', minimum: 0.0, maximum: 1.0 },
+      pattern: {
+        type: 'object',
+        additionalProperties: false,
+        description: "A picture of real pieces drawn for this size, starting at the lower left corner of the part: tile, brick, stone, wood boards or roof tiles. size_mm is the piece, along its row and across it (usual: tile 600x600, brick 220x60, stone 600x300, wood 1200x120, roof 300x340); bond grid, half or third shifts the rows; turn runs them the other way. rgb of the material is the colour of the pieces, joint_rgb that of the joints. Ask the user for the size of the pieces or say which usual one you took. For a photo of a real product use texture with size_mm.",
+        required: ['kind'],
+        properties: {
+          kind: { type: 'string', enum: ['tile', 'brick', 'stone', 'wood', 'roof'] },
+          size_mm: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number', minimum: 10, maximum: 5000 } },
+          joint_mm: { type: 'number', minimum: 0, maximum: 50 },
+          joint_rgb: rgbSchema,
+          bond: { type: 'string', enum: ['grid', 'half', 'third'] },
+          turn: { type: 'boolean' },
+        },
+      },
     },
   };
   const finishKind = { type: 'string', enum: ['tile', 'stone', 'wood', 'gypsum', 'paint', 'board', 'metal'] };
@@ -1129,7 +1144,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_finishes',
-      description: "Draw floor finishes, wall tiles, ceilings and cladding in one call (one question to the user, one Undo) on walls, columns, beams and slabs built with create_walls or the 2D plan. Sizes and points are the same mm as the parts of that plan. rooms: give at_mm, a point inside the room, and the plugin finds the outline between the walls by itself; for an open room give points_mm, its outline. Per room: floor (thick_mm, kind), which lies on the slab, leaves stair holes open and runs through the doors unless threshold is false; walls (thick_mm, kind, height_mm above the floor, else up to the beam, slab or ceiling), one panel per stretch of wall with doors and windows cut out; ceiling (thick_mm, kind, height_mm above the floor). faces: cladding on one side of one wall or column, such as stone outside: wall, side (front has the smaller y, back the larger, left the smaller x, right the larger), from_mm and to_mm along it, base_mm above the start of the storey, height_mm; from_mm may be negative and to_mm longer than the wall, to go round a corner. whole true makes one sheet over everything of that storey that lies in one plane with the wall and is joined to it: walls, columns, beams and slab edges, with the openings cut out; give all sides of the house in one call and the corners are closed. kind gives the tag a section is hatched by: tile, stone, wood, gypsum, paint, board, metal. material is what the picture shows; give a texture its real tile size in size_mm, and it starts in the corner of each room. Colours belong here, not on the walls and slabs behind. Do this after the walls and before the doors, which stand on the finished floor. Do not guess thicknesses, heights or which rooms are tiled: read them from the drawing or ask. No wall plaster unless the user wants it. Everything is checked first; if something does not fit, nothing is drawn and every problem is listed. Returns the measured square metres per room.",
+      description: "Draw floor finishes, wall tiles, ceilings and cladding in one call (one question to the user, one Undo) on walls, columns, beams and slabs built with create_walls or the 2D plan. Sizes and points are the same mm as the parts of that plan. rooms: give at_mm, a point inside the room, and the plugin finds the outline between the walls by itself; for an open room give points_mm, its outline. Per room: floor (thick_mm, kind), which lies on the slab, leaves stair holes open and runs through the doors unless threshold is false; walls (thick_mm, kind, height_mm above the floor, else up to the beam, slab or ceiling), one panel per stretch of wall with doors and windows cut out; ceiling (thick_mm, kind, height_mm above the floor). faces: cladding on one side of one wall or column, such as stone outside: wall, side (front has the smaller y, back the larger, left the smaller x, right the larger), from_mm and to_mm along it, base_mm above the start of the storey, height_mm; from_mm may be negative and to_mm longer than the wall, to go round a corner. whole true makes one sheet over everything of that storey that lies in one plane with the wall and is joined to it: walls, columns, beams and slab edges, with the openings cut out; give all sides of the house in one call and the corners are closed. Make such a sheet 15 mm thick, paint too: through a thinner one the edges behind it show as dots from afar. base_mm below 0 takes it down over the edge of the floor slab. kind gives the tag a section is hatched by: tile, stone, wood, gypsum, paint, board, metal. material is what the picture shows; give a texture its real tile size in size_mm, and it starts in the corner of each room. Colours belong here, not on the walls and slabs behind. Do this after the walls and before the doors, which stand on the finished floor. Do not guess thicknesses, heights or which rooms are tiled: read them from the drawing or ask. No wall plaster unless the user wants it. Everything is checked first; if something does not fit, nothing is drawn and every problem is listed. Returns the measured square metres per room.",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -1351,6 +1366,44 @@ export function buildCatalog() {
           rotate_deg: { type: 'number', minimum: -360, maximum: 360 },
           scene: { type: 'boolean' },
           extra_scenes: { type: 'array', maxItems: 12, items: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: tagSchema, hide_tags: { type: 'array', maxItems: 64, items: tagSchema } } } },
+        },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'create_scene_set',
+      description: "Make the scenes of a drawing set in one call from a house built with create_walls or the 2D plan: a plan of every storey, the roof from above, four elevations, the sections given, and two views from outside. Every plan and section comes as a pair on one cut: a flat scene for LayOut and one in perspective (its name ends with - PC), both with hatched cut faces. Names: MB plan, MĐ elevation, MC section, PC perspective. storeys limits the plans to these storey groups; elevations (front, back, left, right) and views (front_right, front_left, back_right, back_left) choose others, an empty list leaves them out; roof false leaves the roof out. sections: name and line_mm, two points in the mm of the plan, look left or right of that line; ask the user where to cut, for example through the stairs and a bathroom. hide_tags_2d are tags to hide in the flat scenes (such as 3D furniture that has a 2D symbol), hide_tags_3d in the perspective ones; ANNO- tags are hidden there anyway. A storey whose cut would lie above the house gets no plan. The flat plans leave out the floor finish, whose pattern would lie under the drawing; the perspective shows it. scale is the print scale (default 100). Sizes on paper are returned for each cut. Do it last, after the finishes, doors and hide_seams. Call it again after the model changed: scenes that exist stay as they are and their cuts are drawn again. The model must have been saved once. Undo right after it breaks the file, as SketchUp 2025 cannot save a scene without its section: tell the user to delete a section together with its scenes, and where copy_with_scenes, the copy kept beside the file, is.",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token'],
+        properties: {
+          model_token: { type: 'string' },
+          house: tagSchema,
+          storeys: { type: 'array', maxItems: 20, items: tagSchema },
+          elevations: { type: 'array', maxItems: 4, items: { type: 'string', enum: ['front', 'back', 'left', 'right'] } },
+          views: { type: 'array', maxItems: 4, items: { type: 'string', enum: ['front_right', 'front_left', 'back_right', 'back_left'] } },
+          roof: { type: 'boolean' },
+          hide_tags_2d: { type: 'array', maxItems: 64, items: tagSchema },
+          hide_tags_3d: { type: 'array', maxItems: 64, items: tagSchema },
+          sections: {
+            type: 'array',
+            maxItems: 10,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['name', 'line_mm'],
+              properties: {
+                name: { type: 'string', minLength: 1, maxLength: 40 },
+                line_mm: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } },
+                look: { type: 'string', enum: ['left', 'right'] },
+              },
+            },
+          },
+          cut_height_mm: { type: 'number', minimum: 1, maximum: 10000 },
+          scale: { type: 'number', minimum: 1, maximum: 2000 },
+          cut_line_mm: { type: 'number', minimum: 0, maximum: 2 },
+          fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] },
         },
       },
       annotations: wr,
@@ -1579,7 +1632,7 @@ export function buildCatalog() {
     },
     {
       name: 'apply_materials',
-      description: 'Apply named materials, texture maps (from ~/.ai_sketch_bridge/materials/ with size_mm), and optional tags to up to 64 existing groups.',
+      description: 'Apply named materials, texture maps (from ~/.ai_sketch_bridge/materials/ with size_mm, or a pattern of tiles, bricks, stone, boards or roof tiles in real size), and optional tags to up to 64 existing groups.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -1846,7 +1899,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'update_section' || tool === 'run_ruby' || tool === 'edit_plan2d' || tool === 'read_drawing' ? 120 : tool === 'save_project' || tool === 'place_doors' ? 90 : tool === 'read_project' || tool === 'read_plan2d' ? 30 : tool === 'crop_image' || tool === 'cover_doors' ? 60 : edit ? 45 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'create_scene_set' || tool === 'update_section' || tool === 'run_ruby' || tool === 'edit_plan2d' || tool === 'read_drawing' ? 120 : tool === 'save_project' || tool === 'place_doors' ? 90 : tool === 'read_project' || tool === 'read_plan2d' ? 30 : tool === 'crop_image' || tool === 'cover_doors' ? 60 : edit ? 45 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -1977,6 +2030,8 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'place_component') {
       requireCond(Array.isArray(args.placements), 'Provide model_token and placements.');
       payload.placements = args.placements;
+    } else if (tool === 'create_scene_set') {
+      for (const k of ['house', 'storeys', 'elevations', 'views', 'roof', 'hide_tags_2d', 'hide_tags_3d', 'sections', 'cut_height_mm', 'scale', 'cut_line_mm', 'fill']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_section') {
       requireCond(typeof args.name === 'string' && ['plan', 'section'].includes(args.kind), 'Provide model_token, name and kind (plan or section).');
       for (const k of ['name', 'kind', 'elevation_mm', 'cut_height_mm', 'line_mm', 'look', 'hide_tags', 'faces', 'fill', 'crop_mm', 'scale', 'cut_line_mm', 'rotate_deg', 'scene', 'extra_scenes']) if (k in args) payload[k] = args[k];

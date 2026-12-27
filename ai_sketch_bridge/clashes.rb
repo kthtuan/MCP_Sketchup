@@ -14,6 +14,8 @@ module AISketchBridge
     walk = lambda do |entities, tr, path, depth, chain|
       entities.each do |e|
         next unless e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)
+        # Cut faces of a section and the KEY board are drawing, not building.
+        next if e.get_attribute(SECTION_DICT, 'section_faces') || e.get_attribute(SECTION_DICT, 'key_board')
         raise ArgumentError, 'Model is too large to check at once. Pass target_ids.' if parts.size + skipped.size >= budget
 
         name = e.name.empty? ? e.definition.name : e.name

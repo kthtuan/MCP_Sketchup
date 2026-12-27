@@ -62,6 +62,16 @@ module AISketchBridge
       size_mm = sz
     end
 
+    if spec['pattern']
+      raise ArgumentError, 'Give material.pattern or material.texture, not both; the size of a pattern goes inside it.' if spec['texture'] || spec['size_mm']
+
+      pattern = SurfacePattern.spec(spec['pattern'], rgb)
+      validate_rgb(pattern[:joint_rgb])
+      name ||= SurfacePattern.name(pattern)
+      texture_path = pattern_file(pattern)
+      size_mm = SurfacePattern.repeat_mm(pattern)
+    end
+
     alpha = nil
     if spec.key?('alpha') && !spec['alpha'].nil?
       a = spec['alpha']
@@ -72,10 +82,10 @@ module AISketchBridge
     end
 
     if name.nil? && rgb.nil? && texture_path.nil?
-      raise ArgumentError, 'material requires at least one of name, rgb, or texture.'
+      raise ArgumentError, 'material requires at least one of name, rgb, texture, or pattern.'
     end
 
-    { name: name, rgb: rgb, texture_path: texture_path, size_mm: size_mm, alpha: alpha }
+    { name: name, rgb: rgb, texture_path: texture_path, size_mm: size_mm, alpha: alpha, pattern: !spec['pattern'].nil? }
   end
 
   def self.apply_material_spec(model, entity, mat_spec)
@@ -91,16 +101,47 @@ module AISketchBridge
     mat = model.materials[mat_name] || model.materials.add(mat_name)
 
     if mat_spec[:texture_path]
-      mat.texture = mat_spec[:texture_path]
-      if mat.texture && mat_spec[:size_mm]
-        mat.texture.size = [mat_spec[:size_mm][0].mm, mat_spec[:size_mm][1].mm]
+      look = [mat_spec[:texture_path], *mat_spec[:size_mm]].join('|')
+      # Many parts of one call share a material: load its picture once.
+      if mat.texture.nil? || mat.get_attribute('AISketchBridge', 'texture_look') != look
+        mat.texture = mat_spec[:texture_path]
+        if mat.texture && mat_spec[:size_mm]
+          mat.texture.size = [mat_spec[:size_mm][0].mm, mat_spec[:size_mm][1].mm]
+        end
+        mat.set_attribute('AISketchBridge', 'texture_look', look)
       end
-    elsif mat_spec[:rgb] && (!existed || mat.texture.nil?)
+    elsif mat_spec[:rgb] && (!existed || mat.texture.nil? || mat.get_attribute('AISketchBridge', 'texture_look'))
+      # A picture that came with the file stays; one that was put on from here goes with the new colour.
+      mat.texture = nil if mat.texture
+      mat.delete_attribute('AISketchBridge', 'texture_look')
       mat.color = Sketchup::Color.new(*mat_spec[:rgb])
     end
 
     mat.alpha = mat_spec[:alpha] unless mat_spec[:alpha].nil?
     entity.material = mat
+    lay_on_slopes(entity, mat, mat_spec[:pattern] ? mat_spec[:size_mm] : nil)
+  end
+
+  # On a slope the group's origin says nothing: every slope of a roof gets whole pieces from its own eave. Upright and level
+  # faces take the material of the group, so that painting the group still changes them.
+  def self.lay_on_slopes(entity, mat, size)
+    return unless entity.respond_to?(:definition)
+
+    entity.definition.entities.grep(Sketchup::Face).each do |f|
+      if size && f.normal.z.abs.between?(0.02, 0.98)
+        right = Z_AXIS.cross(f.normal).normalize
+        up = f.normal.cross(right).normalize
+        ends = f.vertices.map(&:position)
+        first = ends[0]
+        left, low = [right, up].map { |axis| ends.map { |p| (p - first).dot(axis) }.min }
+        from = first.offset(right, left).offset(up, low)
+        f.position_material(mat, [from, [0, 0, 1], from.offset(right, size[0].mm), [1, 0, 1], from.offset(up, size[1].mm), [0, 1, 1]].map { |p| p.is_a?(Array) ? Geom::Point3d.new(*p) : p }, true)
+        f.set_attribute('AISketchBridge', 'laid', true)
+      elsif f.get_attribute('AISketchBridge', 'laid')
+        f.material = nil
+        f.delete_attribute('AISketchBridge', 'laid')
+      end
+    end
   end
 
   def self.resolve_parent_entities(model, parent_group_name)

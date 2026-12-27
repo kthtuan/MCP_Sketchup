@@ -271,11 +271,13 @@ module AISketchBridge
       posts, others = solids.partition { |s| post?(s) }
       rails = others.select { |s| handrail?(s) }
       supports = others.reject { |s| railing?(s) || fill?(s) }
+      # Balusters also stand on the kerb of their own railing.
+      feet = supports + others.select { |s| railing?(s) && kerb?(s) }
 
       posts.each do |s|
         break if over.call('balusters')
 
-        check_post(s, rails, supports, grid, solids, add)
+        check_post(s, rails, feet, grid, solids, add)
       end
       others.each do |s|
         break if over.call('railing_without_floor')
@@ -522,6 +524,11 @@ module AISketchBridge
       top = zs.empty? ? s[:hi][2] : zs.max
       foot = zs.empty? ? s[:lo][2] : zs.min
       [[cx, cy, top], [cx, cy, foot]]
+    end
+
+    def self.kerb?(s)
+      x, y, z = (0..2).map { |k| s[:hi][k] - s[:lo][k] }
+      [x, y].min >= 60 && [x, y].max >= 300 && z <= 400
     end
 
     def self.nearest(p, candidates)

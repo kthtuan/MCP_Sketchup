@@ -91,9 +91,11 @@ module AISketchBridge
         middle = [(c['x_from'] + c['x_to']) / 2.0, (c['y_from'] + c['y_to']) / 2.0]
         # A column that starts at its footing goes on above the slab of its own floor.
         above = [base, floor[:base]].max + MIN_HEIGHT
-        under = slabs.select { |s| s['z'][0] > above && on?(s, middle) }.map { |s| s['z'][0] }
+        # In a stair hole the next slab over it is that of a storey further up: not for this column.
+        reach = above..(floor[:top] + MIN_HEIGHT)
+        under = slabs.select { |s| s['z'][0] > above && reach.cover?(s['z'][0]) && on?(s, middle) }.map { |s| s['z'][0] }
         # No slab over it: up to the top of the beams it carries.
-        under = beams.select { |b| b['z'][0] > above && overlap?(b, c) }.map { |b| b['z'][1] } if under.empty?
+        under = beams.select { |b| b['z'][0] > above && reach.cover?(b['z'][0]) && overlap?(b, c) }.map { |b| b['z'][1] } if under.empty?
         top = under.min || floor[:top]
         lower = []
         at = base
@@ -196,7 +198,8 @@ module AISketchBridge
         floor = floors[w['storey']]
         base = floor[:base] + (w['base_mm'] || 0)
         lo, hi, low, high = axis(w)
-        over = above.select { |a| a['z'][0] > [base, floor[:base]].max + MIN_HEIGHT && overlap?(a, w) }
+        # Nothing above its own storey: through a stair hole the slab of a later storey would be found.
+        over = above.select { |a| a['z'][0] > [base, floor[:base]].max + MIN_HEIGHT && a['z'][0] <= floor[:top] + MIN_HEIGHT && overlap?(a, w) }
         above.each do |a|
           next unless a['type'] == 'slab' && a['z'][0] <= [base, floor[:base]].max + MIN_HEIGHT && a['z'][1] > base + TOL && a['z'][0] < floor[:top] && overlap?(a, w)
 

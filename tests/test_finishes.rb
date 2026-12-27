@@ -104,6 +104,31 @@ sides = F.read([], [{ 'id' => 'F', 'storey' => 'LVL-01', 'wall' => 'W1', 'side' 
 check('one sheet over walls, columns, beam and slab, up to the next storey, not over another wing', names.(sides)) { names.(sides).sort == %w[F L] && box(by.(sides, 'F')) == [-20, -20, 0, 3200, 0, 3000] && by.(sides, 'F')[:holes].size == 1 }
 check('the next side closes the corner without running into it') { box(by.(sides, 'L')) == [-20, 0, 0, 0, 4000, 3000] }
 
+up = [solid('W2b', 'wall', 0, 200, 200, 4000, 3000, 6000), solid('S0', 'slab', 0, 3200, 0, 4000, -400, 0, []).merge(rings: [[[0, 0], [3200, 0], [3200, 4000], [0, 4000]]])]
+storeys = %w[LVL-01 LVL-02].zip(%w[W1 W1b], %w[W2 W2b]).flat_map { |s, f, l| [{ 'id' => "#{s}F", 'storey' => s, 'wall' => f, 'side' => 'front' }.merge(stone), { 'id' => "#{s}L", 'storey' => s, 'wall' => l, 'side' => 'left' }.merge(stone)] }
+both = F.read([], storeys, FACADE + up, two)
+check('two storeys in one call: no sheet runs into that of the other', both[:pieces].map { |p| box(p) }) { both[:pieces].size == 4 && both[:pieces].map { |p| box(p) }.combination(2).all? { |a, b| overlap(a, b).zero? } }
+foot = F.read([], [{ 'id' => 'F', 'storey' => 'LVL-01', 'wall' => 'W1', 'side' => 'front', 'base_mm' => -400 }.merge(stone)], FACADE + up, two)
+check('a facade from below the floor covers the edge of the slab') { box(by.(foot, 'F')).values_at(2, 5) == [-400, 3000] }
+plinth = F.read([], [{ 'id' => 'P', 'storey' => 'LVL-01', 'wall' => 'W1', 'side' => 'front', 'base_mm' => -400, 'height_mm' => 400 }.merge(stone)], FACADE + up, two)
+check('and the strip below the floor alone') { box(by.(plinth, 'P')).values_at(2, 5) == [-400, 0] }
+
+thin = F.read([], [{ 'id' => 'F', 'storey' => 'LVL-01', 'wall' => 'W1', 'side' => 'front' }.merge(stone, 'thick_mm' => 5)], FACADE, two)
+check('a thin facade is reported') { thin[:notes].size == 1 && sides[:notes].empty? }
+
+room = run([{ 'id' => 'A', 'at_mm' => [1500, 2000], 'walls' => TILE }])[:pieces].select { |p| p[:layer] == 'walls' }
+moved = room.zip(F.from_left(room))
+check('the pattern starts at the left of whoever looks at the wall, the sheet stays where it was') do
+  moved.all? do |p, q|
+    k = p[:plane] == 'XZ' ? 0 : 1
+    same = [0, 1].all? { |i| ((p[:at][k] + p[:outer].map(&:first).minmax[i]) - (q[:at][k] + q[:outer].map(&:first).minmax[i])).abs < 0.01 }
+    same && (q[:outer].map(&:first).max.zero? == (p[:from_end] == true))
+  end && moved.count { |p, _| p[:from_end] } == 2
+end
+
+joined = F.from_left(both[:pieces]).map { |p| [p[:name], p[:at]] }.to_h
+check('facades one above the other share the start of their pattern', joined) { joined['LVL-01F'] == joined['LVL-02F'] && joined['LVL-01L'] == joined['LVL-02L'] && joined['LVL-01F'][2].zero? }
+
 # An L-shaped house: the wing goes back at x = 6000, a wall is half outside and half in a room, a beam runs on over the wing.
 ell = [solid('A', 'wall', 0, 6000, 0, 200, 0, 3000), solid('B', 'wall', 0, 200, 200, 8000, 0, 3000), solid('C', 'wall', 5800, 6000, 200, 8000, 0, 2700), solid('D', 'wall', 6000, 9000, 4000, 4200, 0, 2700),
        solid('E', 'wall', 0, 9000, 8000, 8200, 0, 3000), solid('G', 'wall', 8800, 9000, 4200, 8000, 0, 3000), solid('BE', 'beam', 5800, 6000, 200, 8000, 2700, 3000), solid('BF', 'beam', 6000, 9000, 4000, 4200, 2700, 3000)]

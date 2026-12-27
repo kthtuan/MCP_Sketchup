@@ -25,7 +25,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials scene curves geometry extrusions wall_openings structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes hatch sections approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials surface_patterns scene curves geometry extrusions wall_openings structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes views hatch sections scene_set approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -171,6 +171,13 @@ module AISketchBridgeGate
       tile = { 'thick_mm' => 10, 'kind' => 'tile' }
       done = b.create_finishes(model, t.merge('house' => 'Gate_Frame', 'rooms' => [{ 'id' => 'Gate_R1', 'points_mm' => [[100, 100], [3000, 100], [3000, 2050], [100, 2050]], 'floor' => tile, 'walls' => tile.merge('height_mm' => 2400), 'ceiling' => { 'thick_mm' => 10, 'kind' => 'gypsum', 'height_mm' => 2700 } }]))
       check.call('finishes: closed solids, named and counted', done['not_solid'].empty? && done['created'].size == done['names'].size && done['names'].size >= 5 && done['rooms'][0]['floor_m2'] == 5.04, done)
+      brick = model.entities.add_group
+      brick.entities.add_face([0, 0, 0], [500.mm, 0, 0], [500.mm, 0, 500.mm], [0, 0, 500.mm])
+      look = b.validate_material_spec({ 'pattern' => { 'kind' => 'brick', 'size_mm' => [200, 50], 'joint_mm' => 10 } })
+      b.apply_material_spec(model, brick, look)
+      size = brick.material.texture && [brick.material.texture.width.to_mm, brick.material.texture.height.to_mm]
+      check.call('pattern: the picture has the size of its pieces', size && size.zip(look[:size_mm]).all? { |x, y| (x - y).abs < 0.5 } && (size[0] % 210).round % 210 == 0, [size, look])
+      brick.erase!
       stone = b.create_finishes(model, t.merge('house' => 'Gate_House', 'faces' => [{ 'id' => 'Gate_ST1', 'wall' => 'Gate_W1', 'side' => 'front', 'thick_mm' => 20, 'kind' => 'stone' }]))
       clad = b.collect_instances_with_tr(model.entities).find { |e, _| e.name == 'Gate_ST1' }
       wall1 = b.collect_instances_with_tr(model.entities).find { |e, _| e.name == 'Gate_W1' }
@@ -190,6 +197,35 @@ module AISketchBridgeGate
       check.call('seams: the same lines the second time', again['hidden_lines'] == seams['hidden_lines'] && again['lines_cut_in_two'].zero?, again)
       b.hide_seams(model, t.merge('show' => true))
       check.call('seams: shown again on request', model.layers['A-SEAM'].visible?)
+
+      # The scenes of a drawing set: a cut and its perspective share the section, elevations have none.
+      set = b.create_scene_set(model, t.merge('house' => 'Gate_Frame', 'elevations' => ['front'], 'views' => ['front_right'], 'sections' => [{ 'name' => 'A', 'line_mm' => [[2000, -500], [2000, 4500]] }]))
+      check.call('scenes: views, elevation, roof and pairs of cuts', set['scenes'].size == 7 && set['scenes'].all? { |n| model.pages[n] } && set['without_cut_faces'].empty?, set)
+      own = set['scenes'].grep(/ - PC\z/).map { |n| [model.pages[n.delete_suffix(' - PC')], model.pages[n]] }
+      check.call('scenes: flat and in perspective', own.size == 2 && own.all? { |a, c| !a.camera.perspective? && c.camera.perspective? }, own.flatten.map(&:name))
+      cut_tags = ->(page) { model.layers.select { |l| l.name.start_with?('SF-') } - page.layers.to_a }
+      check.call('scenes: a pair shows its own cut faces, an elevation none', own.all? { |a, c| cut_tags.call(a).size == 1 && cut_tags.call(a) == cut_tags.call(c) } && cut_tags.call(model.pages['MĐ trước']).empty?)
+      paved = model.layers['A-FINISH-FLOOR']
+      bare = model.pages.select { |x| set['scenes'].include?(x.name) && x.layers.to_a.include?(paved) }.map(&:name)
+      rest = set['scenes'].grep(/\AMB (?!mái)/).reject { |n| n.end_with?(' - PC') }
+      # page.layers lists the tags a scene switches from their default, which is on.
+      check.call('scenes: only the flat plans leave the floors out', bare.sort == rest.sort, [bare, rest])
+      style_of = ->(page) { page.style&.name.to_s }
+      check.call('scenes: one style for flat, one for perspective', own.all? { |a, c| style_of.call(a).include?('2D') && style_of.call(c).include?('3D') } && style_of.call(model.pages['MĐ trước']).include?('2D'), own.flatten.map { |x| style_of.call(x) })
+      check.call('scenes: a whole copy is kept', set['copy_with_scenes'] && File.file?(set['copy_with_scenes']), set['copy_with_scenes'])
+      # A part hidden in one of the pair: its cut face goes and comes with it.
+      extra = model.entities.add_group
+      extra.entities.add_face([500.mm, 500.mm, 0], [900.mm, 500.mm, 0], [900.mm, 900.mm, 0], [500.mm, 900.mm, 0]).pushpull(-2000.mm)
+      extra.layer = model.layers.add('GATE-3D')
+      two = b.create_scene_set(model, t.merge('house' => 'Gate_Frame', 'elevations' => [], 'views' => [], 'roof' => false, 'storeys' => [], 'hide_tags_2d' => ['GATE-3D'], 'sections' => [{ 'name' => 'H', 'line_mm' => [[700, -500], [700, 4500]] }]))
+      sp = model.entities.grep(Sketchup::SectionPlane).find { |s| s.name == 'MC H' }
+      hidden_faces = Array(sp.get_attribute(b::SECTION_DICT, 'scene_tags')).include?('GATE-3D')
+      off = model.pages['MC H'].layers.to_a.include?(extra.layer)
+      on = model.pages['MC H - PC'].layers.to_a.include?(extra.layer)
+      check.call('scenes: a tag hidden in 2D shows in perspective with its cut', hidden_faces && off != on, [two['scenes'], hidden_faces, off, on])
+      extra.erase!
+      more = b.create_scene_set(model, t.merge('house' => 'Gate_Frame', 'elevations' => ['front'], 'views' => ['front_right'], 'sections' => [{ 'name' => 'A', 'line_mm' => [[2000, -500], [2000, 4500]] }]))
+      check.call('scenes: the second time only the cuts are drawn again', more['scenes'].empty? && more['cuts_drawn_again'].size == 2 && model.entities.grep(Sketchup::SectionPlane).count { |s| s.name.start_with?('MB ', 'MC ') } == 3, more)
 
       # 9. The 2D plan: build, change one door, then a part moved by hand in 3D is asked about before anything is drawn.
       p2 = AISketchBridge::Plan2d

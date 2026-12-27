@@ -768,15 +768,17 @@ module AISketchBridge
   # Puts the hatch on a style of its own that otherwise looks like the current one: changing the
   # current style would change every scene that uses it. Ruby cannot copy a style, so one of
   # SketchUp's own style files is loaded, renamed and given the current settings.
-  def self.use_cut_style(model, outlined)
-    return { 'style' => nil } if cut_look_ready?(model, outlined)
+  # own: a style of this name beside the usual one, made with the values of extra on top of the look on screen.
+  def self.use_cut_style(model, outlined, own = nil, extra = {})
+    return { 'style' => nil } if own.nil? && cut_look_ready?(model, outlined)
 
     styles = model.styles
-    name = outlined ? "#{CUT_STYLE} - drawn cut line" : CUT_STYLE
+    name = [CUT_STYLE, own].compact.join(' ')
+    name += ' - drawn cut line' if outlined
     options = model.rendering_options
     unless styles[name]
       before = styles.selected_style
-      look = options.keys.map { |k| [k, options[k]] }
+      look = options.keys.map { |k| [k, extra.fetch(k, options[k])] }
       taken = styles.map(&:name)
       folders = [Sketchup.find_support_file('Default Styles', 'Styles'), Sketchup.find_support_file('Styles')].compact.uniq
       files = folders.flat_map { |f| Dir.glob(File.join(f.tr('\\', '/'), '**', '*.style')).sort }
@@ -870,24 +872,7 @@ module AISketchBridge
     # scene shows a section plane or a style that Undo took away. So scenes are made only when asked for, after the step.
     model.start_operation('Create Section', true)
     begin
-      sp = model.entities.add_section_plane([origin, normal])
-      sp.name = name
-      sp.symbol = name[0, 3] if sp.respond_to?(:symbol=)
-      sp.set_attribute(SECTION_DICT, 'section_kind', kind)
-      sp.set_attribute(SECTION_DICT, 'panel_cut', panel_cut) if panel_cut
-      sp.set_attribute(SECTION_DICT, 'hide_tags', hide.map(&:name))
-      sp.set_attribute(SECTION_DICT, 'fill', fill)
-      sp.set_attribute(SECTION_DICT, 'crop', JSON.generate(crop)) if crop
-      sp.set_attribute(SECTION_DICT, 'scene', name)
-      sp.set_attribute(SECTION_DICT, 'scene_tags', extra.flat_map { |x| x[:hide].map(&:name) }.uniq) unless extra.empty?
-      store_section_pen(sp, pen)
-      layer = section_tag(model, name)
-      result = faces ? build_section_faces(model, sp, layer, hide, fill) : {}
-      sp.activate
-      # First: on the scene on screen this switches the tag off in the view as well.
-      model.pages.each { |p| p.set_visibility(layer, false) }
-      hide.each { |l| l.visible = false }
-      model.layers.each { |l| l.visible = l == layer if l.name.start_with?(SECTION_TAG_PREFIX) }
+      sp, layer, result = place_section(model, name: name, kind: kind, origin: origin, normal: normal, crop: crop, hide: hide, fill: fill, pen: pen, faces: faces, extra: extra, panel_cut: panel_cut)
       model.commit_operation
     rescue StandardError
       model.abort_operation
@@ -898,6 +883,29 @@ module AISketchBridge
     own = scene ? section_scenes(model, sp, name, layer, hide, extra) : []
     result.merge!(crop_sizes(sp))
     { 'section_id' => sp.persistent_id.to_s, 'scene' => own.first&.name, 'scenes' => own.map(&:name), 'faces_tag' => layer.name }.merge(result)
+  end
+
+  # A section plane with its cut faces, shown alone. Runs inside the operation of whoever calls it.
+  def self.place_section(model, name:, kind:, origin:, normal:, crop:, fill:, pen:, hide: [], faces: true, extra: [], panel_cut: nil)
+    sp = model.entities.add_section_plane([origin, normal])
+    sp.name = name
+    sp.symbol = name[0, 3] if sp.respond_to?(:symbol=)
+    sp.set_attribute(SECTION_DICT, 'section_kind', kind)
+    sp.set_attribute(SECTION_DICT, 'panel_cut', panel_cut) if panel_cut
+    sp.set_attribute(SECTION_DICT, 'hide_tags', hide.map(&:name))
+    sp.set_attribute(SECTION_DICT, 'fill', fill)
+    sp.set_attribute(SECTION_DICT, 'crop', JSON.generate(crop)) if crop
+    sp.set_attribute(SECTION_DICT, 'scene', name)
+    sp.set_attribute(SECTION_DICT, 'scene_tags', extra.flat_map { |x| x[:hide].map(&:name) }.uniq) unless extra.empty?
+    store_section_pen(sp, pen)
+    layer = section_tag(model, name)
+    result = faces ? build_section_faces(model, sp, layer, hide, fill) : {}
+    sp.activate
+    # First: on the scene on screen this switches the tag off in the view as well.
+    model.pages.each { |p| p.set_visibility(layer, false) }
+    hide.each { |l| l.visible = false }
+    model.layers.each { |l| l.visible = l == layer if l.name.start_with?(SECTION_TAG_PREFIX) }
+    [sp, layer, result]
   end
 
   def self.update_section(model, request)
@@ -1033,7 +1041,9 @@ module AISketchBridge
     return if lost.empty?
 
     lost.each_key { |k| @section_scenes.delete(k) }
-    UI.messagebox("Ctrl+Z đã bỏ section mà scene #{lost.values.flatten.first(3).join(', ')} đang dùng. SketchUp 2025 có thể không lưu được file này nữa, hoặc tự tắt khi lưu. Bản đã lưu trước đó vẫn còn nguyên: nên đóng file, không lưu, rồi mở lại bản đó.")
+    copy = (@scene_copies || {})[model.object_id]
+    open = copy && File.file?(copy) ? "Mở bản sao có đủ scene: #{copy}" : 'Mở lại bản đã lưu trước đó.'
+    UI.messagebox("Ctrl+Z đã bỏ section mà scene #{lost.values.flatten.first(3).join(', ')} đang dùng. SketchUp 2025 không lưu được file này nữa.\n\nĐóng file và chọn không lưu. Đừng bấm Ctrl+Y vì cũng không cứu được.\n\n#{open}")
   end
 
   # Section planes placed inside groups or components: their cut cannot be hatched here.
