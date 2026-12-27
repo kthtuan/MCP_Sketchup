@@ -102,7 +102,17 @@ module AISketchBridge
         pieces.map { |p| moved[p.object_id] || p }
       end
 
+      # What lies between the walls around a point, or inside an outline ({ 'at_mm', 'points_mm' }): [square metres, its corners in order].
+      def room_area(spec, solids, base)
+        found = space(spec, standing_on(solids, base))
+        [m2(found.sum { |a| a[:area] }), found.flat_map { |a| a[:outer] }.sort]
+      end
+
       private
+
+      def standing_on(solids, base)
+        solids.select { |s| %w[wall column].include?(s[:type]) && s[:box][2] <= base + 100 && s[:box][5] >= base + STANDS }
+      end
 
       def attempt(item, problems)
         name = item.is_a?(Hash) && item['id'].is_a?(String) ? item['id'] : nil
@@ -150,7 +160,7 @@ module AISketchBridge
         raise ArgumentError, 'give floor, walls or ceiling.' if wanted.empty?
 
         wanted.each { |k| layer!(r[k], k) }
-        standing = solids.select { |s| %w[wall column].include?(s[:type]) && s[:box][2] <= base + 100 && s[:box][5] >= base + STANDS }
+        standing = standing_on(solids, base)
         areas = space(r, standing)
         ground = solids.select { |s| s[:type] == 'slab' && s[:box][5].between?(base - 400, base + 10) }
         tops = floor(r, level, areas, ground, base, standing, doors, out)

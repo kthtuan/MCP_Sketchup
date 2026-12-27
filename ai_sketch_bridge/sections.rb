@@ -18,7 +18,7 @@ module AISketchBridge
     walk = lambda do |entities, tr, chain, depth|
       entities.each do |e|
         next unless e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)
-        next if e.get_attribute(SECTION_DICT, 'section_faces') || e.get_attribute(SECTION_DICT, 'key_board')
+        next if e.get_attribute(SECTION_DICT, 'section_faces') || e.get_attribute(SECTION_DICT, 'key_board') || e.get_attribute(SECTION_DICT, 'plan_notes')
         raise ArgumentError, 'Model is too large to check at once.' if out.size >= budget
 
         world = tr * e.transformation

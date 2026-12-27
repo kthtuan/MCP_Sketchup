@@ -750,7 +750,7 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
   const description = catalog.edit_openings.description;
   assert.ok(read('sketchup_mcp_bridge.py').includes(description));
   assert.ok(read('windows/Bridge.cs').includes(description));
-  for (const name of ['create_walls', 'create_finishes', 'hide_seams', 'create_scene_set', 'find_objects', 'place_objects', 'read_plan2d', 'edit_plan2d']) {
+  for (const name of ['create_walls', 'create_finishes', 'hide_seams', 'create_scene_set', 'find_objects', 'place_objects', 'annotate_plans', 'read_plan2d', 'edit_plan2d']) {
     for (const rel of ['sketchup_mcp_bridge.py', 'windows/Bridge.cs']) assert.ok(read(rel).includes(catalog[name].description), `${name} ${rel}`);
   }
   assert.ok(read('sketchup_mcp_bridge.py').includes(catalog.capture_view.description));
