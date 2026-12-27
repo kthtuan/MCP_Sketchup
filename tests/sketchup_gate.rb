@@ -242,6 +242,7 @@ module AISketchBridgeGate
         sign.layer = model.layers.add('#2d_gate')
         drawn.save_as(File.join(dir, 'lib', 'Sanitary', 'Toilet gate.skp'))
         model.definitions.remove(drawn) if model.definitions.respond_to?(:remove)
+        model.layers.remove('#2d_gate')
         lib.folder = File.join(dir, 'lib')
         seen = b.find_objects(model, { 'kind' => 'toilet' })['objects']
         row = b.find_objects(model, { 'files' => seen.map { |o| o['file'] } })

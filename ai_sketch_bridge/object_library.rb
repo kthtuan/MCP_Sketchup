@@ -274,7 +274,7 @@ module AISketchBridge
     definition.set_attribute('AISketchBridge', 'object_tags', true)
   end
 
-  # Tags that came with the files and hold nothing: SketchUp 2025 was seen to hang on saving a model with an empty tag.
+  # Tags that came with the files and hold nothing: with an empty tag in the model SketchUp asks at the next save whether to purge what is not used.
   def self.drop_empty_tags(model, before)
     fresh = model.layers.to_a - before
     return if fresh.empty?
@@ -336,6 +336,8 @@ module AISketchBridge
     model.start_operation('Measure object', true)
     begin
       row = object_row(load_object(model, rel))
+      # A chair turns its back to nobody's wall, and its shape does not tell which side that is.
+      row.delete('back') if ObjectLibrary.kind(rel) == 'chair'
     ensure
       model.abort_operation
     end

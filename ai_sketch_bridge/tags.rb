@@ -604,7 +604,8 @@ module AISketchBridge
       'updated_tags' => updated_tags,
       'total_model_tags' => layers.size,
       'materials' => materials,
-      'textures' => textures
+      'textures' => textures,
+      'next_step' => (created_tags.positive? ? 'Tell the user: while tags are still empty, SketchUp may ask on saving whether to purge unused items. Answer No, or the empty tags are removed.' : nil)
     }.compact
   end
 
