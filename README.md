@@ -106,9 +106,8 @@ Trong LayOut, đặt khung nhìn ở chế độ **Hybrid** hoặc **Raster**; c
 
 ## Công cụ MCP
 
-Plugin có **37 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs). Cách dùng và giới hạn của từng công cụ: [Công cụ MCP](https://github.com/kthtuan/MCP_Sketchup/wiki/Cong-cu-MCP).
+Plugin có **39 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gateway.mjs). Cách dùng và giới hạn của từng công cụ: [Công cụ MCP](https://github.com/kthtuan/MCP_Sketchup/wiki/Cong-cu-MCP).
 
-| Bảng vẽ 2D dùng chung với AI | `read_plan2d`, `edit_plan2d` |
 | Công việc | Công cụ |
 | --- | --- |
 | Xem thông tin mô hình | `model_info`, `list_materials`, `list_extensions` |
@@ -119,16 +118,19 @@ Plugin có **37 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gate
 | Chỉnh sửa | `edit_openings`, `place_doors`, `fit_to_part`, `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Tổ chức mô hình và thư viện | `hide_seams`, `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
 | Hồ sơ dự án và đọc ảnh | `save_project`, `read_project`, `crop_image` |
+| Nội thất, thiết bị từ thư viện của bạn | `find_objects`, `place_objects` |
 | Mẫu cửa của công ty | `cover_doors` |
+| Bảng vẽ 2D dùng chung với AI | `read_plan2d`, `edit_plan2d` |
 | Script Ruby (tắt sẵn) | `run_ruby` |
 
-Bốn điểm nên biết trước khi giao việc cho AI:
+Các điểm nên biết trước khi giao việc cho AI:
 
 - **Dựng cả nhà bằng `create_walls`.** Toàn bộ tường, cột, dầm và sàn được dựng trong một lệnh, lỗ cửa khoét sẵn. Khi có dầm hoặc sàn, các cấu kiện tự cắt nhau: cột chạy tới sàn, dầm dừng ở mặt cột, sàn nằm trên dầm, tường dừng dưới dầm hoặc sàn. Phương án được giữ trong file `.skp`, nên `check_model` luôn so lại được từng cấu kiện và lỗ cửa.
 - **Lớp hoàn thiện theo từng phòng bằng `create_finishes`.** Sàn, gạch ốp, trần và đá ngoài là khối riêng, tách khỏi tường, dầm, sàn. AI chỉ cần chỉ một điểm trong phòng, plugin tự tìm đường bao, chừa cửa, lỗ thang và dầm, rồi trả về diện tích từng phòng.
 - **Ẩn đường chia khi làm phối cảnh bằng `hide_seams`** (hoặc menu **Hide Seam Lines**). Nét chia giữa cột, dầm, sàn, tường cùng mặt phẳng, cùng màu được chuyển sang tag `A-SEAM` và tắt đi; khối giữ nguyên, bật tag là nét hiện lại.
 - **Hoa văn đúng cỡ viên.** `pattern` trong vật liệu vẽ gạch, đá, gỗ, ngói theo đúng kích thước viên, mạch và màu bạn cho, không cần file ảnh. Muốn dùng ảnh sản phẩm thật thì để ảnh vào `~/.ai_sketch_bridge/materials/` và ghi cỡ ảnh.
 - **Tạo cả bộ scene bằng `create_scene_set`.** Mặt bằng từng tầng, mái, bốn mặt đứng, các mặt cắt bạn chỉ và góc nhìn bên ngoài. Mỗi mặt cắt có hai scene: một bản phẳng cho hồ sơ và một bản phối cảnh cùng vị trí cắt. Mô hình thay đổi thì gọi lại, scene giữ nguyên và mặt cắt được vẽ lại. Đừng Ctrl+Z ngay sau lệnh này: SketchUp 2025 sẽ không lưu được file nữa. Plugin để sẵn một bản sao có đủ scene cạnh file.
+- **Đặt nội thất, thiết bị từ thư viện của bạn.** Chọn thư mục `.skp` một lần ở menu **Object Library…**. AI tìm mẫu bằng `find_objects` theo loại, kích thước và hình, rồi `place_objects` đặt lưng mẫu vào sát tường bạn chỉ, trên sàn hoàn thiện, và báo khi đồ chắn cửa hoặc chồng nhau. File có ký hiệu 2D thì mặt bằng hiện ký hiệu, các scene khác hiện khối. File gốc chỉ được đọc.
 - **Làm tiếp ở cuộc trò chuyện khác bằng hồ sơ dự án.** `save_project` lưu kích thước đã đọc, giả định, câu trả lời của bạn và tiến độ vào file `.skp`. Mở chat mới thì bảo AI gọi `read_project` trước.
 - **Tránh dựng trùng khi lệnh quá thời gian.** Thông báo lỗi có mã lệnh; AI gọi `model_info` với `receipt_id` để biết lệnh đã chạy chưa.
 - **`run_ruby` tắt sẵn.** Script chạy với toàn bộ quyền của bạn và SketchUp không cô lập được, nên chỉ duyệt code bạn hiểu. Trong 30 phút đầu sau khi bật **Auto-approve**, script chạy mà không hỏi. Chi tiết: [An toàn và hồ sơ dự án](https://github.com/kthtuan/MCP_Sketchup/wiki/An-toan-va-ho-so-du-an).

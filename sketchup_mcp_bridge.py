@@ -32,7 +32,7 @@ LOCAL_TOOLS = frozenset({
     "delete_entities", "place_component", "read_drawing", "check_clashes",
     "check_model", "create_section", "update_section", "create_scene_set", "create_key_board",
     "place_entourage", "run_ruby", "extrude_svg", "save_project", "read_project", "crop_image",
-    "cover_doors", "read_plan2d", "edit_plan2d",
+    "cover_doors", "read_plan2d", "edit_plan2d", "find_objects", "place_objects",
 })
 ALLOWED_REMOTE_TOOLS = frozenset({
     "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
@@ -1262,6 +1262,46 @@ def place_component(
     if parent_path is not None:
         payload["parent_path"] = parent_path
     return exchange("place_component", 45, request_id=request_id, **payload)
+
+
+@mcp.tool()
+def find_objects(
+    kind: Literal["toilet", "basin", "shower", "bath", "wardrobe", "bed", "sofa", "desk", "dining", "tv", "fridge", "machine", "kitchen", "cabinet", "altar", "chair", "table", "lamp", "motorbike", "car", "plant"] | None = None,
+    text: str | None = Field(default=None, min_length=1, max_length=80),
+    files: list[str] | None = Field(default=None, min_length=1, max_length=12),
+    limit: int | None = Field(default=None, ge=1, le=200),
+) -> dict:
+    """Find furniture, sanitary fixtures, kitchens, plants, cars and other things among the .skp files of the user's object library, a folder they choose once in SketchUp (Extensions > AI Sketch Bridge > Object Library...). The files are only read. First call it with kind or text (words of the file or folder name, Vietnamese or English, with or without accents): it lists the files that fit, and without either all kinds with their number. Then send up to 12 of them as files: each is measured once and comes back with width_mm (as seen from the front), depth_mm, height_mm, faces, picture (a small picture on this computer, crop_image shows it) and back, the side that goes to the wall in the axes of the file: left is -x, right +x, front -y, back +y. back is a guess until back_confirmed: look at the picture, and pass the right one to place_objects. Choose what fits the room and its doors by real size; above_floor_mm means it is drawn to hang that high; heavy means many faces. Nothing in the model changes."""
+    given = {"kind": kind, "text": text, "files": files, "limit": limit}
+    return exchange("find_objects", 60, **{key: value for key, value in given.items() if value is not None})
+
+
+class LibraryObject(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=64)
+    file: str = Field(min_length=1, max_length=400)
+    storey: str | None = Field(default=None, min_length=1, max_length=64)
+    at_mm: tuple[float, float]
+    back_to: Literal["front", "back", "left", "right"] | None = None
+    turn_deg: Literal[0, 90, 180, 270] | None = None
+    back: Literal["front", "back", "left", "right"] | None = None
+    gap_mm: float | None = Field(default=None, ge=0, le=5000)
+    base_mm: float | None = Field(default=None, ge=0, le=10000)
+    tag: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+@mcp.tool()
+def place_objects(
+    model_token: str,
+    objects: list[LibraryObject] = Field(min_length=1, max_length=40),
+    house: str | None = Field(default=None, min_length=1, max_length=64),
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
+) -> dict:
+    """Place things from the user's object library (find_objects) in the rooms of a house built with create_walls or the 2D plan, in one call with one question and one Undo. For each: id (the name it gets), file, storey (the storey group), at_mm, a point [x, y] in the room in the mm of the plan, where the middle of the piece shall be, and back_to, the wall it stands against: front has the smaller y, back the larger, left the smaller x, right the larger. The plugin turns the piece, moves it along that direction until its back touches the wall or its tiles, and stands it on the finished floor; so give at_mm the right place along the wall. Without back_to it stands around at_mm, turned by turn_deg (0, 90, 180, 270). gap_mm keeps it off the wall, A piece drawn to hang (above_floor_mm in find_objects) keeps that height by itself; base_mm lifts it further, such as a basin on a counter or a lamp. back tells which side of the file goes to the wall when find_objects does not know or guessed wrong; it is remembered. tag replaces the tag of its kind (I-SANITARY, I-FURNITURE, I-CABINET, I-APPLIANCE, I-LIGHTING, I-DECOR). A piece that runs into a wall, column or beam is refused and then nothing is placed; to_look_at names pieces before a window or door, too near to something in front, or overlapping each other: correct these. Do it after create_finishes and the doors. Files that bring lines for the plan show those in plans and the body elsewhere. Which piece goes where is the user's choice unless the drawing shows it: say what you chose. Look at pictures of every room afterwards."""
+    payload: dict = {"model_token": model_token, "objects": [o.model_dump(mode="json", exclude_none=True) for o in objects]}
+    if house is not None:
+        payload["house"] = house
+    return exchange("place_objects", 90, request_id=request_id, **payload)
 
 
 class SceneSection(BaseModel):

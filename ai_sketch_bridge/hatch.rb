@@ -28,7 +28,9 @@ module AISketchBridge
     [/brick|gach|masonry/i, 'ansi31'],
     [/concrete|be_?tong|slab|beam|column|rc\b/i, 'concrete'],
     [/plaster|vua|screed|gypsum|render|trat|ceiling/i, 'plaster'],
-    [/stone|da\b|granite|marble|ceramic|tile/i, 'ansi33']
+    [/stone|da\b|granite|marble|ceramic|tile/i, 'ansi33'],
+    [/\AI-(CABINET|FURNITURE)/, 'wood'],
+    [/\AI-/, 'solid']
   ].freeze
 
   # Automatic pattern for a key. A key made of a tag and a material (A-WALL · Concrete) is matched

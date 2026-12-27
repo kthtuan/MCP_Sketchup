@@ -499,7 +499,7 @@ static partial class Bridge
         "create_boxes", "create_extrusions", "create_walls", "create_finishes", "hide_seams", "edit_openings", "fit_to_part", "place_doors", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component", "create_section", "create_scene_set", "update_section", "create_key_board",
-        "place_entourage", "extrude_svg", "cover_doors", "crop_image", "read_plan2d", "edit_plan2d", "read_project", "save_project", "run_ruby"
+        "place_entourage", "extrude_svg", "find_objects", "place_objects", "cover_doors", "crop_image", "read_plan2d", "edit_plan2d", "read_project", "save_project", "run_ruby"
     };
     static readonly string[] SaveProjectKeys = { "model_token", "record", "base_revision", "image_paths", "locked_sizes", "request_id" };
     const int MaxLockedSizes = 64;
@@ -547,13 +547,13 @@ static partial class Bridge
     static Map Call(string tool, Map args) {
         bool readOnly = tool == "model_info" || tool == "list_materials" || tool == "list_entities"
             || tool == "inspect_entities" || tool == "capture_view"
-            || tool == "list_extensions" || tool == "select_entities" || tool == "cover_doors" || tool == "read_plan2d" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model" || tool == "read_project" || tool == "crop_image";
+            || tool == "list_extensions" || tool == "select_entities" || tool == "find_objects" || tool == "cover_doors" || tool == "read_plan2d" || tool == "read_drawing" || tool == "check_clashes" || tool == "check_model" || tool == "read_project" || tool == "crop_image";
         bool edit = tool == "create_boxes" || tool == "create_extrusions" || tool == "create_walls" || tool == "create_finishes" || tool == "hide_seams" || tool == "edit_openings" || tool == "fit_to_part" || tool == "place_doors" || tool == "create_mesh"
             || tool == "create_curves" || tool == "follow_me" || tool == "boolean_solid" || tool == "apply_materials"
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
             || tool == "delete_entities" || tool == "place_component"
             || tool == "create_section" || tool == "update_section" || tool == "create_scene_set" || tool == "create_key_board"
-            || tool == "place_entourage" || tool == "run_ruby" || tool == "extrude_svg" || tool == "edit_plan2d" || tool == "save_project";
+            || tool == "place_entourage" || tool == "place_objects" || tool == "run_ruby" || tool == "extrude_svg" || tool == "edit_plan2d" || tool == "save_project";
         Require(readOnly || edit, "Unknown tool.");
         Require(args != null, "Invalid tool arguments.");
         if (tool == "list_materials" || tool == "list_extensions" || tool == "read_project") Require(args.Count == 0, "Invalid tool arguments.");
@@ -572,7 +572,7 @@ static partial class Bridge
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = (tool == "create_section" || tool == "create_scene_set" || tool == "update_section" || tool == "run_ruby" || tool == "edit_plan2d" || tool == "read_drawing") ? 120 : (tool == "save_project" || tool == "place_doors") ? 90 : (tool == "read_project" || tool == "read_plan2d") ? 30 : (tool == "crop_image" || tool == "cover_doors") ? 60 : edit ? 45 : ((tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" && args.ContainsKey("views") ? 60 : tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
+        int seconds = (tool == "create_section" || tool == "create_scene_set" || tool == "update_section" || tool == "run_ruby" || tool == "edit_plan2d" || tool == "read_drawing") ? 120 : (tool == "save_project" || tool == "place_doors" || tool == "place_objects") ? 90 : (tool == "read_project" || tool == "read_plan2d") ? 30 : (tool == "crop_image" || tool == "cover_doors" || tool == "find_objects") ? 60 : edit ? 45 : ((tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" && args.ContainsKey("views") ? 60 : tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
             if (tool == "model_info") {
@@ -601,6 +601,8 @@ static partial class Bridge
                 Require(path.Trim().EndsWith(".dxf", StringComparison.OrdinalIgnoreCase) || path.Trim().EndsWith(".dwg", StringComparison.OrdinalIgnoreCase), "Only .dxf and .dwg files can be read.");
                 foreach (string key in args.Keys) Require(Array.IndexOf(ReadDrawingKeys, key) >= 0, "Unknown read_drawing argument: " + key);
                 foreach (string key in ReadDrawingKeys) if (args.ContainsKey(key)) payload[key] = args[key];
+            } else if (tool == "find_objects") {
+                foreach (string key in new[]{"kind","text","files","limit"}) if (args.ContainsKey(key)) payload[key] = args[key];
             } else if (tool == "cover_doors") {
                 foreach (string key in args.Keys) Require(key == "covers", "Unknown cover_doors argument: " + key);
                 if (args.ContainsKey("covers")) {
@@ -718,6 +720,10 @@ static partial class Bridge
             } else if(tool == "place_component") {
                 Require(Read(args, "placements") is object[], "Provide model_token and placements.");
                 payload["placements"] = args["placements"];
+            } else if(tool == "place_objects") {
+                var objects = Read(args, "objects") as System.Collections.IList;
+                Require(objects != null && objects.Count > 0, "Provide model_token and objects.");
+                foreach (string key in new[]{"house","objects"}) if (args.ContainsKey(key)) payload[key] = args[key];
             } else if(tool == "create_scene_set") {
                 foreach (string key in new[]{"house","storeys","elevations","views","roof","hide_tags_2d","hide_tags_3d","sections","cut_height_mm","scale","cut_line_mm","fill"})
                     if (args.ContainsKey(key)) payload[key] = args[key];
@@ -1214,6 +1220,17 @@ static partial class Bridge
                                   depth_mm = new {type="number", minimum=1, maximum=100000}, height_mm = new {type="number", minimum=1, maximum=100000},
                                   offset_mm = new {type="number", minimum=-100000, maximum=100000}, tag = tagSchema, material = tagSchema } } } } },
                   annotations=new {readOnlyHint=false,destructiveHint=false,openWorldHint=false,idempotentHint=false} },
+            new { name = "find_objects", description = "Find furniture, sanitary fixtures, kitchens, plants, cars and other things among the .skp files of the user's object library, a folder they choose once in SketchUp (Extensions > AI Sketch Bridge > Object Library...). The files are only read. First call it with kind or text (words of the file or folder name, Vietnamese or English, with or without accents): it lists the files that fit, and without either all kinds with their number. Then send up to 12 of them as files: each is measured once and comes back with width_mm (as seen from the front), depth_mm, height_mm, faces, picture (a small picture on this computer, crop_image shows it) and back, the side that goes to the wall in the axes of the file: left is -x, right +x, front -y, back +y. back is a guess until back_confirmed: look at the picture, and pass the right one to place_objects. Choose what fits the room and its doors by real size; above_floor_mm means it is drawn to hang that high; heavy means many faces. Nothing in the model changes.",
+                  inputSchema = new {type="object", additionalProperties=false, properties = new { kind = new {type="string", @enum=new[]{"toilet","basin","shower","bath","wardrobe","bed","sofa","desk","dining","tv","fridge","machine","kitchen","cabinet","altar","chair","table","lamp","motorbike","car","plant"}},
+                      text = new {type="string", minLength=1, maxLength=80}, files = new {type="array", minItems=1, maxItems=12, items=new {type="string", minLength=1, maxLength=400}}, limit = new {type="integer", minimum=1, maximum=200} } },
+                  annotations = new {readOnlyHint=true, destructiveHint=false, openWorldHint=false, idempotentHint=true} },
+            new { name = "place_objects", description = "Place things from the user's object library (find_objects) in the rooms of a house built with create_walls or the 2D plan, in one call with one question and one Undo. For each: id (the name it gets), file, storey (the storey group), at_mm, a point [x, y] in the room in the mm of the plan, where the middle of the piece shall be, and back_to, the wall it stands against: front has the smaller y, back the larger, left the smaller x, right the larger. The plugin turns the piece, moves it along that direction until its back touches the wall or its tiles, and stands it on the finished floor; so give at_mm the right place along the wall. Without back_to it stands around at_mm, turned by turn_deg (0, 90, 180, 270). gap_mm keeps it off the wall, A piece drawn to hang (above_floor_mm in find_objects) keeps that height by itself; base_mm lifts it further, such as a basin on a counter or a lamp. back tells which side of the file goes to the wall when find_objects does not know or guessed wrong; it is remembered. tag replaces the tag of its kind (I-SANITARY, I-FURNITURE, I-CABINET, I-APPLIANCE, I-LIGHTING, I-DECOR). A piece that runs into a wall, column or beam is refused and then nothing is placed; to_look_at names pieces before a window or door, too near to something in front, or overlapping each other: correct these. Do it after create_finishes and the doors. Files that bring lines for the plan show those in plans and the body elsewhere. Which piece goes where is the user's choice unless the drawing shows it: say what you chose. Look at pictures of every room afterwards.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token","objects"},
+                      properties = new { model_token = new {type="string"}, house = tagSchema, objects = new {type="array", minItems=1, maxItems=40, items=new {type="object", additionalProperties=false, required=new[]{"id","file","at_mm"},
+                          properties = new { id = tagSchema, file = new {type="string", minLength=1, maxLength=400}, storey = tagSchema, at_mm = new {type="array", minItems=2, maxItems=2, items=new {type="number"}},
+                              back_to = new {type="string", @enum=new[]{"front","back","left","right"}}, turn_deg = new {type="integer", @enum=new[]{0,90,180,270}}, back = new {type="string", @enum=new[]{"front","back","left","right"}},
+                              gap_mm = new {type="number", minimum=0, maximum=5000}, base_mm = new {type="number", minimum=0, maximum=10000}, tag = tagSchema } } } } },
+                  annotations = new {readOnlyHint=false, destructiveHint=false, openWorldHint=false, idempotentHint=false} },
             new { name = "cover_doors", description = "Turn the doors a company has as .skp drawings into finished samples of the door library. The user puts doors aside for you in SketchUp (Doors and Windows, tab Cửa công ty, button Nhờ AI). Without covers: lists the doors that wait, each with its id, the size, leaves and type the plugin read, and picture (seen from the front) and picture_3d: look at the pictures. With covers: decides about each. how standard rebuilds it with a type of plan_doors (call plan_doors without openings for the list), so every setting stays editable: give type and options (leaves, materials, profile, ...) as in place_doors. how keep saves the drawing itself, cut out and cleaned: for lattices, carvings and whatever no type matches. Set name, kind, width_mm, height_mm or opening_shape where the plugin read them wrong; width and height are the wall opening. Writes only to the sample folder; the original files and the model are not changed. The user places the samples from the library window.",
                   inputSchema = new {type="object", additionalProperties=false, properties = new { covers = new { type="array", minItems=1, maxItems=60, items = new { type="object", additionalProperties=false, required=new[]{"id","how"},
                       properties = new { id = new {type="string", pattern="^s[0-9]{1,6}$"}, how = new {type="string", @enum=new[]{"standard","keep"}}, name = new {type="string", minLength=1, maxLength=60}, kind = new {type="string", @enum=new[]{"door","window"}},

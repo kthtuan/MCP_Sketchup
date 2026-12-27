@@ -34,6 +34,7 @@ Sketchup.require('ai_sketch_bridge/hatch')
 Sketchup.require('ai_sketch_bridge/sections')
 Sketchup.require('ai_sketch_bridge/scene_set')
 Sketchup.require('ai_sketch_bridge/surface_patterns')
+Sketchup.require('ai_sketch_bridge/object_library')
 Sketchup.require('ai_sketch_bridge/hatch_dialog')
 Sketchup.require('ai_sketch_bridge/assembly_checks')
 Sketchup.require('ai_sketch_bridge/joint_checks')
@@ -89,6 +90,7 @@ module AISketchBridge
     File.expand_path('hatch.rb', EXTENSION_ROOT),
     File.expand_path('sections.rb', EXTENSION_ROOT),
     File.expand_path('scene_set.rb', EXTENSION_ROOT),
+    File.expand_path('object_library.rb', EXTENSION_ROOT),
     File.expand_path('surface_patterns.rb', EXTENSION_ROOT),
     File.expand_path('hatch_dialog.rb', EXTENSION_ROOT),
     File.expand_path('assembly_checks.rb', EXTENSION_ROOT),
@@ -107,7 +109,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.24.0'
+    '1.25.0'
   end
 
   def self.protocol_version
@@ -123,7 +125,7 @@ module AISketchBridge
       delete_entities place_component setup_tags
       create_section update_section create_scene_set create_key_board
       place_entourage run_ruby extrude_svg
-      save_project read_project crop_image cover_doors read_plan2d edit_plan2d
+      save_project read_project crop_image cover_doors read_plan2d edit_plan2d find_objects place_objects
     ]
   end
 
@@ -644,6 +646,10 @@ module AISketchBridge
       create_section(model, request)
     when 'create_scene_set'
       create_scene_set(model, request)
+    when 'find_objects'
+      find_objects(model, request)
+    when 'place_objects'
+      place_objects(model, request)
     when 'update_section'
       update_section(model, request)
     when 'create_key_board'
@@ -870,6 +876,7 @@ module AISketchBridge
     menu.add_item('Load Tag Template...') { load_tag_template_dialog }
     menu.add_item('Section Hatch...') { open_section_hatch }
     menu.add_item('Doors and Windows...') { DoorDialog.open }
+    menu.add_item('Object Library...') { choose_object_library }
     menu.add_item('2D Plan...') { Plan2d.open }
     menu.add_item('Hide Seam Lines') do
       done = draw_seams(Sketchup.active_model)

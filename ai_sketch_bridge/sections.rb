@@ -76,7 +76,8 @@ module AISketchBridge
     raise ArgumentError, 'limit must be an integer between 1 and 200.' unless limit.is_a?(Integer) && limit.between?(1, 200)
 
     started = Time.now.to_f
-    parts = document_parts(model)
+    # Pieces from the user's library are as their files drew them.
+    pieces, parts = document_parts(model).partition { |p| p[:chain].any? { |g| g.get_attribute('AISketchBridge', 'object_file') } }
     found = Hash.new { |h, k| h[k] = [] }
     edges_checked = 0
     boxes = 0
@@ -128,6 +129,7 @@ module AISketchBridge
     off_plan = plan ? plan['fail_count'] + plan['missing_count'] : 0
     {
       'parts_checked' => parts.size,
+      'library_parts_not_checked' => pieces.size,
       'loose_geometry_at_root' => loose,
       'issues' => report,
       'clean' => report.values.all? { |r| r['count'].zero? } && loose.zero? && size_fails.zero? && off_plan.zero?,
@@ -196,7 +198,9 @@ module AISketchBridge
   # Section Hatch panel can set a hatch for each; a part with only a material keeps the material name.
   def self.cut_material_key(part)
     tagged = part[:chain].reverse.find { |e| e.layer && e.layer.name.start_with?('m_') }
-    return tagged.layer.name if tagged
+    # Files of an object library put whole pieces on m_others: then the piece's own tag and material say more.
+    own = tagged && tagged.layer.name == 'm_others' && part[:chain].any? { |e| e.get_attribute('AISketchBridge', 'object_file') }
+    return tagged.layer.name if tagged && !own
 
     holder = part[:chain].reverse.find(&:material)
     key = [part_building_tag(part), holder ? holder.material.name : nil].compact.join(KEY_SEPARATOR)
@@ -207,7 +211,7 @@ module AISketchBridge
   def self.part_building_tag(part)
     holder = part[:chain].reverse.find do |e|
       l = e.layer
-      l && l != e.model.layers[0] && !l.name.start_with?('m_') && !l.name.start_with?(SECTION_TAG_PREFIX)
+      l && l != e.model.layers[0] && l.name != 'I-BODY-3D' && !l.name.start_with?('m_') && !l.name.start_with?(SECTION_TAG_PREFIX)
     end
     holder ? holder.layer.name : nil
   end
