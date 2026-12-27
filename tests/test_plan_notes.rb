@@ -64,11 +64,11 @@ check('a leaf given by the call, hinged on the right') { near.(full[:arcs][0], [
 check('levels from the zero of the house: a slab, the finish on it, none over a hole', full[:levels]) { full[:levels].map { |l| l['level'] } == ['+0,050', '+0,070'] && full[:notes].include?('no level at [4000, 2500]: no floor lies there.') }
 check('no level below zero with a hyphen') { N.draw({ 'levels' => [{ 'at_mm' => [1000, 3000] }] }, [], [], SOLIDS, 0.0, 1200, 100, house.merge(zero: 450))[:levels][0]['level'] == '−0,450' }
 check('a stair goes up from its ring') { full[:circles].last == [[5000.0, 2200.0], 80.0] && full[:texts].any? { |t| t[:s] == 'LÊN' && t[:at][1] < 2100 } }
-check('sections through the house are marked at both ends, others not', full[:texts].map { |t| t[:s] }) { full[:texts].map { |t| t[:s] }.tally.values_at('X') == [nil] && full[:texts].count { |t| t[:s] == 'A' && t[:h] == 350.0 && t[:tag] == 'ANNO-SYMBOL' } == 2 && full[:texts].select { |t| t[:s] == 'B' && t[:tag] == 'ANNO-SYMBOL' }.all? { |t| t[:at][0] < 1500 } }
+check('sections through the house are marked at both ends, others not', full[:texts].map { |t| t[:s] }) { full[:texts].map { |t| t[:s] }.tally.values_at('X') == [nil] && full[:texts].count { |t| t[:s] == 'A-A' && t[:h] == 250.0 && t[:tag] == 'ANNO-SYMBOL' } == 2 && full[:texts].select { |t| t[:s] == 'B-B' }.all? { |t| t[:at][0] < 1500 } }
 check('every opening has its door', full[:notes]) { full[:notes].none? { |n| n.include?('door') } }
 check('openings without a door are named') { N.draw({}, [], [], SOLIDS, 0.0, 1200, 100)[:notes].any? { |n| n.include?('without a door: [1250, 100], [1250, 5050]') } }
 check('a door that cannot be read is named') { N.draw({}, [], [], SOLIDS, 0.0, 1200, 100, doors: [{ id: 'D7', at: [1250.0, 100.0], swings: [], unread: true }])[:notes].any? { |n| n.include?('D7 at [1250, 100]') } }
-check('a door nobody chose the hinge of is drawn and named') { N.draw({}, [], [], SOLIDS, 0.0, 1200, 100, doors: [house[:doors][0].merge(unsaid: true)]).then { |d| d[:arcs].size == 1 && d[:notes].any? { |n| n.include?('never chosen') && n.include?('D1 at [1250, 100]') } } }
+check('a door nobody chose the hinge of is named, not drawn') { N.draw({}, [], [], SOLIDS, 0.0, 1200, 100, doors: [house[:doors][0].merge(unsaid: true)]).then { |d| d[:arcs].empty? && d[:notes].any? { |n| n.include?('never chosen') && n.include?('D1 at [1250, 100]') } } }
 refused('a leaf without a side', /into_mm/) { N.draw({ 'doors' => [{ 'hinge_mm' => [0, 0], 'latch_mm' => [900, 0], 'into_mm' => [500, 0] }] }, [], [], SOLIDS, 0.0, 1200, 100) }
 refused('a stair of one point', /points_mm/) { N.draw({ 'stairs' => [{ 'points_mm' => [[0, 0]] }] }, [], [], SOLIDS, 0.0, 1200, 100) }
 

@@ -53,7 +53,8 @@ module AISketchBridge
         dims.each { |d| chain(out, d['axis'] == 'x' ? 0 : 1, d['at_mm'].to_f, d['points_mm'].map(&:to_f), scale) }
         rooms.zip(areas(out, rooms, solids, level)) { |r, area| room(out, r, area, scale) }
         (plan['levels'] || []).each { |l| level_mark(out, l['at_mm'].map(&:to_f), seen, level, scale) }
-        (seen[:cuts] || []).each { |c| cut_marks(out, c, box, scale) }
+        # A section A beside a grid line A reads A-A.
+        (seen[:cuts] || []).each { |c| cut_marks(out, grids.any? { |g| g['id'].strip == c[:name] } ? c.merge(name: "#{c[:name]}-#{c[:name]}") : c, box, scale) }
         out[:lines] = clear_of_texts(out[:lines], out[:texts], scale)
         doors(out, plan['doors'] || [], seen[:doors] || [], stand, level)
         (plan['stairs'] || []).each { |t| stair(out, t, scale) }
@@ -271,11 +272,12 @@ module AISketchBridge
         middle = ->((a, b, _)) { a.zip(b).map { |u, v| (u + v) / 2 } }
         said_at = said.map(&middle)
         kept = read.reject { |d| d[:swings].any? { |s| said_at.any? { |m| distance(m, middle.(s)) < 300 } } || said_at.any? { |m| distance(m, d[:at]) < 300 } }
-        (said + kept.flat_map { |d| d[:swings] }).each { |s| swing(out, *s) }
+        # A swing that nobody chose would be read as a decision: such a door is named instead.
+        (said + kept.reject { |d| d[:unsaid] }.flat_map { |d| d[:swings] }).each { |s| swing(out, *s) }
         silent = kept.select { |d| d[:unread] }.map { |d| "#{d[:id]} at #{d[:at].map(&:round)}" }
         out[:notes] << "no swing drawn, the hinge side is not known: #{silent.first(20).join(', ')}. Read it from the drawing and give doors." if silent.any?
         unsaid = kept.select { |d| d[:unsaid] }.map { |d| "#{d[:id]} at #{d[:at].map(&:round)}" }
-        out[:notes] << "hinge side or swing was never chosen, drawn as the unit was built: #{unsaid.first(20).join(', ')}. Compare with the drawing; correct the unit with place_doors (hinge, swing), or give doors." if unsaid.any?
+        out[:notes] << "no swing drawn, hinge side or swing was never chosen: #{unsaid.first(20).join(', ')}. Read both from the drawing and set them with place_doors (door_ids, hinge, swing)." if unsaid.any?
         marked = said_at + read.map { |d| d[:at] }
         empty = passages(stand, level).reject { |box| marked.any? { |x, y| x.between?(box[0] - 100, box[2] + 100) && y.between?(box[1] - 100, box[3] + 100) } }
         out[:notes] << "openings down to the floor without a door: #{empty.map { |b| [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2].map(&:round).to_s }.first(20).join(', ')}. Tell the user, or give doors." if empty.any?
@@ -360,7 +362,7 @@ module AISketchBridge
           out[:fills] << [spot.(1, -0.25), spot.(6, -0.25), spot.(6, 0.25), spot.(1, 0.25)]
           out[:lines] << [spot.(5.75, 0), spot.(5.75, 3), 'ANNO-SYMBOL']
           arrow(out, spot.(5.75, 0), spot.(5.75, 4), 2 * scale, 0.7 * scale)
-          high_mm = name.size > 2 ? 2.0 : NAME_MM
+          high_mm = name.size > 3 ? 2.0 : name.size > 1 ? TEXT_MM : NAME_MM
           wide = (cut[:look][0].abs * name.size * 0.4 + cut[:look][1].abs * 0.5) * high_mm
           out[:texts] << { s: name, at: spot.(3, 1 + wide), h: high_mm * scale, turn: 0, bold: true, tag: 'ANNO-SYMBOL' }
         end
