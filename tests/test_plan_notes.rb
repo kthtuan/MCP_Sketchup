@@ -65,6 +65,8 @@ check('levels from the zero of the house: a slab, the finish on it, none over a 
 check('no level below zero with a hyphen') { N.draw({ 'levels' => [{ 'at_mm' => [1000, 3000] }] }, [], [], SOLIDS, 0.0, 1200, 100, house.merge(zero: 450))[:levels][0]['level'] == '−0,450' }
 check('a stair goes up from its ring') { full[:circles].last == [[5000.0, 2200.0], 80.0] && full[:texts].any? { |t| t[:s] == 'LÊN' && t[:at][1] < 2100 } }
 check('sections through the house are marked at both ends, others not', full[:texts].map { |t| t[:s] }) { full[:texts].map { |t| t[:s] }.tally.values_at('X') == [nil] && full[:texts].count { |t| t[:s] == 'A-A' && t[:h] == 250.0 && t[:tag] == 'ANNO-SYMBOL' } == 2 && full[:texts].select { |t| t[:s] == 'B-B' }.all? { |t| t[:at][0] < 1500 } }
+beside = N.draw({ 'dims' => [{ 'axis' => 'x', 'at_mm' => -500, 'points_mm' => [1550, 1950] }] }, [], [], SOLIDS, 0.0, 1200, 100, cuts: [{ name: 'C-C', at: [1500, 0], look: [1, 0] }])
+check('the name of a section keeps clear of a number', beside[:texts]) { beside[:texts].select { |t| t[:s] == 'C-C' }.map { |t| t[:at][0] <=> 1500 } == [-1, 1] }
 check('every opening has its door', full[:notes]) { full[:notes].none? { |n| n.include?('door') } }
 check('openings without a door are named') { N.draw({}, [], [], SOLIDS, 0.0, 1200, 100)[:notes].any? { |n| n.include?('without a door: [1250, 100], [1250, 5050]') } }
 check('a door that cannot be read is named') { N.draw({}, [], [], SOLIDS, 0.0, 1200, 100, doors: [{ id: 'D7', at: [1250.0, 100.0], swings: [], unread: true }])[:notes].any? { |n| n.include?('D7 at [1250, 100]') } }

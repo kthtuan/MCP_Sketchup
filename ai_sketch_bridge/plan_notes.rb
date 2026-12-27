@@ -240,11 +240,7 @@ module AISketchBridge
       # Grid lines and lines that lead to a chain stop before a text and go on behind it.
       def clear_of_texts(lines, texts, scale)
         gap = 0.6 * scale
-        boxes = texts.map do |t|
-          half = [t[:s].size * 0.4 * t[:h] + gap, t[:h] / 2 + gap]
-          half.reverse! if t[:turn] == 90
-          [t[:at][0] - half[0], t[:at][1] - half[1], t[:at][0] + half[0], t[:at][1] + half[1]]
-        end
+        boxes = texts.map { |t| text_box(t, gap) }
         lines.flat_map do |a, b, tag|
           k = [0, 1].find { |i| (a[1 - i] - b[1 - i]).abs < 0.01 } or next [[a, b, tag]]
           met = boxes.select { |x| a[1 - k] > x[1 - k] && a[1 - k] < x[3 - k] }
@@ -252,6 +248,20 @@ module AISketchBridge
           runs = met.reduce([[low, high]]) { |held, x| held.flat_map { |u, v| [[u, [v, x[k]].min], [[u, x[k + 2]].max, v]].select { |p, q| q - p > gap } } }
           runs.map { |u, v| [u, v].map { |w| k.zero? ? [w, a[1]] : [a[0], w] }.push(tag) }
         end
+      end
+
+      # What a text covers, with a margin around it.
+      def text_box(text, margin)
+        half = [text[:s].size * 0.4 * text[:h] + margin, text[:h] / 2 + margin]
+        half.reverse! if text[:turn] == 90
+        [text[:at][0] - half[0], text[:at][1] - half[1], text[:at][0] + half[0], text[:at][1] + half[1]]
+      end
+
+      # Less than 1 mm of paper between two texts.
+      def near?(one, two, scale)
+        a = text_box(one, scale)
+        b = text_box(two, 0)
+        [0, 1].all? { |i| a[i] < b[i + 2] && b[i] < a[i + 2] }
       end
 
       def room(out, spec, area, scale)
@@ -366,7 +376,11 @@ module AISketchBridge
           wide = (cut[:look][0].abs * name.size * 0.4 + cut[:look][1].abs * 0.5) * high_mm
           # Beside the arrow, or past its tip where the name would run into it.
           long = (run[0].abs * name.size * 0.4 + run[1].abs * 0.5) * high_mm
-          out[:texts] << { s: name, at: long > 2 ? spot.(4, 4.4 + wide) : spot.(3, 1 + wide), h: high_mm * scale, turn: 0, bold: true, tag: 'ANNO-SYMBOL' }
+          usual = long > 2 ? spot.(4, 4.4 + wide) : spot.(3, 1 + wide)
+          text = { s: name, h: high_mm * scale, turn: 0, bold: true, tag: 'ANNO-SYMBOL' }
+          # Where a number stands close by, the name goes to the other side of the stroke.
+          place = [usual, spot.(long > 2 ? 4 : 3, -1 - wide)].find { |at| out[:texts].none? { |t| near?(text.merge(at: at), t, scale) } }
+          out[:texts] << text.merge(at: place || usual)
         end
       end
 
