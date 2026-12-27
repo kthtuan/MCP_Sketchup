@@ -27,7 +27,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials surface_patterns scene curves geometry extrusions wall_openings structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes views hatch sections scene_set company_doors object_library approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials surface_patterns scene curves geometry extrusions wall_openings structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes views hatch sections scene_set company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -259,6 +259,27 @@ module AISketchBridgeGate
         redo_cuts = b.create_scene_set(model, t.merge('house' => 'Gate_Frame', 'elevations' => ['front'], 'views' => ['front_right'], 'sections' => [{ 'name' => 'A', 'line_mm' => [[2000, -500], [2000, 4500]] }]))
         check.call('library: scenes keep working with the piece', redo_cuts['scenes'].empty? && off.call(flat) == ['I-BODY-3D'], redo_cuts)
       end
+
+      # Grid lines, dimensions and names: on the plan of their storey only, no parts of the building, replaced the second time.
+      parts = b.document_parts(model).size
+      ask = t.merge('house' => 'Gate_Frame', 'grids' => [{ 'id' => '1', 'axis' => 'x', 'at' => 100 }, { 'id' => '2', 'axis' => 'x', 'at' => 5900 }, { 'id' => 'A', 'axis' => 'y', 'at' => 100 }],
+                    'plans' => [{ 'rooms' => [{ 'name' => 'PHÒNG NGỦ', 'at_mm' => [1500, 1000], 'points_mm' => [[200, 200], [3000, 200], [3000, 2000], [200, 2000]] }] }])
+      noted = b.annotate_plans(model, ask)
+      storey = noted['plans'][0]['storey']
+      tag = model.layers["ANNO-PLAN #{storey}"]
+      own = model.pages["MB #{storey}"]
+      showing = model.pages.reject { |x| x.layers.to_a.include?(tag) }.map(&:name)
+      check.call('notes: drawn, with the area of the room', noted['plans'][0]['rooms'] == [{ 'name' => 'PHÒNG NGỦ', 'area_m2' => 5.04 }] && noted['to_look_at'].empty?, noted)
+      check.call('notes: only the plan of the storey shows them, on wider paper', showing == [own&.name] && noted['scenes_framed_again'] == [storey], [showing, noted['scenes_framed_again']])
+      sheet = b.notes_group(model, 'Gate_Frame', storey)
+      ink = sheet.entities.grep(Sketchup::Group).find { |x| x.name == 'ANNO-TEXT' }.entities.grep(Sketchup::Group)[0]
+      size = ink.bounds
+      check.call('notes: letters lie flat, centred, in the size of the scale', (size.center.x - sheet.entities[0].bounds.min.x).positive? && (size.center.x.to_mm - 1500).abs < 1 && size.depth.to_mm < 0.1 && size.height.to_mm.between?(340, 560), [size.center.x.to_mm, size.height.to_mm])
+      again = b.annotate_plans(model, t.merge('house' => 'Gate_Frame', 'plans' => [{ 'storey' => storey }]))
+      check.call('notes: remembered and replaced', again['plans'] == noted['plans'] && b.collect_instances_with_tr(model.entities).count { |e, _| e.name == tag.name } == 1, again)
+      check.call('notes: no part of the building', b.document_parts(model).size == parts)
+      kept = b.create_scene_set(model, t.merge('house' => 'Gate_Frame', 'elevations' => ['front'], 'views' => ['front_right'], 'sections' => [{ 'name' => 'A', 'line_mm' => [[2000, -500], [2000, 4500]] }]))
+      check.call('notes: scenes keep working with them', kept['scenes'].empty? && model.pages.reject { |x| x.layers.to_a.include?(tag) }.map(&:name) == [own.name], kept)
 
       # 9. The 2D plan: build, change one door, then a part moved by hand in 3D is asked about before anything is drawn.
       p2 = AISketchBridge::Plan2d

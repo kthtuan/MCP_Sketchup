@@ -23,7 +23,7 @@ module AISketchBridge
         flat = pick(request, 'elevations', SIDES, SIDES.keys).map { |k| { name: SIDES[k][0], kind: 'elevation', direction: SIDES[k][1] } }
         wanted = pick(request, 'storeys', floors, floors.keys) - over_top(request, floors, box)
         plans = wanted.sort_by { |n| floors[n] }.map do |n|
-          { name: "MB #{n}"[0, 50], kind: 'plan', level: floors[n] + cut, crop: [[box[0] - EDGE, box[1] - EDGE], [box[3] + EDGE, box[4] + EDGE]] }
+          { name: "MB #{n}"[0, 50], kind: 'plan', storey: n, level: floors[n] + cut, crop: [[box[0] - EDGE, box[1] - EDGE], [box[3] + EDGE, box[4] + EDGE]] }
         end
         roof = request['roof'] == false ? [] : [{ name: 'MB mái', kind: 'roof', direction: [0, 0, 1] }]
         cuts = plans + lines.map { |s| section(s, box) }
@@ -118,12 +118,19 @@ module AISketchBridge
 
     lows, highs = solids.map { |s| s[:box] }.then { |b| [b.map { |x| x[0, 3] }.transpose.map(&:min), b.map { |x| x[3, 3] }.transpose.map(&:max)] }
     list = SceneSet.list(request, floors, lows + highs)
+    # Paper for the grid lines and dimensions around a plan, and a little more.
+    list.each do |v|
+      cover = v[:storey] && notes_cover(model, house, v[:storey]) or next
+      v[:crop] = [v[:crop][0].zip(cover[0, 2]).map { |a, b| [a, b - 500].min }, v[:crop][1].zip(cover[2, 2]).map { |a, b| [a, b + 500].max }]
+    end
     hidden = { flat: validate_tags(model, request['hide_tags_2d']), deep: validate_tags(model, request['hide_tags_3d']) | model.layers.select { |l| l.name.start_with?('ANNO-') } }
     # Pieces from the user's library: a plan shows their lines, everything else their bodies.
     symbol, body = object_tags(model)
     hidden[:plan] = hidden[:flat] | [body].compact
     hidden[:flat] |= [symbol].compact
     hidden[:deep] |= [symbol].compact
+    # Grid lines, dimensions and names of a storey: only its own flat plan shows them.
+    hidden.each_value { |l| l.concat(note_tags(model) - l) }
     planes = model.entities.grep(Sketchup::SectionPlane).to_h { |s| [s.name, s] }
     # What is there already keeps its scene; only its cut faces are drawn again.
     old, fresh = list.partition { |v| model.pages[v[:name]] }
@@ -234,6 +241,7 @@ module AISketchBridge
     looks[:flat].call
     flat = add_section_scene(model, view[:name], view[:layer], [])
     tags.call(flat, view[:kind] == 'plan' ? :plan : :flat)
+    show_own_notes(model, flat)
     # The pattern of the floors would lie under the lines and texts of the drawing.
     paved = model.layers['A-FINISH-FLOOR']
     if paved && view[:kind] == 'plan'

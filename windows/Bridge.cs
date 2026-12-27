@@ -499,7 +499,7 @@ static partial class Bridge
         "create_boxes", "create_extrusions", "create_walls", "create_finishes", "hide_seams", "edit_openings", "fit_to_part", "place_doors", "create_mesh", "create_curves", "follow_me", "boolean_solid",
         "apply_materials", "group_entities", "transform_entities", "clone_entities",
         "delete_entities", "place_component", "create_section", "create_scene_set", "update_section", "create_key_board",
-        "place_entourage", "extrude_svg", "find_objects", "place_objects", "cover_doors", "crop_image", "read_plan2d", "edit_plan2d", "read_project", "save_project", "run_ruby"
+        "place_entourage", "extrude_svg", "find_objects", "place_objects", "annotate_plans", "cover_doors", "crop_image", "read_plan2d", "edit_plan2d", "read_project", "save_project", "run_ruby"
     };
     static readonly string[] SaveProjectKeys = { "model_token", "record", "base_revision", "image_paths", "locked_sizes", "request_id" };
     const int MaxLockedSizes = 64;
@@ -553,7 +553,7 @@ static partial class Bridge
             || tool == "group_entities" || tool == "transform_entities" || tool == "clone_entities"
             || tool == "delete_entities" || tool == "place_component"
             || tool == "create_section" || tool == "update_section" || tool == "create_scene_set" || tool == "create_key_board"
-            || tool == "place_entourage" || tool == "place_objects" || tool == "run_ruby" || tool == "extrude_svg" || tool == "edit_plan2d" || tool == "save_project";
+            || tool == "place_entourage" || tool == "place_objects" || tool == "annotate_plans" || tool == "run_ruby" || tool == "extrude_svg" || tool == "edit_plan2d" || tool == "save_project";
         Require(readOnly || edit, "Unknown tool.");
         Require(args != null, "Invalid tool arguments.");
         if (tool == "list_materials" || tool == "list_extensions" || tool == "read_project") Require(args.Count == 0, "Invalid tool arguments.");
@@ -572,7 +572,7 @@ static partial class Bridge
         if (supported != null && !supported.Any(t => String.Equals(t as string, tool, StringComparison.Ordinal))) {
             throw new InvalidDataException(UnsupportedToolMessage(tool, Read(meta, "extension_version") as string));
         }
-        int seconds = (tool == "create_section" || tool == "create_scene_set" || tool == "update_section" || tool == "run_ruby" || tool == "edit_plan2d" || tool == "read_drawing") ? 120 : (tool == "save_project" || tool == "place_doors" || tool == "place_objects") ? 90 : (tool == "read_project" || tool == "read_plan2d") ? 30 : (tool == "crop_image" || tool == "cover_doors" || tool == "find_objects") ? 60 : edit ? 45 : ((tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" && args.ContainsKey("views") ? 60 : tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
+        int seconds = (tool == "create_section" || tool == "create_scene_set" || tool == "update_section" || tool == "run_ruby" || tool == "edit_plan2d" || tool == "read_drawing") ? 120 : (tool == "save_project" || tool == "place_doors" || tool == "place_objects" || tool == "annotate_plans") ? 90 : (tool == "read_project" || tool == "read_plan2d") ? 30 : (tool == "crop_image" || tool == "cover_doors" || tool == "find_objects") ? 60 : edit ? 45 : ((tool == "check_clashes" || tool == "check_model") ? 40 : (tool == "capture_view" && args.ContainsKey("views") ? 60 : tool == "capture_view" || tool == "inspect_entities" ? 15 : 8));
         var payload = new Map { { "tool", tool } };
         if (readOnly) {
             if (tool == "model_info") {
@@ -720,6 +720,8 @@ static partial class Bridge
             } else if(tool == "place_component") {
                 Require(Read(args, "placements") is object[], "Provide model_token and placements.");
                 payload["placements"] = args["placements"];
+            } else if(tool == "annotate_plans") {
+                foreach (string key in new[]{"house","plans","grids","sides","scale","cut_height_mm"}) if (args.ContainsKey(key)) payload[key] = args[key];
             } else if(tool == "place_objects") {
                 var objects = Read(args, "objects") as System.Collections.IList;
                 Require(objects != null && objects.Count > 0, "Provide model_token and objects.");
@@ -1230,6 +1232,20 @@ static partial class Bridge
                           properties = new { id = tagSchema, file = new {type="string", minLength=1, maxLength=400}, storey = tagSchema, at_mm = new {type="array", minItems=2, maxItems=2, items=new {type="number"}},
                               back_to = new {type="string", @enum=new[]{"front","back","left","right"}}, turn_deg = new {type="integer", @enum=new[]{0,90,180,270}}, back = new {type="string", @enum=new[]{"front","back","left","right"}},
                               gap_mm = new {type="number", minimum=0, maximum=5000}, base_mm = new {type="number", minimum=0, maximum=10000}, tag = tagSchema } } } } },
+                  annotations = new {readOnlyHint=false, destructiveHint=false, openWorldHint=false, idempotentHint=false} },
+            new { name = "annotate_plans", description = "Draw what the flat plans of a house need to be read, in one call with one question and one Undo: grid lines with bubbles, chains of dimensions around the house and room names with their areas. The house must be built with create_walls or the 2D plan; all points are the mm of that plan. plans: storey (the storey group), rooms and dims; leave plans out for grid lines and outer dimensions on every storey. rooms: name as on the drawing, at_mm, the point where the name goes, inside the room; the area between the walls is measured by the plugin; points_mm gives the outline of a room that walls do not close; note is a line below, such as the floor level. dims: chains of your own inside the house: axis x measures along x, at_mm is where the line lies on the other axis, points_mm the positions along the axis. Outside there are by itself up to three chains per side: openings below the cut with the corners, grid lines, the whole. sides (front has the smaller y; default front and left) says on which sides chains and bubbles go. grids: id, axis (x: a line at that x) and at, as the drawing names them; without grids those of the 2D plan panel are taken. Do not invent grid lines or room names: read them from the drawing or ask. Lines and letters have the right size at 1:scale (default 100), so set the LayOut viewport to that scale. The notes lie just under the cut (cut_height_mm, default 1200, the same as in create_scene_set) on a tag for each storey, and only the flat scene MB of that storey shows them. Call it before create_scene_set, or after it: plans that exist get wider paper. After a change in the house call it again with the storeys only: rooms, dims, grids and sides are remembered and the old notes are replaced. Look at a picture of every plan; move at_mm where a name lies on a line or on furniture.",
+                  inputSchema = new {type="object", additionalProperties=false, required=new[]{"model_token"},
+                      properties = new { model_token = new {type="string"}, house = tagSchema,
+                          plans = new {type="array", minItems=1, maxItems=20, items=new {type="object", additionalProperties=false,
+                              properties = new { storey = tagSchema,
+                                  rooms = new {type="array", maxItems=40, items=new {type="object", additionalProperties=false, required=new[]{"name","at_mm"},
+                                      properties = new { name = new {type="string", minLength=1, maxLength=40}, at_mm = new {type="array", minItems=2, maxItems=2, items=new {type="number"}}, points_mm = new {type="array", minItems=4, maxItems=200, items=new {type="array", minItems=2, maxItems=2, items=new {type="number"}}}, note = new {type="string", minLength=1, maxLength=40} } } },
+                                  dims = new {type="array", maxItems=20, items=new {type="object", additionalProperties=false, required=new[]{"axis","at_mm","points_mm"},
+                                      properties = new { axis = new {type="string", @enum=new[]{"x","y"}}, at_mm = new {type="number"}, points_mm = new {type="array", minItems=2, maxItems=40, items=new {type="number"}} } } } } } },
+                          grids = new {type="array", maxItems=60, items=new {type="object", additionalProperties=false, required=new[]{"id","axis","at"},
+                              properties = new { id = new {type="string", minLength=1, maxLength=6}, axis = new {type="string", @enum=new[]{"x","y"}}, at = new {type="number"} } } },
+                          sides = new {type="array", maxItems=4, items=new {type="string", @enum=new[]{"front","back","left","right"}}},
+                          scale = new {type="number", minimum=10, maximum=1000}, cut_height_mm = new {type="number", minimum=100, maximum=10000} } },
                   annotations = new {readOnlyHint=false, destructiveHint=false, openWorldHint=false, idempotentHint=false} },
             new { name = "cover_doors", description = "Turn the doors a company has as .skp drawings into finished samples of the door library. The user puts doors aside for you in SketchUp (Doors and Windows, tab Cửa công ty, button Nhờ AI). Without covers: lists the doors that wait, each with its id, the size, leaves and type the plugin read, and picture (seen from the front) and picture_3d: look at the pictures. With covers: decides about each. how standard rebuilds it with a type of plan_doors (call plan_doors without openings for the list), so every setting stays editable: give type and options (leaves, materials, profile, ...) as in place_doors. how keep saves the drawing itself, cut out and cleaned: for lattices, carvings and whatever no type matches. Set name, kind, width_mm, height_mm or opening_shape where the plugin read them wrong; width and height are the wall opening. Writes only to the sample folder; the original files and the model are not changed. The user places the samples from the library window.",
                   inputSchema = new {type="object", additionalProperties=false, properties = new { covers = new { type="array", minItems=1, maxItems=60, items = new { type="object", additionalProperties=false, required=new[]{"id","how"},

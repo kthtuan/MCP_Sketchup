@@ -35,6 +35,7 @@ Sketchup.require('ai_sketch_bridge/sections')
 Sketchup.require('ai_sketch_bridge/scene_set')
 Sketchup.require('ai_sketch_bridge/surface_patterns')
 Sketchup.require('ai_sketch_bridge/object_library')
+Sketchup.require('ai_sketch_bridge/plan_notes')
 Sketchup.require('ai_sketch_bridge/hatch_dialog')
 Sketchup.require('ai_sketch_bridge/assembly_checks')
 Sketchup.require('ai_sketch_bridge/joint_checks')
@@ -91,6 +92,7 @@ module AISketchBridge
     File.expand_path('sections.rb', EXTENSION_ROOT),
     File.expand_path('scene_set.rb', EXTENSION_ROOT),
     File.expand_path('object_library.rb', EXTENSION_ROOT),
+    File.expand_path('plan_notes.rb', EXTENSION_ROOT),
     File.expand_path('surface_patterns.rb', EXTENSION_ROOT),
     File.expand_path('hatch_dialog.rb', EXTENSION_ROOT),
     File.expand_path('assembly_checks.rb', EXTENSION_ROOT),
@@ -109,7 +111,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.25.0'
+    '1.26.0'
   end
 
   def self.protocol_version
@@ -125,7 +127,7 @@ module AISketchBridge
       delete_entities place_component setup_tags
       create_section update_section create_scene_set create_key_board
       place_entourage run_ruby extrude_svg
-      save_project read_project crop_image cover_doors read_plan2d edit_plan2d find_objects place_objects
+      save_project read_project crop_image cover_doors read_plan2d edit_plan2d find_objects place_objects annotate_plans
     ]
   end
 
@@ -648,6 +650,8 @@ module AISketchBridge
       create_scene_set(model, request)
     when 'find_objects'
       find_objects(model, request)
+    when 'annotate_plans'
+      annotate_plans(model, request)
     when 'place_objects'
       place_objects(model, request)
     when 'update_section'

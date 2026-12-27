@@ -32,7 +32,7 @@ LOCAL_TOOLS = frozenset({
     "delete_entities", "place_component", "read_drawing", "check_clashes",
     "check_model", "create_section", "update_section", "create_scene_set", "create_key_board",
     "place_entourage", "run_ruby", "extrude_svg", "save_project", "read_project", "crop_image",
-    "cover_doors", "read_plan2d", "edit_plan2d", "find_objects", "place_objects",
+    "cover_doors", "read_plan2d", "edit_plan2d", "find_objects", "place_objects", "annotate_plans",
 })
 ALLOWED_REMOTE_TOOLS = frozenset({
     "remote_status", "plan_box", "plan_hip_roof", "plan_opening", "plan_molding",
@@ -1302,6 +1302,56 @@ def place_objects(
     if house is not None:
         payload["house"] = house
     return exchange("place_objects", 90, request_id=request_id, **payload)
+
+
+class PlanRoom(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=40)
+    at_mm: tuple[float, float]
+    points_mm: list[tuple[float, float]] | None = Field(default=None, min_length=4, max_length=200)
+    note: str | None = Field(default=None, min_length=1, max_length=40)
+
+
+class PlanDims(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    axis: Literal["x", "y"]
+    at_mm: float
+    points_mm: list[float] = Field(min_length=2, max_length=40)
+
+
+class PlanNotes(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    storey: str | None = Field(default=None, min_length=1, max_length=64)
+    rooms: list[PlanRoom] | None = Field(default=None, max_length=40)
+    dims: list[PlanDims] | None = Field(default=None, max_length=20)
+
+
+class PlanGrid(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=6)
+    axis: Literal["x", "y"]
+    at: float
+
+
+@mcp.tool()
+def annotate_plans(
+    model_token: str,
+    house: str | None = Field(default=None, min_length=1, max_length=64),
+    plans: list[PlanNotes] | None = Field(default=None, min_length=1, max_length=20),
+    grids: list[PlanGrid] | None = Field(default=None, max_length=60),
+    sides: list[Literal["front", "back", "left", "right"]] | None = Field(default=None, max_length=4),
+    scale: float | None = Field(default=None, ge=10, le=1000),
+    cut_height_mm: float | None = Field(default=None, ge=100, le=10000),
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
+) -> dict:
+    """Draw what the flat plans of a house need to be read, in one call with one question and one Undo: grid lines with bubbles, chains of dimensions around the house and room names with their areas. The house must be built with create_walls or the 2D plan; all points are the mm of that plan. plans: storey (the storey group), rooms and dims; leave plans out for grid lines and outer dimensions on every storey. rooms: name as on the drawing, at_mm, the point where the name goes, inside the room; the area between the walls is measured by the plugin; points_mm gives the outline of a room that walls do not close; note is a line below, such as the floor level. dims: chains of your own inside the house: axis x measures along x, at_mm is where the line lies on the other axis, points_mm the positions along the axis. Outside there are by itself up to three chains per side: openings below the cut with the corners, grid lines, the whole. sides (front has the smaller y; default front and left) says on which sides chains and bubbles go. grids: id, axis (x: a line at that x) and at, as the drawing names them; without grids those of the 2D plan panel are taken. Do not invent grid lines or room names: read them from the drawing or ask. Lines and letters have the right size at 1:scale (default 100), so set the LayOut viewport to that scale. The notes lie just under the cut (cut_height_mm, default 1200, the same as in create_scene_set) on a tag for each storey, and only the flat scene MB of that storey shows them. Call it before create_scene_set, or after it: plans that exist get wider paper. After a change in the house call it again with the storeys only: rooms, dims, grids and sides are remembered and the old notes are replaced. Look at a picture of every plan; move at_mm where a name lies on a line or on furniture."""
+    payload: dict = {"model_token": model_token}
+    given = {"house": house, "sides": sides, "scale": scale, "cut_height_mm": cut_height_mm}
+    payload.update({key: value for key, value in given.items() if value is not None})
+    for key, value in {"plans": plans, "grids": grids}.items():
+        if value is not None:
+            payload[key] = [item.model_dump(mode="json", exclude_none=True) for item in value]
+    return exchange("annotate_plans", 90, request_id=request_id, **payload)
 
 
 class SceneSection(BaseModel):

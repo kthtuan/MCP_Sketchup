@@ -162,6 +162,7 @@ export const KNOWN_TOOLS = [
   'edit_plan2d',
   'find_objects',
   'place_objects',
+  'annotate_plans',
 ];
 
 
@@ -1528,6 +1529,70 @@ export function buildCatalog() {
       annotations: wr,
     },
     {
+      name: 'annotate_plans',
+      description: "Draw what the flat plans of a house need to be read, in one call with one question and one Undo: grid lines with bubbles, chains of dimensions around the house and room names with their areas. The house must be built with create_walls or the 2D plan; all points are the mm of that plan. plans: storey (the storey group), rooms and dims; leave plans out for grid lines and outer dimensions on every storey. rooms: name as on the drawing, at_mm, the point where the name goes, inside the room; the area between the walls is measured by the plugin; points_mm gives the outline of a room that walls do not close; note is a line below, such as the floor level. dims: chains of your own inside the house: axis x measures along x, at_mm is where the line lies on the other axis, points_mm the positions along the axis. Outside there are by itself up to three chains per side: openings below the cut with the corners, grid lines, the whole. sides (front has the smaller y; default front and left) says on which sides chains and bubbles go. grids: id, axis (x: a line at that x) and at, as the drawing names them; without grids those of the 2D plan panel are taken. Do not invent grid lines or room names: read them from the drawing or ask. Lines and letters have the right size at 1:scale (default 100), so set the LayOut viewport to that scale. The notes lie just under the cut (cut_height_mm, default 1200, the same as in create_scene_set) on a tag for each storey, and only the flat scene MB of that storey shows them. Call it before create_scene_set, or after it: plans that exist get wider paper. After a change in the house call it again with the storeys only: rooms, dims, grids and sides are remembered and the old notes are replaced. Look at a picture of every plan; move at_mm where a name lies on a line or on furniture.",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token'],
+        properties: {
+          model_token: { type: 'string' },
+          house: tagSchema,
+          plans: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 20,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                storey: tagSchema,
+                rooms: {
+                  type: 'array',
+                  maxItems: 40,
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['name', 'at_mm'],
+                    properties: {
+                      name: { type: 'string', minLength: 1, maxLength: 40 },
+                      at_mm: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } },
+                      points_mm: { type: 'array', minItems: 4, maxItems: 200, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } },
+                      note: { type: 'string', minLength: 1, maxLength: 40 },
+                    },
+                  },
+                },
+                dims: {
+                  type: 'array',
+                  maxItems: 20,
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['axis', 'at_mm', 'points_mm'],
+                    properties: { axis: { type: 'string', enum: ['x', 'y'] }, at_mm: { type: 'number' }, points_mm: { type: 'array', minItems: 2, maxItems: 40, items: { type: 'number' } } },
+                  },
+                },
+              },
+            },
+          },
+          grids: {
+            type: 'array',
+            maxItems: 60,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'axis', 'at'],
+              properties: { id: { type: 'string', minLength: 1, maxLength: 6 }, axis: { type: 'string', enum: ['x', 'y'] }, at: { type: 'number' } },
+            },
+          },
+          sides: { type: 'array', maxItems: 4, items: { type: 'string', enum: ['front', 'back', 'left', 'right'] } },
+          scale: { type: 'number', minimum: 10, maximum: 1000 },
+          cut_height_mm: { type: 'number', minimum: 100, maximum: 10000 },
+        },
+      },
+      annotations: wr,
+    },
+    {
       name: 'cover_doors',
       description: COVER_DOORS_DESCRIPTION,
       inputSchema: COVER_DOORS_SCHEMA,
@@ -1953,7 +2018,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'create_scene_set' || tool === 'update_section' || tool === 'run_ruby' || tool === 'edit_plan2d' || tool === 'read_drawing' ? 120 : tool === 'save_project' || tool === 'place_doors' || tool === 'place_objects' ? 90 : tool === 'read_project' || tool === 'read_plan2d' ? 30 : tool === 'crop_image' || tool === 'cover_doors' || tool === 'find_objects' ? 60 : edit ? 45 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'create_scene_set' || tool === 'update_section' || tool === 'run_ruby' || tool === 'edit_plan2d' || tool === 'read_drawing' ? 120 : tool === 'save_project' || tool === 'place_doors' || tool === 'place_objects' || tool === 'annotate_plans' ? 90 : tool === 'read_project' || tool === 'read_plan2d' ? 30 : tool === 'crop_image' || tool === 'cover_doors' || tool === 'find_objects' ? 60 : edit ? 45 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -2086,6 +2151,8 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'place_component') {
       requireCond(Array.isArray(args.placements), 'Provide model_token and placements.');
       payload.placements = args.placements;
+    } else if (tool === 'annotate_plans') {
+      for (const k of ['house', 'plans', 'grids', 'sides', 'scale', 'cut_height_mm']) if (k in args) payload[k] = args[k];
     } else if (tool === 'place_objects') {
       requireCond(Array.isArray(args.objects) && args.objects.length > 0, 'Provide model_token and objects.');
       for (const k of ['house', 'objects']) if (k in args) payload[k] = args[k];
