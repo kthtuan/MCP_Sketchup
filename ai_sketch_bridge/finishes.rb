@@ -102,8 +102,11 @@ module AISketchBridge
         pieces.map { |p| moved[p.object_id] || p }
       end
 
-      # Square metres between the walls around a point, or inside an outline: { 'at_mm', 'points_mm' }.
-      def room_area(spec, solids, base) = m2(space(spec, standing_on(solids, base)).sum { |a| a[:area] })
+      # What lies between the walls around a point, or inside an outline ({ 'at_mm', 'points_mm' }): [square metres, its corners in order].
+      def room_area(spec, solids, base)
+        found = space(spec, standing_on(solids, base))
+        [m2(found.sum { |a| a[:area] }), found.flat_map { |a| a[:outer] }.sort]
+      end
 
       private
 

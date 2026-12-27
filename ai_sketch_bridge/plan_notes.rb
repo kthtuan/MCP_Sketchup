@@ -42,7 +42,8 @@ module AISketchBridge
         far = sides.to_h { |side| [side, chains(out, side, stand, grids, box, level, at, scale)] }
         axes(out, grids, sides, far, box, scale)
         dims.each { |d| chain(out, d['axis'] == 'x' ? 0 : 1, d['at_mm'].to_f, d['points_mm'].map(&:to_f), scale) }
-        rooms.each { |r| room(out, r, solids, level, scale) }
+        rooms.zip(areas(out, rooms, solids, level)) { |r, area| room(out, r, area, scale) }
+        out[:lines] = clear_of_texts(out[:lines], out[:texts], scale)
         out.merge(box: cover(out, box))
       end
 
@@ -120,6 +121,9 @@ module AISketchBridge
         k, way = SIDES[side]
         edge = box[way.negative? ? 1 - k : 3 - k]
         found = marks(side, stand, level, at)
+        blind = stand.select { |s| s[:type] == 'wall' && s[:openings].any? { |_, _, sill, _| s[:box][2] + sill >= at } }.map { |s| s[:id] }
+        out[:notes] |= ["openings above the cut are not shown and have no numbers: #{blind.first(10).join(', ')}."] if blind.any?
+        found = beyond(found, box.values_at(k, k + 2))
         whole = [found.first, found.last]
         lines = tidy(grids.select { |g| g['axis'] == %w[x y][k] }.map { |g| g['at'].to_f })
         rows = [found, lines, whole].select { |r| r.size > 1 }.each_with_object([]) { |r, kept| kept << r unless kept.any? { |o| same?(o, r) } }
@@ -128,6 +132,13 @@ module AISketchBridge
           chain(out, k, line, points, scale, i.zero? ? edge + way * 2 * scale : nil)
           line
         end.last || edge
+      end
+
+      # A slab that reaches past the walls, such as a terrace, belongs to the whole.
+      def beyond(found, (low, high))
+        found = [low] + found if low < found.first - STEP
+        found += [high] if high > found.last + STEP
+        found
       end
 
       def same?(one, two) = one.size == two.size && one.zip(two).all? { |a, b| (a - b).abs <= 1 }
@@ -174,14 +185,42 @@ module AISketchBridge
         end
       end
 
-      def room(out, spec, solids, level, scale)
-        name = spec['name'].strip
-        area = begin
-          FinishPlan.room_area(spec.slice('at_mm', 'points_mm'), solids, level)
+      # Rooms that no wall parts would all get the area of the whole space: they get none.
+      def areas(out, rooms, solids, level)
+        found = rooms.map do |r|
+          FinishPlan.room_area(r.slice('at_mm', 'points_mm'), solids, level)
         rescue ArgumentError => e
-          out[:notes] << "#{name}: no area, #{e.message}"
+          out[:notes] << "#{r['name'].strip}: no area, #{e.message}"
           nil
         end
+        rooms.each_index.group_by { |i| found[i]&.last }.each do |corners, list|
+          next if corners.nil? || list.size < 2
+
+          out[:notes] << "#{list.map { |i| rooms[i]['name'].strip }.join(', ')}: no area, no wall parts these rooms. Give points_mm, the outline of each."
+          list.each { |i| found[i] = nil }
+        end
+        found.map { |f| f&.first }
+      end
+
+      # Grid lines and lines that lead to a chain stop before a text and go on behind it.
+      def clear_of_texts(lines, texts, scale)
+        gap = 0.6 * scale
+        boxes = texts.map do |t|
+          half = [t[:s].size * 0.4 * t[:h] + gap, t[:h] / 2 + gap]
+          half.reverse! if t[:turn] == 90
+          [t[:at][0] - half[0], t[:at][1] - half[1], t[:at][0] + half[0], t[:at][1] + half[1]]
+        end
+        lines.flat_map do |a, b, tag|
+          k = [0, 1].find { |i| (a[1 - i] - b[1 - i]).abs < 0.01 } or next [[a, b, tag]]
+          met = boxes.select { |x| a[1 - k] > x[1 - k] && a[1 - k] < x[3 - k] }
+          low, high = [a[k], b[k]].minmax
+          runs = met.reduce([[low, high]]) { |held, x| held.flat_map { |u, v| [[u, [v, x[k]].min], [[u, x[k + 2]].max, v]].select { |p, q| q - p > gap } } }
+          runs.map { |u, v| [u, v].map { |w| k.zero? ? [w, a[1]] : [a[0], w] }.push(tag) }
+        end
+      end
+
+      def room(out, spec, area, scale)
+        name = spec['name'].strip
         rows = [[name, NAME_MM, true], area && [format('%.2f m²', area).tr('.', ','), TEXT_MM, false], spec['note'] && [spec['note'].strip, TEXT_MM, false]].compact
         tall = rows.sum { |r| r[1] } + (rows.size - 1) * 1.6
         y = spec['at_mm'][1] + tall / 2 * scale
@@ -264,6 +303,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     shift = rows.first['origin'] || [0, 0]
+    framed = []
     model.start_operation('Annotate Plans', true)
     begin
       target = house ? resolve_parent_path_entities(model, [house]) : model.entities
@@ -274,12 +314,12 @@ module AISketchBridge
         m[:group] = draw_notes(model, target, m, [shift[0], shift[1], floors[m[:storey]] + cut - 0.25], ink)
       end
       model.pages.each { |page| show_own_notes(model, page) }
+      framed = made.select { |m| widen_plan(model, house, m[:storey], shift) }.map { |m| m[:storey] }
       model.commit_operation
     rescue StandardError
       model.abort_operation
       raise
     end
-    framed = made.select { |m| widen_plan(model, house, m[:storey], shift) }.map { |m| m[:storey] }
     waiting = made.map { |m| m[:storey] } - framed
     { 'created' => made.map { |m| m[:group].persistent_id.to_s }, 'plans' => made.map { |m| { 'storey' => m[:storey], 'rooms' => m[:drawn][:rooms], 'numbers' => m[:drawn][:texts].count { |t| t[:tag] == 'ANNO-DIMS' }, 'grid_lines' => m[:spec]['grids'].size } },
       'to_look_at' => made.flat_map { |m| m[:drawn][:notes].map { |n| "#{m[:storey]}: #{n}" } }, 'scenes_framed_again' => framed,

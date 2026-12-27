@@ -37,10 +37,16 @@ check('chains lie 10, 18 and 26 mm of paper from the house') { out[:lines].selec
 check('a bubble at the end of each grid line') { out[:circles].size == 5 && said.('ANNO-GRID') == %w[1 2 3 A B] && out[:circles][0] == [[100.0, -3800.0], 400.0] }
 check('rooms with their areas', out[:rooms]) { out[:rooms] == [{ 'name' => 'PHÒNG KHÁCH', 'area_m2' => 22.38 }, { 'name' => 'NGỦ', 'area_m2' => 15.12 }] && said.('ANNO-TEXT') == ['PHÒNG KHÁCH', '22,38 m²', '±0,000', 'NGỦ', '15,12 m²'] }
 check('the paper it covers', out[:box]) { out[:box] == [-4200, -4200, 6300, 8300] }
+across = N.draw({ 'dims' => [{ 'axis' => 'x', 'at_mm' => 3000, 'points_mm' => [2000, 3800] }] }, [GRIDS[1]], ['left'], SOLIDS, 0.0, 1200, 100)
+check('a grid line stops before a number and goes on behind it', across[:lines].select { |l| l[2] == 'ANNO-GRID' }) { across[:lines].select { |l| l[2] == 'ANNO-GRID' }.map { |a, b, _| [a[1], b[1]] } == [[-800.0, 3020.0], [3390.0, 8300.0]] }
+deck = SOLIDS[0..6] + [{ id: 'T', type: 'slab', box: [0.0, 0.0, -120.0, 6000.0, 11_000.0, 0.0], openings: [] }]
+check('a terrace past the walls counts into the whole') { N.draw({}, [], ['left'], deck, 0.0, 1200, 100)[:texts].map { |t| t[:s] } == %w[3200 1500 3300 3000 11000] }
+both = N.draw({ 'rooms' => [{ 'name' => 'KHÁCH', 'at_mm' => [1500, 1000] }, { 'name' => 'BẾP', 'at_mm' => [4500, 3500] }, { 'name' => 'NGỦ', 'at_mm' => [3000, 6500] }] }, [], [], SOLIDS, 0.0, 1200, 100)
+check('rooms that no wall parts get no area', both[:notes]) { both[:rooms] == [{ 'name' => 'KHÁCH' }, { 'name' => 'BẾP' }, { 'name' => 'NGỦ', 'area_m2' => 15.12 }] && both[:notes].any? { |n| n.start_with?('KHÁCH, BẾP: no area') } }
 tight = N.draw({ 'dims' => [{ 'axis' => 'x', 'at_mm' => 3000, 'points_mm' => [500, 600, 700, 2000] }] }, [], [], SOLIDS, 0.0, 1200, 100)[:texts]
 check('numbers wider than their piece take turns in height', tight) { tight.map { |t| t[:at][1] } == [3580, 3205, 3205] }
 open = N.draw({ 'rooms' => [{ 'name' => 'SÂN', 'at_mm' => [4500, 800] }] }, [], ['front'], SOLIDS, 0.0, 1200, 100)
-check('a place outside the walls has a name and no area', open[:notes]) { open[:rooms] == [{ 'name' => 'SÂN' }] && open[:notes].size == 1 }
+check('a place outside the walls has a name and no area', open[:notes]) { open[:rooms] == [{ 'name' => 'SÂN' }] && open[:notes].any? { |n| n.start_with?('SÂN: no area') } }
 refused('two grid lines of one name', /two grid lines/) { N.draw({}, [GRIDS[0], GRIDS[0]], [], SOLIDS, 0.0, 1200, 100) }
 refused('a room without a place', /at_mm/) { N.draw({ 'rooms' => [{ 'name' => 'A' }] }, [], [], SOLIDS, 0.0, 1200, 100) }
 refused('an unknown word', /unknown key/) { N.draw({ 'romms' => [] }, [], [], SOLIDS, 0.0, 1200, 100) }
