@@ -323,7 +323,7 @@ module AISketchBridge
     waiting = made.map { |m| m[:storey] } - framed
     { 'created' => made.map { |m| m[:group].persistent_id.to_s }, 'plans' => made.map { |m| { 'storey' => m[:storey], 'rooms' => m[:drawn][:rooms], 'numbers' => m[:drawn][:texts].count { |t| t[:tag] == 'ANNO-DIMS' }, 'grid_lines' => m[:spec]['grids'].size } },
       'to_look_at' => made.flat_map { |m| m[:drawn][:notes].map { |n| "#{m[:storey]}: #{n}" } }, 'scenes_framed_again' => framed,
-      'next_step' => "#{waiting.any? ? "Call create_scene_set to make the plans of #{waiting.join(', ')}: only a scene named MB <storey> shows the notes. " : ''}Show the user a picture of each plan. The notes are in the right size at 1:#{scale.round}. After the house changed, call this again with the storeys only: rooms, dims and grids are remembered." }
+      'next_step' => "#{waiting.any? ? "Call create_scene_set to make the plans of #{waiting.join(', ')}: only a scene named MB <storey> shows the notes. " : ''}Show the user a picture of each plan. The notes are in the right size at 1:#{scale.round}. After the house changed, call this again with the storeys only: rooms, dims and grids are remembered.#{framed.any? ? ' One Undo removes the notes, but SketchUp keeps the wider view of the plan scenes.' : ''}" }
   end
 
   def self.draw_notes(model, target, made, place, ink)
