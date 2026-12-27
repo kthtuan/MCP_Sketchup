@@ -250,6 +250,7 @@ module AISketchBridgeGate
         piece, tr = b.collect_instances_with_tr(model.entities).find { |e, _| e.name == 'Gate_WC' }
         low = piece && (0..7).map { |i| piece.definition.entities.grep(Sketchup::Group).max_by { |g| g.bounds.depth }.bounds.corner(i).transform(tr * piece.transformation) }.map { |x| x.to_a.map { |v| v.to_mm.round(1) } }.transpose.map(&:min)
         check.call('library: against the tiles, on the finished floor', low == [40_210, 1000, 10], [low, put])
+        check.call('library: no empty tag comes along', model.layers.none? { |l| l.name == '#2d_gate' && model.definitions.none? { |d| d.entities.any? { |e| e.layer == l } } }, model.layers.map(&:name).last(6))
         flat = model.pages.find { |x| b.top_view?(x) }
         deep = model.pages['PC trước phải'] || model.pages.find { |x| x.camera.perspective? }
         off = ->(page) { page.layers.map(&:name) & %w[I-SYMBOL-2D I-BODY-3D] }

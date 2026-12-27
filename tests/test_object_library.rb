@@ -30,6 +30,7 @@ Dir.mktmpdir do |dir|
   check('files of the library, folder by folder') { O.files.size == 5 && O.files.include?('Bedroom/King Bed.skp') }
   check('kinds by name, with and without accents') { O.files.map { |f| O.kind(f) }.compact.sort == %w[bed sofa toilet wardrobe] }
   check('search by words') { O.files.select { |f| O.words?(f, 'tu ao') } == ['Bedroom/Tủ quần áo.skp'] }
+  check('a word for a kind finds it in the other language, not by the folder') { O.files.select { |f| O.words?(f, 'giường') } == ['Bedroom/King Bed.skp'] && O.files.select { |f| O.words?(f, 'bed') } == ['Bedroom/King Bed.skp'] }
   O.keep('Living/Sofa L.skp', { 'back' => 'left' })
   check('what was measured is kept, until the file changes') do
     kept = O.known('Living/Sofa L.skp')['back'] == 'left'
@@ -41,6 +42,7 @@ end
 
 check('the origin in the middle of the back tells the back') { O.back([0, -200, 0], [700, 200, 700], Hash.new(0)) == 'left' }
 check('a wardrobe: sides alike, the back flatter than the front') { O.back([0, 0, 0], [1800, 600, 2200], { 'left' => 1.0, 'right' => 1.0, 'front' => 0.1, 'back' => 0.95 }) == 'back' }
+check('an origin in a corner is not the back') { O.back([0, 0, 0], [1200, 500, 1500], { 'left' => 0.6, 'right' => 0.6, 'front' => 0.1, 'back' => 0.9 }) == 'back' }
 check('nothing tells') { O.back([0, 0, 0], [800, 800, 700], { 'left' => 0.5, 'right' => 0.5, 'front' => 0.5, 'back' => 0.5 }).nil? }
 
 # A room 3000 x 4000 with tiles, a door in the front wall and a window in the back one.
@@ -63,6 +65,10 @@ door = put.({ 'back_to' => 'left', 'at_mm' => [500, 500] })
 check('something in the way of the door is told', door) { door[:notes].any? { |n| n.include?('door in W1') } }
 high = put.({ 'back_to' => 'left', 'base_mm' => 1200, 'gap_mm' => 20 })
 check('higher up and off the wall') { high[:box].values_at(0, 2) == [130, 1210] }
+hung = put.({ 'back_to' => 'left' }, TOILET.merge('min' => [0.0, -180.0, 450.0]))
+check('a basin drawn to hang keeps its height') { hung[:box].values_at(2, 5) == [460, 710] }
+low = put.({ 'back_to' => 'left' }, TOILET.merge('min' => [0.0, -180.0, -145.0]))
+check('what reaches below its origin stands on the floor') { low[:box][2] == 10 }
 free = put.({ 'turn_deg' => 90 })
 check('without a wall it stands around the point') { free[:box] == [1320, 2160, 10, 1680, 2840, 710] }
 refused('a piece that does not fit', /runs into W/) { put.({ 'back_to' => 'left', 'at_mm' => [1500, 300] }, TOILET.merge('min' => [0.0, -600.0, 0.0], 'max' => [680.0, 600.0, 700.0])) }

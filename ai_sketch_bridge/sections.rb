@@ -198,7 +198,9 @@ module AISketchBridge
   # Section Hatch panel can set a hatch for each; a part with only a material keeps the material name.
   def self.cut_material_key(part)
     tagged = part[:chain].reverse.find { |e| e.layer && e.layer.name.start_with?('m_') }
-    return tagged.layer.name if tagged
+    # Files of an object library put whole pieces on m_others: then the piece's own tag and material say more.
+    own = tagged && tagged.layer.name == 'm_others' && part[:chain].any? { |e| e.get_attribute('AISketchBridge', 'object_file') }
+    return tagged.layer.name if tagged && !own
 
     holder = part[:chain].reverse.find(&:material)
     key = [part_building_tag(part), holder ? holder.material.name : nil].compact.join(KEY_SEPARATOR)
@@ -209,7 +211,7 @@ module AISketchBridge
   def self.part_building_tag(part)
     holder = part[:chain].reverse.find do |e|
       l = e.layer
-      l && l != e.model.layers[0] && !l.name.start_with?('m_') && !l.name.start_with?(SECTION_TAG_PREFIX)
+      l && l != e.model.layers[0] && l.name != 'I-BODY-3D' && !l.name.start_with?('m_') && !l.name.start_with?(SECTION_TAG_PREFIX)
     end
     holder ? holder.layer.name : nil
   end

@@ -8,7 +8,7 @@ require 'fileutils'
 module AISketchBridge
   module ObjectLibrary
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[KINDS SYMBOL SIDES MAX_FILES MAX_DEPTH MAX_BYTES MANY_FACES MAX_WALK SWING FRONT TOL].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[KINDS SYMBOL SIDES MAX_FILES MAX_DEPTH MAX_BYTES MANY_FACES MAX_WALK SWING FRONT TOL HUNG].each { |c| remove_const(c) if const_defined?(c, false) }
     MAX_FILES = 3000
     MAX_DEPTH = 6
     MAX_BYTES = 20 * 1024 * 1024
@@ -17,18 +17,19 @@ module AISketchBridge
     SWING = 800.0 # mm kept free before a door
     FRONT = 600.0 # mm a person needs before a piece
     TOL = 1.0
+    HUNG = 2500.0 # mm; a body drawn higher than this above its origin is not meant to hang there
     # Tags of the lines a file brings along for the plan. They lie on the floor and would show in every perspective.
     SYMBOL = /2d|\bsign\b|_sign\b|symbol|ky.?hieu/i.freeze
     # Which way a side looks in plan, as an angle from +x.
     SIDES = { 'right' => 0, 'back' => 90, 'left' => 180, 'front' => 270 }.freeze
     # kind => [tag, words in file and folder names without accents]. The first that fits counts.
     KINDS = {
-      'toilet' => ['I-SANITARY', /toilet|\bwc\b|bon cau|\bxi bet\b|closet/], 'basin' => ['I-SANITARY', /basin|lavabo|chau rua mat|washstand/],
+      'toilet' => ['I-SANITARY', /toilet|urinal|\bwc\b|bon cau|\bxi bet\b|closet/], 'basin' => ['I-SANITARY', /basin|lavabo|chau rua mat|washstand/],
       'shower' => ['I-SANITARY', /shower|voi sen|\bsen tam\b/], 'bath' => ['I-SANITARY', /\bbath|bon tam/],
       'wardrobe' => ['I-CABINET', /wardrobe|tu (quan )?ao/], 'bed' => ['I-FURNITURE', /\bbed\b|\bbeds\b|giuong/],
       'lamp' => ['I-LIGHTING', /lamp|\blights?\b|\bden\b|chandelier/],
-      'sofa' => ['I-FURNITURE', /sofa|couch/], 'desk' => ['I-FURNITURE', /\bdesk|ban lam viec|office table/], 'dining' => ['I-FURNITURE', /dining|dinner|ban an\b|seat table/],
-      'tv' => ['I-CABINET', /\btv\b|television|ke ti ?vi/], 'fridge' => ['I-APPLIANCE', /fridge|refrigerator|tu lanh/], 'machine' => ['I-APPLIANCE', /washing|may giat|machine|heater|conditioner|\boven\b|\bhood\b|\bstove\b|\bcooker\b|\bbep tu\b/],
+      'sofa' => ['I-FURNITURE', /sofa|couch|\bset \d/], 'desk' => ['I-FURNITURE', /\bdesk|ban lam viec|office table/], 'dining' => ['I-FURNITURE', /dining|dinner|ban an\b|seat table/],
+      'tv' => ['I-CABINET', /\btv\b|television|ke ti ?vi/], 'fridge' => ['I-APPLIANCE', /fridge|refrigerator|tu lanh/], 'machine' => ['I-APPLIANCE', /washing|water tank|bon ?nuoc|may giat|machine|heater|conditioner|\boven\b|\bhood\b|\bstove\b|\bcooker\b|\bbep tu\b/],
       'kitchen' => ['I-CABINET', /kitchen|tu bep|\bbep\b|\bsink\b/], 'cabinet' => ['I-CABINET', /cabinet|shelf|shelves|\btu\b|\bke\b|drawer/], 'altar' => ['I-FURNITURE', /altar|ban tho/],
       'chair' => ['I-FURNITURE', /chair|\bghe\b|stool|bench/], 'table' => ['I-FURNITURE', /table|\bban\b/],
       'motorbike' => ['I-DECOR', /motor|xe may|bike|scooter/], 'car' => ['I-DECOR', /\bcars?\b|o to\b|\bxe hoi\b/], 'plant' => ['I-DECOR', /plant|\btrees?\b|\bcay\b|flower|\bhoa\b/]
@@ -111,8 +112,13 @@ module AISketchBridge
       end
 
       def words?(rel, text)
-        hay = CompanyDoors.plain(rel)
-        CompanyDoors.plain(text).split.all? { |w| hay.include?(w) }
+        asked = CompanyDoors.plain(text)
+        # A word for a kind finds that kind, whatever language the files are named in; only the name of the file counts besides.
+        named = KINDS.find { |_, (_, words)| asked.match?(words) }
+        return true if named && kind(rel) == named[0]
+
+        hay = CompanyDoors.plain(named ? File.basename(rel, '.*') : rel)
+        asked.split.all? { |w| hay.include?(w) }
       end
 
       # Width, depth and height as somebody before the piece sees them. Without a known back: along x and y.
@@ -122,15 +128,21 @@ module AISketchBridge
       end
 
       # The side a piece turns to the wall. planes: { side => share of that side which is covered by flat faces, 0 to 1 }.
-      # A file is often drawn with its origin in the middle of the back; else the back is flatter than the front, while left
+      # A file is often drawn with its origin in the middle of the back (in a corner it tells nothing); else the back is flatter than the front, while left
       # and right are alike. Nil when nothing tells.
       def back(low, high, planes)
         at = { 'left' => low[0], 'right' => high[0], 'front' => low[1], 'back' => high[1] }.select { |_, v| v.abs <= 5 }.keys
-        return at[0] if at.size == 1
+        if at.size == 1
+          k = %w[left right].include?(at[0]) ? 1 : 0
+          return at[0] if ((low[k] + high[k]) / 2.0).abs <= (high[k] - low[k]) * 0.1
+        end
 
         pairs = [%w[left right], %w[front back]].map { |a, b| [(planes[a] - planes[b]).abs, planes[a] > planes[b] ? a : b] }.sort_by(&:first)
         pairs[1][1] if pairs[1][0] >= 0.15 && pairs[1][0] >= pairs[0][0] * 1.5
       end
+
+      # How high the body of a file is drawn above its origin: a basin or a shower hangs there. What reaches below stands on its lowest point.
+      def hung(row) = row['min'][2].between?(0, HUNG) ? row['min'][2] : 0
 
       # Where a piece goes. spec: { 'id', 'at_mm', 'back_to' or 'turn_deg', 'base_mm', 'gap_mm' }; row: what was measured.
       # solids as for FinishPlan; sheets: boxes of wall finishes; floors: boxes of floor finishes; level: of the storey.
@@ -151,7 +163,7 @@ module AISketchBridge
         body = turned(row['min'], row['max'], turn)
         long = body[3] - body[0]
         deep = body[4] - body[1]
-        z = floor_under(at, solids, floors, level) + (spec['base_mm'] || 0)
+        z = floor_under(at, solids, floors, level) + hung(row) + (spec['base_mm'] || 0)
         spot = [at[0] - long / 2.0, at[1] - deep / 2.0]
         if side
           k = %w[left right].include?(side) ? 0 : 1
@@ -262,6 +274,17 @@ module AISketchBridge
     definition.set_attribute('AISketchBridge', 'object_tags', true)
   end
 
+  # Tags that came with the files and hold nothing: SketchUp 2025 was seen to hang on saving a model with an empty tag.
+  def self.drop_empty_tags(model, before)
+    fresh = model.layers.to_a - before
+    return if fresh.empty?
+
+    held = {}
+    model.entities.each { |e| held[e.layer] = true }
+    model.definitions.each { |d| d.entities.each { |e| held[e.layer] = true } }
+    fresh.each { |l| model.layers.remove(l) unless held[l] }
+  end
+
   # Box, faces and back side of a loaded file, without the lines it brings for the plan.
   def self.object_row(definition)
     low = [Float::INFINITY] * 3
@@ -368,7 +391,7 @@ module AISketchBridge
 
   def self.object_facts(row)
     w, d, h = ObjectLibrary.size(row)
-    { 'width_mm' => w, 'depth_mm' => d, 'height_mm' => h, 'back' => row['back'] || 'unknown', 'back_confirmed' => row['confirmed'] == true, 'faces' => row['faces'], 'symbol_2d' => row['symbol_2d'],
+    { 'width_mm' => w, 'depth_mm' => d, 'height_mm' => h, 'above_floor_mm' => ObjectLibrary.hung(row).round.then { |v| v if v.positive? }, 'back' => row['back'] || 'unknown', 'back_confirmed' => row['confirmed'] == true, 'faces' => row['faces'], 'symbol_2d' => row['symbol_2d'],
       'heavy' => row['faces'] > ObjectLibrary::MANY_FACES || nil }.compact
   end
 
@@ -426,6 +449,7 @@ module AISketchBridge
     raise 'The editing context changed.' unless Sketchup.active_model == model && model.active_path.nil?
 
     made = []
+    tags = model.layers.to_a
     model.start_operation('Place Objects', true)
     begin
       loaded = Hash.new { |h, k| h[k] = load_object(model, k) }
@@ -440,13 +464,15 @@ module AISketchBridge
         item.set_attribute('AISketchBridge', 'object_file', p[:file])
         made << item
       end
+      drop_empty_tags(model, tags)
+      object_tags(model, model.pages.to_a)
       model.commit_operation
     rescue StandardError
       model.abort_operation
       raise
     end
     plan.each { |p| ObjectLibrary.keep(p[:file], p[:row]) if p[:told] }
-    symbol, = object_tags(model, model.pages.to_a)
+    symbol, = object_tags(model)
     { 'created' => made.map { |e| e.persistent_id.to_s }, 'objects' => plan.map { |p| { 'id' => p[:id], 'storey' => p[:storey], 'box_mm' => p[:box], 'turn_deg' => p[:turn], 'tag' => p[:tag] } }, 'to_look_at' => notes,
       'plan_symbols' => symbol ? 'Tag I-SYMBOL-2D holds the lines for the plan, I-BODY-3D the bodies they stand for. Plans show the first, all other scenes the second.' : nil,
       'next_step' => 'Show the user a picture of each room, then run check_clashes. If there are scenes, call create_scene_set again to draw their cuts again.' }.compact
