@@ -1530,7 +1530,7 @@ export function buildCatalog() {
     },
     {
       name: 'annotate_plans',
-      description: "Draw what the flat plans of a house need to be read, in one call with one question and one Undo: grid lines with bubbles, chains of dimensions around the house and room names with their areas. The house must be built with create_walls or the 2D plan; all points are the mm of that plan. plans: storey (the storey group), rooms and dims; leave plans out for grid lines and outer dimensions on every storey. rooms: name as on the drawing, at_mm, the point where the name goes, inside the room; the area between the walls is measured by the plugin; points_mm gives the outline of a room that walls do not close or part from the next; note is a line below, such as the floor level. dims: chains of your own inside the house: axis x measures along x, at_mm is where the line lies on the other axis, points_mm the positions along the axis. Outside there are by itself up to three chains per side: openings below the cut with the corners, grid lines, the whole. sides (front has the smaller y; default front and left) says on which sides chains and bubbles go. grids: id, axis (x: a line at that x) and at, as the drawing names them; without grids those of the 2D plan panel are taken. Do not invent grid lines or room names: read them from the drawing or ask. Lines and letters have the right size at 1:scale (default 100), so set the LayOut viewport to that scale. The notes lie just under the cut (cut_height_mm, default 1200, the same as in create_scene_set) on a tag for each storey, and only the flat scene MB of that storey shows them. Call it before create_scene_set, or after it: plans that exist get wider paper. After a change in the house call it again with the storeys only: rooms, dims, grids and sides are remembered and the old notes are replaced. Look at a picture of every plan; move at_mm where a name lies on a line or on furniture.",
+      description: "Draw what the flat plans of a house need to be read, in one call with one question and one Undo: grid lines with bubbles, chains of dimensions around the house, room names with their areas, door swings, the way up a stair, floor levels and where the sections lie. The house must be built with create_walls or the 2D plan; all points are the mm of that plan. plans: storey (the storey group), rooms, dims, doors, stairs and levels; leave plans out for grid lines and outer dimensions on every storey. rooms: name as on the drawing, at_mm, the point where the name goes, inside the room; the area between the walls is measured by the plugin; points_mm gives the outline of a room that walls do not close or part from the next; note is a line below, such as the floor level. dims: chains of your own inside the house: axis x measures along x, at_mm is where the line lies on the other axis, points_mm the positions along the axis. Swings of doors made with place_doors are drawn by themselves; to_look_at names those whose hinge side or swing nobody chose. Where the drawing shows it otherwise, correct the unit with place_doors; for doors that were not made that way give doors: hinge_mm and latch_mm, the two ends of the closed leaf, and into_mm, any point on the side it opens to; one row for each leaf. stairs: points_mm, the walking line from the lowest step up, ending where the cut takes the stair away, with text at its foot (default LÊN). levels: at_mm, a free spot; the plugin measures the floor there and writes it from zero_mm, the height in the model that the drawing calls ±0,000 (default 0). Marks of the MC sections in the model come by themselves. Outside there are by itself up to three chains per side: openings below the cut with the corners, grid lines, the whole. sides (front has the smaller y; default front and left) says on which sides chains and bubbles go. grids: id, axis (x: a line at that x) and at, as the drawing names them; without grids those of the 2D plan panel are taken. Do not invent grid lines, room names or door swings: read them from the drawing or ask. Lines and letters have the right size at 1:scale (default 100), so set the LayOut viewport to that scale. The notes lie just under the cut (cut_height_mm, default 1200, the same as in create_scene_set) on a tag for each storey, and only the flat scene MB of that storey shows them. Call it before create_scene_set, or after it: plans that exist get wider paper. After a change in the house call it again with the storeys only: all that was given is remembered and the old notes are replaced. Look at a picture of every plan; move at_mm where a name or level lies on a line or on furniture.",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -1572,6 +1572,31 @@ export function buildCatalog() {
                     properties: { axis: { type: 'string', enum: ['x', 'y'] }, at_mm: { type: 'number' }, points_mm: { type: 'array', minItems: 2, maxItems: 40, items: { type: 'number' } } },
                   },
                 },
+                doors: {
+                  type: 'array',
+                  maxItems: 80,
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['hinge_mm', 'latch_mm', 'into_mm'],
+                    properties: { hinge_mm: xy, latch_mm: xy, into_mm: xy },
+                  },
+                },
+                stairs: {
+                  type: 'array',
+                  maxItems: 10,
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['points_mm'],
+                    properties: { points_mm: { type: 'array', minItems: 2, maxItems: 40, items: xy }, text: { type: 'string', minLength: 1, maxLength: 20 } },
+                  },
+                },
+                levels: {
+                  type: 'array',
+                  maxItems: 40,
+                  items: { type: 'object', additionalProperties: false, required: ['at_mm'], properties: { at_mm: xy } },
+                },
               },
             },
           },
@@ -1588,6 +1613,7 @@ export function buildCatalog() {
           sides: { type: 'array', maxItems: 4, items: { type: 'string', enum: ['front', 'back', 'left', 'right'] } },
           scale: { type: 'number', minimum: 10, maximum: 1000 },
           cut_height_mm: { type: 'number', minimum: 100, maximum: 10000 },
+          zero_mm: { type: 'number', minimum: -1000000, maximum: 1000000 },
         },
       },
       annotations: wr,
@@ -2152,7 +2178,7 @@ export async function callLocalTool(tool, args) {
       requireCond(Array.isArray(args.placements), 'Provide model_token and placements.');
       payload.placements = args.placements;
     } else if (tool === 'annotate_plans') {
-      for (const k of ['house', 'plans', 'grids', 'sides', 'scale', 'cut_height_mm']) if (k in args) payload[k] = args[k];
+      for (const k of ['house', 'plans', 'grids', 'sides', 'scale', 'cut_height_mm', 'zero_mm']) if (k in args) payload[k] = args[k];
     } else if (tool === 'place_objects') {
       requireCond(Array.isArray(args.objects) && args.objects.length > 0, 'Provide model_token and objects.');
       for (const k of ['house', 'objects']) if (k in args) payload[k] = args[k];

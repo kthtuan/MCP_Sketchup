@@ -269,7 +269,7 @@ module AISketchBridgeGate
       tag = model.layers["ANNO-PLAN #{storey}"]
       own = model.pages["MB #{storey}"]
       showing = model.pages.reject { |x| x.layers.to_a.include?(tag) }.map(&:name)
-      check.call('notes: drawn, with the area of the room', noted['plans'][0]['rooms'] == [{ 'name' => 'PHÒNG NGỦ', 'area_m2' => 5.04 }] && noted['to_look_at'].empty?, noted)
+      check.call('notes: drawn, with the area of the room', noted['plans'][0]['rooms'] == [{ 'name' => 'PHÒNG NGỦ', 'area_m2' => 5.04 }] && noted['to_look_at'].size == 1 && noted['to_look_at'][0].include?('without a door: [3950, 100]'), noted)
       check.call('notes: only the plan of the storey shows them, on wider paper', showing == [own&.name] && noted['scenes_framed_again'] == [storey], [showing, noted['scenes_framed_again']])
       sheet = b.notes_group(model, 'Gate_Frame', storey)
       ink = sheet.entities.grep(Sketchup::Group).find { |x| x.name == 'ANNO-TEXT' }.entities.grep(Sketchup::Group)[0]
@@ -278,6 +278,19 @@ module AISketchBridgeGate
       again = b.annotate_plans(model, t.merge('house' => 'Gate_Frame', 'plans' => [{ 'storey' => storey }]))
       check.call('notes: remembered and replaced', again['plans'] == noted['plans'] && b.collect_instances_with_tr(model.entities).count { |e, _| e.name == tag.name } == 1, again)
       check.call('notes: no part of the building', b.document_parts(model).size == parts)
+      # A unit of the door library, hinged on the right and opening in: made by hand here, the planner needs a server.
+      unit = b.remember_door(model.definitions.add('Gate_Unit'), { 'type' => 'wood_flat', 'width_mm' => 900, 'height_mm' => 2200, 'wall_mm' => 200, 'hinge' => 'right', 'swing' => 'in' }, 'D9', 'A-DOOR')
+      leaf = unit.entities.add_group
+      leaf.name = 'D9_Leaf_1'
+      slab = leaf.entities.add_group
+      slab.name = 'D9_Leaf_1_Slab'
+      slab.entities.add_face([50, 850].product([160, 200]).values_at(0, 1, 3, 2).map { |x, y| Geom::Point3d.new(x.mm, y.mm, 0) }).pushpull(-2100.mm)
+      placed = model.entities.add_instance(unit, Geom::Transformation.translation([43_500.mm, 0, 0]))
+      signs = b.annotate_plans(model, t.merge('house' => 'Gate_Frame', 'zero_mm' => -450, 'plans' => [{ 'storey' => storey, 'levels' => [{ 'at_mm' => [1000, 1000] }], 'stairs' => [{ 'points_mm' => [[4500, 1500], [4500, 3500]] }] }]))
+      arc = b.notes_group(model, 'Gate_Frame', storey).entities.grep(Sketchup::Group).find { |x| x.name == 'ANNO-SYMBOL' }.entities.grep(Sketchup::Edge).filter_map { |e| e.curve if e.curve.is_a?(Sketchup::ArcCurve) }.find { |c| (c.radius.to_mm - 800).abs < 0.1 }
+      check.call('notes: the swing of a door that stands in the model', signs['to_look_at'].empty? && arc && (arc.center.x.to_mm - 4350).abs < 0.1 && (arc.center.y.to_mm - 200).abs < 0.1 && arc.vertices.map { |v| v.position.x.to_mm }.max < 4351 && arc.vertices.map { |v| v.position.y.to_mm }.max > 999, [signs, arc&.center&.to_a&.map(&:to_mm)])
+      check.call('notes: level on the finished floor and the sections of the set', signs['plans'][0]['levels'].map { |l| l['level'] } == ['+0,460'] && signs['section_marks'].include?('A'), signs)
+      placed.erase!
       kept = b.create_scene_set(model, t.merge('house' => 'Gate_Frame', 'elevations' => ['front'], 'views' => ['front_right'], 'sections' => [{ 'name' => 'A', 'line_mm' => [[2000, -500], [2000, 4500]] }]))
       check.call('notes: scenes keep working with them', kept['scenes'].empty? && model.pages.reject { |x| x.layers.to_a.include?(tag) }.map(&:name) == [own.name], kept)
 
