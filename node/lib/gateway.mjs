@@ -160,6 +160,8 @@ export const KNOWN_TOOLS = [
   'cover_doors',
   'read_plan2d',
   'edit_plan2d',
+  'find_objects',
+  'place_objects',
 ];
 
 
@@ -416,6 +418,7 @@ export const EDIT_PLAN2D_SCHEMA = {
 
 // cover_doors writes to the folder of the samples, never to the model, so it needs no model_token.
 const READ_ONLY_TOOLS = new Set([
+  'find_objects',
   'read_plan2d',
   'cover_doors',
   'model_info',
@@ -1474,6 +1477,57 @@ export function buildCatalog() {
       annotations: ro,
     },
     {
+      name: 'find_objects',
+      description: "Find furniture, sanitary fixtures, kitchens, plants, cars and other things among the .skp files of the user's object library, a folder they choose once in SketchUp (Extensions > AI Sketch Bridge > Object Library...). The files are only read. First call it with kind or text (words of the file or folder name, Vietnamese or English, with or without accents): it lists the files that fit, and without either all kinds with their number. Then send up to 12 of them as files: each is measured once and comes back with width_mm (as seen from the front), depth_mm, height_mm, faces, picture (a small picture on this computer, crop_image shows it) and back, the side that goes to the wall in the axes of the file: left is -x, right +x, front -y, back +y. back is a guess until back_confirmed: look at the picture, and pass the right one to place_objects. Choose what fits the room and its doors by real size; heavy means many faces. Nothing in the model changes.",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          kind: { type: 'string', enum: ['toilet', 'basin', 'shower', 'bath', 'wardrobe', 'bed', 'sofa', 'desk', 'dining', 'tv', 'fridge', 'machine', 'kitchen', 'cabinet', 'altar', 'chair', 'table', 'lamp', 'motorbike', 'car', 'plant'] },
+          text: { type: 'string', minLength: 1, maxLength: 80 },
+          files: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string', minLength: 1, maxLength: 400 } },
+          limit: { type: 'integer', minimum: 1, maximum: 200 },
+        },
+      },
+      annotations: ro,
+    },
+    {
+      name: 'place_objects',
+      description: "Place things from the user's object library (find_objects) in the rooms of a house built with create_walls or the 2D plan, in one call with one question and one Undo. For each: id (the name it gets), file, storey (the storey group), at_mm, a point [x, y] in the room in the mm of the plan, where the middle of the piece shall be, and back_to, the wall it stands against: front has the smaller y, back the larger, left the smaller x, right the larger. The plugin turns the piece, moves it along that direction until its back touches the wall or its tiles, and stands it on the finished floor; so give at_mm the right place along the wall. Without back_to it stands around at_mm, turned by turn_deg (0, 90, 180, 270). gap_mm keeps it off the wall, base_mm lifts it above the floor (a basin on a counter, a wall cabinet). back tells which side of the file goes to the wall when find_objects does not know or guessed wrong; it is remembered. tag replaces the tag of its kind (I-SANITARY, I-FURNITURE, I-CABINET, I-APPLIANCE, I-LIGHTING, I-DECOR). A piece that runs into a wall, column or beam is refused and then nothing is placed; to_look_at names pieces before a window or door, too near to something in front, or overlapping each other: correct these. Do it after create_finishes and the doors. Files that bring lines for the plan show those in plans and the body elsewhere. Which piece goes where is the user's choice unless the drawing shows it: say what you chose. Look at pictures of every room afterwards.",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token', 'objects'],
+        properties: {
+          model_token: { type: 'string' },
+          house: tagSchema,
+          objects: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 40,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'file', 'at_mm'],
+              properties: {
+                id: tagSchema,
+                file: { type: 'string', minLength: 1, maxLength: 400 },
+                storey: tagSchema,
+                at_mm: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } },
+                back_to: { type: 'string', enum: ['front', 'back', 'left', 'right'] },
+                turn_deg: { type: 'integer', enum: [0, 90, 180, 270] },
+                back: { type: 'string', enum: ['front', 'back', 'left', 'right'] },
+                gap_mm: { type: 'number', minimum: 0, maximum: 5000 },
+                base_mm: { type: 'number', minimum: 0, maximum: 10000 },
+                tag: tagSchema,
+              },
+            },
+          },
+        },
+      },
+      annotations: wr,
+    },
+    {
       name: 'cover_doors',
       description: COVER_DOORS_DESCRIPTION,
       inputSchema: COVER_DOORS_SCHEMA,
@@ -1899,7 +1953,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'create_scene_set' || tool === 'update_section' || tool === 'run_ruby' || tool === 'edit_plan2d' || tool === 'read_drawing' ? 120 : tool === 'save_project' || tool === 'place_doors' ? 90 : tool === 'read_project' || tool === 'read_plan2d' ? 30 : tool === 'crop_image' || tool === 'cover_doors' ? 60 : edit ? 45 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'create_scene_set' || tool === 'update_section' || tool === 'run_ruby' || tool === 'edit_plan2d' || tool === 'read_drawing' ? 120 : tool === 'save_project' || tool === 'place_doors' || tool === 'place_objects' ? 90 : tool === 'read_project' || tool === 'read_plan2d' ? 30 : tool === 'crop_image' || tool === 'cover_doors' || tool === 'find_objects' ? 60 : edit ? 45 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -1919,6 +1973,8 @@ export async function callLocalTool(tool, args) {
       for (const k of ['target_ids', 'tolerance_mm', 'limit']) if (k in args) payload[k] = args[k];
     } else if (tool === 'check_model') {
       if ('limit' in args) payload.limit = args.limit;
+    } else if (tool === 'find_objects') {
+      for (const k of ['kind', 'text', 'files', 'limit']) if (k in args) payload[k] = args[k];
     } else if (tool === 'cover_doors') {
       if ('covers' in args) payload.covers = args.covers;
     } else if (tool === 'crop_image') {
@@ -2030,6 +2086,9 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'place_component') {
       requireCond(Array.isArray(args.placements), 'Provide model_token and placements.');
       payload.placements = args.placements;
+    } else if (tool === 'place_objects') {
+      requireCond(Array.isArray(args.objects) && args.objects.length > 0, 'Provide model_token and objects.');
+      for (const k of ['house', 'objects']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_scene_set') {
       for (const k of ['house', 'storeys', 'elevations', 'views', 'roof', 'hide_tags_2d', 'hide_tags_3d', 'sections', 'cut_height_mm', 'scale', 'cut_line_mm', 'fill']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_section') {

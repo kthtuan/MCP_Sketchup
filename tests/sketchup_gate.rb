@@ -1,3 +1,5 @@
+require 'tmpdir'
+require 'fileutils'
 # Geometry quality gate: run inside SketchUp before signing a release (see docs/release-checklist.md).
 #
 #   "C:\Program Files\SketchUp\SketchUp 2025\SketchUp\SketchUp.exe" -RubyStartup "<repo>\tests\sketchup_gate.rb" "<an empty .skp>"
@@ -25,7 +27,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials surface_patterns scene curves geometry extrusions wall_openings structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes views hatch sections scene_set approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials surface_patterns scene curves geometry extrusions wall_openings structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes views hatch sections scene_set company_doors object_library approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -226,6 +228,35 @@ module AISketchBridgeGate
       extra.erase!
       more = b.create_scene_set(model, t.merge('house' => 'Gate_Frame', 'elevations' => ['front'], 'views' => ['front_right'], 'sections' => [{ 'name' => 'A', 'line_mm' => [[2000, -500], [2000, 4500]] }]))
       check.call('scenes: the second time only the cuts are drawn again', more['scenes'].empty? && more['cuts_drawn_again'].size == 2 && model.entities.grep(Sketchup::SectionPlane).count { |s| s.name.start_with?('MB ', 'MC ') } == 3, more)
+
+      # A piece from a library: its back found, against the tiles, on the finished floor, its lines in the plan only.
+      Dir.mktmpdir do |dir|
+        lib = b::ObjectLibrary
+        lib.home = File.join(dir, 'home').tr('\\', '/')
+        FileUtils.mkdir_p(File.join(dir, 'lib', 'Sanitary'))
+        drawn = model.definitions.add('Gate_Bowl')
+        body = drawn.entities.add_group
+        body.entities.add_face([0, -200.mm, 0], [700.mm, -200.mm, 0], [700.mm, 200.mm, 0], [0, 200.mm, 0]).pushpull(-800.mm)
+        sign = drawn.entities.add_group
+        sign.entities.add_line([0, -300.mm, 10.mm], [900.mm, 300.mm, 10.mm])
+        sign.layer = model.layers.add('#2d_gate')
+        drawn.save_as(File.join(dir, 'lib', 'Sanitary', 'Toilet gate.skp'))
+        model.definitions.remove(drawn) if model.definitions.respond_to?(:remove)
+        lib.folder = File.join(dir, 'lib')
+        seen = b.find_objects(model, { 'kind' => 'toilet' })['objects']
+        row = b.find_objects(model, { 'files' => seen.map { |o| o['file'] } })
+        check.call('library: found, measured without its symbol, back known', row['problems'].empty? && row['objects'][0].values_at('width_mm', 'depth_mm', 'height_mm', 'back', 'symbol_2d') == [400, 700, 800, 'left', true], row)
+        put = b.place_objects(model, t.merge('house' => 'Gate_Frame', 'objects' => [{ 'id' => 'Gate_WC', 'file' => seen[0]['file'], 'at_mm' => [1200, 1200], 'back_to' => 'left' }]))
+        piece, tr = b.collect_instances_with_tr(model.entities).find { |e, _| e.name == 'Gate_WC' }
+        low = piece && (0..7).map { |i| piece.definition.entities.grep(Sketchup::Group).max_by { |g| g.bounds.depth }.bounds.corner(i).transform(tr * piece.transformation) }.map { |x| x.to_a.map { |v| v.to_mm.round(1) } }.transpose.map(&:min)
+        check.call('library: against the tiles, on the finished floor', low == [40_210, 1000, 10], [low, put])
+        flat = model.pages.find { |x| b.top_view?(x) }
+        deep = model.pages['PC trước phải'] || model.pages.find { |x| x.camera.perspective? }
+        off = ->(page) { page.layers.map(&:name) & %w[I-SYMBOL-2D I-BODY-3D] }
+        check.call('library: the plan shows the lines, a perspective the body', flat && off.call(flat) == ['I-BODY-3D'] && off.call(deep) == ['I-SYMBOL-2D'], [flat&.name, flat && off.call(flat), off.call(deep)])
+        redo_cuts = b.create_scene_set(model, t.merge('house' => 'Gate_Frame', 'elevations' => ['front'], 'views' => ['front_right'], 'sections' => [{ 'name' => 'A', 'line_mm' => [[2000, -500], [2000, 4500]] }]))
+        check.call('library: scenes keep working with the piece', redo_cuts['scenes'].empty? && off.call(flat) == ['I-BODY-3D'], redo_cuts)
+      end
 
       # 9. The 2D plan: build, change one door, then a part moved by hand in 3D is asked about before anything is drawn.
       p2 = AISketchBridge::Plan2d

@@ -31,7 +31,7 @@ module AISketchBridge
         box = Geom::BoundingBox.new
         b = e.definition.bounds
         8.times { |i| box.add(b.corner(i).transform(world)) }
-        part = { entity: e, tr: world, path: here.join(' / '), box: box, solid: !nested && e.manifold?, chain: line }
+        part = { entity: e, tr: world, path: here.join(' / '), box: box, solid: !nested && e.manifold?, chain: line, object: line.find { |c| c.get_attribute('AISketchBridge', 'object_file') } }
         part[:solid] ? parts << part : skipped << part
       end
     end
@@ -115,6 +115,8 @@ module AISketchBridge
         b = sorted[j]
         break if b[:box].min.x >= a[:box].max.x - gap
         next if focus && !(focus.include?(a) || focus.include?(b))
+        # A piece from the user's library is one thing: its cushions may sink into its frame.
+        next if a[:object] && a[:object] == b[:object]
 
         box = overlap_box(a[:box], b[:box])
         next unless box && (0..2).all? { |k| box[1][k] - box[0][k] >= gap }

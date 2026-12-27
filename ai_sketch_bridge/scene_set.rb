@@ -119,6 +119,11 @@ module AISketchBridge
     lows, highs = solids.map { |s| s[:box] }.then { |b| [b.map { |x| x[0, 3] }.transpose.map(&:min), b.map { |x| x[3, 3] }.transpose.map(&:max)] }
     list = SceneSet.list(request, floors, lows + highs)
     hidden = { flat: validate_tags(model, request['hide_tags_2d']), deep: validate_tags(model, request['hide_tags_3d']) | model.layers.select { |l| l.name.start_with?('ANNO-') } }
+    # Pieces from the user's library: a plan shows their lines, everything else their bodies.
+    symbol, body = object_tags(model)
+    hidden[:plan] = hidden[:flat] | [body].compact
+    hidden[:flat] |= [symbol].compact
+    hidden[:deep] |= [symbol].compact
     planes = model.entities.grep(Sketchup::SectionPlane).to_h { |s| [s.name, s] }
     # What is there already keeps its scene; only its cut faces are drawn again.
     old, fresh = list.partition { |v| model.pages[v[:name]] }
@@ -145,6 +150,8 @@ module AISketchBridge
     redrawn = {}
     model.start_operation('Create Scene Set', true)
     begin
+      # Cuts made before the first piece was placed do not know its tags yet.
+      old.each { |sp| sp.set_attribute(SECTION_DICT, 'scene_tags', Array(sp.get_attribute(SECTION_DICT, 'scene_tags')) | [body.name]) } if body
       old.each { |sp| redrawn[sp.name] = rebuild_section(model, sp, sp.get_attribute(SECTION_DICT, 'fill') || fill) }
       cuts.each do |v|
         origin, normal, crop = scene_cut(v, at)
@@ -226,7 +233,7 @@ module AISketchBridge
     aim_section(model, sp)
     looks[:flat].call
     flat = add_section_scene(model, view[:name], view[:layer], [])
-    tags.call(flat, :flat)
+    tags.call(flat, view[:kind] == 'plan' ? :plan : :flat)
     # The pattern of the floors would lie under the lines and texts of the drawing.
     paved = model.layers['A-FINISH-FLOOR']
     if paved && view[:kind] == 'plan'

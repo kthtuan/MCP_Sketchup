@@ -66,13 +66,14 @@ When you work on a real project, save a copy and keep the confirmation for each 
 
 - **DXF to walls.** `read_drawing` reads ASCII DXF and DWG files up to 64 MB (with AutoCAD on the computer a DWG keeps its texts and dimensions; without it they are lost) and returns a draft of straight walls, doors, windows, columns and room names. You check the draft, then `create_walls` builds the walls and columns in one step. A file with several floor plans is listed plan by plan, with the storey each one seems to be and the position that lays the floors over one another. It does not read PDF or binary DXF. [Guide](https://github.com/kthtuan/MCP_Sketchup/wiki/DXF-to-model)
 - **Door library.** Wood, aluminium, glass and steel doors, windows, arched and round openings, glass blocks, breeze blocks and decorative fins, sized to the wall opening. You can also load your own `.skp` doors: a file with many doors is split, and each becomes a sample, kept as drawn or rebuilt from the closest type in the library, by the plugin or by your AI app. [Guide](https://github.com/kthtuan/MCP_Sketchup/wiki/Door-library)
+- **Your own furniture library.** Choose a folder of `.skp` files in **Object Library…**. The AI finds a piece by kind, size and picture, stands it against the wall you name on the finished floor, and warns when it blocks a door or window. Files are only read.
 - **Hatched sections.** Real cut faces with a hatch for each material, for scenes and LayOut. Set LayOut viewports to **Hybrid** or **Raster**; Vector loses the hatch. [Guide](https://github.com/kthtuan/MCP_Sketchup/wiki/Sections-and-hatching)
 - **Model checks.** `check_model` finds open solids, missing tags, open joints and differences from the plan that was built. `check_clashes` finds parts that run into each other.
 - **Project record.** `save_project` keeps dimensions, assumptions, your answers and progress inside the `.skp`, so another chat can continue with `read_project`. [Guide](https://github.com/kthtuan/MCP_Sketchup/wiki/Safety-and-project-record)
 
 ## MCP tools
 
-The extension has **37 local tools** in the [Node.js server](node/lib/gateway.mjs). What each one does: [MCP tools](https://github.com/kthtuan/MCP_Sketchup/wiki/MCP-tools).
+The extension has **39 local tools** in the [Node.js server](node/lib/gateway.mjs). What each one does: [MCP tools](https://github.com/kthtuan/MCP_Sketchup/wiki/MCP-tools).
 
 | Task | Tools |
 | --- | --- |
@@ -84,6 +85,7 @@ The extension has **37 local tools** in the [Node.js server](node/lib/gateway.mj
 | Edit | `edit_openings`, `place_doors`, `fit_to_part`, `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Organise the model | `hide_seams`, `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
 | Project record and images | `save_project`, `read_project`, `crop_image` |
+| Furniture and fixtures from your own library | `find_objects`, `place_objects` |
 | Company door samples | `cover_doors` |
 | 2D plan shared with AI | `read_plan2d`, `edit_plan2d` |
 | Ruby scripts (off by default) | `run_ruby` |

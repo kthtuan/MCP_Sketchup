@@ -76,7 +76,8 @@ module AISketchBridge
     raise ArgumentError, 'limit must be an integer between 1 and 200.' unless limit.is_a?(Integer) && limit.between?(1, 200)
 
     started = Time.now.to_f
-    parts = document_parts(model)
+    # Pieces from the user's library are as their files drew them.
+    pieces, parts = document_parts(model).partition { |p| p[:chain].any? { |g| g.get_attribute('AISketchBridge', 'object_file') } }
     found = Hash.new { |h, k| h[k] = [] }
     edges_checked = 0
     boxes = 0
@@ -128,6 +129,7 @@ module AISketchBridge
     off_plan = plan ? plan['fail_count'] + plan['missing_count'] : 0
     {
       'parts_checked' => parts.size,
+      'library_parts_not_checked' => pieces.size,
       'loose_geometry_at_root' => loose,
       'issues' => report,
       'clean' => report.values.all? { |r| r['count'].zero? } && loose.zero? && size_fails.zero? && off_plan.zero?,
