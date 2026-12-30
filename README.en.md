@@ -1,4 +1,4 @@
-# AI Sketch Bridge · SketchUp Desktop
+# AI Sketch Bridge — SketchUp MCP Server by kthtuan
 
 [![Latest release](https://img.shields.io/github/v/release/kthtuan/MCP_Sketchup?label=release)](https://github.com/kthtuan/MCP_Sketchup/releases/latest)
 [![Release asset downloads](https://img.shields.io/github/downloads/kthtuan/MCP_Sketchup/total?label=downloads)](https://github.com/kthtuan/MCP_Sketchup/releases)
@@ -8,7 +8,9 @@
 
 **[Download](https://github.com/kthtuan/MCP_Sketchup/releases/latest)** · [Wiki](https://github.com/kthtuan/MCP_Sketchup/wiki/Home-EN) · [Report an issue](https://github.com/kthtuan/MCP_Sketchup/issues/new)
 
-Use AI to read DXF drawings, build geometry and measure the result in the SketchUp model you have open. AI Sketch Bridge connects SketchUp Desktop to an AI app through the Model Context Protocol (MCP). By default you approve each change in SketchUp. Two toolbar panels also work without an AI app: the door library and section hatching.
+**AI Sketch Bridge** is an MCP server and extension for **SketchUp Desktop**, developed by [kthtuan](https://github.com/kthtuan) in the official [kthtuan/MCP_Sketchup](https://github.com/kthtuan/MCP_Sketchup) repository. It connects SketchUp to AI apps through the **Model Context Protocol (MCP)** to read DXF drawings, create 3D models and inspect geometry in the model you have open. By default you approve each change in SketchUp.
+
+The installer supports MCP configuration for Codex, Claude Desktop and Antigravity. Two toolbar panels also work directly in SketchUp without an AI app: the door library and section hatching. Website: [KTS Data](https://ktsdata.com).
 
 The **Doors and Windows** and **AI Connection** windows are in Vietnamese. This guide gives the Vietnamese label next to its meaning.
 

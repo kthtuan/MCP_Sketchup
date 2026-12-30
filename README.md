@@ -1,4 +1,4 @@
-# AI Sketch Bridge · SketchUp Desktop
+# AI Sketch Bridge — SketchUp MCP Server by kthtuan
 
 [![Latest release](https://img.shields.io/github/v/release/kthtuan/MCP_Sketchup?label=release)](https://github.com/kthtuan/MCP_Sketchup/releases/latest)
 [![Release asset downloads](https://img.shields.io/github/downloads/kthtuan/MCP_Sketchup/total?label=downloads)](https://github.com/kthtuan/MCP_Sketchup/releases)
@@ -9,7 +9,9 @@
 
 **[Tải bộ cài](https://github.com/kthtuan/MCP_Sketchup/releases/latest)** · [Wiki](https://github.com/kthtuan/MCP_Sketchup/wiki) · [Báo lỗi](https://github.com/kthtuan/MCP_Sketchup/issues/new)
 
-Dùng AI để đọc bản vẽ DXF, dựng hình và đo lại kích thước trong mô hình SketchUp đang mở. Plugin còn có hai bảng dùng trực tiếp, không cần qua AI: thư viện cửa và hatch mặt cắt. AI Sketch Bridge kết nối SketchUp Desktop với ứng dụng AI qua Model Context Protocol (MCP). Theo mặc định, bạn duyệt các thay đổi ngay trong SketchUp.
+**AI Sketch Bridge** là MCP server và extension cho **SketchUp Desktop**, do [kthtuan](https://github.com/kthtuan) phát triển tại repo chính thức [kthtuan/MCP_Sketchup](https://github.com/kthtuan/MCP_Sketchup). Plugin kết nối SketchUp với ứng dụng AI qua **Model Context Protocol (MCP)** để đọc bản vẽ DXF, dựng mô hình 3D và đo lại kích thước trong mô hình đang mở. Theo mặc định, bạn duyệt các thay đổi ngay trong SketchUp.
+
+Bộ cài hỗ trợ cấu hình MCP cho Codex, Claude Desktop và Antigravity. Hai bảng thư viện cửa và hatch mặt cắt cũng dùng được trực tiếp trong SketchUp, không cần qua AI. Website: [KTS Data](https://ktsdata.com).
 
 > **Cài lần đầu trên Windows?** Mở [Releases → Assets](https://github.com/kthtuan/MCP_Sketchup/releases/latest), tải **`AI_Sketch_Bridge_*.zip`** và giải nén toàn bộ. Gói **Source code (zip)** dành cho người phát triển.
 
