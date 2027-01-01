@@ -41,6 +41,8 @@ across = N.draw({ 'dims' => [{ 'axis' => 'x', 'at_mm' => 3000, 'points_mm' => [2
 check('a grid line stops before a number and goes on behind it', across[:lines].select { |l| l[2] == 'ANNO-GRID' }) { across[:lines].select { |l| l[2] == 'ANNO-GRID' }.map { |a, b, _| [a[1], b[1]] } == [[-800.0, 3020.0], [3390.0, 8300.0]] }
 deck = SOLIDS[0..6] + [{ id: 'T', type: 'slab', box: [0.0, 0.0, -120.0, 6000.0, 11_000.0, 0.0], openings: [] }]
 check('a terrace past the walls counts into the whole') { N.draw({}, [], ['left'], deck, 0.0, 1200, 100)[:texts].map { |t| t[:s] } == %w[3200 1500 3300 3000 11000] }
+edged = SOLIDS[0..6] + [{ id: 'T', type: 'slab', box: [0.0, 0.0, -120.0, 6000.0, 10_800.0, 0.0], openings: [] }, { id: 'B', type: 'beam', box: [0.0, 10_800.0, -400.0, 6000.0, 11_000.0, 0.0], openings: [] }]
+check('  with the beam along its edge') { N.draw({}, [], ['left'], edged, 0.0, 1200, 100)[:texts].map { |t| t[:s] } == %w[3200 1500 3300 3000 11000] }
 both = N.draw({ 'rooms' => [{ 'name' => 'KHÁCH', 'at_mm' => [1500, 1000] }, { 'name' => 'BẾP', 'at_mm' => [4500, 3500] }, { 'name' => 'NGỦ', 'at_mm' => [3000, 6500] }] }, [], [], SOLIDS, 0.0, 1200, 100)
 check('rooms that no wall parts get no area', both[:notes]) { both[:rooms] == [{ 'name' => 'KHÁCH' }, { 'name' => 'BẾP' }, { 'name' => 'NGỦ', 'area_m2' => 15.12 }] && both[:notes].any? { |n| n.start_with?('KHÁCH, BẾP: no area') } }
 tight = N.draw({ 'dims' => [{ 'axis' => 'x', 'at_mm' => 3000, 'points_mm' => [500, 600, 700, 2000] }] }, [], [], SOLIDS, 0.0, 1200, 100)[:texts]

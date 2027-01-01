@@ -46,7 +46,8 @@ module AISketchBridge
         stand = solids.select { |s| %w[wall column].include?(s[:type]) && s[:box][2] < at && s[:box][5] > at }
         raise ArgumentError, 'no walls or columns stand at the height of the cut.' if stand.empty?
 
-        ground = solids.select { |s| s[:type] == 'slab' && s[:box][5].between?(level - 400, level + 10) }
+        # Slabs lie between their beams, so the edge of a terrace is the beam around it.
+        ground = solids.select { |s| %w[slab beam].include?(s[:type]) && s[:box][5].between?(level - 400, level + 10) }
         box = around(stand + ground)
         far = sides.to_h { |side| [side, chains(out, side, stand, grids, box, level, at, scale)] }
         axes(out, grids, sides, far, box, scale)
