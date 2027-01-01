@@ -670,7 +670,8 @@ module AISketchBridge
       wide = opening[:to] - opening[:from]
       from = if text.strip == '=' then opening[:from] + (gap[:to][0] - gap[:from][0]) / 2.0
              else
-               typed = text.to_l.to_mm
+               # A bare number is in mm like every number of the window, whatever the units of the model are.
+               typed = text.strip.match?(/\A\d+([.,]\d+)?\z/) ? text.strip.tr(',', '.').to_f : text.to_l.to_mm
                side == :from ? opening[:from] - gap[:from][0] + typed : opening[:to] + gap[:to][0] - typed - wide
              end
       unless from.between?(1, wall[:flat][:length] - wide - 1)
@@ -1014,7 +1015,7 @@ module AISketchBridge
 
       gap = DoorLibrary.gaps(wall[:flat], openings_of(wall), opening)[measured(@over)]
       Sketchup.vcb_label = gap[1] == :wall ? 'Cách đầu tường' : 'Cách ô bên cạnh'
-      Sketchup.vcb_value = gap[0].round.mm.to_l.to_s
+      Sketchup.vcb_value = "#{gap[0].round} mm"
     end
   end
 end

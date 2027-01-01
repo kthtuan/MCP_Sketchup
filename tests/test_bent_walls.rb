@@ -90,6 +90,7 @@ check('a wall with a corner has two stretches, up to the inner corner', list.map
 x = ->(s) { s[:along][0] > 0.9 }
 y = ->(s) { s[:along][1] > 0.9 }
 check('the front of each is the side it has in a straight wall', list.find(&x)[:origin] == [0, 0, 100] && list.find(&y)[:origin] == [5000, 200, 100], list.map { |s| s[:origin] })
+check('the order follows the place, whatever the order of the faces', B.stretches(ell.reverse).map { |s| s[:origin] } == list.map { |s| s[:origin] })
 new = ->(from, w, h, sill = 0) { W.fresh(from, w, h, sill, 0.0) }
 one = change('a door in the long side', ell, x, 900 * 2200 * 200.0) { |_, o| o + [new[1000.0, 900, 2200]] }
 two = change('then a window in the short side', one, y, 1200 * 1400 * 200.0) { |_, o| o + [new[300.0, 1200, 1400, 900]] }

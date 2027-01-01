@@ -15,12 +15,12 @@ module AISketchBridge
     FACES = (7..400).freeze
 
     class << self
-      # The straight stretches, in the order of their faces:
+      # The straight stretches, in the order of where they start, so that a change does not number them anew:
       # { origin:, along:, thickness:, length:, height:, state:, blocked:, pair:, sides:, rest: }
       # origin, along and state are those of read_wall, in world mm. blocked: openings that do not go through.
       def stretches(faces)
         upright = faces.each_index.select { |i| faces[i][:normal][2].abs < 1e-3 && faces[i][:ring].map(&:last).minmax.then { |a, b| b - a } >= MIN_HEIGHT }
-        upright.flat_map do |i|
+        found = upright.flat_map do |i|
           n = faces[i][:normal]
           along = [-n[1], n[0]]
           # The front of a wall is the face that read_wall takes: its wall runs to +x, or to +y.
@@ -42,6 +42,7 @@ module AISketchBridge
             stretch(faces, i, k, along, from, to, apart)
           end
         end
+        found.sort_by { |s| [*s[:origin].map(&:round), s[:along][1].round(3)] }
       end
 
       # What to take away and what to draw so that the stretch has these openings:

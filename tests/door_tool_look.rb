@@ -12,13 +12,19 @@ module LookDoors
   end
   def self.shot(name)
     Sketchup.active_model.active_view.refresh
-    system('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', File.join(OUT, 'shot.ps1'), File.join(OUT, "#{name}.png"))
+    system('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', File.join(OUT, 'shot.ps1'), File.join(OUT, "#{name}.png"), Process.pid.to_s)
   end
   def self.edges(g) = g.entities.grep(Sketchup::Edge).count { |e| e.faces.size != 2 }
   SHOT = <<~'PS'
-    param($out)
+    param($out, $id)
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    # Only the window of this SketchUp, never the rest of the screen.
+    Add-Type 'using System; using System.Runtime.InteropServices; public struct R { public int L, T, Rt, B; } public class W { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }'
+    [void][W]::SetProcessDPIAware()
+    $h = (Get-Process -Id $id).MainWindowHandle
+    [void][W]::SetForegroundWindow($h); Start-Sleep -Milliseconds 300
+    $r = New-Object R; [void][W]::GetWindowRect($h, [ref]$r)
+    $b = New-Object System.Drawing.Rectangle $r.L, $r.T, ($r.Rt - $r.L), ($r.B - $r.T)
     $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
     [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
     $i.Save($out)
@@ -45,7 +51,7 @@ module LookDoors
     d.instance_variable_set(:@choice, wood.dup)
     tool = B::DoorTool.new; m.select_tool(tool)
     at = ->(x, y, z) { q = v.screen_coords(Geom::Point3d.new(x.mm, y.mm, z.mm)); [q.x.to_i, q.y.to_i] }
-    over = -> { o = tool.instance_variable_get(:@over); o && [o[1] && o[1].values_at(:from, :to), o[2], tool.send(:facing, o), Sketchup.vcb_label, Sketchup.vcb_value] rescue $!.message }
+    over = -> { o = tool.instance_variable_get(:@over); o && [o[1] && o[1].values_at(:from, :to), o[2], tool.send(:facing, o)] rescue $!.message }
     step('hover') { tool.onMouseMove(0, *at[2000, 0, 1000], v); shot('1-hover'); over.call }
     step('right') { tool.onKeyDown(39, 1, 0, v); shot('2-phim-phai'); over.call }
     step('left') { tool.onKeyDown(37, 1, 0, v); over.call }
