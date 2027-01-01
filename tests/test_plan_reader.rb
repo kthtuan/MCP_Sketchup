@@ -442,6 +442,9 @@ end
 got = R.recognise(sheet.doc)['plan_project']
 check('chains of dimensions are read', got['dimension_rows'].map { |r| r.values_at('along', 'parts_mm') } == [['front', [3000, 2000, 3000]], ['depth', [7000, 5100]]] && got['no_dimension_rows'] == false, got['dimension_rows'].inspect)
 
+got = R.recognise(sheet.doc, 'region' => { 'min_mm' => [4800, 2800], 'max_mm' => [13_200, 15_200] })['plan_project']
+check('chains outside the region around the walls are read too', got['dimension_rows'].size == 2, got['dimension_rows'].inspect)
+
 # More parts than one answer holds.
 sheet = Sheet.new
 (0..15).each { |i| sheet.poly('TUONG', [[0, i * 2000], [30_200, i * 2000], [30_200, i * 2000 + 200], [0, i * 2000 + 200]]) }

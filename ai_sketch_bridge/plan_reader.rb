@@ -10,7 +10,7 @@
 # explained by a crossing wall, a column, a door or a window; what is left over is reported.
 module AISketchBridge
   module PlanReader
-    %i[MIN_THICK MAX_THICK MIN_OPENING MAX_OPENING SNAP TOUCH PLAN_GAP MAX_SEGMENTS MAX_WALLS MAX_PARTS MAX_COLUMN SEAT FAR WORDS DASHED_TYPE DASHED_LAYER NO_NAME ROLES Seg Arc Mark Wall Opening].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[MIN_THICK MAX_THICK MIN_OPENING MAX_OPENING SNAP TOUCH PLAN_GAP MAX_SEGMENTS MAX_WALLS MAX_PARTS MAX_COLUMN SEAT DIMS FAR WORDS DASHED_TYPE DASHED_LAYER NO_NAME ROLES Seg Arc Mark Wall Opening].each { |c| remove_const(c) if const_defined?(c, false) }
     MIN_THICK = 60.0
     MAX_THICK = 500.0
     MIN_OPENING = 400.0
@@ -23,6 +23,7 @@ module AISketchBridge
     MAX_PARTS = 200     # in an answer to an AI client
     MAX_COLUMN = 3000.0 # mm, on a layer for columns; elsewhere a long outline is a piece of wall
     SEAT = 100.0        # mm a window frame may reach into the wall beside it
+    DIMS = 4000.0       # mm, the outer chains of dimensions stand this far outside a region drawn around the walls
     FAR = 10_000.0      # mm, an origin further outside the walls belongs to another plan
 
     # Words in layer and block names, without accents. Longer words are tried first.
@@ -163,7 +164,10 @@ module AISketchBridge
         roles = Hash.new { |h, n| h[n] = mapping.key?(n.downcase) ? mapping[n.downcase] : role_of(n) }
         block_roles = Hash.new { |h, n| h[n] = (role_of(n) unless role_of(n) == :wall) } # a wall cabinet is no wall
         hidden = Hash.new { |h, n| l = doc[:layers][n]; h[n] = !l.nil? && (l[:color].to_i.negative? || l[:flags].to_i.anybits?(1)) }
-        inside = ->(pts) { region.nil? || pts.any? { |x, y| x.between?(region[0], region[2]) && y.between?(region[1], region[3]) } }
+        within = ->(pts, r) { r.nil? || pts.any? { |x, y| x.between?(r[0], r[2]) && y.between?(r[1], r[3]) } }
+        inside = ->(pts) { within.(pts, region) }
+        wide = region && [-1, -1, 1, 1].each_with_index.map { |way, i| region[i] + way * DIMS / doc[:scale] }
+        near = ->(pts) { within.(pts, wide) }
 
         dashed = Hash.new { |h, n| h[n] = plain(n).match?(DASHED_LAYER) || plain(doc[:layers][n]&.dig(:ltype)).match?(DASHED_TYPE) }
         marks = 0
@@ -222,7 +226,7 @@ module AISketchBridge
               out[:texts] << [ent[:text], at, ent[:h], layer] if inside.([at])
             when 'DIMENSION'
               pts = ent.values_at(:p1, :p2, :line).map(&tp)
-              out[:dims] << [*pts, ent[:text]] if ent[:kind] < 2 && inside.(pts)
+              out[:dims] << [*pts, ent[:text]] if ent[:kind] < 2 && near.(pts)
             end
           end
         end

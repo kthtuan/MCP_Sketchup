@@ -186,8 +186,8 @@ s.plan([30_000, 0], upper, [], nil)
 check('without names of axes the smaller floor goes to the front', placed(s)[0][1]) { placed(s)[0][1][2] == [-30_000.0, -6400.0] }
 grid(s, [0, 0])
 grid(s, [30_000, 0], ends: 2)
-tagged(s, 2000, -3000, 'MẶT BẰNG TẦNG 1')
-tagged(s, 32_000, -3000, 'MẶT BẰNG TẦNG 2')
+tagged(s, -7500, -3000, 'MẶT BẰNG TẦNG 1') # a symbol by the corner of the sheet, further off than the plan is wide
+tagged(s, 22_500, -3000, 'MẶT BẰNG TẦNG 2')
 tagged(s, 32_000, -2500, 'MẶT CẮT ẨN', hidden: true)
 tagged(s, 1500, -2000, 'A') # the mark of a section
 s.out.concat([0, 'TEXT', 8, 'CHU', 10, 2000, 20, -2000, 40, 900, 1, 'NHÀ MẪU'])

@@ -388,7 +388,8 @@ module AISketchBridge
             aside = [b[0] - p[0], p[0] - b[2], 0].max
             size = [b[2] - b[0], b[3] - b[1]].max
             # A name may start beside its plan, but then under or over it: names next to a section are its levels.
-            reach, wide = named ? [[TITLE_REACH, size * 1.5].max, away.positive? ? [1000, size * 0.5].max : 1000] : [TITLE_REACH, 1000]
+            # The symbol with the name of a floor plan often stands by the corner of the sheet, a whole plan to the left.
+            reach, wide = named ? [[TITLE_REACH, size * 1.5].max, away.positive? ? [1000, size * (plan ? 1.5 : 0.5)].max : 1000] : [TITLE_REACH, 1000]
             [away * (under ? 1 : 3) + aside, i, under, away + aside] if aside <= wide && away <= reach
           end
           _, i, under, away = near.min_by(&:first)
