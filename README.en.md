@@ -54,7 +54,7 @@ Choose **Yes** in SketchUp. The top must be at **750 mm**. Use **Edit → Undo**
 | ![](ai_sketch_bridge/ui/icons/connect_24.png) **AI Connection** | Registers the MCP server with AI apps, stores or clears the server token, and shows whether the bridge is running. |
 | ![](ai_sketch_bridge/ui/icons/tags_24.png) **Load Tag Template** | Loads the built-in IFC4 tags or your office template (`.xlsx`, `.csv`, `.json`) and creates missing `m_*` materials. |
 | ![](ai_sketch_bridge/ui/icons/hatch_24.png) **Section Hatch** | Sets the hatch pattern, scale and colours of each material in section cuts. |
-| ![](ai_sketch_bridge/ui/icons/doors_24.png) **Doors and Windows** | Places a door or window in a wall opening, or changes one that is already there. Built-in types need a server token; your own `.skp` doors do not. |
+| ![](ai_sketch_bridge/ui/icons/doors_24.png) **Doors and Windows** | Places a door or window in a wall opening, or changes one that is already there. Type the distance to the end of the wall, and turn the door with the arrow keys before you click. Built-in types need a server token; your own `.skp` doors do not. |
 | ![](ai_sketch_bridge/ui/icons/start_24.png) **Start bridge** | Lets AI apps reach this SketchUp window. |
 | ![](ai_sketch_bridge/ui/icons/stop_24.png) **Stop bridge** | Disconnects AI apps and turns auto-approve off. |
 | ![](ai_sketch_bridge/ui/icons/reload_24.png) **Reload bridge** | Restarts the connection when the AI gets no answer. |

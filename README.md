@@ -87,6 +87,9 @@ Chọn **Yes** trong SketchUp nếu nội dung đúng. Mặt trên phải ở ca
 Bấm **Doors and Windows** trên thanh công cụ. Bảng có ba tab: **Cửa đi**, **Cửa sổ, vách, lam** (gồm cả gạch kính, gạch bông gió và lam trang trí) và **Cửa công ty**.
 
 - **Đặt cửa mới**: chọn loại, bấm **Bấm vào mô hình**, rồi bấm vào ô cửa. Giữ Shift khi bấm để đặt cho mọi ô cùng kích thước. Bấm lên tường trống thì plugin khoét ô và dựng cửa cùng lúc.
+- **Đặt đúng khoảng cách**: khi rê chuột trên tường, hai bên ô hiện khoảng cách tới đầu tường, góc tường hoặc ô bên cạnh. Gõ số rồi Enter để sửa khoảng cách màu đỏ, **Tab** để đo từ đầu kia, gõ `=` để đặt giữa. Bấm chuột hoặc Enter lần nữa để dựng.
+- **Đổi hướng cửa**: phím **← →** chọn bên bản lề, **↑ ↓** chọn mặt tường và phía mở; chiều mở hiện ngay trên mặt sàn trước khi bấm. Với cửa đã dựng thì chọn cửa rồi bấm **Đổi bên bản lề** hoặc **Đổi mặt tường** ở cột Thông số.
+- **Tường bẻ góc** vẽ thành một khối (chữ L, chữ U, tường có nhánh, tường khép kín) đặt cửa được trên từng đoạn thẳng. Ô không đi qua góc tường; đoạn tường cong chưa dùng được.
 - **Đổi cửa đã dựng**: bấm **Chọn cửa trong mô hình** và chọn cửa, kể cả cửa nằm trong nhiều lớp group. Đổi loại hoặc thông số rồi bấm **Áp cho phần đang chọn**.
 - **Kích thước lấy theo ô trên tường.** Khung, cánh và tay nắm không bị kéo giãn. Ô có thể là chữ nhật, vòm hoặc tròn.
 - **Cửa công ty**: chỉ hiện các mẫu đã chuyển xong, sẵn sàng đặt. Bấm **Nạp từ file .skp…** để mở bảng bên phải và chọn một file bất kỳ; file có nhiều cửa được tách ra từng cửa. Chuyển bằng plugin (**Dùng theo chuẩn** dựng lại bằng loại gần nhất, **Giữ nguyên hình** cắt riêng và làm sạch), hoặc **Nhờ AI xem**: ứng dụng AI đang kết nối xem hình rồi chuyển bằng `cover_doors`. File gốc chỉ được đọc trên máy; chỉ khi bấm Nhờ AI thì hình của các mẫu đó mới gửi cho ứng dụng AI. **Đổi nơi lưu** sang ổ mạng để cả công ty dùng chung mẫu.

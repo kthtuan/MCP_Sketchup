@@ -9,6 +9,7 @@ Sketchup.require('ai_sketch_bridge/curves')
 Sketchup.require('ai_sketch_bridge/geometry')
 Sketchup.require('ai_sketch_bridge/extrusions')
 Sketchup.require('ai_sketch_bridge/wall_openings')
+Sketchup.require('ai_sketch_bridge/bent_walls')
 Sketchup.require('ai_sketch_bridge/fit_parts')
 Sketchup.require('ai_sketch_bridge/gateway_call')
 Sketchup.require('ai_sketch_bridge/door_library')
@@ -68,6 +69,7 @@ module AISketchBridge
     File.expand_path('geometry.rb', EXTENSION_ROOT),
     File.expand_path('extrusions.rb', EXTENSION_ROOT),
     File.expand_path('wall_openings.rb', EXTENSION_ROOT),
+    File.expand_path('bent_walls.rb', EXTENSION_ROOT),
     File.expand_path('gateway_call.rb', EXTENSION_ROOT),
     File.expand_path('fit_parts.rb', EXTENSION_ROOT),
     File.expand_path('door_library.rb', EXTENSION_ROOT),
@@ -113,7 +115,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.30.1'
+    '1.31.0'
   end
 
   def self.protocol_version

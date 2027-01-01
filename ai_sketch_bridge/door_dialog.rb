@@ -10,7 +10,8 @@ module AISketchBridge
     %i[TITLE SELECTION_DELAY WIDTH RAW_WIDTH ASK].each { |c| remove_const(c) if const_defined?(c, false) }
     TITLE = 'Thư viện cửa'.freeze
     SELECTION_DELAY = 0.4
-    WIDTH = 560
+    # The settings on the left, the pictures beside them.
+    WIDTH = 860
     # How much the panel with the files that are not finished yet adds to the window.
     RAW_WIDTH = 520
     ASK = 'Dùng AI Sketch Bridge: gọi cover_doors, xem hình các mẫu cửa đang chờ rồi chuyển từng mẫu về chuẩn.'.freeze
@@ -21,10 +22,11 @@ module AISketchBridge
           @dialog.bring_to_front
           return
         end
-        @dialog = UI::HtmlDialog.new(dialog_title: TITLE, preferences_key: 'AISketchBridge_Doors', scrollable: true, resizable: true,
-                                     width: WIDTH, height: 760, min_width: 420, min_height: 420, style: UI::HtmlDialog::STYLE_DIALOG)
+        @dialog = UI::HtmlDialog.new(dialog_title: TITLE, preferences_key: 'AISketchBridge_Doors_2', scrollable: true, resizable: true,
+                                     width: WIDTH, height: 780, min_width: 420, min_height: 420, style: UI::HtmlDialog::STYLE_DIALOG)
         @dialog.add_action_callback('ready') { |_c| guard { start } }
-        @dialog.add_action_callback('choose') { |_c, json| guard { @choice = JSON.parse(json) } }
+        @dialog.add_action_callback('choose') { |_c, json| guard { @choice = JSON.parse(json); tool&.refresh } }
+        @dialog.add_action_callback('turn') { |_c, way| guard { turn(way) } }
         @dialog.add_action_callback('pick') { |_c, json| guard { pick(JSON.parse(json)) } }
         @dialog.add_action_callback('apply') { |_c, json| guard { apply(JSON.parse(json)) } }
         @dialog.add_action_callback('save_preset') { |_c, json| guard { save_preset(JSON.parse(json)) } }
@@ -50,9 +52,18 @@ module AISketchBridge
         !@dialog.nil? && @dialog.visible?
       end
 
+      # The tool that places doors, while it is in use.
+      attr_accessor :tool
+
       # The type and settings chosen in the window now.
       def choice
         @choice || {}
+      end
+
+      # A key of the tool changed the hinge side ('hinge') or turned a company file over ('mirror'): the window follows.
+      def turned(key, value)
+        @choice = choice.merge(key => value)
+        js('setTurn', { 'key' => key, 'value' => value })
       end
 
       # Doors clicked with the picker, however deep in groups: { entity:, parent_tr: }. They stand in
@@ -84,14 +95,15 @@ module AISketchBridge
       end
 
       # Builds or changes the targets as chosen. Used by the buttons and by the tool.
-      def place(targets, choice, &done)
+      def place(targets, choice, rows = [], &done)
         return say('Đang chờ máy chủ, thử lại sau vài giây.', false) if @working
 
         model = Sketchup.active_model
         AISketchBridge.ensure_root_editing_context(model)
         ask = request_for(choice)
-        targets.each { |t| AISketchBridge.door_settle(t, {}, ask) }
+        targets.each_with_index { |t, i| AISketchBridge.door_settle(t, rows[i] || {}, ask) }
         targets = targets.select { |t| t[:spec] }
+        targets.each { |t| pair_hinges(t[:spec]) }
         return say('Hãy chọn một loại cửa trong danh mục trước.', false) if targets.empty?
 
         @working = true
@@ -105,9 +117,6 @@ module AISketchBridge
           else
             guard do
               commit(model, targets, choice['tag_map'])
-              # Turning a unit round is meant once, not with every click that follows.
-              choice.delete('flip')
-              js('flipDone', true)
             end
             done&.call
           end
@@ -360,7 +369,7 @@ module AISketchBridge
       def request_for(choice)
         choice.slice(*DoorLibrary::OPENING_KEYS).merge(
           'type' => choice['type'], 'hinge' => choice['hinge'], 'swing' => choice['swing'], 'open_deg' => choice['open_deg'],
-          'options' => choice['options'], 'flip' => choice['flip'], 'stand' => choice['stand']
+          'options' => choice['options'], 'flip' => choice['flip'], 'stand' => choice['stand'], 'mirror' => choice['mirror']
         ).reject { |_, v| v.nil? || v == '' }
       end
 
@@ -403,6 +412,51 @@ module AISketchBridge
         @choice = choice
         watch(Sketchup.active_model) unless @watched == Sketchup.active_model
         Sketchup.active_model.select_tool(DoorTool.new)
+        # Typed distances and arrow keys go to the model, not to the button that was pressed.
+        Sketchup.focus if Sketchup.respond_to?(:focus)
+      end
+
+      # 'hinge': the hinge to the other jamb. 'side': the door to the other face of the wall, opening the other way.
+      # While the placing tool is in use this is about the door under the cursor, else about the selected doors.
+      def turn(way)
+        raise ArgumentError, "Unknown turn: #{way}" unless %w[hinge side].include?(way)
+        return tool.turn(way.to_sym) if tool
+
+        model = Sketchup.active_model
+        selected = current(model)
+        AISketchBridge.ensure_root_editing_context(model)
+        scene = AISketchBridge.door_scene(model)
+        doors = AISketchBridge.door_selection(scene, selected)[:doors]
+        return say('Chọn cửa đã dựng trước, hoặc bấm "Bấm vào mô hình" rồi đưa chuột lên tường.', false) if doors.empty?
+
+        targets = doors.map { |d| AISketchBridge.door_home(scene, d) || { door: d, kind: d[:record]['code'].start_with?('W') ? 'window' : 'door' } }
+        rows = doors.map { |d| turned_row(d, way) }
+        targets, rows = targets.zip(rows).select(&:last).transpose
+        return say('Cửa này không có bên bản lề để đổi.', false) unless targets
+
+        place(targets, {}, rows)
+      end
+
+      # What changes for one door that stands there, or nil when it has no hinge side.
+      def turned_row(door, way)
+        spec = door[:record]['spec']
+        stand = door[:stand] ||= AISketchBridge.door_stand(door)
+        row = way == 'side' ? { 'flip' => true } : {}
+        if spec['type'] == CompanyDoors::TYPE then row['mirror'] = !stand[:mirror]
+        elsif DoorLibrary.hinged?(spec['type']) && spec['hinge'] != 'both' && leaves_of(spec) != 2 then row['hinge'] = spec['hinge'] == 'right' ? 'left' : 'right'
+        end
+        row unless row.empty?
+      end
+
+      def leaves_of(spec)
+        DoorLibrary.leaves(spec['type'], known_types.find { |t| t['id'] == spec['type'] }, spec['width_mm'], (spec['options'] || {})['leaves'])
+      end
+
+      # Two leaves hang from both jambs. A side that was chosen for, or kept from, a single leaf would hang both from one.
+      def pair_hinges(spec)
+        return unless %w[left right].include?(spec['hinge']) && DoorLibrary.hinged?(spec['type']) && !spec['type'].include?('folding')
+
+        spec.delete('hinge') if leaves_of(spec) == 2
       end
 
       # how: "selection" for what is selected, "same" for every opening of the same size as those.
@@ -434,7 +488,7 @@ module AISketchBridge
         scene = AISketchBridge.door_scene(model)
         found = AISketchBridge.door_selection(scene, chosen)
         rows = found[:walls].flat_map { |w| w[:read][:state][:openings] }
-        state = { 'walls' => found[:walls].size, 'doors' => rows.count { |o| o[:kind] == 'door' }, 'windows' => rows.count { |o| o[:kind] == 'window' },
+        state = { 'walls' => found[:walls].map { |w| w[:entity] }.uniq.size, 'doors' => rows.count { |o| o[:kind] == 'door' }, 'windows' => rows.count { |o| o[:kind] == 'window' },
                   'filled' => found[:doors].size }
         if found[:doors].size == 1 && found[:walls].empty?
           record = found[:doors][0][:record]
@@ -462,7 +516,7 @@ module AISketchBridge
         name = answer ? answer.first.to_s.strip[0, 60] : ''
         return if name.empty?
 
-        sample = { 'name' => DoorSamples.tidy(name) }.merge(request_for(choice).reject { |k, _| %w[flip stand width_mm height_mm sill_mm].include?(k) })
+        sample = { 'name' => DoorSamples.tidy(name) }.merge(request_for(choice).reject { |k, _| %w[flip stand mirror width_mm height_mm sill_mm].include?(k) })
         # The size the type was taken from, for new openings.
         sample['sample'] = choice['sample'] if choice['sample'].is_a?(Hash)
         DoorSamples.add(sample)
@@ -534,16 +588,25 @@ module AISketchBridge
   end
 
   # Click an opening to put the chosen type in it; Shift+click takes every opening of that size.
-  # Click solid wall to cut an opening there and put the type in it, in one Undo.
+  # Click solid wall to cut an opening there and put the type in it, in one Undo. The distance to the end of the
+  # wall, to its corner or to the next opening is drawn on the wall; a number typed in the Measurements box sets the
+  # red one. Arrow keys: left and right for the hinge side, up and down for the side of the wall it stands on.
   class DoorTool
+    %i[KEYS RED INK].each { |c| remove_const(c) if const_defined?(c, false) }
+    KEYS = { 37 => :left, 38 => :up, 39 => :right, 40 => :down, 9 => :measure }.freeze
+    RED = [200, 40, 30].freeze
+    INK = [36, 59, 74].freeze
+
     def activate
       read
       @view = Sketchup.active_model.active_view
+      DoorDialog.tool = self
       tell
       @view.invalidate
     end
 
     def deactivate(view)
+      DoorDialog.tool = nil if DoorDialog.tool.equal?(self)
       view.invalidate
     end
 
@@ -552,46 +615,110 @@ module AISketchBridge
       view.invalidate
     end
 
-    def onCancel(_reason, _view)
-      Sketchup.active_model.select_tool(nil)
+    # Esc lets go of a typed distance first, and leaves the tool the next time.
+    def onCancel(reason, view)
+      return Sketchup.active_model.select_tool(nil) unless @held && reason.to_i.zero?
+
+      @held = @side = nil
+      look(view)
     end
 
-    def onMouseMove(_flags, x, y, view)
-      found = at(x, y, view)
-      return if same?(found, @over)
+    # The keys and the Measurements box belong to the model as soon as the cursor is over it.
+    def onMouseEnter(_view)
+      Sketchup.focus if Sketchup.respond_to?(:focus)
+    end
 
-      @over = found
-      tell
-      view.invalidate
+    def enableVCB? = true
+
+    def onMouseMove(_flags, x, y, view)
+      @at = [x, y]
+      look(view) unless @held
     end
 
     def onLButtonUp(flags, x, y, view)
-      found = at(x, y, view)
-      return DoorDialog.say('Bấm vào ô cửa hoặc lên một bức tường thẳng.', false) unless found
+      @at = [x, y]
+      found = @held || at(x, y, view)
+      return DoorDialog.say('Bấm vào ô cửa hoặc lên một đoạn tường thẳng. Ở góc tường thì bấm lùi vào trong đoạn.', false) unless found
 
-      wall, opening, problem = found
-      return DoorDialog.say(problem, false) if problem
+      put(found, view, (flags & CONSTRAIN_MODIFIER_MASK) != 0)
+    end
 
-      if opening[:id].nil?
-        return DoorDialog.place([AISketchBridge.door_new_target(@scene, wall, opening)], DoorDialog.choice) do
-          read
-          view.invalidate
-        end
+    def onReturn(view)
+      put(@held, view, false) if @held
+    end
+
+    def onKeyDown(key, _repeat, _flags, view)
+      way = KEYS[key]
+      return false unless way
+
+      if way == :measure
+        @side = measured(@over) == :from ? :to : :from if fresh?(@over)
+      else
+        turn(way, view)
+      end
+      tell
+      view.invalidate
+      true
+    end
+
+    def onUserText(text, view)
+      return DoorDialog.say('Đưa chuột lên chỗ tường trống trước, rồi gõ khoảng cách. Ô có sẵn không dời bằng cách này.', false) unless fresh?(@over)
+
+      wall, opening, = @over
+      side = measured(@over)
+      gap = DoorLibrary.gaps(wall[:flat], openings_of(wall), opening)
+      wide = opening[:to] - opening[:from]
+      from = if text.strip == '=' then opening[:from] + (gap[:to][0] - gap[:from][0]) / 2.0
+             else
+               typed = text.to_l.to_mm
+               side == :from ? opening[:from] - gap[:from][0] + typed : opening[:to] + gap[:to][0] - typed - wide
+             end
+      unless from.between?(1, wall[:flat][:length] - wide - 1)
+        return DoorDialog.say("Ô rộng #{wide.round} đặt như vậy sẽ vượt khỏi đoạn tường dài #{wall[:flat][:length].round}.", false)
       end
 
-      unless opening[:shape] || DoorDialog.choice['opening_shape']
-        return DoorDialog.say('Ô này có hình tự do, không phải chữ nhật, vòm một cung hay tròn. Chọn "Dạng ô" để đổi hình ô, rồi bấm lại.', false)
-      end
+      @side = side
+      @held = @over = [wall, *new_opening(wall, nil, from)]
+      tell
+      view.invalidate
+    rescue ArgumentError
+      DoorDialog.say('Không đọc được số này. Gõ khoảng cách như 500 hoặc 1200mm, hoặc gõ = để đặt giữa.', false)
+    end
 
-      target = AISketchBridge.door_target(@scene, wall, opening)
-      list = (flags & CONSTRAIN_MODIFIER_MASK).zero? ? [target] : DoorDialog.with_same_size(@scene, [target])
-      other = !target[:door] && AISketchBridge.door_occupant(@scene, target)
-      return DoorDialog.say("Ô này đã có '#{other.name.empty? ? other.definition.name : other.name}'. Xóa khối đó trước.", false) if other
-
-      DoorDialog.place(list, DoorDialog.choice) do
-        read
-        view.invalidate
+    # The type or a setting changed in the window.
+    def refresh
+      if @held
+        from = @held[1] && @held[1][:from]
+        @held = from ? [@held[0], *new_opening(@held[0], nil, from)] : nil
+        @over = @held
       end
+      return unless @view
+
+      look(@view) if !@held && @at
+      @view.invalidate
+    end
+
+    # :left, :right, :up and :down as seen on the screen; :hinge and :side change to the other one.
+    def turn(way, view = @view)
+      now = facing(@over)
+      unless DoorLibrary.hinged?(type) || type == CompanyDoors::TYPE
+        return tell('Loại cửa này không có bên bản lề.') if %i[left right hinge].include?(way)
+      end
+      case way
+      when :left, :right, :hinge
+        return tell('Cửa này mở từ hai bên nên không đổi bên bản lề.') if leaves(@over) == 2 && DoorLibrary.hinged?(type)
+
+        flip_hinge(now) if way == :hinge || on_screen(view, :hinge, now) != way
+      else
+        return unless way == :side || on_screen(view, :side, now) != way
+
+        # Turned round in the wall, with the hinge at the jamb where it was.
+        there = @over && @over[1] && @over[1][:id]
+        there ? @there = !@there : @round = !@round
+        flip_hinge(now) if now
+      end
+      view&.invalidate
+      tell
     end
 
     def draw(view)
@@ -600,12 +727,15 @@ module AISketchBridge
       wall, opening, problem = @over
       return unless opening
 
+      depth = seen_depth(view, wall)
       view.drawing_color = problem ? Sketchup::Color.new(200, 60, 50, 110) : opening[:id] ? Sketchup::Color.new(232, 163, 61, 110) : Sketchup::Color.new(60, 140, 200, 110)
-      quad = corners(wall, opening)
+      quad = corners(wall, opening, depth)
       view.draw(GL_POLYGON, quad)
-      view.drawing_color = Sketchup::Color.new(36, 59, 74)
+      view.drawing_color = Sketchup::Color.new(*INK)
       view.line_width = 3
       view.draw(GL_LINE_LOOP, quad)
+      draw_gaps(view, wall, opening, depth)
+      draw_facing(view, wall, opening) unless problem
       view.tooltip = label(opening)
     end
 
@@ -620,8 +750,64 @@ module AISketchBridge
     def read
       AISketchBridge.ensure_root_editing_context(Sketchup.active_model)
       @scene = AISketchBridge.door_scene(Sketchup.active_model)
-      @flat = @scene[:walls].map { |w| { flat: w[:flat], openings: w[:read][:state][:openings] } }
-      @over = nil
+      @flat = @scene[:walls].map { |w| { flat: w[:flat], openings: openings_of(w) } }
+      @types = DoorDialog.known_types.to_h { |t| [t['id'], t] }
+      @over = @held = @side = nil
+      @outward = {}
+    end
+
+    def type = DoorDialog.choice['type']
+
+    def openings_of(wall) = wall[:read][:state][:openings]
+
+    def fresh?(found) = !!(found && found[1] && found[1][:id].nil?)
+
+    # What is under the cursor now.
+    def look(view)
+      found = @at && at(*@at, view)
+      return if same?(found, @over)
+
+      # A door that stands there is shown as it stands, until a key turns it. New ones of one wall all face the same way.
+      @there = false
+      if found
+        home = [found[0][:entity].entityID, found[0][:read][:part]]
+        @round = false unless [nil, home].include?(@home)
+        @side = nil unless @home == home
+        @home = home
+      end
+      @over = found
+      tell
+      view.invalidate
+    end
+
+    def put(found, view, all)
+      wall, opening, problem = found
+      return DoorDialog.say(problem, false) if problem
+
+      now = facing(found)
+      choice = DoorDialog.choice.reject { |k, _| k == 'flip' }
+      if opening[:id].nil?
+        target = AISketchBridge.door_new_target(@scene, wall, opening).merge(outward: now[:outward])
+        return DoorDialog.place([target], choice) { again(view) }
+      end
+
+      unless opening[:shape] || choice['opening_shape']
+        return DoorDialog.say('Ô này có hình tự do, không phải chữ nhật, vòm một cung hay tròn. Chọn "Dạng ô" để đổi hình ô, rồi bấm lại.', false)
+      end
+
+      target = AISketchBridge.door_target(@scene, wall, opening)
+      other = !target[:door] && AISketchBridge.door_occupant(@scene, target)
+      return DoorDialog.say("Ô này đã có '#{other.name.empty? ? other.definition.name : other.name}'. Xóa khối đó trước.", false) if other
+
+      list = all ? DoorDialog.with_same_size(@scene, [target]) : [target]
+      list.each { |t| t[:outward] = -t[:outward] } if now[:outward] != target[:outward]
+      DoorDialog.place(list, choice) { again(view) }
+    end
+
+    def again(view)
+      read
+      look(view)
+      view.invalidate
     end
 
     def at(x, y, view)
@@ -633,20 +819,22 @@ module AISketchBridge
       found[1] ? [wall, found[1], nil] : [wall, *new_opening(wall, found[2])]
     end
 
-    # The opening a click on solid wall would cut, as it will look, and why it cannot be there.
-    def new_opening(wall, along)
+    # The opening a click on solid wall would cut, as it will look, and why it cannot be there. from: its left jamb,
+    # when it was typed.
+    def new_opening(wall, along, from = nil)
       choice = DoorDialog.choice
       size = %w[width_mm height_mm sill_mm].to_h { |k| [k, choice[k] || (choice['cut'] || {})[k]] }
       return [nil, 'Chọn một loại cửa trong danh mục trước.'] unless size['width_mm'] && size['height_mm']
 
       state = wall[:read][:state]
-      from = DoorLibrary.jamb_near(wall[:flat], along, size['width_mm'])
-      return [nil, "Tường này ngắn hơn ô rộng #{size['width_mm'].round}."] unless from
+      from ||= DoorLibrary.jamb_near(wall[:flat], along, size['width_mm'])
+      return [nil, "#{wall[:read][:part] ? 'Đoạn tường' : 'Tường'} này ngắn hơn ô rộng #{size['width_mm'].round}."] unless from
 
       fresh = WallOpenings.fresh(from, size['width_mm'], size['height_mm'], size['sill_mm'], state[:base])
       fresh = WallOpenings.adjusted(fresh, nil, nil, choice['sill_mm'], choice['opening_shape'], state[:base])
-      other = state[:openings].find { |o| fresh[:from] < o[:to] + 50 && o[:from] < fresh[:to] + 50 && fresh[:sill] < o[:head] + 50 && o[:sill] < fresh[:head] + 50 }
-      problem = if other then 'Chỗ này đè lên ô đã có. Dời chuột sang chỗ tường trống.'
+      near = ->(gap) { ->(o) { fresh[:from] < o[:to] + gap && o[:from] < fresh[:to] + gap && fresh[:sill] < o[:head] + gap && o[:sill] < fresh[:head] + gap } }
+      problem = if state[:openings].any?(&near.call(50)) then 'Chỗ này đè lên ô đã có. Dời chuột sang chỗ tường trống.'
+                elsif (wall[:read][:blocked] || []).any?(&near.call(1)) then 'Chỗ này vướng hốc tường hoặc tường khác nối vào. Dời chuột sang chỗ tường trống.'
                 elsif fresh[:head] > wall[:flat][:height] - 20 then "Ô cao tới #{fresh[:head].round}, tường chỉ cao #{wall[:flat][:height].round}. Nhập chiều cao ô nhỏ hơn."
                 end
       [fresh, problem]
@@ -657,16 +845,152 @@ module AISketchBridge
     def same?(a, b)
       return a.nil? && b.nil? unless a && b
 
-      key = ->(o) { o && [o[:id], o[:from], o[:head]] }
+      key = ->(o) { o && [o[:id], o[:from], o[:to], o[:sill], o[:head]] }
       a[0].equal?(b[0]) && key.call(a[1]) == key.call(b[1]) && a[2] == b[2]
     end
 
-    def corners(wall, opening)
-      o, a = wall[:flat].values_at(:origin, :along)
-      box = [[opening[:from], opening[:sill]], [opening[:to], opening[:sill]], [opening[:to], opening[:head]], [opening[:from], opening[:head]]]
-      (%w[arch round].include?(opening[:shape]) ? opening[:ring] : box).map do |u, v|
-        Geom::Point3d.new((o[0] + a[0] * u).mm, (o[1] + a[1] * u).mm, (o[2] + v).mm)
+    # Which way the unit will stand: { outward:, hinge:, swing:, mirror: }, nil over nothing.
+    def facing(found)
+      wall, opening, = found
+      return nil unless opening
+
+      target = @outward[[wall.object_id, opening[:id]]] ||= opening[:id] ? AISketchBridge.door_target(@scene, wall, opening) : AISketchBridge.door_new_target(@scene, wall, opening)
+      choice = DoorDialog.choice
+      old = target[:door] && target[:door][:record]['spec']
+      stood = old && old['type'] == type ? old : {}
+      { outward: (opening[:id] ? @there : @round) ? -target[:outward] : target[:outward], hinge: choice['hinge'] || (old && old['hinge']) || 'left',
+        swing: type.to_s.include?('awning') ? 'out' : choice['swing'] || stood['swing'] || (type.to_s.include?('window') ? 'out' : 'in'),
+        mirror: choice.key?('mirror') ? choice['mirror'] : !!(stood['type'] && target[:door][:stand][:mirror]) }
+    end
+
+    def leaves(found)
+      return 1 unless found && found[1]
+
+      wide = DoorDialog.choice['width_mm'] || found[1][:to] - found[1][:from]
+      DoorLibrary.leaves(type.to_s, @types[type], wide, (DoorDialog.choice['options'] || {})['leaves'])
+    end
+
+    def flip_hinge(now)
+      if type == CompanyDoors::TYPE
+        DoorDialog.turned('mirror', !(now ? now[:mirror] : DoorDialog.choice['mirror']))
+      elsif DoorLibrary.hinged?(type) && leaves(@over) != 2
+        DoorDialog.turned('hinge', (now ? now[:hinge] : DoorDialog.choice['hinge'] || 'left') == 'left' ? 'right' : 'left')
       end
+    end
+
+    # Where the hinge is, or the side the leaf opens to, as the user sees it.
+    def on_screen(view, what, now)
+      return nil unless now && view
+
+      wall, opening, = @over
+      if what == :hinge
+        return nil unless DoorLibrary.hinged?(type)
+
+        pick = DoorLibrary.swings(wall[:flat], opening, now[:outward], now[:hinge], now[:swing], 1)[0]
+        a, b = [pick[:hinge], pick[:closed]].map { |p| view.screen_coords(point(p)) }
+        a.x < b.x ? :left : :right
+      else
+        pick = DoorLibrary.swings(wall[:flat], opening, now[:outward], now[:hinge], now[:swing], 1)[0]
+        a, b = [pick[:hinge], pick[:arc].last].map { |p| view.screen_coords(point(p)) }
+        b.y < a.y ? :up : :down
+      end
+    end
+
+    # The side whose distance a typed number sets: the nearer one, until Tab takes the other.
+    def measured(found)
+      return @side if @side
+
+      gap = DoorLibrary.gaps(found[0][:flat], openings_of(found[0]), found[1])
+      gap[:from][0] <= gap[:to][0] ? :from : :to
+    end
+
+    def point(mm) = Geom::Point3d.new(*mm.map(&:mm))
+
+    def spot(wall, along, up, depth = 0.0)
+      o, a = wall[:flat].values_at(:origin, :along)
+      point([o[0] + a[0] * along - a[1] * depth, o[1] + a[1] * along + a[0] * depth, o[2] + up])
+    end
+
+    # The face of the wall that looks at the user: 0 for the front, its thickness for the back.
+    def seen_depth(view, wall)
+      a, o = wall[:flat].values_at(:along, :origin)
+      camera = view.camera
+      look = camera.perspective? ? [o[0] - camera.eye.x.to_mm, o[1] - camera.eye.y.to_mm] : [camera.direction.x, camera.direction.y]
+      look[0] * a[1] - look[1] * a[0] <= 0 ? 0.0 : wall[:flat][:thickness]
+    end
+
+    def corners(wall, opening, depth = 0.0)
+      box = [[opening[:from], opening[:sill]], [opening[:to], opening[:sill]], [opening[:to], opening[:head]], [opening[:from], opening[:head]]]
+      (%w[arch round].include?(opening[:shape]) ? opening[:ring] : box).map { |u, v| spot(wall, u, v, depth) }
+    end
+
+    # A line as the user sees it, without what lies behind the camera; nil when all of it does.
+    def on_view(view, a, b)
+      camera = view.camera
+      if camera.perspective?
+        ahead = [a, b].map { |p| (p - camera.eye).dot(camera.direction) }
+        least = 50.mm
+        return nil if ahead.all? { |d| d < least }
+
+        a, b = [a, b].each_with_index.map do |p, i|
+          next p if ahead[i] >= least
+
+          t = (least - ahead[1 - i]) / (ahead[i] - ahead[1 - i])
+          q = [a, b][1 - i]
+          Geom::Point3d.new(q.x + (p.x - q.x) * t, q.y + (p.y - q.y) * t, q.z + (p.z - q.z) * t)
+        end
+      end
+      [a, b].map { |p| view.screen_coords(p).tap { |s| s.z = 0 } }
+    end
+
+    # The distance on either side, on the wall itself; the one that a typed number sets is red.
+    def draw_gaps(view, wall, opening, depth)
+      gap = DoorLibrary.gaps(wall[:flat], openings_of(wall), opening)
+      up = (opening[:sill] + opening[:head]) / 2.0
+      main = opening[:id].nil? ? measured([wall, opening]) : nil
+      { from: [opening[:from] - gap[:from][0], opening[:from]], to: [opening[:to], opening[:to] + gap[:to][0]] }.each do |side, (a, b)|
+        next if b - a < 1
+
+        line = on_view(view, spot(wall, a, up, depth), spot(wall, b, up, depth))
+        next unless line
+
+        color = Sketchup::Color.new(*(side == main ? RED : INK))
+        view.drawing_color = color
+        view.line_width = side == main ? 3 : 2
+        view.line_stipple = ''
+        view.draw2d(GL_LINES, line)
+        [a, b].each do |u|
+          tick = on_view(view, spot(wall, u, up - 90, depth), spot(wall, u, up + 90, depth))
+          view.draw2d(GL_LINES, tick) if tick
+        end
+        write(view, "#{(b - a).round}", [(line[0].x + line[1].x) / 2.0, (line[0].y + line[1].y) / 2.0], color)
+      end
+    end
+
+    # Each leaf with the way it turns, on the floor of the opening; a unit without hinges shows its outside only.
+    def draw_facing(view, wall, opening)
+      now = facing([wall, opening])
+      view.line_stipple = ''
+      if DoorLibrary.hinged?(type)
+        view.drawing_color = Sketchup::Color.new(199, 120, 20)
+        DoorLibrary.swings(wall[:flat], opening, now[:outward], now[:hinge], now[:swing], leaves([wall, opening])).each do |s|
+          { s[:arc].each_cons(2) => 2, [[s[:hinge], s[:arc].last]] => 4 }.each do |lines, width|
+            view.line_width = width
+            lines.each { |a, b| (line = on_view(view, point(a), point(b))) && view.draw2d(GL_LINES, line) }
+          end
+        end
+      end
+      front = now[:outward].positive?
+      far = front ? -450.0 : wall[:flat][:thickness] + 450
+      name = on_view(view, *[far, far].map { |d| spot(wall, (opening[:from] + opening[:to]) / 2.0, opening[:sill], d) })
+      write(view, now[:mirror] && type == CompanyDoors::TYPE ? 'Mặt ngoài, lật đối xứng' : 'Mặt ngoài', [name[0].x, name[0].y], Sketchup::Color.new(*INK)) if name
+    end
+
+    def write(view, text, (x, y), color)
+      half = text.size * 4.5 + 6
+      view.drawing_color = Sketchup::Color.new(255, 255, 255, 225)
+      view.draw2d(GL_POLYGON, [[-half, -11], [half, -11], [half, 11], [-half, 11]].map { |dx, dy| Geom::Point3d.new(x + dx, y + dy, 0) })
+      view.draw_text(Geom::Point3d.new(x, y - 9, 0), text, size: 11, bold: true, color: color, align: TextAlignCenter)
     end
 
     def label(opening)
@@ -677,13 +1001,20 @@ module AISketchBridge
       "#{kind} #{wide} x #{(opening[:head] - opening[:sill]).round}#{", vòm cao #{opening[:rise].round}" if opening[:shape] == 'arch'}"
     end
 
-    def tell
-      _, opening, problem = @over
-      Sketchup.status_text = if problem then problem
+    def tell(text = nil)
+      wall, opening, problem = @over
+      Sketchup.status_text = if text then text
+                             elsif problem then problem
                              elsif opening.nil? then 'Đưa chuột vào ô cửa, hoặc lên tường trống để khoét ô mới. Esc để thoát.'
-                             elsif opening[:id] then "#{label(opening)}: bấm để dựng, Shift+bấm để dựng mọi ô cùng kích thước."
-                             else "Ô mới #{label(opening)}, cách đầu tường #{opening[:from].round}: bấm để khoét và dựng."
+                             elsif opening[:id] then "#{label(opening)}: bấm để dựng, Shift+bấm để dựng mọi ô cùng kích thước. Phím ← → đổi bên bản lề, ↑ ↓ đổi mặt tường."
+                             elsif @held then "#{label(opening)}: đã giữ chỗ theo số vừa gõ. Bấm chuột hoặc Enter để dựng, Esc để bỏ."
+                             else "#{label(opening)}: gõ khoảng cách rồi Enter, hoặc bấm để dựng. Phím ← → đổi bên bản lề, ↑ ↓ đổi mặt tường, Tab đo từ đầu kia."
                              end
+      return unless fresh?(@over)
+
+      gap = DoorLibrary.gaps(wall[:flat], openings_of(wall), opening)[measured(@over)]
+      Sketchup.vcb_label = gap[1] == :wall ? 'Cách đầu tường' : 'Cách ô bên cạnh'
+      Sketchup.vcb_value = gap[0].round.mm.to_l.to_s
     end
   end
 end

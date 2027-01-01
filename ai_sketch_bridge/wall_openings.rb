@@ -505,6 +505,7 @@ module AISketchBridge
 
   # The rings of a wall with these openings, or a refusal that says what the wall is like now.
   def self.checked_rings(wall, openings)
+    BentWalls.clear_of(wall[:blocked], openings) if wall[:part]
     outer, holes = WallOpenings.rings(wall[:state], openings)
     begin
       @curve_points = true
@@ -523,6 +524,8 @@ module AISketchBridge
   def self.rebuild_wall(model, entity, parent_tr, wall, openings, outer, holes)
     # Copies of this wall elsewhere keep their openings.
     entity.make_unique if entity.definition.count_instances > 1
+    return redraw_stretch(entity, parent_tr, wall, openings) if wall[:part]
+
     redraw_wall(entity, wall, outer, holes, openings.any? { |o| %w[arch round].include?(o[:shape]) })
     move_lintels(model, entity, wall, openings)
     raise "Could not rebuild '#{entity.name}' as a closed solid." unless entity.manifold?
