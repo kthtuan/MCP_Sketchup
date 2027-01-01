@@ -264,6 +264,13 @@ check('a ceiling is neither what a beam stands on nor what a wall ends under', A
 got = AISketchBridge.contact_rows([beam, lid, wall]).map { |r| [r[0], r[1], r[2], r[3].round] }
 check("  the beam behind it still counts #{got}", got.include?(['gap_above', 2, 0, 300]))
 
+# The wall ends at the underside of a flight; the tread over it is not what it ends under. A wall that stays clear of the flight is not excused.
+body = prism(4, 'ST_Body', 'A-STAIR', [[0, 1000], [2000, 2000], [2000, 2200], [0, 1200]], 0, 1000)
+tread = box(5, 'ST_Tread_9', 'A-STAIR', [1000, 0, 1700], [1300, 1000, 1730])
+ends = ->(top) { AISketchBridge.contact_rows([box(0, 'W8', 'A-WALL', [1000, 400, 0], [1300, 500, top]), body, tread]).select { |r| r[0] == 'gap_above' } }
+check('a wall that touches the slanted underside of a flight has no gap above', ends.(1500).empty?)
+check('a wall that stops short of the flight still has', ends.(1450).size == 1)
+
 # A sill runs past a moulded casing, whose section falls away from it: no fault.
 stool = box(0, 'D1_Sill', 'A-WINDOW', [0, -40, 0], [1000, 60, 30])
 nosing = prism(1, 'D1_Casing', 'A-FINISH-WALL', [[1000, -200], [1090, -200], [1090, 200], [1000, 200]], -25, 0)

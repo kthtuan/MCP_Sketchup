@@ -228,6 +228,12 @@ module AISketchBridge
         next unless hit && gap > ASSEMBLY_TOL_MM && gap <= CONTACT_GAP_MAX_MM
 
         o = solids[hit[1]]
+        # A wall under a flight ends at its slanted underside: the flight starts lower than the wall ends, so its box is not above.
+        next if key == 'gap_above' && solids.any? do |c|
+          c[:tag] !~ /CEILING/i && !c.equal?(s) && c[:lo][2] < hi[2] - ASSEMBLY_TOL_MM && c[:hi][2] > hi[2] + ASSEMBLY_TOL_MM &&
+          [0, 1].all? { |k| c[:lo][k] < hi[k] - ASSEMBLY_TOL_MM && c[:hi][k] > lo[k] + ASSEMBLY_TOL_MM } && Joints.solid_distance(s, c, ASSEMBLY_TOL_MM) <= ASSEMBLY_TOL_MM
+        end
+
         # A beam, truss member or tube is carried at its ends. What passes over or under it counts only when flat
         # faces look at each other, such as a slab floating over a beam; members that part at a node do not.
         next unless standing || Joints.facing_faces(s, o, CONTACT_GAP_MAX_MM) do |fa, fb, n, d|
