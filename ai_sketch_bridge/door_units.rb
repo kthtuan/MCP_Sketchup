@@ -62,11 +62,14 @@ module AISketchBridge
       record = door_record(entity.definition)
       if record
         doors << { entity: entity, parent_tr: parent_tr, record: record }
-      elsif entity.layer.name !~ OPENING_TAG_RE && entity.name !~ FRAME_NAME_RE && (wall = read_wall(entity, parent_tr))
-        o = wall[:origin]
-        walls << { entity: entity, parent_tr: parent_tr, read: wall, finish: !finish_kind(entity).nil?,
-                   flat: { origin: [o.x.to_mm, o.y.to_mm, o.z.to_mm], along: [wall[:along].x, wall[:along].y], length: wall[:length],
-                           height: wall[:height], thickness: wall[:thickness].to_mm } }
+      elsif entity.layer.name !~ OPENING_TAG_RE && entity.name !~ FRAME_NAME_RE
+        # A wall that turns corners counts once for each of its straight stretches.
+        read_walls(entity, parent_tr).each do |wall|
+          o = wall[:origin]
+          walls << { entity: entity, parent_tr: parent_tr, read: wall, finish: !finish_kind(entity).nil?,
+                     flat: { origin: [o.x.to_mm, o.y.to_mm, o.z.to_mm], along: [wall[:along].x, wall[:along].y], length: wall[:length],
+                             height: wall[:height], thickness: wall[:thickness].to_mm } }
+        end
       end
     end
     { nodes: nodes, walls: walls, doors: doors, finishes: door_finishes(nodes) }
@@ -99,14 +102,20 @@ module AISketchBridge
   end
 
   # Where a unit stands now, whatever was done to it by hand: corner, x axis, size after scaling.
+  # mirror: it was turned over left to right. Corner and x axis are then those it would have without.
   def self.door_stand(door)
     tr = door[:parent_tr] * door[:entity].transformation
     x = Geom::Vector3d.new(1, 0, 0).transform(tr)
     z = Geom::Vector3d.new(0, 0, 1).transform(tr)
     o = Geom::Point3d.new(0, 0, 0).transform(tr)
     spec = door[:record]['spec']
-    { corner: [o.x.to_mm, o.y.to_mm, o.z.to_mm], x_axis: [x.x.to_f / x.length.to_f, x.y.to_f / x.length.to_f],
-      width: spec['width_mm'] * x.length.to_f, height: spec['height_mm'] * z.length.to_f }
+    corner = [o.x.to_mm, o.y.to_mm, o.z.to_mm]
+    x_axis = [x.x.to_f / x.length.to_f, x.y.to_f / x.length.to_f]
+    width = spec['width_mm'] * x.length.to_f
+    y = Geom::Vector3d.new(0, 1, 0).transform(tr)
+    mirror = x.x.to_f * y.y.to_f - x.y.to_f * y.x.to_f < 0
+    corner, x_axis = [corner[0] + x_axis[0] * width, corner[1] + x_axis[1] * width, corner[2]], x_axis.map(&:-@) if mirror
+    { corner: corner, x_axis: x_axis, width: width, height: spec['height_mm'] * z.length.to_f, mirror: mirror }
   end
 
   def self.door_centre(scene, wall)
@@ -156,7 +165,10 @@ module AISketchBridge
     Array(request['openings']).each do |row|
       raise ArgumentError, 'Each opening must be an object with wall_id and opening_id, or wall_id and from_mm, width_mm, height_mm for a new one.' unless row.is_a?(Hash) && row['wall_id'] && (row['opening_id'] || row['from_mm'])
 
-      wall = scene[:walls].find { |w| w[:entity].persistent_id.to_s == row['wall_id'].to_s }
+      same = scene[:walls].select { |w| w[:entity].persistent_id.to_s == row['wall_id'].to_s }
+      raise ArgumentError, "Wall #{row['wall_id']} turns corners or has walls joined to it: cut new openings in it with the Doors and Windows window, or build it as one wall for each straight side." if row['opening_id'].nil? && same.size > 1
+
+      wall = same.find { |w| w[:read][:state][:openings].any? { |o| o[:id] == row['opening_id'] } } || same.first
       raise ArgumentError, "Wall #{row['wall_id']} not found, or not one straight wall: give the id of the wall part itself." if row['opening_id'].nil? && wall.nil?
 
       if row['opening_id'].nil?
@@ -205,13 +217,19 @@ module AISketchBridge
   def self.door_settle(target, row, request)
     old = target[:door] && target[:door][:record]['spec']
     type = row['type'] || request['type'] || request["#{target[:kind]}_type"] || (old && old['type'])
-    target[:outward] = -target[:outward] if target[:outward] && (row.key?('flip') ? row['flip'] : request['flip']) == true
+    if (row.key?('flip') ? row['flip'] : request['flip']) == true
+      target[:outward] ? target[:outward] = -target[:outward] : target[:round] = true
+    end
     return unless type
 
     given = DoorLibrary::SETTINGS.each_with_object({}) { |k, h| h[k] = row.key?(k) ? row[k] : request[k] }
     settings = DoorLibrary.settings_for(type, given, old)
     # A company file is as it was drawn: no hinge side or swing to choose.
-    settings = settings.slice('options') if type == CompanyDoors::TYPE
+    if type == CompanyDoors::TYPE
+      settings = settings.slice('options')
+      wanted = row.key?('mirror') ? row['mirror'] : request['mirror']
+      target[:mirror] = wanted.nil? ? !!(old && old['type'] == type && (target[:door][:stand] ||= door_stand(target[:door]))[:mirror]) : wanted
+    end
     change = DoorLibrary::OPENING_KEYS.map { |k| row[k] || request[k] }
     if target[:wall]
       base = target[:wall][:read][:state][:base]
@@ -238,7 +256,7 @@ module AISketchBridge
   # Walls whose outline has to change before the units go in: an opening is new, got another size or
   # shape, or its arc was drawn coarser than the frame that stands in it.
   def self.door_wall_changes(targets)
-    targets.select { |t| t[:wall] && t[:spec] }.group_by { |t| t[:wall][:entity].entityID }.values.filter_map do |list|
+    targets.select { |t| t[:wall] && t[:spec] }.group_by { |t| [t[:wall][:entity].entityID, t[:wall][:read][:part]] }.values.filter_map do |list|
       wall = list.first[:wall]
       now = wall[:read][:state][:openings]
       known = list.reject { |t| t[:new] }
@@ -247,6 +265,7 @@ module AISketchBridge
 
       WallOpenings.apart(pairs.map(&:first))
       fresh = WallOpenings.number(pairs.map { |o, t| o.merge(target: t) })
+      part_numbers(fresh, wall[:read][:part]) if wall[:read][:part]
       fresh.each { |o| o.delete(:target)&.store(:final_id, o[:id]) }
       { wall: wall, openings: fresh, rings: checked_rings(wall[:read], fresh) }
     end
@@ -537,9 +556,13 @@ module AISketchBridge
               at = DoorLibrary.place(target[:seat][:flat], target[:opening].merge(sill: target[:opening][:sill] + target[:seat][:lift]), target[:outward])
               door_transformation(at[:origin], at[:x_axis])
             else
-              s = door[:stand]
-              door_transformation(s[:corner], s[:x_axis])
+              corner, x = door[:stand].values_at(:corner, :x_axis)
+              # Turned round without a wall: about its own middle.
+              wide, deep = target[:spec].values_at('width_mm', 'wall_mm')
+              corner, x = [corner[0] + x[0] * wide - x[1] * deep, corner[1] + x[1] * wide + x[0] * deep, corner[2]], x.map(&:-@) if target[:round]
+              door_transformation(corner, x)
             end
+    world *= door_mirror(target[:spec]['width_mm']) if target[:mirror]
     if door
       entity = door[:entity]
       replaced << entity.definition unless entity.definition == definition
@@ -555,6 +578,11 @@ module AISketchBridge
     row = { 'id' => entity.persistent_id.to_s, 'code' => code, 'type' => target[:spec]['type'], 'replaced' => !door.nil? }
     row.merge!('wall_id' => target[:wall][:entity].persistent_id.to_s, 'opening_id' => target[:final_id] || target[:opening][:id]) if target[:wall]
     row
+  end
+
+  # A company file has no hinge side to choose: it is turned over about its own middle instead.
+  def self.door_mirror(width)
+    Geom::Transformation.axes(Geom::Point3d.new(width.mm, 0, 0), Geom::Vector3d.new(-1, 0, 0), Geom::Vector3d.new(0, 1, 0), Z_AXIS)
   end
 
   def self.door_transformation(origin, x_axis)

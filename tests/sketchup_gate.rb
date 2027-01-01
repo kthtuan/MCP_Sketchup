@@ -27,7 +27,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials surface_patterns scene curves geometry extrusions wall_openings structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes views hatch sections scene_set build_steps company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials surface_patterns scene curves geometry extrusions wall_openings bent_walls structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes views hatch sections scene_set build_steps company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -395,6 +395,52 @@ module AISketchBridgeGate
       left = b.collect_instances_with_tr(model.entities).count { |e, _| e.material&.name.to_s.start_with?('TC ') }
       check.call('steps: the colours come off again', left.zero? && model.pages[last], left)
       bare.erase!
+
+      # A wall that turns two corners, 30 degrees off the axes, in a group that is moved: doors and a window in two
+      # stretches, one changed, all taken out again.
+      b.create_extrusions(model, t.merge('profiles' => [{
+        'name' => 'Gate_Bent', 'plane' => 'XY', 'origin_mm' => [0, 0, 0], 'depth_mm' => 3000,
+        'points_mm' => [[0, 0], [5000, 0], [5000, 4000], [2000, 4000], [2000, 3800], [4800, 3800], [4800, 200], [0, 200]]
+      }]))
+      bent = group.call('Gate_Bent')
+      bent.transform!(Geom::Transformation.translation([-30_000.mm, 30_000.mm, 120.mm]) * Geom::Transformation.rotation(ORIGIN, Z_AXIS, 30.degrees))
+      whole = bent.volume
+      faces = bent.entities.grep(Sketchup::Face).size
+      stretch = ->(mm) { b.read_walls(bent, IDENTITY).find { |w| (w[:length] - mm).abs < 1 } }
+      check.call('bent wall: a stretch for each side', b.read_walls(bent, IDENTITY).map { |w| w[:length].round }.sort == [2800, 3600, 4800], b.read_walls(bent, IDENTITY).map { |w| w[:length] })
+      put = lambda do |mm, list|
+        wall = stretch.call(mm)
+        now = b::WallOpenings.number(list.call(wall[:state]))
+        b.rebuild_wall(model, bent, IDENTITY, wall, now, *b.checked_rings(wall, now))
+      end
+      open = ->(s, *a) { b::WallOpenings.fresh(*a, s[:base]) }
+      gone = -> { ((whole - bent.volume) * 25.4**3).round(-4) }
+      put.call(4800, ->(s) { [open.call(s, 1000.0, 900, 2200, 0), open.call(s, 2600.0, 1200, 1400, 900)] })
+      quality.call('bent wall, door and window', 'Gate_Bent')
+      check.call('bent wall: as much taken out as the openings are', (gone.call - (900 * 2200 + 1200 * 1400) * 200).abs <= 20_000, gone.call)
+      put.call(3600, ->(s) { [b::WallOpenings.reshape(open.call(s, 1000.0, 1000, 2400, 0), 'half_round', s[:base])] })
+      quality.call('bent wall, arched door in the next side', 'Gate_Bent')
+      put.call(2800, ->(s) { [open.call(s, 300.0, 900, 2200, 0), b::WallOpenings.reshape(open.call(s, 1500.0, 800, 800, 1200), 'round', s[:base])] })
+      quality.call('bent wall, door and circle', 'Gate_Bent')
+      put.call(4800, ->(s) { [open.call(s, 700.0, 1400, 2300, 0), s[:openings][1]] })
+      quality.call('bent wall, wider door', 'Gate_Bent')
+      check.call('bent wall: read again', stretch.call(4800)[:state][:openings].map { |o| o.values_at(:kind, :from, :to, :head).map { |v| v.is_a?(Numeric) ? v.round : v } } == [['door', 700, 2100, 2300], ['window', 2600, 3800, 2300]], stretch.call(4800)[:state][:openings].map { |o| o.values_at(:kind, :from, :to, :head) })
+      [4800, 3600, 2800].each { |mm| put.call(mm, ->(_) { [] }) }
+      check.call('bent wall: all filled, as it was drawn', bent.manifold? && gone.call.zero? && bent.entities.grep(Sketchup::Face).size == faces, [gone.call, bent.entities.grep(Sketchup::Face).size, faces])
+      # Walls round a room: the first door opens the ring, the second cuts it in two.
+      b.create_extrusions(model, t.merge('profiles' => [{
+        'name' => 'Gate_Ring', 'plane' => 'XY', 'origin_mm' => [-50_000, 30_000, 0], 'depth_mm' => 3000,
+        'points_mm' => [[0, 0], [5000, 0], [5000, 4000], [0, 4000]], 'holes_mm' => [[[200, 200], [4800, 200], [4800, 3800], [200, 3800]]]
+      }]))
+      bent = group.call('Gate_Ring')
+      side = ->(k) { b.read_walls(bent, IDENTITY).select { |w| w[:along].x > 0.9 }.sort_by { |w| w[:origin].y }[k] }
+      2.times do |k|
+        wall = side.call(k)
+        now = [open.call(wall[:state], 1000.0, 900, 2200, 0)]
+        b.rebuild_wall(model, bent, IDENTITY, wall, now, *b.checked_rings(wall, now))
+        quality.call("walls round a room, door #{k + 1}", 'Gate_Ring') if k.zero?
+      end
+      check.call('walls round a room: both doors read again', [0, 1].map { |k| side.call(k)[:state][:openings].size } == [1, 1] && bent.entities.grep(Sketchup::Edge).none? { |e| e.faces.size != 2 }, bent.entities.grep(Sketchup::Edge).count { |e| e.faces.size != 2 })
 
       # 10. No sample runs into another.
       cl = b.check_clashes(model, t)

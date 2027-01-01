@@ -7,7 +7,7 @@ require 'digest'
 module AISketchBridge
   module DoorLibrary
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TAG_HINTS SETTINGS OPENING_KEYS STEP_TOOLS REFUSALS SCREEN_REFUSALS SCREEN_GROUPS WALL_REFUSALS NOTES TYPE_RE MAX_TARGETS MAX_SPECS NEAR].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TAG_HINTS SETTINGS OPENING_KEYS STEP_TOOLS REFUSALS SCREEN_REFUSALS SCREEN_GROUPS WALL_REFUSALS NOTES TYPE_RE MAX_TARGETS MAX_SPECS NEAR UNHINGED].each { |c| remove_const(c) if const_defined?(c, false) }
     SETTINGS = %w[hinge swing open_deg options].freeze
     # What changes the opening in the wall before the unit is built for it.
     OPENING_KEYS = %w[width_mm height_mm sill_mm opening_shape].freeze
@@ -46,6 +46,7 @@ module AISketchBridge
       /Fins longer than (\d+) mm: check the span or add a support behind them\./ => 'lam dài hơn %s mm, nên kiểm độ võng hoặc thêm thanh đỡ phía sau.',
       /The box needs ([\d.]+) mm above the opening and into the room: check the ceiling, beams and side walls there\./ => 'hộp cuốn cần %s mm phía trên ô và vào trong phòng, nên kiểm trần, dầm và tường hai bên.',
       /Wider than (\d+) mm: check the span with the shutter maker\./ => 'rộng hơn %s mm, nên hỏi nhà sản xuất cửa cuốn về khẩu độ.',
+      /(\d+) doors stand on the slab, no floor finish runs through them\..*/m => '%s cửa đang đứng trên sàn thô; lát sàn sau thì chọn cửa rồi bấm Áp lại để cửa đứng trên lớp lát.',
       /(\d+) leaves, one would be wider than (\d+) mm/ => 'chia %s cánh, vì một cánh sẽ rộng hơn %s mm.',
       /leaves of about (\d+) mm, usual for this type is (\d+) to (\d+) mm/ => 'mỗi cánh khoảng %s mm, loại này thường từ %s đến %s mm.',
       /fixed glass of ([\d.]+) mm above the leaves, the opening is higher than (\d+) mm/ => 'thêm ô kính cố định cao %s mm trên cánh, vì ô cao hơn %s mm.'
@@ -56,6 +57,8 @@ module AISketchBridge
     MAX_TARGETS = 200
     MAX_SPECS = 60
     NEAR = 60.0
+    # Types without a hinge side: they slide, roll, stand still, or hang from the top.
+    UNHINGED = /sliding|roller|fixed|awning|\A(lift_door|alu_louvre|glass_block|vent_|fins_|lattice|round_|company_file)/.freeze
     # Names an office may use for the tags of a unit.
     TAG_HINTS = {
       'A-DOOR' => /\A(?!.*(window|cửa sổ|cua so)).*(\bdoors?\b|cửa đi|cua di|cửa|\bcua\b)/i,
@@ -317,6 +320,47 @@ module AISketchBridge
       def jamb_near(wall, u, width, margin = 50)
         last = wall[:length] - width - margin
         last < margin ? nil : (((u - width / 2.0) / 10).round * 10.0).clamp(margin.to_f, last)
+      end
+
+      # How far an opening is from what comes next on either side of it, the end of the wall or another opening:
+      # { from: [mm, :wall or :opening], to: ... }, from being the side where the wall starts.
+      def gaps(wall, openings, opening)
+        others = openings.reject { |o| o.equal?(opening) || (opening[:id] && o[:id] == opening[:id]) }
+        before = others.map { |o| o[:to] }.select { |u| u <= opening[:from] + 1 }.max
+        after = others.map { |o| o[:from] }.select { |u| u >= opening[:to] - 1 }.min
+        { from: before ? [opening[:from] - before, :opening] : [opening[:from], :wall], to: after ? [after - opening[:to], :opening] : [wall[:length] - opening[:to], :wall] }
+      end
+
+      def hinged?(type) = !type.nil? && !UNHINGED.match?(type)
+
+      # How many leaves a unit gets: as asked, else as the server divides the width. info: its row in the catalogue.
+      def leaves(type, info, width, asked = nil)
+        return asked if asked
+        return 1 unless info && info['leaves'] && info['width_mm']
+        return width >= 3000 ? 2 : 1 if type.end_with?('_side')
+
+        widest = info['width_mm'][1].to_f / info['leaves'].last
+        info['leaves'].find { |n| width / n <= widest } || info['leaves'].last
+      end
+
+      # The leaves of a hinged unit as they open, seen from above, in world mm at the sill:
+      # [{ hinge: [x, y, z], closed: the other end of the leaf, arc: [points from closed to open] }]
+      # hinge is left or right seen from outside; a pair opens from both jambs.
+      def swings(wall, opening, outward, hinge, swing, count)
+        ox, oy, oz = wall[:origin]
+        ax, ay = wall[:along]
+        front = outward.positive?
+        # The leaf stands in the face of the wall it opens to.
+        to_front = front == (swing == 'out')
+        depth, away = to_front ? [0.0, -1] : [wall[:thickness], 1]
+        at = ->(u, d) { [ox + ax * u - ay * d, oy + ay * u + ax * d, oz + opening[:sill]] }
+        wide = (opening[:to] - opening[:from]) / (count > 1 ? 2.0 : 1)
+        ends = count > 1 ? %i[from to] : [(hinge == 'right') == front ? :to : :from]
+        ends.map do |jamb|
+          dir = jamb == :from ? 1 : -1
+          arc = (0..12).map { |i| a = Math::PI / 2 * i / 12; at.call(opening[jamb] + dir * wide * Math.cos(a), depth + away * wide * Math.sin(a)) }
+          { hinge: at.call(opening[jamb], depth), closed: arc.first, arc: arc }
+        end
       end
 
       # Which side of a wall is outside: the one that looks away from the middle of its storey.

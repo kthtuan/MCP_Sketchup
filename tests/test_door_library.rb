@@ -143,6 +143,7 @@ AISketchBridge::SECTION_DICT = 'ai_sketch_bridge' # from sections.rb
 require_relative '../ai_sketch_bridge/geometry'
 require_relative '../ai_sketch_bridge/extrusions'
 require_relative '../ai_sketch_bridge/wall_openings'
+require_relative '../ai_sketch_bridge/bent_walls'
 require_relative '../ai_sketch_bridge/door_library'
 require_relative '../ai_sketch_bridge/company_doors'
 require_relative '../ai_sketch_bridge/door_samples'
@@ -163,6 +164,7 @@ module AISketchBridge
     def confirm_edit(text) = (questions << text) && answer
     def apply_tag(model, entity, tag) = entity.layer = model.layers.add(tag)
     def read_wall(entity, _) = entity.wall
+    def read_bent_wall(entity, _) = entity.respond_to?(:stretches) ? entity.stretches : []
     def run_plan_cli(_tool, args) = (calls << args) && server.call(args)
 
     def collect_instances_with_tr(entities, tr = IDENTITY)
@@ -175,7 +177,11 @@ module AISketchBridge
     def run_made_all?(_) = false
 
     # The wall as it reads after it was drawn again.
-    def rebuild_wall(_model, entity, _tr, _wall, openings, outer, holes)
+    def rebuild_wall(_model, entity, _tr, wall, openings, outer, holes)
+      if wall[:part]
+        k = entity.stretches.index { |w| w[:part] == wall[:part] }
+        return entity.stretches[k] = entity.stretches[k].merge(state: W.read(outer, holes).then { |s| s.merge(openings: part_numbers(s[:openings], wall[:part])) })
+      end
       W.read(outer, holes).then { |s| entity.wall = entity.wall.merge(state: s) if s[:openings].size == openings.size }
     end
 
@@ -492,6 +498,154 @@ MODEL.definitions.select { |d| B.door_record(d) }.each do |d|
 end
 MODEL.entities.delete(tool_wall)
 
+# --- distances, typed numbers and arrow keys of the tool
+class String
+  def to_l = Float(self)
+end
+class Numeric
+  def to_l = self == to_i ? to_i : self
+  def degrees = self * Math::PI / 180
+end
+GL_POLYGON = GL_LINE_LOOP = GL_LINES = TextAlignCenter = 1
+module Sketchup
+  class << self
+    attr_accessor :vcb_label, :vcb_value
+    def status_text=(t)
+      @said = t
+    end
+    def status_text = @said
+  end
+end
+module Geom
+  class Vector3d
+    def dot(o) = x * o.x + y * o.y + z * o.z
+  end
+  class Point3d
+    def -(o) = Vector3d.new(x - o.x, y - o.y, z - o.z)
+  end
+end
+def D.js(name, value) = (@js ||= []) << [name, value]
+# Looks along -y from y = 20 000, a little down: x grows to the left of the screen, farther is higher.
+def view.camera = Struct.new(:eye, :direction) { def perspective? = false }.new(Geom::Point3d.new(0, 40_000, 1500), Geom::Vector3d.new(0, -1, -0.2))
+def view.screen_coords(p) = Geom::Point3d.new(-p.x, p.y * 0.2 - p.z, 0)
+def view.written = @written ||= []
+def view.draw_text(_at, text, **_) = written << text
+%i[draw draw2d].each { |m| view.define_singleton_method(m) { |*| nil } }
+%i[drawing_color= line_width= line_stipple= tooltip=].each { |m| view.define_singleton_method(m) { |_| nil } }
+def view.pickray(x, z) = [Geom::Point3d.new(x, 40_000, z), Geom::Vector3d.new(0, -1, 0)]
+line = wall(MODEL.entities, { origin: [0, 30_000, -100], along: [1, 0], length: 6000, thickness: 200 }, [])
+line.wall[:state] = W.read([[0, 0], [500, 0], [500, 2200], [1400, 2200], [1400, 0], [6000, 0], [6000, 3000], [0, 3000]], [])
+aim = B::DoorTool.new
+aim.send(:read)
+D.instance_variable_set(:@choice, cut.dup)
+aim.onMouseMove(0, 3000, 1000, view)
+aim.draw(view)
+check('the distances on both sides stand on the wall', view.written == ['1150', '2550', 'Mặt ngoài'], view.written)
+check('the nearer one is offered for typing: to the opening beside it', [Sketchup.vcb_label, Sketchup.vcb_value] == ['Cách ô bên cạnh', '1150 mm'], Sketchup.vcb_label)
+held = -> { aim.instance_variable_get(:@over)[1].values_at(:from, :to).map(&:round) }
+aim.onUserText('700', view)
+check('a typed number puts the opening there', held.call == [2100, 3000] && Sketchup.status_text.include?('giữ chỗ'), held.call)
+aim.onMouseMove(0, 5000, 1000, view)
+check('and it stays there whatever the mouse does', held.call == [2100, 3000])
+aim.onCancel(0, view)
+check('Esc lets it go', held.call == [4550, 5450] && [Sketchup.vcb_label, Sketchup.vcb_value] == ['Cách đầu tường', '550 mm'], held.call)
+aim.onKeyDown(9, 1, 0, view)
+aim.onUserText('2000', view)
+check('Tab measures from the other side', held.call == [3400, 4300], held.call)
+aim.onCancel(0, view)
+aim.onUserText('=', view)
+check('= puts it in the middle of what is free', held.call == [3250, 4150], held.call)
+aim.onUserText(' 1000,5 ', view)
+check('a decimal comma is read', (aim.instance_variable_get(:@over)[1][:from] - 4099.5).abs < 0.01, held.call)
+aim.onUserText('=', view)
+aim.onUserText('9000', view)
+check('too far is refused', D.said[0].include?('vượt khỏi') && held.call == [3250, 4150], D.said)
+aim.onUserText('x', view)
+check('so is what is no number', D.said[0].include?('Không đọc được'))
+aim.onReturn(view)
+stood = -> { MODEL.entities.select { |e| B.door_record(e.definition) && !e.equal?(loose) } }
+placed = -> { stood.call.map { |e| [e.transformation.at, e.transformation.axes[0], B.door_record(e.definition)['spec']['hinge']] }.last }
+auto = placed.call
+check('Enter places it where it was held', line.wall[:state][:openings][1].values_at(:from, :to).map(&:round) == [3250, 4150] && stood.call.size == 1, D.said)
+check('a click with no keys stands as before', [[3250, 30_000, -0], [4150, 30_200, 0]].any? { |x, y, _| auto[0][0].round == x && auto[0][1].round == y } && auto[2].nil?, auto)
+
+# the door that stands there, and the next one
+aim.onMouseMove(0, 3700, 1000, view)
+now = -> { aim.send(:facing, aim.instance_variable_get(:@over)) }
+first = now.call
+jamb = ->(f) { L.swings(aim.instance_variable_get(:@over)[0][:flat], aim.instance_variable_get(:@over)[1], f[:outward], f[:hinge], f[:swing], 1)[0][:hinge] }
+aim.onKeyDown(37, 1, 0, view)
+left = jamb.call(now.call)
+aim.onKeyDown(39, 1, 0, view)
+right = jamb.call(now.call)
+check('left and right arrow: the hinge at that side of the screen', left[0].round == 4150 && right[0].round == 3250, [left, right])
+aim.onKeyDown(39, 1, 0, view)
+check('pressed again nothing changes', jamb.call(now.call) == right)
+aim.onKeyDown(38, 1, 0, view)
+far = [now.call, jamb.call(now.call)]
+aim.onKeyDown(40, 1, 0, view)
+near = [now.call, jamb.call(now.call)]
+check('up and down: the leaf on the far or the near face, the hinge at the same jamb', far[1].map(&:round) == [3250, 30_000, -0] && near[1].map(&:round) == [3250, 30_200, 0] && far[0][:outward] == -near[0][:outward], [far, near])
+aim.onKeyDown(38, 1, 0, view) if first[:outward] == near[0][:outward]
+want = now.call
+aim.onLButtonUp(0, 3700, 1000, view)
+turned = placed.call
+check('a click gives the standing door what was shown', turned[1][0].round == want[:outward] && turned[2] == want[:hinge] && stood.call.size == 1, [turned, want])
+aim.onMouseMove(0, 3700, 1000, view)
+check('and it is not turned again by looking at it', now.call[:outward] == want[:outward])
+
+# a placed door, with the buttons of the window
+unit_at = -> { stood.call[0].then { |e| [e.transformation.at.map(&:round), e.transformation.axes[0].map(&:round), B.door_record(e.definition)['spec']['hinge']] } }
+aim.deactivate(view)
+MODEL.selection.replace([stood.call[0]])
+before = unit_at.call
+D.send(:turn, 'hinge')
+check('the hinge of the selected door changes, the door stays', unit_at.call[0, 2] == before[0, 2] && unit_at.call[2] != before[2], [before, unit_at.call, D.said])
+mid = unit_at.call
+D.send(:turn, 'side')
+check('the other side of the wall: turned round, hinge at the same jamb', unit_at.call[1][0] == -mid[1][0] && unit_at.call[2] != mid[2] && B.door_record(stood.call[0].definition)['spec']['type'] == 'wood_flat', [mid, unit_at.call])
+D.send(:turn, 'side')
+check('and back', unit_at.call == mid, unit_at.call)
+MODEL.selection.clear
+D.send(:turn, 'side')
+check('nothing selected is told', D.said[1] == false && D.said[0].include?('Chọn cửa'))
+
+# pairs, sliding doors
+info = { 'leaves' => [1, 2], 'width_mm' => [600, 2200] }
+check('the leaves as the server counts them', [L.leaves('wood_flat', info, 900), L.leaves('wood_flat', info, 1200), L.leaves('wood_flat', info, 1200, 1), L.leaves('wood_side', info, 1500), L.leaves('x', nil, 900)] == [1, 2, 1, 1, 1])
+check('types without a hinge side', %w[alu_sliding roller alu_fixed alu_window_awning glass_block lift_door company_file].none? { |t| L.hinged?(t) } && %w[wood_flat wood_louvre alu_folding wood_window_louvre glass_door].all? { |t| L.hinged?(t) })
+def D.known_types = [{ 'id' => 'wood_flat', 'leaves' => [1, 2], 'width_mm' => [550, 2200] }]
+pair = { 'type' => 'wood_flat', 'width_mm' => 1600, 'hinge' => 'right' }
+single = pair.merge('width_mm' => 900)
+[pair, single].each { |x| D.send(:pair_hinges, x) }
+check('a pair never hangs from one jamb', !pair.key?('hinge') && single['hinge'] == 'right')
+both = L.swings({ origin: [0, 0, 0], along: [1, 0], thickness: 200 }, { from: 1000, to: 2600, sill: 0 }, 1, 'left', 'in', 2)
+check('a pair opens from both jambs, inwards', both.map { |x| x[:hinge] } == [[1000, 200, 0], [2600, 200, 0]] && both.all? { |x| x[:arc].last[1].round == 1000 }, both)
+stood.call.each { |e| MODEL.entities.delete(e) && e.definition.instances.delete(e) }
+MODEL.definitions.select { |d| B.door_record(d) && d.instances.empty? }.each { |d| MODEL.definitions.remove(d) }
+MODEL.entities.delete(line)
+
+# a wall that turns: two stretches of one part
+bend = MODEL.entities.add_group
+bend.name = 'L'
+side = lambda do |part, origin, along, length|
+  { part: part, blocked: [], origin: Geom::Point3d.new(*origin), along: Geom::Vector3d.new(*along, 0), length: length.to_f, height: 3000.0, thickness: 200.0,
+    state: { base: 0.0, contour: [[0.0, 0.0], [length.to_f, 0.0], [length.to_f, 3000.0], [0.0, 3000.0]], openings: [] } }
+end
+parts = [side[1, [0, 50_000, 0], [1, 0], 4800], side[2, [5000, 50_200, 0], [0, 1], 3800]]
+bend.define_singleton_method(:stretches) { parts }
+def view.pickray(x, z) = [Geom::Point3d.new(x, 70_000, z), Geom::Vector3d.new(0, -1, 0)]
+aim.send(:read)
+[1500, 3500].each { |x| aim.onLButtonUp(0, x, 1000, view) }
+check('doors go into one stretch of a wall that turns', parts[0][:state][:openings].map { |o| o.values_at(:id, :from, :to) } == [['o101', 1050, 1950], ['o102', 3050, 3950]] && parts[1][:state][:openings].empty?, [parts[0][:state][:openings], D.said])
+ask.call('openings' => [{ 'wall_id' => id.call(bend), 'opening_id' => 'o102', 'flip' => true }])
+check('an id says which stretch is meant', stood.call.map { |e| e.transformation.axes[0][0].round }.sort == [-1, 1], stood.call.map { |e| e.transformation.axes[0] })
+refused('a new opening by wall id alone is refused, as there are two stretches', /turns corners/) { ask.call('openings' => [{ 'wall_id' => id.call(bend), 'from_mm' => 100, 'width_mm' => 900, 'height_mm' => 2200, 'type' => 'wood_flat' }]) }
+stood.call.each { |e| MODEL.entities.delete(e) && e.definition.instances.delete(e) }
+MODEL.definitions.select { |d| B.door_record(d) && d.instances.empty? }.each { |d| MODEL.definitions.remove(d) }
+MODEL.entities.delete(bend)
+MODEL.log.clear
+
 # a door of another library in an opening
 foreign = walls.entities.add_instance(MODEL.definitions.add('Door 2D'), Geom::Transformation.new(IDENTITY.axes, [4000, 50, 900]))
 foreign.definition.size = [1200, 60, 1400]
@@ -556,6 +710,19 @@ check('a file with a straight head makes an arched opening straight', arch.wall[
 MODEL.entities.delete(arch)
 in_yard.call.select { |e| e.transformation.at[1] > 31_000 }.each { |e| MODEL.entities.delete(e) && e.definition.instances.delete(e) }
 yard_tool.send(:read)
+turned = in_yard.call.find { |e| e.transformation.at[0] < 2000 }
+MODEL.selection.replace([turned])
+was = [turned.transformation.at, turned.transformation.axes[0]].flatten.map(&:round)
+wide = B.door_record(turned.definition)['spec']['width_mm']
+D.send(:turn, 'hinge')
+over = B.door_stand({ entity: turned, parent_tr: IDENTITY, record: B.door_record(turned.definition) })
+check('a company file is turned over in its place, without a new component', turned.transformation.axes[0][0].round == -was[3] && over[:mirror] && [over[:corner], over[:x_axis]].flatten.map(&:round) == [*was[0, 3], *was[3, 2]] && B.door_record(turned.definition)['spec']['width_mm'] == wide, [was, over, D.said])
+D.send(:turn, 'side')
+check('and to the other side of the wall with its hinge where it was', B.door_stand({ entity: turned, parent_tr: IDENTITY, record: B.door_record(turned.definition) }).then { |x| !x[:mirror] && x[:x_axis][0].round == -was[3] }, D.said)
+D.send(:turn, 'side')
+D.send(:turn, 'hinge')
+check('twice is as before', [turned.transformation.at, turned.transformation.axes[0]].flatten.map(&:round) == was, D.said)
+MODEL.selection.clear
 B.server = ->(_) { raise 'offline' }
 hit.call(3000, 1000, file.merge('options' => file['options'].merge('file' => '../x.skp')))
 check('a file outside the folder is refused, the door stays', D.said == ['The file must be a .skp inside the company door folder.', false] && in_yard.call.size == 2, D.said)
@@ -628,6 +795,7 @@ check('a size that was refused, in Vietnamese', L.refusal_in_vietnamese(said, ty
 check('nothing fits', L.refusal_in_vietnamese('x 9000 x 2500: hidden is limited to 1000 mm in width. Types that fit 9000 x 2500: none, split the opening', types).include?('chia thành nhiều ô nhỏ hơn.'))
 check('refusals of blocks and fins name their own settings', L.refusal_in_vietnamese('glass_block 6000 x 6000 (glass_block): The opening 6000 x 6000 takes too many parts for one screen: use larger blocks (screen.block_mm) or split the opening', types).include?('Cỡ viên gạch') && L.refusal_in_vietnamese('x (lattice): The fins touch each other: use a wider spacing (screen.spacing_mm)', types).include?('Khoảng cách'))
 check('the edge round whole blocks, in Vietnamese', L.note_in_vietnamese('W1: Whole blocks leave an edge of 55 mm at the sides and 9 mm above and below. An opening of 810 x 1210 mm fits without.') == 'W1: gạch nguyên viên còn viền trát 55 mm hai bên, 9 mm trên dưới; ô 810 x 1210 thì vừa khít.')
+check('doors on a bare slab, in Vietnamese', L.note_in_vietnamese('1 doors stand on the slab, no floor finish runs through them. If one is laid later, call place_doors again.') == '1 cửa đang đứng trên sàn thô; lát sàn sau thì chọn cửa rồi bấm Áp lại để cửa đứng trên lớp lát.')
 check('other notes of the server, in Vietnamese', L.note_in_vietnamese('W1: 2 leaves, one would be wider than 900 mm') == 'W1: chia 2 cánh, vì một cánh sẽ rộng hơn 900 mm.' && L.note_in_vietnamese('S1: Fins longer than 3000 mm: check the span or add a support behind them.').include?('độ võng') && L.note_in_vietnamese('new') == 'new')
 check('the box of a roller door, in Vietnamese', L.note_in_vietnamese('D1: The box needs 350 mm above the opening and into the room: check the ceiling, beams and side walls there.') == 'D1: hộp cuốn cần 350 mm phía trên ô và vào trong phòng, nên kiểm trần, dầm và tường hai bên.')
 check('other messages stay', L.refusal_in_vietnamese('No API token yet.', types) == 'No API token yet.')
