@@ -26,12 +26,12 @@ check('under the ground only the storey that holds it') { steps[1][:storeys] == 
 check('the last step shows everything') { (house.map { |r| r[:kind] }.uniq - steps.last[:kinds]).empty? }
 check('one scene for a sort of part') { plan[:parts].map { |p| p[:name] } == ['BP Móng', 'BP Cột, dầm', 'BP Sàn', 'BP Tường xây', 'BP Cầu thang', 'BP Lớp hoàn thiện', 'BP Cửa'] && plan[:parts][2][:kinds] == ['S-SLAB'] }
 
-check('without storeys the frame is one step') { B.plan([row('S-COLUMN', nil, 0), row('A-WALL', nil, 0)])[:steps].map { |s| s[:name] } == ['TC 01 Khung', 'TC 02 Xây tường, lanh tô'] }
+check('without storeys the frame is one step') { B.plan([row('S-COLUMN', nil, 0), row('A-WALL', nil, 0)])[:steps].map { |s| s[:name] } == ['TC 01 Khung', 'TC 02 Xây tường'] }
 check('a sort nobody knows comes last and is not lost') { B.plan([row('A-WALL', '01', 0), row('A-PLANTER', '01', 0)])[:steps].last[:kinds].include?('A-PLANTER') }
 check('a slab in the storey of the foundation has its step') { B.plan([row('S-FOOTING', 'MONG', -1500), row('S-SLAB', 'MONG', -150), row('S-COLUMN', '01', 0)])[:steps].map { |s| s[:name] } == ['TC 01 Móng', 'TC 02 Khung MONG', 'TC 03 Khung 01'] }
 check('sorts of parts and nothing else') { %w[A-WALL S-GROUND-BEAM I-SANITARY].all? { |n| n.match?(B::KIND) } && %w[LVL-01 m_brick#1 W1 A-wall SITE].none? { |n| n.match?(B::KIND) } }
 check('necks in the storey of the foundation') { B.plan([row('S-FOOTING', 'MONG', -1500), row('S-COLUMN', 'MONG', -900), row('S-COLUMN', '01', 0)])[:steps].map { |s| s[:name] } == ['TC 01 Móng', 'TC 02 Cổ cột', 'TC 03 Khung 01'] }
 check('names fit a scene tab') { B.plan([row('S-SLAB', 'X' * 80, 0)])[:steps].first[:name].size <= 50 }
 
-check('the stair stands before the walls hide it') { B.plan([row('A-WALL', '01', 0), row('A-STAIR', '01', 0)])[:steps].map { |x| x[:name] } == ['TC 01 Cầu thang', 'TC 02 Xây tường, lanh tô'] }
+check('the stair stands before the walls hide it') { B.plan([row('A-WALL', '01', 0), row('A-STAIR', '01', 0)])[:steps].map { |x| x[:name] } == ['TC 01 Cầu thang', 'TC 02 Xây tường'] }
 puts "build steps: #{$checks} checks passed"

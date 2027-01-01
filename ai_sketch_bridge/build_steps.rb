@@ -43,7 +43,10 @@ module AISketchBridge
           levels.each { |tag, l| add.call(neck?(rows, tag, l) ? 'Cổ cột' : "Khung #{l.first[:title]}", frame, up |= [tag]) }
           add.call('Khung', frame, storeys) if levels.empty?
         end
-        LATER.each { |title, kinds| add.call(title, kinds & have, storeys) if (kinds & have).any? }
+        LATER.each do |title, kinds|
+          title = title.delete_suffix(', lanh tô') unless have.include?('S-LINTEL')
+          add.call(title, kinds & have, storeys) if (kinds & have).any?
+        end
         rest = have - shown
         add.call('Thiết bị, đồ đạc', rest, storeys) if rest.any?
 
@@ -197,8 +200,8 @@ module AISketchBridge
       kinds.each { |k| page.set_visibility(model.layers[k], v[:kinds].include?(k)) }
       storeys.each { |s| page.set_visibility(model.layers[s], v[:storeys].include?(s)) }
       away.each { |l| page.set_visibility(l, false) }
-      # A slab lies level with its beams: here the lines between them are wanted.
-      page.set_visibility(model.layers[SEAM_TAG], true) if model.layers[SEAM_TAG]
+      # A slab lies level with its beams: the lines between them are wanted, until a finish covers the structure.
+      page.set_visibility(model.layers[SEAM_TAG], v[:kinds].none? { |k| k.start_with?('A-FINISH') }) if model.layers[SEAM_TAG]
     end
     model.pages.selected_page = model.pages[list.first[:name]]
     style
