@@ -116,6 +116,18 @@ module AISketchBridge
   # names of groups that no tag switches.
   def self.build_groups(model)
     out = { kinds: [], bare: [], loose: [] }
+    add = lambda do |kind, e, tr, storey|
+      box = (0..7).map { |i| e.bounds.corner(i).transform(tr) }
+      out[:kinds] << { kind: kind, storey: storey && storey[0], title: storey && storey[1], low: box.map { |p| p.z.to_mm }.min, group: e, box: box }
+    end
+    # The railing of a stair lies inside it and has a step of its own.
+    within = lambda do |stair, tr, storey|
+      stair.definition.entities.grep(Sketchup::Group).each do |e|
+        if e.layer.name == 'A-RAILING' then add.call('A-RAILING', e, tr, storey)
+        elsif !e.layer.name.start_with?('m_') then within.call(e, tr * e.transformation, storey)
+        end
+      end
+    end
     walk = lambda do |entities, tr, storey, depth|
       entities.each do |e|
         next unless e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)
@@ -129,8 +141,8 @@ module AISketchBridge
         kind = named ? e.name : tag
         at = tr * e.transformation
         if kind&.match?(BuildSteps::KIND)
-          box = (0..7).map { |i| e.bounds.corner(i).transform(tr) }
-          out[:kinds] << { kind: kind, storey: storey && storey[0], title: storey && storey[1], low: box.map { |p| p.z.to_mm }.min, group: e, box: box }
+          add.call(kind, e, tr, storey)
+          within.call(e, at, storey) if kind == 'A-STAIR'
         elsif tag&.start_with?('LVL-') && e.is_a?(Sketchup::Group)
           walk.call(e.definition.entities, at, [tag, e.name.empty? ? tag : e.name], depth + 1)
         elsif tag.nil? || tag == 'BLDG'
