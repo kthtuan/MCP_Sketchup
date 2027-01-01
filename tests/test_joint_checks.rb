@@ -269,7 +269,9 @@ body = prism(4, 'ST_Body', 'A-STAIR', [[0, 1000], [2000, 2000], [2000, 2200], [0
 tread = box(5, 'ST_Tread_9', 'A-STAIR', [1000, 0, 1700], [1300, 1000, 1730])
 ends = ->(top) { AISketchBridge.contact_rows([box(0, 'W8', 'A-WALL', [1000, 400, 0], [1300, 500, top]), body, tread]).select { |r| r[0] == 'gap_above' } }
 check('a wall that touches the slanted underside of a flight has no gap above', ends.(1500).empty?)
-check('a wall that stops short of the flight still has', ends.(1450).size == 1)
+check('a wall that stops short of the flight is open by the height to the flight, not to the tread', ends.(1450).map { |r| [r[2], r[3].round] } == [[1, 50]])
+bare = ->(top) { AISketchBridge.contact_rows([box(0, 'W8', 'A-WALL', [1000, 400, 0], [1300, 500, top]), body]).map { |r| [r[0], r[3].round] } }
+check('  also where no tread is near', bare.(1450) == [['gap_above', 50]] && bare.(1100).empty? && bare.(1500).empty?)
 
 # A sill runs past a moulded casing, whose section falls away from it: no fault.
 stool = box(0, 'D1_Sill', 'A-WINDOW', [0, -40, 0], [1000, 60, 30])

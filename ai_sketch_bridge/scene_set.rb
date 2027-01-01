@@ -4,11 +4,12 @@ module AISketchBridge
   # What to show is worked out in plain Ruby: tests/test_scene_set.rb.
   module SceneSet
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[SIDES CORNERS MAX_CUTS EDGE PAPER DAYLIGHT].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[SIDES CORNERS MAX_CUTS EDGE PAPER EVEN_LIGHT DAYLIGHT].each { |c| remove_const(c) if const_defined?(c, false) }
     SIDES = { 'front' => ['MĐ trước', [0, -1, 0]], 'back' => ['MĐ sau', [0, 1, 0]], 'left' => ['MĐ trái', [-1, 0, 0]], 'right' => ['MĐ phải', [1, 0, 0]] }.freeze
     CORNERS = { 'front_right' => ['PC trước phải', [1, -1.4, 0.5]], 'front_left' => ['PC trước trái', [-1, -1.4, 0.5]], 'back_right' => ['PC sau phải', [1, 1.4, 0.5]], 'back_left' => ['PC sau trái', [-1, 1.4, 0.5]] }.freeze
     PAPER = { 'DrawHorizon' => false, 'DrawGround' => false, 'DisplaySectionPlanes' => false }.freeze # look of the flat scenes
     # A room cut open lies in the dark otherwise: light from above on every face, without cast shadows.
+    EVEN_LIGHT = { 'UseSunForAllShading' => false, 'Light' => 80, 'Dark' => 45, 'DisplayShadows' => false }.freeze # elevations and cuts: no side lies in the shade
     DAYLIGHT = { 'UseSunForAllShading' => true, 'Light' => 80, 'Dark' => 60, 'DisplayShadows' => false }.freeze
     MAX_CUTS = 20
     EDGE = 1500.0 # mm of paper left around the house
@@ -202,7 +203,7 @@ module AISketchBridge
       back = Geom::Vector3d.new(*v[:direction])
       frame_box(model.active_view, { direction: v[:direction], up: up.to_a, perspective: false }, box)
       model.active_view.camera.height = seen_height(model.active_view, box, back, up)
-      tags.call(model.pages.add(v[:name]), :flat)
+      tags.call(by_daylight(model, SceneSet::EVEN_LIGHT) { model.pages.add(v[:name]) }, :flat)
     end
     cuts.each { |v| cut_scenes(model, v, box, looks, tags) }
     first = fresh.first && model.pages[fresh.first[:name]]
@@ -252,11 +253,11 @@ module AISketchBridge
     [origin, normal, section_crop(view[:crop].map { |u, z| [u, z + lift] }, origin, along, Z_AXIS)]
   end
 
-  # What the block makes keeps the light of a clear day; the view gets its own light back.
-  def self.by_daylight(model)
+  # What the block makes keeps the light of a clear day, or the one given; the view gets its own light back.
+  def self.by_daylight(model, wanted = SceneSet::DAYLIGHT)
     light = model.shadow_info
-    before = [*SceneSet::DAYLIGHT.keys, 'ShadowTime'].to_h { |k| [k, light[k]] }
-    SceneSet::DAYLIGHT.each { |k, v| light[k] = v }
+    before = [*wanted.keys, 'ShadowTime'].to_h { |k| [k, light[k]] }
+    wanted.each { |k, v| light[k] = v }
     light['ShadowTime'] = Time.utc(Time.now.year, 6, 21, 11)
     yield
   ensure
@@ -272,7 +273,7 @@ module AISketchBridge
     model.commit_operation
     aim_section(model, sp)
     looks[:flat].call
-    flat = add_section_scene(model, view[:name], view[:layer], [])
+    flat = by_daylight(model, SceneSet::EVEN_LIGHT) { add_section_scene(model, view[:name], view[:layer], []) }
     tags.call(flat, view[:kind] == 'plan' ? :plan : :flat)
     show_own_notes(model, flat)
     # The pattern of the floors would lie under the lines and texts of the drawing.
