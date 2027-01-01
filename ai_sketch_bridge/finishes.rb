@@ -19,9 +19,9 @@ module AISketchBridge
 
     class << self
       # solids: [{ id:, type:, box: [x0, y0, z0, x1, y1, z1], openings: [[from, to, sill, head], ...], rings: [outer, *holes] of a slab }]
-      # in the mm of the plan; floors: { storey name => level its walls start on }.
+      # in the mm of the plan; floors: { storey name => level its walls start on }. laid: floor finishes drawn before, [{ box:, rings: }].
       # Returns { pieces: [...], rooms: [...], notes: [...] }. A piece: { name:, layer:, storey:, tag:, material:, at: [x, y, z], plane:, outer:, holes:, depth:, area: }.
-      def read(rooms, faces, solids, floors)
+      def read(rooms, faces, solids, floors, laid = [])
         rooms ||= []
         faces ||= []
         raise ArgumentError, "Give rooms (up to #{MAX_ROOMS}) or faces (up to #{MAX_FACES})." unless rooms.is_a?(Array) && faces.is_a?(Array) && (rooms + faces).any? && rooms.size <= MAX_ROOMS && faces.size <= MAX_FACES
@@ -32,7 +32,8 @@ module AISketchBridge
         rooms.each { |r| attempt(r, problems) { room(r, solids, floors, doors, out) } }
         # Front and back sheets fit themselves to those of the sides, so these come first.
         first = faces.select { |f| f.is_a?(Hash) && f['whole'] && %w[left right].include?(f['side']) }
-        (first + faces.reject { |f| first.any? { |g| g.equal?(f) } }).each { |f| attempt(f, problems) { face(f, solids, floors, out) } }
+        laid += out[:pieces].select { |p| p[:layer] == 'floor' }.map { |p| laid_floor(p) }
+        (first + faces.reject { |f| first.any? { |g| g.equal?(f) } }).each { |f| attempt(f, problems) { face(f, solids, floors, out, laid) } }
         twice = out[:pieces].map { |p| p[:name] }.tally.select { |_, n| n > 1 }.keys
         problems << "These names come twice, give other ids: #{twice.first(10).join(', ')}." if twice.any?
         raise ArgumentError, "Nothing was drawn. Correct these first: #{problems.first(20).join(' ')}" if problems.any?
@@ -321,7 +322,28 @@ module AISketchBridge
         raise ArgumentError, 'no wall was found to put the finish on.' if n.zero?
       end
 
-      def face(f, solids, floors, out)
+      def laid_floor(p)
+        x, y, z = p[:at]
+        rings = [p[:outer], *p[:holes]].map { |ring| ring.map { |u, v| [x + u, y + v] } }
+        xs, ys = rings[0].transpose
+        { box: [xs.min, ys.min, z, xs.max, ys.max, z + p[:depth]], rings: rings }
+      end
+
+      # What a floor finish takes of a sheet that lies between near and far: a balcony is laid up to the wall, and the sheet stands on it.
+      def floor_before(laid, axis, near, far)
+        laid.flat_map do |s|
+          next [] unless s[:box][axis] < far - 0.01 && s[:box][axis + 3] > near + 0.01
+
+          rings = s[:rings].map { |ring| ring.map { |p| [p[axis], p[1 - axis]] } }
+          runs_at(rings, [near, s[:box][axis]].max / 2.0 + [far, s[:box][axis + 3]].min / 2.0).map do |from, to|
+            box = s[:box].dup
+            box[1 - axis], box[4 - axis] = from, to
+            { box: box }
+          end
+        end
+      end
+
+      def face(f, solids, floors, out, laid = [])
         known!(f, FACE_KEYS, 'the face')
         level, base = level!(f, floors)
         tag = tag!(f['kind'])
@@ -338,6 +360,7 @@ module AISketchBridge
         # From below its floor a sheet also covers the slab edge and the walls under it.
         flush = f['whole'] ? flush_with(at, axis, way, base, solids, floors, [low, base].min) : [wall]
         others = solids.reject { |s| flush.any? { |b| b[:id] == s[:id] && b[:type] == s[:type] } }
+        others += floor_before(laid, axis, *[at, at + way * thick].minmax)
         air = nil
         if f['whole']
           if along.zero?
@@ -580,8 +603,8 @@ module AISketchBridge
     ensure_root_editing_context(model)
     house, rows = finish_house(model, request['house'])
     solids, floors, paths = finish_frame(model, rows)
-    plan = FinishPlan.read(request['rooms'], request['faces'], solids, floors)
     shift = rows.first['origin'] || [0, 0]
+    plan = FinishPlan.read(request['rooms'], request['faces'], solids, floors, finish_laid(model, paths, shift))
     tags = { 'floor' => 'A-FINISH-FLOOR', 'walls' => 'A-FINISH-WALL', 'ceiling' => 'A-FINISH-CEILING' }
     names = model.layers.map(&:name)
     specs = FinishPlan.from_left(plan[:pieces]).map do |p|
@@ -666,6 +689,18 @@ module AISketchBridge
     raise ArgumentError, 'The walls of this house are no longer where they were built.' if floors.empty?
 
     [solids, floors, paths]
+  end
+
+  # Floor finishes of calls before, in the mm of the plan: they were placed in it, whatever moved the storey since.
+  def self.finish_laid(model, paths, shift)
+    paths.values.flat_map do |path|
+      group = finish_group(model, path + ['A-FINISH-FLOOR']) or next []
+
+      group.definition.entities.grep(Sketchup::Group).map do |g|
+        low, high = [g.bounds.min, g.bounds.max].map { |p| [p.x.to_mm - shift[0], p.y.to_mm - shift[1], p.z.to_mm] }
+        { box: low + high, rings: slab_rings(g, low + high) || [[[low[0], low[1]], [high[0], low[1]], [high[0], high[1]], [low[0], high[1]]]] }
+      end
+    end
   end
 
   # persistent id => the groups down to it, itself last.

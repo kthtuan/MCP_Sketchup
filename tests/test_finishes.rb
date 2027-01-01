@@ -138,6 +138,17 @@ all = coat[:pieces].map { |p| box(p) }
 check('sheets of an L-shaped house: one each, none in a room, none in another', names.(coat)) { coat[:pieces].size == 6 && all.combination(2).all? { |a, b| overlap(a, b).zero? } && all.none? { |b| ell.any? { |s| overlap(b, s[:box]).positive? } } }
 check('the side of the wing ends at the inner corner, the front past the outer one') { box(by.(coat, 'SC')) == [6000, 0, 0, 6020, 4000, 3000] && box(by.(coat, 'SA')) == [-20, -20, 0, 6020, 0, 3000] && box(by.(coat, 'SD')) == [6020, 3980, 0, 9020, 4000, 3000] }
 
+# A balcony: the slab in front of the wall and its tiles, which run up to the wall. The sheet of the wall stands on them.
+loggia = [solid('A', 'wall', 0, 6000, 0, 200, 0, 3000), solid('S', 'slab', 0, 6000, 0, 8000, -120, 0), solid('BA', 'slab', 1000, 5000, -1200, 0, -120, 0)]
+deck = { 'id' => 'BC', 'points_mm' => [[1000, -1200], [5000, -1200], [5000, 0], [1000, 0]], 'floor' => { 'thick_mm' => 20, 'kind' => 'tile' } }
+skin = { 'id' => 'SK', 'wall' => 'A', 'side' => 'front', 'thick_mm' => 15, 'kind' => 'paint', 'whole' => true }
+one = F.read([deck], [skin], loggia, FLOORS)
+check('a sheet stands on the tiles of a balcony', names.(one)) do
+  p = by.(one, 'SK')
+  box(p) == [0, -15, 0, 6000, 0, 3000] && p[:outer].map { |u, v| [u.round, v.round] }.sort == [[0, 0], [0, 3000], [1000, 0], [1000, 20], [5000, 0], [5000, 20], [6000, 0], [6000, 3000]]
+end
+check('also on tiles of a call before') { by.(F.read([], [skin], loggia, FLOORS, [F.send(:laid_floor, by.(one, 'BC_FLOOR'))]), 'SK')[:outer] == by.(one, 'SK')[:outer] }
+
 # A tower floor: 20 x 20 rooms.
 many = (0..20).flat_map { |i| [solid("X#{i}", 'wall', 0, 80_000, i * 4000, i * 4000 + 200, 0, 3000), *(0..20).map { |k| solid("Y#{i}_#{k}", 'wall', k * 3990, k * 3990 + 200, i * 4000 + 200, i * 4000 + 4000, 0, 3000) }] }
 t = Time.now

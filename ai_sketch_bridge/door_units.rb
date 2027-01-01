@@ -62,7 +62,7 @@ module AISketchBridge
         doors << { entity: entity, parent_tr: parent_tr, record: record }
       elsif entity.layer.name !~ OPENING_TAG_RE && entity.name !~ FRAME_NAME_RE && (wall = read_wall(entity, parent_tr))
         o = wall[:origin]
-        walls << { entity: entity, parent_tr: parent_tr, read: wall,
+        walls << { entity: entity, parent_tr: parent_tr, read: wall, finish: !finish_kind(entity).nil?,
                    flat: { origin: [o.x.to_mm, o.y.to_mm, o.z.to_mm], along: [wall[:along].x, wall[:along].y], length: wall[:length],
                            height: wall[:height], thickness: wall[:thickness].to_mm } }
       end
@@ -73,14 +73,19 @@ module AISketchBridge
   # Floors and wall finishes, as eight corners in world mm: a unit stands on the one and is as deep as the other.
   def self.door_finishes(nodes)
     nodes.filter_map do |entity, parent_tr|
-      holder = entity.parent
-      group = holder.is_a?(Sketchup::ComponentDefinition) && holder.instances.first
-      kind = group && [group.layer&.name, group.name].compact.find { |n| n =~ /\AA-FINISH-(FLOOR|WALL)/i }
+      kind = finish_kind(entity)
       next unless kind
 
       tr = parent_tr * entity.transformation
       { kind: kind =~ /FLOOR/i ? 'floor' : 'wall', corners: (0..7).map { |i| entity.definition.bounds.corner(i).transform(tr).to_a.map(&:to_mm) } }
     end
+  end
+
+  # The A-FINISH- group a part lies in, or nil.
+  def self.finish_kind(entity)
+    holder = entity.parent
+    group = holder.is_a?(Sketchup::ComponentDefinition) && holder.instances.first
+    group && [group.layer&.name, group.name].compact.find { |n| n =~ /\AA-FINISH-(FLOOR|WALL)/i }
   end
 
   def self.door_record(definition)
@@ -142,7 +147,8 @@ module AISketchBridge
     ids = ->(key) { Array(request[key]).map(&:to_s) }
     picked = request['selection'] == true ? door_selection(scene, selected) : { walls: [], doors: [] }
     wall_ids = ids.call('wall_ids')
-    walls = scene[:walls].select { |w| request['all'] == true || wall_ids.include?(w[:entity].persistent_id.to_s) } | picked[:walls]
+    # Tiles and cladding have the same openings as the wall behind them, but no unit belongs in them.
+    walls = scene[:walls].select { |w| (request['all'] == true && !w[:finish]) || wall_ids.include?(w[:entity].persistent_id.to_s) } | picked[:walls]
     (wall_ids - walls.map { |w| w[:entity].persistent_id.to_s }).each { |id| skipped << { 'wall_id' => id, 'reason' => 'Not one straight wall, or not found: give the id of the wall part itself.' } }
 
     Array(request['openings']).each do |row|
