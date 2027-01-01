@@ -389,7 +389,11 @@ module AISketchBridgeGate
       check.call('steps: only what stands there by then', (%w[S-GROUND-BEAM S-COLUMN A-WALL LVL-01] - off.call(feet)).empty? && (off.call(feet) & %w[S-FOOTING S-BLINDING LVL-MONG]).empty? && (off.call(last) & %w[S-COLUMN A-WALL LVL-01 LVL-MONG S-FOOTING]).empty?, [off.call(feet), off.call(last)])
       kind = ->(name) { found = nil; b.collect_instances_with_tr(model.entities).each { |e, _| found ||= e if e.name == name && e.get_attribute('AISketchBridge', 'build_color') }; found }
       check.call('steps: one colour for a sort of part', kind.call('S-COLUMN')&.material&.name == 'TC S-COLUMN' && kind.call('S-SLAB')&.material&.name == 'TC S-SLAB', film['painted_groups'])
+      body = model.layers['I-BODY-3D'] || model.layers.add('I-BODY-3D')
+      body.visible = false
       twice = b.create_build_scenes(model, t)
+      check.call('steps: furniture stays, also when a plan is on screen', twice['scenes'].none? { |n| off.call(n).include?('I-BODY-3D') }, twice['scenes'].select { |n| off.call(n).include?('I-BODY-3D') })
+      body.visible = true
       check.call('steps: replaced the second time', twice['scenes'] == film['scenes'] && twice['replaced'] == film['scenes'].size && model.pages.size == before.size + film['scenes'].size, twice)
       b.create_build_scenes(model, t.merge('steps' => false, 'parts' => false, 'colors' => false))
       left = b.collect_instances_with_tr(model.entities).count { |e, _| e.material&.name.to_s.start_with?('TC ') }

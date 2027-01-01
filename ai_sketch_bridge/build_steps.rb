@@ -190,7 +190,7 @@ module AISketchBridge
     old.each { |p| model.pages.erase(p) }
     kinds = found[:kinds].map { |r| r[:kind] }.uniq
     storeys = found[:kinds].map { |r| r[:storey] }.compact.uniq
-    symbol, = object_tags(model)
+    symbol, body = object_tags(model)
     away = model.layers.select { |l| l.name.start_with?('ANNO-') || l.name.match?(BuildSteps::AROUND) } | [symbol].compact | note_tags(model)
     style = use_cut_style(model, nil, 'TC', SceneSet::PAPER.merge('BackgroundColor' => Sketchup::Color.new(255, 255, 255)))
     aim_outside(model.active_view, box, Geom::Vector3d.new(1, -1.4, 0.9).normalize)
@@ -200,6 +200,8 @@ module AISketchBridge
       kinds.each { |k| page.set_visibility(model.layers[k], v[:kinds].include?(k)) }
       storeys.each { |s| page.set_visibility(model.layers[s], v[:storeys].include?(s)) }
       away.each { |l| page.set_visibility(l, false) }
+      # A new scene takes over what the scene on screen hides, and a plan hides the bodies of furniture.
+      page.set_visibility(body, true) if body
       # A slab lies level with its beams: the lines between them are wanted, until a finish covers the structure.
       page.set_visibility(model.layers[SEAM_TAG], v[:kinds].none? { |k| k.start_with?('A-FINISH') }) if model.layers[SEAM_TAG]
     end
