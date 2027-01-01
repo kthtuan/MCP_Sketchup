@@ -284,6 +284,8 @@ check('above the wall, behind the eye and along the wall there is nothing', L.hi
 check('solid wall tells where it was hit', L.wall_hit(seen, [3000, -5000, 1500], [0, 1, 0]) == [0, nil, 3000.0, 1500.0])
 check('a new opening goes near the click, on whole centimetres, clear of the ends', [2003, 0, 6000].map { |u| L.jamb_near(south, u, 900) } == [1550, 50, 5050] && L.jamb_near(south, 0, 5950).nil?)
 
+check('an awning window opens outwards though the doors open in', L.settings_for('alu_window_awning', { 'swing' => 'in' }, nil) == { 'swing' => 'out' } && L.settings_for('wood_flat', { 'swing' => 'in' }, nil) == { 'swing' => 'in' })
+
 # --- tags of an office template
 check('tags that look right are suggested', L.suggest_tags(['Untagged', '02_Cửa sổ', '01_Cửa đi', 'Nẹp']) == { 'A-DOOR' => '01_Cửa đi', 'A-WINDOW' => '02_Cửa sổ', 'A-FINISH-WALL' => 'Nẹp' })
 check('not when the file has the tag itself or a map', L.suggest_tags(%w[A-DOOR Doors Windows], 'A-WINDOW' => 'Windows') == {})

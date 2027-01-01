@@ -114,6 +114,8 @@ module AISketchBridge
       # given again; another type starts from its own defaults and keeps only the hinge side.
       def settings_for(type, given, old_spec)
         given = given.select { |k, v| SETTINGS.include?(k) && !v.nil? }
+        # An awning window can only open outwards, whatever was said for the doors of the same call.
+        given = given.merge('swing' => 'out') if type.to_s.include?('awning') && given['swing'] == 'in'
         return given unless old_spec
 
         kept = old_spec['type'] == type ? old_spec.select { |k, _| SETTINGS.include?(k) } : old_spec.select { |k, _| k == 'hinge' }
