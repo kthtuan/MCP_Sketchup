@@ -49,7 +49,9 @@ module AISketchBridge
   # model several times (a copied storey) is taken once: a change shows in every copy.
   def self.door_scene(model)
     seen = {}
-    nodes = collect_instances_with_tr(model.entities).reject { |e, _| seen[e.entityID] || !(seen[e.entityID] = true) }
+    # The cut faces of a section carry the tags of what they cut; they are no finish and no wall.
+    drawn = model.entities.reject { |e| e.is_a?(Sketchup::Group) && (e.get_attribute(SECTION_DICT, 'section_faces') || e.get_attribute(SECTION_DICT, 'key_board')) }
+    nodes = collect_instances_with_tr(drawn).reject { |e, _| seen[e.entityID] || !(seen[e.entityID] = true) }
     doors = []
     walls = []
     inside = {}

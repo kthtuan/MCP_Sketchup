@@ -213,7 +213,7 @@ module AISketchBridge
       below = nil
       above = nil
       solids.each_with_index do |o, j|
-        next if j == i
+        next if j == i || o[:tag] =~ /CEILING/i # hangs under the structure, carries nothing and needs no support
 
         olo = o[:lo]
         ohi = o[:hi]
@@ -223,6 +223,10 @@ module AISketchBridge
         below = [ohi[2], j] if ohi[2] <= lo[2] + ASSEMBLY_TOL_MM && (below.nil? || ohi[2] > below[0])
         above = [olo[2], j] if olo[2] >= hi[2] - ASSEMBLY_TOL_MM && (above.nil? || olo[2] < above[0])
       end
+      # A flight or a pitched roof starts lower than the wall under it ends, so its box is not above the wall: the real faces tell.
+      slanted = part_over(s, solids) if standing && (above.nil? || above[0] - hi[2] > ASSEMBLY_TOL_MM)
+      slanted = nil if slanted && slanted[0] > CONTACT_GAP_MAX_MM
+      above = nil if slanted
       [['gap_below', below, lo[2] - (below ? below[0] : 0), 'above the part below'],
        ['gap_above', above, (above ? above[0] : 0) - hi[2], 'under the part above']].filter_map do |key, hit, gap, where|
         next unless hit && gap > ASSEMBLY_TOL_MM && gap <= CONTACT_GAP_MAX_MM
@@ -236,8 +240,28 @@ module AISketchBridge
 
         gap = Joints.solid_distance(s, o, ASSEMBLY_TOL_MM)
         [key, i, hit[1], gap, where] if gap > ASSEMBLY_TOL_MM
-      end
+      end + (slanted && slanted[0] > ASSEMBLY_TOL_MM ? [['gap_above', i, slanted[1], slanted[0], 'under the part above']] : [])
     end
+  end
+
+  # The slanted part a wall or column ends under: [mm straight up to its nearest face, index], 0 when they touch, nil without one.
+  def self.part_over(s, solids)
+    lo = s[:lo]
+    hi = s[:hi]
+    up = [0.0, 0.0, 1.0]
+    top = nil
+    solids.each_with_index.filter_map do |o, j|
+      next if o.equal?(s) || o[:tag] =~ /CEILING|A-FINISH|DOOR|WINDOW/i || Joints.railing?(o)
+      next unless o[:lo][2] < hi[2] - ASSEMBLY_TOL_MM && o[:hi][2] > hi[2] + ASSEMBLY_TOL_MM &&
+                  [0, 1].all? { |k| o[:lo][k] < hi[k] - ASSEMBLY_TOL_MM && o[:hi][k] > lo[k] + ASSEMBLY_TOL_MM }
+      return [0.0, j] if Joints.solid_distance(s, o, ASSEMBLY_TOL_MM) <= ASSEMBLY_TOL_MM
+      next if o[:approx]
+
+      top ||= Joints.end_samples(s[:faces].select { |f| f[:n][2] > 0.3 }.flat_map { |f| f[:tris] })
+      cast = Joints.caster(up, o[:faces])
+      gap = top.filter_map { |p| cast.call(p) }.min
+      [gap, j] if gap
+    end.min_by(&:first)
   end
 
   # Parts as plain data for Joints: names, tag, material, box and faces as triangles in world mm.

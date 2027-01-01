@@ -258,6 +258,20 @@ check('a tube that stops short of its ball is reported', found.size == 1 && foun
 beam = box(0, 'B1', 'S-BEAM', [0, 0, 2700], [4000, 200, 3000])
 over = box(1, 'S2', 'S-SLAB', [0, -1000, 3020], [4000, 1000, 3140])
 check('a slab floating over a beam is still reported', AISketchBridge.contact_rows([beam, over]).map { |r| [r[0], r[1], r[3].round] } == [['gap_above', 0, 20]])
+lid = box(2, 'R1_CEILING', 'A-FINISH-CEILING', [0, -1000, 2600], [4000, 1000, 2612])
+wall = box(3, 'W_under_stair', 'A-WALL', [0, 0, 0], [4000, 100, 2400])
+check('a ceiling is neither what a beam stands on nor what a wall ends under', AISketchBridge.contact_rows([beam, lid, wall]).none? { |r| r[2] == 1 })
+got = AISketchBridge.contact_rows([beam, lid, wall]).map { |r| [r[0], r[1], r[2], r[3].round] }
+check("  the beam behind it still counts #{got}", got.include?(['gap_above', 2, 0, 300]))
+
+# The wall ends at the underside of a flight; the tread over it is not what it ends under. A wall that stays clear of the flight is not excused.
+body = prism(4, 'ST_Body', 'A-STAIR', [[0, 1000], [2000, 2000], [2000, 2200], [0, 1200]], 0, 1000)
+tread = box(5, 'ST_Tread_9', 'A-STAIR', [1000, 0, 1700], [1300, 1000, 1730])
+ends = ->(top) { AISketchBridge.contact_rows([box(0, 'W8', 'A-WALL', [1000, 400, 0], [1300, 500, top]), body, tread]).select { |r| r[0] == 'gap_above' } }
+check('a wall that touches the slanted underside of a flight has no gap above', ends.(1500).empty?)
+check('a wall that stops short of the flight is open by the height to the flight, not to the tread', ends.(1450).map { |r| [r[2], r[3].round] } == [[1, 50]])
+bare = ->(top) { AISketchBridge.contact_rows([box(0, 'W8', 'A-WALL', [1000, 400, 0], [1300, 500, top]), body]).map { |r| [r[0], r[3].round] } }
+check('  also where no tread is near', bare.(1450) == [['gap_above', 50]] && bare.(1100).empty? && bare.(1500).empty?)
 
 # A sill runs past a moulded casing, whose section falls away from it: no fault.
 stool = box(0, 'D1_Sill', 'A-WINDOW', [0, -40, 0], [1000, 60, 30])

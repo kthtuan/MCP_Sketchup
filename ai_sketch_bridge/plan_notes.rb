@@ -27,7 +27,7 @@ module AISketchBridge
     STAIR_KEYS = %w[points_mm text].freeze
     LEVEL_KEYS = %w[at_mm].freeze
     # Types whose leaves do not turn about one side of the opening.
-    NO_SWING = /sliding|folding|roller|shutter|fixed|awning|screen|block|fin|louvre_wall/.freeze
+    NO_SWING = /sliding|lift|folding|roller|shutter|fixed|awning|screen|block|fin|louvre_wall/.freeze
     MAX_DOORS = 80
     MAX_ROOMS = 40
     MAX_DIMS = 20

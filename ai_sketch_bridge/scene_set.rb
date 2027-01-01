@@ -4,11 +4,12 @@ module AISketchBridge
   # What to show is worked out in plain Ruby: tests/test_scene_set.rb.
   module SceneSet
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[SIDES CORNERS MAX_CUTS EDGE PAPER DAYLIGHT].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[SIDES CORNERS MAX_CUTS EDGE PAPER EVEN_LIGHT DAYLIGHT].each { |c| remove_const(c) if const_defined?(c, false) }
     SIDES = { 'front' => ['MĐ trước', [0, -1, 0]], 'back' => ['MĐ sau', [0, 1, 0]], 'left' => ['MĐ trái', [-1, 0, 0]], 'right' => ['MĐ phải', [1, 0, 0]] }.freeze
     CORNERS = { 'front_right' => ['PC trước phải', [1, -1.4, 0.5]], 'front_left' => ['PC trước trái', [-1, -1.4, 0.5]], 'back_right' => ['PC sau phải', [1, 1.4, 0.5]], 'back_left' => ['PC sau trái', [-1, 1.4, 0.5]] }.freeze
     PAPER = { 'DrawHorizon' => false, 'DrawGround' => false, 'DisplaySectionPlanes' => false }.freeze # look of the flat scenes
     # A room cut open lies in the dark otherwise: light from above on every face, without cast shadows.
+    EVEN_LIGHT = { 'UseSunForAllShading' => false, 'Light' => 80, 'Dark' => 45, 'DisplayShadows' => false }.freeze # elevations and cuts: no side lies in the shade
     DAYLIGHT = { 'UseSunForAllShading' => true, 'Light' => 80, 'Dark' => 60, 'DisplayShadows' => false }.freeze
     MAX_CUTS = 20
     EDGE = 1500.0 # mm of paper left around the house
@@ -37,6 +38,13 @@ module AISketchBridge
         raise ArgumentError, "These scene names come twice: #{twice.join(', ')}." if twice.any?
 
         all
+      end
+
+      # A tiled roof, a lift pit or a railing is no wall or slab, and reaches past the frame. box of the frame, and the boxes of what
+      # else is drawn: those that lie within the plan of the house and its eaves make it taller or deeper, a site or a tree does not.
+      def whole_height(box, others)
+        own = others.select { |o| [0, 1].all? { |k| o[k] >= box[k] - EDGE && o[k + 3] <= box[k + 3] + EDGE } }
+        [*box[0, 2], [box[2], *own.map { |o| o[2] }].min, *box[3, 2], [box[5], *own.map { |o| o[5] }].max]
       end
 
       # Storeys whose plan would be cut above the house, such as a roof slab: the roof scene shows them.
@@ -117,7 +125,10 @@ module AISketchBridge
     raise ArgumentError, "#{house} was turned. Its elevations and plans would stand askew: make the scenes before turning it, or use create_section." unless place.xaxis.samedirection?(X_AXIS) && place.zaxis.samedirection?(Z_AXIS)
 
     lows, highs = solids.map { |s| s[:box] }.then { |b| [b.map { |x| x[0, 3] }.transpose.map(&:min), b.map { |x| x[3, 3] }.transpose.map(&:max)] }
-    list = SceneSet.list(request, floors, lows + highs)
+    list = SceneSet.list(request, floors, frame = lows + highs)
+    tall = SceneSet.whole_height(frame, drawn_boxes(model, place, rows.first['origin'] || [0, 0], frame))
+    lows[2], highs[2] = tall.values_at(2, 5)
+    list.each { |v| v[:crop] = [[v[:crop][0][0], tall[2] - SceneSet::EDGE], [v[:crop][1][0], tall[5] + SceneSet::EDGE]] if v[:kind] == 'section' }
     # Paper for the grid lines and dimensions around a plan, and a little more.
     list.each do |v|
       cover = v[:storey] && notes_cover(model, house, v[:storey]) or next
@@ -192,7 +203,7 @@ module AISketchBridge
       back = Geom::Vector3d.new(*v[:direction])
       frame_box(model.active_view, { direction: v[:direction], up: up.to_a, perspective: false }, box)
       model.active_view.camera.height = seen_height(model.active_view, box, back, up)
-      tags.call(model.pages.add(v[:name]), :flat)
+      tags.call(by_daylight(model, SceneSet::EVEN_LIGHT) { model.pages.add(v[:name]) }, :flat)
     end
     cuts.each { |v| cut_scenes(model, v, box, looks, tags) }
     first = fresh.first && model.pages[fresh.first[:name]]
@@ -201,9 +212,32 @@ module AISketchBridge
     copy = copy_with_scenes(model) if cuts.any?
     missing = (cuts.map { |v| v[:faces] } + redrawn.values).flat_map { |r| r['missing_hatch_materials'] || [] }.uniq
     { 'scenes' => names, 'cuts_drawn_again' => redrawn.keys, 'without_cut_faces' => (cuts.select { |v| v[:faces]['empty_cut'] }.map { |v| v[:name] } + redrawn.select { |_, r| r['empty_cut'] }.keys), 'missing_hatch_materials' => missing,
-      'plans_left_out_above_the_house' => SceneSet.over_top(request, floors, lows + highs), 'styles' => styles.map { |x| x['style'] }, 'style_warning' => styles.map { |x| x['style_warning'] }.compact.first, 'copy_with_scenes' => copy, 'copy_warning' => (cuts.any? && copy.nil? ? 'No copy could be written. Tell the user to save the file now, before anything else.' : nil), 'paper_size_mm' => cuts.to_h { |v| [v[:name], crop_sizes(v[:plane])['paper_size_mm']] }, 'seams_hidden' => !model.layers[SEAM_TAG].nil?,
+      'plans_left_out_above_the_house' => SceneSet.over_top(request, floors, frame), 'styles' => styles.map { |x| x['style'] }, 'style_warning' => styles.map { |x| x['style_warning'] }.compact.first, 'copy_with_scenes' => copy, 'copy_warning' => (cuts.any? && copy.nil? ? 'No copy could be written. Tell the user to save the file now, before anything else.' : nil), 'paper_size_mm' => cuts.to_h { |v| [v[:name], crop_sizes(v[:plane])['paper_size_mm']] }, 'seams_hidden' => !model.layers[SEAM_TAG].nil?,
       'note' => 'MB plans, MĐ elevations, MC sections, PC perspectives; a name with - PC is the same cut in perspective. After the model changed, call it again: the scenes stay and their cuts are drawn again. ' \
                 'Tell the user to delete a section with its scenes, not to undo past this step: after Undo SketchUp 2025 cannot save the file any more. Tell the user where copy_with_scenes is.' }
+  end
+
+  # Boxes of the groups that are drawn, in mm of the plan. A group that holds more than the house, such as a storey with its
+  # yard, is opened, a few levels deep.
+  def self.drawn_boxes(model, place, origin, frame)
+    back = place.inverse
+    out = []
+    walk = lambda do |entities, tr, depth|
+      entities.each do |e|
+        next unless (e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)) && !e.hidden? && e.layer.visible?
+        next if e.layer.name.match?(/\A(ANNO|A-SECTION|SECTION)/) || e.get_attribute(SECTION_DICT, 'section_faces') || e.get_attribute(SECTION_DICT, 'key_board')
+
+        pts = (0..7).map { |i| p = e.bounds.corner(i).transform(tr).transform(back); [p.x.to_mm - origin[0], p.y.to_mm - origin[1], p.z.to_mm] }
+        box = pts.transpose.map(&:min) + pts.transpose.map(&:max)
+        if depth < 3 && SceneSet.whole_height(frame, [box]) == frame && (box[2] < frame[2] || box[5] > frame[5])
+          walk.call(e.definition.entities, tr * e.transformation, depth + 1)
+        else
+          out << box
+        end
+      end
+    end
+    walk.call(model.entities, IDENTITY, 0)
+    out
   end
 
   # Plane and crop of a plan or a section of the set, in the model.
@@ -219,11 +253,11 @@ module AISketchBridge
     [origin, normal, section_crop(view[:crop].map { |u, z| [u, z + lift] }, origin, along, Z_AXIS)]
   end
 
-  # What the block makes keeps the light of a clear day; the view gets its own light back.
-  def self.by_daylight(model)
+  # What the block makes keeps the light of a clear day, or the one given; the view gets its own light back.
+  def self.by_daylight(model, wanted = SceneSet::DAYLIGHT)
     light = model.shadow_info
-    before = [*SceneSet::DAYLIGHT.keys, 'ShadowTime'].to_h { |k| [k, light[k]] }
-    SceneSet::DAYLIGHT.each { |k, v| light[k] = v }
+    before = [*wanted.keys, 'ShadowTime'].to_h { |k| [k, light[k]] }
+    wanted.each { |k, v| light[k] = v }
     light['ShadowTime'] = Time.utc(Time.now.year, 6, 21, 11)
     yield
   ensure
@@ -239,7 +273,7 @@ module AISketchBridge
     model.commit_operation
     aim_section(model, sp)
     looks[:flat].call
-    flat = add_section_scene(model, view[:name], view[:layer], [])
+    flat = by_daylight(model, SceneSet::EVEN_LIGHT) { add_section_scene(model, view[:name], view[:layer], []) }
     tags.call(flat, view[:kind] == 'plan' ? :plan : :flat)
     show_own_notes(model, flat)
     # The pattern of the floors would lie under the lines and texts of the drawing.

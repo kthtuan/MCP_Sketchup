@@ -27,6 +27,7 @@ module AISketchBridge
     [/block|aac|gach_nhe/i, 'ansi37'],
     [/brick|gach|masonry/i, 'ansi31'],
     [/concrete|be_?tong|slab|beam|column|rc\b/i, 'concrete'],
+    [/roof|\bngoi\b/i, 'ansi33'],
     [/plaster|vua|screed|gypsum|render|trat|ceiling/i, 'plaster'],
     [/stone|da\b|granite|marble|ceramic|tile/i, 'ansi33'],
     [/\AI-(CABINET|FURNITURE)/, 'wood'],
