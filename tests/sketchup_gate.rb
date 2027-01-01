@@ -27,7 +27,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials surface_patterns scene curves geometry extrusions wall_openings bent_walls structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes views hatch sections scene_set build_steps company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials surface_patterns scene curves geometry extrusions wall_openings bent_walls structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tag_names tags clashes views hatch sections scene_set build_steps company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -389,7 +389,11 @@ module AISketchBridgeGate
       check.call('steps: only what stands there by then', (%w[S-GROUND-BEAM S-COLUMN A-WALL LVL-01] - off.call(feet)).empty? && (off.call(feet) & %w[S-FOOTING S-BLINDING LVL-MONG]).empty? && (off.call(last) & %w[S-COLUMN A-WALL LVL-01 LVL-MONG S-FOOTING]).empty?, [off.call(feet), off.call(last)])
       kind = ->(name) { found = nil; b.collect_instances_with_tr(model.entities).each { |e, _| found ||= e if e.name == name && e.get_attribute('AISketchBridge', 'build_color') }; found }
       check.call('steps: one colour for a sort of part', kind.call('S-COLUMN')&.material&.name == 'TC S-COLUMN' && kind.call('S-SLAB')&.material&.name == 'TC S-SLAB', film['painted_groups'])
+      body = model.layers['I-BODY-3D'] || model.layers.add('I-BODY-3D')
+      body.visible = false
       twice = b.create_build_scenes(model, t)
+      check.call('steps: furniture stays, also when a plan is on screen', twice['scenes'].none? { |n| off.call(n).include?('I-BODY-3D') }, twice['scenes'].select { |n| off.call(n).include?('I-BODY-3D') })
+      body.visible = true
       check.call('steps: replaced the second time', twice['scenes'] == film['scenes'] && twice['replaced'] == film['scenes'].size && model.pages.size == before.size + film['scenes'].size, twice)
       b.create_build_scenes(model, t.merge('steps' => false, 'parts' => false, 'colors' => false))
       left = b.collect_instances_with_tr(model.entities).count { |e, _| e.material&.name.to_s.start_with?('TC ') }
@@ -446,6 +450,23 @@ module AISketchBridgeGate
       cl = b.check_clashes(model, t)
       check.call('no clashes between samples', cl['clash_count'].zero?, cl['clashes']&.map { |c| [c['a']['path'], c['b']['path']] })
       check.call('clash check measured solids', cl['method'] == 'solid_intersection', cl['method'])
+
+      # 11. Tags written with a dot and back: the scenes still show and hide the same parts.
+      shown = -> { model.pages.map { |x| x.layers.to_a.map { |l| l.persistent_id }.sort } }
+      tag_names = -> { model.layers.map(&:name) }
+      before = [tag_names.call, shown.call]
+      told = b.setup_tags('naming' => 'dot')
+      dotted = tag_names.call
+      check.call('tag names: written with a dot', dotted.include?('A. WALL') && dotted.none? { |n| n == 'A-WALL' } && told['naming']['kept_name_taken'].nil?, [told['naming'], dotted.grep(/\A[A-Z]-/)])
+      check.call('tag names: the scenes keep what they show', shown.call == before[1])
+      check.call('tag names: the file is known as dotted', b::TagNames.standard(dotted - ['Layer0', 'Untagged']) == 'ifc_dot')
+      Sketchup.undo
+      check.call('tag names: one Undo takes it back', tag_names.call == before[0], tag_names.call - before[0])
+      b.setup_tags('naming' => 'dot')
+      b.setup_tags('preset' => 'ifc_full')
+      check.call('tag names: a preset follows the dots', tag_names.call.include?('M. BOILER') && tag_names.call.none? { |n| n.match?(/\A(A|M|LVL)-(?!SEAM|SECTION)/) }, tag_names.call.grep(/\A(A|M|LVL)-/))
+      b.setup_tags('naming' => 'hyphen')
+      check.call('tag names: back to the hyphen', (before[0] - tag_names.call).empty? && tag_names.call.include?('M-BOILER'), before[0] - tag_names.call)
     rescue StandardError => e
       check.call('gate ran to the end', false, "#{e.class}: #{e.message} @ #{e.backtrace.first(3).join(' | ')}")
     end

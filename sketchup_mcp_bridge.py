@@ -1033,11 +1033,12 @@ def setup_tags(
     folders: list[dict] | None = None,
     materials: bool = False,
     textures: bool = False,
+    naming: str | None = None,
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Create SketchUp Tag Folders, Tags, RGB colors, and dash styles from a preset or custom folders. materials=True also creates one material per m_* tag (named like the tag) without changing materials already in the model. textures: true gives every m_* material that has only a colour a texture: <tag>.skm or a picture in the materials folder first, else SketchUp's own material for that family (brick, marble/stone, concrete, wood, metal, tile, plaster, roofing, ground); materials that already have a texture are never changed. It can be sent alone."""
-    if not preset and not folders and not textures:
-        raise ValueError('Provide preset ("ifc_bim", "ifc_compact"), folders or textures=True.')
+    """Create SketchUp Tag Folders, Tags, RGB colors, and dash styles from a preset ("ifc_bim" for a house, "ifc_compact", "ifc_full" with every IFC4 element class, mostly MEP) or custom folders. materials=True also creates one material per m_* tag (named like the tag) without changing materials already in the model. textures: true gives every m_* material that has only a colour a texture: <tag>.skm or a picture in the materials folder first, else SketchUp's own material for that family (brick, marble/stone, concrete, wood, metal, tile, plaster, roofing, ground); materials that already have a texture are never changed. It can be sent alone. naming: "dot" writes the tags of the model as A. DOOR, 3. LEVEL 1, !grid, "hyphen" back as A-DOOR, LVL-01, ANNO-GRID: names only, parts and scenes stay; it can be sent alone. The building tools look for the hyphen names, so build with them and turn to dot names last, and only when the user wants them."""
+    if not preset and not folders and not textures and not naming:
+        raise ValueError('Provide preset ("ifc_bim", "ifc_compact", "ifc_full"), folders, naming or textures=True.')
     payload: dict = {"model_token": model_token}
     if preset is not None:
         payload["preset"] = preset
@@ -1047,6 +1048,8 @@ def setup_tags(
         payload["materials"] = True
     if textures:
         payload["textures"] = True
+    if naming is not None:
+        payload["naming"] = naming
     return exchange("setup_tags", 20, request_id=request_id, **payload)
 
 
