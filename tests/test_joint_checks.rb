@@ -258,6 +258,11 @@ check('a tube that stops short of its ball is reported', found.size == 1 && foun
 beam = box(0, 'B1', 'S-BEAM', [0, 0, 2700], [4000, 200, 3000])
 over = box(1, 'S2', 'S-SLAB', [0, -1000, 3020], [4000, 1000, 3140])
 check('a slab floating over a beam is still reported', AISketchBridge.contact_rows([beam, over]).map { |r| [r[0], r[1], r[3].round] } == [['gap_above', 0, 20]])
+lid = box(2, 'R1_CEILING', 'A-FINISH-CEILING', [0, -1000, 2600], [4000, 1000, 2612])
+wall = box(3, 'W_under_stair', 'A-WALL', [0, 0, 0], [4000, 100, 2400])
+check('a ceiling is neither what a beam stands on nor what a wall ends under', AISketchBridge.contact_rows([beam, lid, wall]).none? { |r| r[2] == 1 })
+got = AISketchBridge.contact_rows([beam, lid, wall]).map { |r| [r[0], r[1], r[2], r[3].round] }
+check("  the beam behind it still counts #{got}", got.include?(['gap_above', 2, 0, 300]))
 
 # A sill runs past a moulded casing, whose section falls away from it: no fault.
 stool = box(0, 'D1_Sill', 'A-WINDOW', [0, -40, 0], [1000, 60, 30])

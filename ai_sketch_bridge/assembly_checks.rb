@@ -213,7 +213,7 @@ module AISketchBridge
       below = nil
       above = nil
       solids.each_with_index do |o, j|
-        next if j == i
+        next if j == i || o[:tag] =~ /CEILING/i # hangs under the structure, carries nothing and needs no support
 
         olo = o[:lo]
         ohi = o[:hi]
