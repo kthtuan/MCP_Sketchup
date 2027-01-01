@@ -478,6 +478,7 @@ module AISketchBridge
 
               out.call(layer, [tp.(e[:p])], [e[:text][0, 120], e[:h] * size, e[:rot].to_f + chain.sum { |ins| ins[:rot] }, e[:middle] ? 1 : 0, layer])
             when 'INSERT', 'DIMENSION'
+              walk.call(e[:texts], chain, move, layer) if e[:texts]
               block = doc[:blocks][e[:type] == 'INSERT' ? e[:name] : e[:block]]
               next if block.nil? || chain.size >= Drawing::MAX_BLOCK_DEPTH
 
