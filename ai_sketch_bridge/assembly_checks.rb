@@ -142,7 +142,7 @@ module AISketchBridge
     { 'no_material_tag' => single.reject { |p| part_material_tag(p) || inside.(p) },
       'no_name' => single.reject { |p| named.(p[:entity]) || inside.(p) },
       'no_storey' => single.select { |p| built.(p) && p[:chain].none? { |e| e.layer&.name.to_s.start_with?('LVL-') || e.name =~ STOREY_NAME_RE } },
-      'colour_on_structure' => single.select { |p| part_tag_name(model, p) =~ /\AS-(BEAM|COLUMN|SLAB|FOOTING|GROUND-BEAM|LINTEL)|\AA-WALL\z/ && p[:chain].any?(&:material) } }
+      'colour_on_structure' => single.select { |p| part_tag_name(model, p) =~ /\AS-(BEAM|COLUMN|SLAB|FOOTING|GROUND-BEAM|LINTEL)|\AA-WALL\z/ && p[:chain].any? { |e| e.material && !e.get_attribute('AISketchBridge', 'build_color') } } }
   end
 
   # Structure: mouldings kept apart from walls and openings, and parts carrying real names.
