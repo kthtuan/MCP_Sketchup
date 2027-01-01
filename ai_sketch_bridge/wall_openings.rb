@@ -187,6 +187,21 @@ module AISketchBridge
         plain ? nil : state[:contour].map { |p| p.map { |c| round(c) } }
       end
 
+      # The same opening with the room for a lintel over it: how far it lies on the wall at each side and how high it is.
+      def with_lintel(opening, seat, base)
+        from, to, low, head = opening[:from], opening[:to], base + opening[:sill], base + opening[:head]
+        ring = [[from, low], [from, head], [from - seat[:left], head], [from - seat[:left], head + seat[:high]],
+                [to + seat[:right], head + seat[:high]], [to + seat[:right], head], [to, head], [to, low]]
+        ring = drop_straight(ring.each_with_object([]) { |p, out| out << p unless out.any? && Math.hypot(p[0] - out.last[0], p[1] - out.last[1]) <= TOL })
+        ring = ring.rotate(ring.index { |p| (p[0] - from).abs <= TOL && (p[1] - low).abs <= TOL })
+        opening.merge(ring: ring, bent: ring, lintel: seat)
+      end
+
+      # Boxes of the lintels in wall coordinates: [from, to, bottom, top].
+      def lintels(openings, base)
+        openings.select { |o| o[:lintel] }.map { |o| [o[:from] - o[:lintel][:left], o[:to] + o[:lintel][:right], base + o[:head], base + o[:head] + o[:lintel][:high]] }
+      end
+
       def label(opening)
         "#{opening[:id] || 'New opening'} (#{round(opening[:from])}-#{round(opening[:to])} mm)"
       end
@@ -194,7 +209,7 @@ module AISketchBridge
       # What a row says about the head: nothing for a rectangle.
       def shape_row(opening)
         case opening[:shape]
-        when 'rect' then {}
+        when 'rect' then opening[:lintel] ? { 'lintel_mm' => opening[:lintel].values_at(:left, :right, :high).map { |v| round(v) } } : {}
         when 'arch' then { 'arch_rise_mm' => round(opening[:rise]) }
         when 'round' then { 'round' => true }
         else { 'shape' => 'not_rectangular' }
@@ -235,7 +250,29 @@ module AISketchBridge
         found = { kind: kind, from: us.min, to: us.max, sill: vs.min - base, head: vs.max - base, ring: points }
         return found.merge(shape: 'rect') if square
 
+        seated = lintel_shape(points, base)
+        return found.merge(seated) if seated
+
         found.merge(round_shape(points) || arch_shape(points, base) || { shape: nil })
+      end
+
+      # A straight opening with the seat of a lintel over it, wider than the opening: the sizes of the opening itself.
+      def lintel_shape(points, base)
+        return nil unless [6, 8].include?(points.size)
+
+        levels = points.map(&:last).sort.each_with_object([]) { |v, out| out << v if out.empty? || v - out.last > TOL }
+        return nil unless levels.size == 3
+
+        low, head, top = levels
+        narrow, wide = [low, top].map { |l| points.select { |_, v| (v - l).abs <= TOL }.map(&:first).minmax }
+        return nil unless wide[0] <= narrow[0] + TOL && wide[1] >= narrow[1] - TOL
+
+        seat = { left: [narrow[0] - wide[0], 0.0].max, right: [wide[1] - narrow[1], 0.0].max, high: top - head }
+        made = with_lintel({ from: narrow[0], to: narrow[1], sill: low - base, head: head - base, ring: [], bent: [] }, seat, base)
+        same = ->(p, q) { (p[0] - q[0]).abs <= TOL && (p[1] - q[1]).abs <= TOL }
+        return nil unless made[:ring].size == points.size && points.all? { |p| made[:ring].any? { |q| same.(p, q) } }
+
+        made.slice(:from, :to, :sill, :head).merge(shape: 'rect', lintel: seat)
       end
 
       # A circle, however its corners are turned.
@@ -298,7 +335,9 @@ module AISketchBridge
         end
         raise ArgumentError, "Give #{label(old)} at least one new size, or remove: true." if (change.keys - %w[id remove]).empty?
 
-        rectangle(change, old, old[:id], base).merge(id: old[:id])
+        made = rectangle(change, old, old[:id], base)
+        made = with_lintel(made, old[:lintel], base) if old[:lintel] && made[:shape] == 'rect'
+        made.merge(id: old[:id])
       end
 
       # Rise of the head after a change: as asked, else as before. Half round stays half round at another width.
@@ -485,9 +524,43 @@ module AISketchBridge
     # Copies of this wall elsewhere keep their openings.
     entity.make_unique if entity.definition.count_instances > 1
     redraw_wall(entity, wall, outer, holes, openings.any? { |o| %w[arch round].include?(o[:shape]) })
+    move_lintels(model, entity, wall, openings)
     raise "Could not rebuild '#{entity.name}' as a closed solid." unless entity.manifold?
 
     PlanCheck.change_openings(model, entity.persistent_id.to_s, PlanCheck.rows_in_house(model, entity, parent_tr) || WallOpenings.rows(openings))
+  end
+
+  # The lintels of a wall whose openings changed: each goes to where its opening is now, those of removed openings go.
+  def self.move_lintels(model, entity, wall, openings)
+    was, now = [wall[:state][:openings], openings].map { |list| WallOpenings.lintels(list, wall[:state][:base]) }
+    gone = was - now
+    return if gone.empty?
+
+    corners = lambda do |(from, to, low, high)|
+      a = wall[:origin].offset(wall[:along], from.mm).offset(Z_AXIS, low.mm)
+      [a, a.offset(wall[:along], (to - from).mm), a.offset(wall[:along], (to - from).mm).offset(wall[:normal], -wall[:thickness]), a.offset(wall[:normal], -wall[:thickness]), (high - low).mm]
+    end
+    held = collect_instances_with_tr(model.entities).select { |e, _| e.get_attribute('AISketchBridge', 'lintel') }.map do |e, tr|
+      box = world_bounds_mm(e, tr)
+      [e, tr, box['min'].zip(box['max']).map { |a, b| (a + b) / 2.0 }]
+    end
+    found = gone.map do |box|
+      a, _, c, high = corners.(box).values_at(0, 1, 2, 4)
+      middle = [(a.x + c.x) / 2, (a.y + c.y) / 2, a.z + high / 2].map(&:to_mm)
+      held.find { |_, _, at| at.zip(middle).all? { |x, y| (x - y).abs < 1 } }
+    end
+    found.zip(now - was).each do |(e, tr), box|
+      next unless e
+      next e.erase! unless box
+
+      e.make_unique if e.definition.count_instances > 1
+      *ring, high = corners.(box)
+      back = (tr * e.transformation).inverse
+      e.definition.entities.clear!
+      face = e.definition.entities.add_face(ring.map { |p| p.transform(back) })
+      face.reverse! if face.normal.z.negative?
+      face.pushpull(high)
+    end
   end
 
   def self.redraw_wall(entity, wall, outer, holes, arcs = false)

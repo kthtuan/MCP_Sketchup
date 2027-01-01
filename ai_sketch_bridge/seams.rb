@@ -160,7 +160,7 @@ module AISketchBridge
   end
 
   def self.draw_seams(model)
-    held = document_parts(model).reject { |p| p[:nested] }.select { |p| p[:chain].any? { |g| [g.layer&.name, g.name].compact.any? { |n| n =~ /\A(A-WALL|A-FINISH|S-(BEAM|COLUMN|SLAB))/ } } && p[:chain].all? { |g| g.is_a?(Sketchup::Group) } }
+    held = document_parts(model).reject { |p| p[:nested] }.select { |p| p[:chain].any? { |g| [g.layer&.name, g.name].compact.any? { |n| n =~ /\A(A-WALL|A-FINISH|S-(BEAM|COLUMN|SLAB|LINTEL))/ } } && p[:chain].all? { |g| g.is_a?(Sketchup::Group) } }
     raise ArgumentError, 'There are no walls, columns, beams, slabs or finishes built with create_walls, the 2D plan or create_finishes here.' if held.empty?
 
     parts = held.map { |p| seam_part(p) }
@@ -212,7 +212,7 @@ module AISketchBridge
   def self.seam_part(part)
     tr = part[:tr]
     at = ->(v) { p = v.position.transform(tr); [p.x.to_mm, p.y.to_mm, p.z.to_mm] }
-    around = part[:chain].reverse.map(&:material).compact.first
+    around = part[:chain].reverse.reject { |g| g.get_attribute('AISketchBridge', 'build_color') }.map(&:material).compact.first
     skin = part[:chain].any? { |g| [g.layer&.name, g.name].compact.any? { |n| n.start_with?('A-FINISH') } }
     ents = part[:entity].definition.entities
     faces = ents.grep(Sketchup::Face)

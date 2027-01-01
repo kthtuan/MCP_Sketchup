@@ -30,7 +30,7 @@ LOCAL_TOOLS = frozenset({
     "create_boxes", "create_extrusions", "create_walls", "create_finishes", "hide_seams", "edit_openings", "fit_to_part", "place_doors", "create_mesh", "follow_me", "boolean_solid",
     "apply_materials", "group_entities", "transform_entities", "clone_entities",
     "delete_entities", "place_component", "read_drawing", "check_clashes",
-    "check_model", "create_section", "update_section", "create_scene_set", "create_key_board",
+    "check_model", "create_section", "update_section", "create_scene_set", "create_build_scenes", "create_key_board",
     "place_entourage", "run_ruby", "extrude_svg", "save_project", "read_project", "crop_image",
     "cover_doors", "read_plan2d", "edit_plan2d", "find_objects", "place_objects", "annotate_plans",
 })
@@ -365,6 +365,19 @@ class StoreyHeights(BaseModel):
     top_mm: float
 
 
+class BlindingLayer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    thick_mm: float = Field(ge=20, le=500)
+    edge_mm: float = Field(ge=0, le=1000)
+    plot_mm: tuple[float, float, float, float] | None = None
+
+
+class LintelSize(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    height_mm: float = Field(ge=50, le=1000)
+    bearing_mm: float = Field(ge=0, le=1000)
+
+
 class OpeningDefaults(BaseModel):
     model_config = ConfigDict(extra="forbid")
     door_height_mm: float | None = None
@@ -389,17 +402,20 @@ def create_walls(
     beam_material: MaterialSpec | None = None,
     slab_material: MaterialSpec | None = None,
     fit: bool | None = None,
+    slab_joint: Literal["between_beams", "over_beams"] | None = None,
+    blinding: BlindingLayer | None = None,
+    lintels: LintelSize | None = None,
     request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
 ) -> dict:
-    """Build all walls, columns, beams and slabs of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Beams and slabs go in the same list and hang from the floor they carry: a slab of storey 2 has its top at base_mm of storey 2 (top_mm shifts it, e.g. -50 under a screed), height_mm is its thickness, points_mm and holes_mm give an outline that is not a rectangle and stair holes; a beam has its box in plan and height_mm = its depth from the top of the slab, as written 200x400 on drawings. A roof slab needs a storey of its own. With a beam or slab in the list the parts are made to meet (fit): columns run up to the slab, beams stop at columns and deeper beams, walls are cut at columns and end under the beam or slab above, unless they have height_mm or top_points_mm. fit: true does the same for walls and columns alone. Give all parts of a house in one call, or parts drawn before are not taken into account. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built. Storeys, kinds and materials are grouped and tagged by themselves (LVL-xx, A-WALL or S-*, m_brick or m_concrete); leave the frame without colours, they come with create_finishes."""
+    """Build all walls, columns, beams and slabs of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Beams and slabs go in the same list and hang from the floor they carry: a slab of storey 2 has its top at base_mm of storey 2 (top_mm shifts it, e.g. -50 under a screed), height_mm is its thickness, points_mm and holes_mm give an outline that is not a rectangle and stair holes; a beam has its box in plan and height_mm = its depth from the top of the slab, as written 200x400 on drawings. A roof slab needs a storey of its own. With a beam or slab in the list the parts are made to meet (fit): columns run through, beams stop at columns and deeper beams, every slab is divided into the fields between the beams and lies level with them, walls are cut at columns and end under the beam or slab above, unless they have height_mm or top_points_mm. slab_joint over_beams keeps a slab whole on top of its beams. The foundation has types of its own: footing and ground_beam (top_mm and height_mm), plinth (bricks on a ground beam: base_mm and height_mm); put them in a storey of their own, such as name MONG with the base_mm of the ground floor, levels counted from there, negative below. blinding lays lean concrete under all of them: thick_mm, edge_mm past the edges, plot_mm [x_from, y_from, x_to, y_to] where it must stop. lintels lays a concrete lintel over every straight opening, as a part of its own set into the wall: height_mm, bearing_mm on each side; edit_openings moves it with the opening. Sizes of the foundation and of lintels come from the structural drawing or the user, never from you. fit: true does the same for walls and columns alone. Give all parts of a house in one call, or parts drawn before are not taken into account. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built. Storeys, kinds and materials are grouped and tagged by themselves (LVL-xx, A-WALL, A-PLINTH or S-*, m_brick or m_concrete); leave the frame without colours, they come with create_finishes."""
     dump = lambda m: m.model_dump(mode="json", exclude_none=True, by_alias=True)
     payload: dict = {"model_token": model_token, "parts": [dump(p) for p in parts], "storeys": [dump(s) for s in storeys]}
     for key, value in {"defaults": defaults, "wall_material": wall_material, "column_material": column_material,
-                       "beam_material": beam_material, "slab_material": slab_material}.items():
+                       "beam_material": beam_material, "slab_material": slab_material, "blinding": blinding, "lintels": lintels}.items():
         if value is not None:
             payload[key] = dump(value)
     for key, value in {"origin_mm": origin_mm, "parent_path": parent_path, "wall_tag": wall_tag, "column_tag": column_tag,
-                       "beam_tag": beam_tag, "slab_tag": slab_tag, "fit": fit}.items():
+                       "beam_tag": beam_tag, "slab_tag": slab_tag, "fit": fit, "slab_joint": slab_joint}.items():
         if value is not None:
             payload[key] = list(value) if isinstance(value, tuple) else value
     return exchange("create_walls", 45, request_id=request_id, **payload)
@@ -1410,6 +1426,18 @@ def create_scene_set(
     if sections is not None:
         payload["sections"] = [s.model_dump(mode="json", exclude_none=True) for s in sections]
     return exchange("create_scene_set", 120, request_id=request_id, **payload)
+
+
+@mcp.tool()
+def create_build_scenes(
+    model_token: str,
+    steps: bool = True,
+    parts: bool = True,
+    colors: bool = True,
+    request_id: str | None = Field(default=None, description=REQUEST_ID_HELP),
+) -> dict:
+    """Make the scenes that take a house apart the way it is built, from the tags of its groups. TC scenes follow the building site, each with everything before it: blinding, footings, ground beams, tank and pits, plinth, the frame storey by storey, walls with lintels, stairs, roof, floors, other finishes, doors, railings, the rest. BP scenes show one sort of part: foundation, columns and beams, slabs, walls, stairs, roof, finishes, doors. All have one camera. steps false or parts false leaves one of the two out. colors (default true) paints the structure in one colour per sort of part, on the groups, so the sorts tell apart; call again with colors, steps and parts false before making perspectives, it takes only these colours off. Every group of a sort needs the tag of its sort (S-FOOTING, S-TANK, S-PIT, A-STAIR, A-RAILING, A-FINISH-ROOF ...) inside its storey group (LVL-xx); a group without a tag but with such a name gets the tag. never_hidden lists the groups no tag switches: tag them and call again. Call it again after parts were added: the scenes it made before are replaced, others stay. Show the user the steps."""
+    return exchange("create_build_scenes", 120, request_id=request_id, model_token=model_token, steps=steps, parts=parts, colors=colors)
 
 
 @mcp.tool()

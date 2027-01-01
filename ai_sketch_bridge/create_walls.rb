@@ -4,9 +4,11 @@ module AISketchBridge
   # Everything is worked out and checked before anything is drawn. Plain Ruby: tests/test_create_walls.rb.
   module WallPlan
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[MAX_PARTS SOLIDS OPENINGS PART_KEYS STOREY_KEYS DEFAULT_KEYS MAX_PROBLEMS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[MAX_PARTS SOLIDS HANGING OPENINGS PART_KEYS STOREY_KEYS DEFAULT_KEYS MAX_PROBLEMS].each { |c| remove_const(c) if const_defined?(c, false) }
     MAX_PARTS = 400 # in one call
-    SOLIDS = %w[wall column beam slab].freeze
+    # Under the ground: footing, the ground_beam between footings, the blinding under both, the plinth of bricks on a ground beam.
+    SOLIDS = %w[wall column beam slab footing ground_beam blinding plinth].freeze
+    HANGING = %w[beam slab footing ground_beam blinding].freeze # from top_mm down by height_mm
     OPENINGS = %w[door window opening].freeze
     PART_KEYS = %w[id type storey x_from x_to y_from y_to in base_mm height_mm top_points_mm arch_rise_mm round top_mm points_mm holes_mm from note].freeze
     STOREY_KEYS = %w[storey name base_mm top_mm].freeze
@@ -17,11 +19,15 @@ module AISketchBridge
       # Returns { bodies: [...], skipped: [...], split: {}, notes: [] }. Each body is one part ready to extrude.
       # fit: make the parts meet without overlapping (StructureFit); by default when there is a beam or slab.
       # most: how many parts are taken; the 2D plan holds whole buildings.
-      def read(parts, storeys, defaults, origin, fit: nil, most: MAX_PARTS)
+      # panels: slabs divided by the beams and level with them. blinding: { thick_mm, edge_mm, plot_mm } under all footings
+      # and ground beams. lintels: { height_mm, bearing_mm } over every straight opening.
+      def read(parts, storeys, defaults, origin, fit: nil, most: MAX_PARTS, panels: false, blinding: nil, lintels: nil)
         raise ArgumentError, "Provide 1-#{most} parts." unless parts.is_a?(Array) && (1..most).cover?(parts.size)
 
         floors = floors(storeys)
         defaults = sizes(defaults || {}, DEFAULT_KEYS, 'defaults')
+        blinding = layer_under(blinding) if blinding
+        lintels = lintel_size(lintels) if lintels
         problems = []
         list = parts.map { |p| part(p, problems) }.compact
         twice = list.group_by { |p| p['id'] }.select { |_, l| l.size > 1 }.keys
@@ -37,16 +43,22 @@ module AISketchBridge
         walls = solids.select { |p| p['type'] == 'wall' }.map { |p| p['id'] }
         openings.each { |o| problems << "#{o['id']}: \"in\" must name a wall of this list." unless walls.include?(o['in']) }
         stop(problems)
-        fit = solids.any? { |p| %w[beam slab].include?(p['type']) } if fit.nil?
-        done = fit ? StructureFit.apply(solids, openings, floors, problems) : { solids: solids, openings: openings, split: {}, notes: [] }
+        fit = solids.any? { |p| HANGING.include?(p['type']) } if fit.nil?
+        done = fit ? StructureFit.apply(solids, openings, floors, problems, panels: panels) : { solids: solids, openings: openings, split: {}, notes: [] }
         stop(problems)
         solids = done[:solids]
+        if blinding
+          raise ArgumentError, 'blinding needs fit, and footings or ground beams to lie under.' unless fit && (feet = solids.select { |p| %w[footing ground_beam].include?(p['type']) }).any?
+
+          solids = StructureFit.blinding(feet, *blinding) + solids
+        end
         openings = done[:openings]
         twice = solids.map { |p| p['id'] }.tally.select { |_, n| n > 1 }.keys
         problems << "Cutting parts gives these ids twice, rename them: #{twice.first(10).join(', ')}." if twice.any?
         held = openings.group_by { |o| o['in'] }
-        bodies = solids.map { |p| body(p, held[p['id']] || [], floors[p['storey']], defaults, origin, problems) }
+        bodies = solids.map { |p| body(p, held[p['id']] || [], floors[p['storey']], defaults, origin, problems, lintels) }
         stop(problems)
+        bodies = bodies.flat_map { |b| [b, *lintels_of(b, lintels)] } if lintels
         { bodies: bodies, skipped: skipped.map { |p| p['id'] }, split: done[:split], notes: done[:notes] }
       end
 
@@ -71,6 +83,58 @@ module AISketchBridge
         raise ArgumentError, "#{name} must be numbers in mm." unless hash.values.all? { |v| number?(v) }
 
         hash
+      end
+
+      def layer_under(spec)
+        spec = sizes(spec.is_a?(Hash) ? spec.reject { |k, _| k == 'plot_mm' } : spec, %w[thick_mm edge_mm], 'blinding').merge('plot_mm' => spec['plot_mm'])
+        thick, edge, plot = spec.values_at('thick_mm', 'edge_mm', 'plot_mm')
+        raise ArgumentError, 'blinding needs thick_mm (20-500) and edge_mm (0-1000), from the drawing or the user.' unless thick&.between?(20, 500) && edge&.between?(0, 1000)
+        raise ArgumentError, 'plot_mm is [x_from, y_from, x_to, y_to] in mm.' unless plot.nil? || (plot.is_a?(Array) && plot.size == 4 && plot.all? { |v| number?(v) } && plot[0] < plot[2] && plot[1] < plot[3])
+
+        [thick, edge, plot]
+      end
+
+      def lintel_size(spec)
+        high, bearing = sizes(spec, %w[height_mm bearing_mm], 'lintels').values_at('height_mm', 'bearing_mm')
+        raise ArgumentError, 'lintels needs height_mm (50-1000) and bearing_mm (0-1000), from the drawing, the engineer or the user.' unless high&.between?(50, 1000) && bearing&.between?(0, 1000)
+
+        [high, bearing]
+      end
+
+      # Room for the lintels over the straight openings of a wall. Where the
+      # opening ends at the beam there is none. Two doors side by side share the pier between them.
+      def seats(list, contour, (high, bearing))
+        ends = contour.map(&:first).minmax
+        list.map do |o|
+          next o unless o[:shape] == 'rect'
+
+          near = list.reject { |x| x.equal?(o) || x[:sill] >= o[:head] + high || x[:head] + high <= o[:head] }
+          left = o[:from] - near.select { |x| x[:to] <= o[:from] + 1 }.map { |x| (x[:to] + o[:from]) / 2 + 5 }.push(ends[0] + 1).max
+          right = near.select { |x| x[:from] >= o[:to] - 1 }.map { |x| (x[:from] + o[:to]) / 2 - 5 }.push(ends[1] - 1).min - o[:to]
+          left, right = [left, right].map { |v| (b = [v, bearing].min) < 20 ? 0.0 : b }
+          room = lowest(contour, o[:from] - left, o[:to] + right) - o[:head]
+          # Close under a beam it is lower, with a bed of mortar between, so that the wall stays one solid.
+          tall = [high, room - 10].min
+          tall < 50 ? o : WallOpenings.with_lintel(o, { left: left.to_f, right: right.to_f, high: tall.to_f }, 0.0)
+        end
+      end
+
+      # The lowest height of the top of a wall over a stretch of it.
+      def lowest(contour, from, to)
+        top = contour.reject { |p| p[1].abs < 0.01 }.sort_by.with_index { |p, i| [p[0], -i] }
+        at = ->(u) { top.each_cons(2).filter_map { |a, b| a[1] + (b[1] - a[1]) * (u - a[0]) / (b[0] - a[0]) if b[0] - a[0] > 0.01 && u.between?(a[0], b[0]) } }
+        (at.(from) + at.(to) + top.select { |p| p[0].between?(from, to) }.map(&:last)).min
+      end
+
+      def lintels_of(body, lintels)
+        (body[:lintels] || []).each_with_index.map do |(from, to, low, high), i|
+          x = body[:plane] == 'XZ'
+          x0, y0, z0 = body[:origin]
+          long, thick = to - from, body[:depth]
+          outer = x ? [[0.0, 0.0], [long, 0.0], [long, thick], [0.0, thick]] : [[0.0, 0.0], [thick, 0.0], [thick, long], [0.0, long]]
+          { id: "LT_#{body[:id]}#{"_#{i + 1}" if body[:lintels].size > 1}", type: 'lintel', level: body[:level], origin: [x0 + (x ? from : 0), y0 + (x ? 0 : from), z0 + low],
+            plane: 'XY', outer: outer, holes: [], depth: high - low, openings: [], rows: [] }
+        end
       end
 
       def floors(storeys)
@@ -100,7 +164,7 @@ module AISketchBridge
         p = raw.merge('storey' => raw['storey'] || 1)
         return p unless OPENINGS.include?(p['type']) || SOLIDS.include?(p['type'])
 
-        return nil if p['type'] == 'slab' && !(p = outline(p, problems))
+        return nil if %w[slab footing blinding].include?(p['type']) && !(p = outline(p, problems))
 
         unless %w[x_from x_to y_from y_to].all? { |k| number?(p[k]) } && p['x_to'] - p['x_from'] >= 1 && p['y_to'] - p['y_from'] >= 1
           problems << "#{p['id']}: needs x_from < x_to and y_from < y_to in mm."
@@ -110,6 +174,14 @@ module AISketchBridge
         problems << "#{p['id']}: #{bad} must be a number in mm." if bad
         if %w[beam slab].include?(p['type']) && !(p['height_mm'].is_a?(Numeric) && p['height_mm'].between?(20, 5000))
           problems << "#{p['id']}: needs height_mm (#{p['type'] == 'beam' ? 'depth of the beam from the top of the slab' : 'thickness of the slab'}). Ask the user, do not guess."
+          return nil
+        end
+        if %w[footing ground_beam blinding].include?(p['type']) && !(number?(p['top_mm']) && p['height_mm'].is_a?(Numeric) && p['height_mm'].between?(20, 10_000))
+          problems << "#{p['id']}: needs top_mm (its top from the floor of the storey, negative under it) and height_mm. Ask the user for the foundation drawing, do not guess."
+          return nil
+        end
+        if p['type'] == 'plinth' && !(number?(p['base_mm']) && number?(p['height_mm']))
+          problems << "#{p['id']}: needs base_mm (the top of the ground beam it stands on, from the floor of the storey) and height_mm."
           return nil
         end
         if %w[beam slab].include?(p['type']) && p['top_mm'].nil? && number?(p['base_mm']) && !p['base_mm'].zero?
@@ -133,8 +205,8 @@ module AISketchBridge
         p.merge('x_from' => xs.min, 'x_to' => xs.max, 'y_from' => ys.min, 'y_to' => ys.max)
       end
 
-      def body(p, openings, floor, defaults, origin, problems)
-        return flat(p, floor, origin) if %w[beam slab].include?(p['type'])
+      def body(p, openings, floor, defaults, origin, problems, lintels = nil)
+        return flat(p, floor, origin) if HANGING.include?(p['type'])
 
         column = p['type'] == 'column'
         sx = p['x_to'] - p['x_from']
@@ -160,8 +232,9 @@ module AISketchBridge
         state = { contour: contour, openings: [], base: 0.0 }
         rows = openings.map { |o| opening(o, p, x, base, floor[:base], defaults, problems) }.compact
         list = rows.empty? ? [] : rows.each_slice(WallOpenings::MAX_CHANGES).reduce([]) { |all, some| WallOpenings.change(state.merge(openings: all), some) }
+        list = seats(list, contour, lintels) if lintels
         outer, holes = WallOpenings.rings(state, list, bent: true)
-        common.merge(plane: x ? 'XZ' : 'YZ', outer: outer, holes: holes, depth: thick, openings: openings.map { |o| o['id'] }, rows: WallOpenings.rows(list))
+        common.merge(lintels: WallOpenings.lintels(list, 0.0), plane: x ? 'XZ' : 'YZ', outer: outer, holes: holes, depth: thick, openings: openings.map { |o| o['id'] }, rows: WallOpenings.rows(list))
       rescue ArgumentError => e
         problems << "#{p['id']}: #{e.message}"
         nil
@@ -225,7 +298,11 @@ module AISketchBridge
   end
 
   remove_const(:MADE_OF) if const_defined?(:MADE_OF, false)
-  MADE_OF = { 'wall' => 'm_brick#1', 'column' => 'm_concrete#1', 'beam' => 'm_concrete#1', 'slab' => 'm_concrete#1' }.freeze
+  MADE_OF = { 'wall' => 'm_brick#1', 'column' => 'm_concrete#1', 'beam' => 'm_concrete#1', 'slab' => 'm_concrete#1', 'footing' => 'm_concrete#1', 'ground_beam' => 'm_concrete#1',
+              'lintel' => 'm_concrete#1', 'blinding' => 'm_concrete#2', 'plinth' => 'm_brick#2' }.freeze
+  remove_const(:KIND_TAGS) if const_defined?(:KIND_TAGS, false)
+  KIND_TAGS = { 'wall' => 'A-WALL', 'column' => 'S-COLUMN', 'beam' => 'S-BEAM', 'slab' => 'S-SLAB', 'footing' => 'S-FOOTING', 'ground_beam' => 'S-GROUND-BEAM',
+                'lintel' => 'S-LINTEL', 'blinding' => 'S-BLINDING', 'plinth' => 'A-PLINTH' }.freeze
 
   def self.create_walls(model, request)
     raise 'The active model changed. Call model_info again.' unless request['model_token'] == model_token(model)
@@ -236,7 +313,10 @@ module AISketchBridge
     unless origin.is_a?(Array) && origin.size == 2 && origin.all? { |v| v.is_a?(Numeric) && v.finite? && v.abs <= 1_000_000 }
       raise ArgumentError, 'origin_mm must be [x, y] in mm.'
     end
-    plan = WallPlan.read(request['parts'], request['storeys'], request['defaults'], origin, fit: request['fit'])
+    joint = request['slab_joint'] || 'between_beams'
+    raise ArgumentError, 'slab_joint must be between_beams or over_beams.' unless %w[between_beams over_beams].include?(joint)
+
+    plan = WallPlan.read(request['parts'], request['storeys'], request['defaults'], origin, fit: request['fit'], panels: joint == 'between_beams', blinding: request['blinding'], lintels: request['lintels'])
     specs = structure_specs(plan[:bodies], parent, request, material_tags(model))
 
     # Two versions of one wall in one place are never wanted: say so instead of drawing over it.
@@ -273,7 +353,9 @@ module AISketchBridge
         list.each { |b, spec, _| made << [b, extrude_group(model, target, spec, []), spec] }
       end
       tag_storeys(model, specs)
-      PlanCheck.remember(model, made.map { |b, group, spec| structure_entry(b, group, spec, parent.first, origin, in_house) })
+      # A lintel goes with its opening: no part of the plan to hold the model against.
+      made.each { |b, group, _| group.set_attribute('AISketchBridge', 'lintel', true) if b[:type] == 'lintel' }
+      PlanCheck.remember(model, made.reject { |b, _, _| b[:type] == 'lintel' }.map { |b, group, spec| structure_entry(b, group, spec, parent.first, origin, in_house) })
       model.commit_operation
     rescue StandardError
       model.abort_operation
@@ -292,6 +374,7 @@ module AISketchBridge
     end
     moved = frame.identity? ? {} : { 'parent_moved' => 'The parent group was moved or turned after it was made. The walls are drawn in its own axes and follow it: keep using the origin_mm the rest of that house was built with. Sizes in built are in those axes too.' }
     { 'created' => made.map { |_, g, _| g.persistent_id.to_s }, 'walls' => sorts['wall'] || 0, 'openings' => count, 'columns' => sorts['column'] || 0, 'beams' => sorts['beam'] || 0, 'slabs' => sorts['slab'] || 0,
+      'others' => sorts.reject { |k, _| %w[wall column beam slab].include?(k) }, 'without_lintel' => plan[:bodies].select { |b| b[:type] == 'wall' && request['lintels'] }.flat_map { |b| b[:openings].drop((b[:lintels] || []).size) }.size,
       'split' => plan[:split], 'to_look_at' => plan[:notes], 'built' => built,
       'not_solid' => made.reject { |_, g, _| g.manifold? }.map { |b, _, _| b[:id] }, 'off_size' => off, 'not_built' => plan[:skipped],
       'next_step' => 'created lists the entity ids in the order of built. Show the user a picture, run check_clashes, then build the units inside the openings. edit_openings changes a single opening later. The plan is kept in the model: check_model compares every part and opening with it again. split names the pieces of walls and beams cut at columns and deeper beams; use those ids from now on. to_look_at lists places where parts still overlap or a slab ends over a beam.' }.merge(moved)
@@ -301,7 +384,7 @@ module AISketchBridge
   # storey group > group of the kind (A-WALL) > the part, tagged with what it is made of, which gives the hatch of a section.
   # made_of: { 'wall' => 'm_brick#1', ... } as material_tags gives it for the open file.
   def self.structure_specs(bodies, parent, request = {}, made_of = MADE_OF)
-    tags = { 'wall' => 'A-WALL', 'column' => 'S-COLUMN', 'beam' => 'S-BEAM', 'slab' => 'S-SLAB' }.to_h { |type, tag| [type, request["#{type}_tag"] || tag] }
+    tags = KIND_TAGS.to_h { |type, tag| [type, request["#{type}_tag"] || tag] }
     problems = []
     specs = bodies.map do |b|
       profile = { 'name' => b[:id], 'plane' => b[:plane], 'origin_mm' => b[:origin], 'points_mm' => b[:outer], 'holes_mm' => b[:holes], 'depth_mm' => b[:depth], 'tag' => made_of[b[:type]] }

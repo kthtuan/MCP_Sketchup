@@ -115,7 +115,7 @@ Plugin có **40 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gate
 | Xem thông tin mô hình | `model_info`, `list_materials`, `list_extensions` |
 | Tìm, chọn, đo và chụp góc nhìn | `list_entities`, `select_entities`, `inspect_entities`, `capture_view` |
 | Đọc bản vẽ và kiểm tra mô hình | `read_drawing`, `check_clashes`, `check_model` |
-| Mặt cắt và hồ sơ LayOut | `create_scene_set`, `annotate_plans`, `create_section`, `update_section`, `create_key_board` |
+| Mặt cắt và hồ sơ LayOut | `create_scene_set`, `create_build_scenes`, `annotate_plans`, `create_section`, `update_section`, `create_key_board` |
 | Dựng hình | `create_walls`, `create_finishes`, `create_boxes`, `create_extrusions`, `extrude_svg`, `create_curves`, `create_mesh`, `follow_me` |
 | Chỉnh sửa | `edit_openings`, `place_doors`, `fit_to_part`, `boolean_solid`, `transform_entities`, `clone_entities`, `delete_entities` |
 | Tổ chức mô hình và thư viện | `hide_seams`, `group_entities`, `apply_materials`, `place_component`, `place_entourage`, `setup_tags` |
@@ -127,11 +127,12 @@ Plugin có **40 công cụ cục bộ** trong [máy chủ Node.js](node/lib/gate
 
 Các điểm nên biết trước khi giao việc cho AI:
 
-- **Dựng cả nhà bằng `create_walls`.** Toàn bộ tường, cột, dầm và sàn được dựng trong một lệnh, lỗ cửa khoét sẵn. Khi có dầm hoặc sàn, các cấu kiện tự cắt nhau: cột chạy tới sàn, dầm dừng ở mặt cột, sàn nằm trên dầm, tường dừng dưới dầm hoặc sàn. Phương án được giữ trong file `.skp`, nên `check_model` luôn so lại được từng cấu kiện và lỗ cửa.
+- **Dựng cả nhà bằng `create_walls`.** Toàn bộ tường, cột, dầm và sàn được dựng trong một lệnh, lỗ cửa khoét sẵn. Khi có dầm hoặc sàn, các cấu kiện tự cắt nhau: cột chạy suốt, dầm dừng ở mặt cột, sàn chia thành từng ô nằm giữa các dầm, tường dừng dưới dầm hoặc sàn. Móng, dầm móng, bê tông lót, gạch chân tường và lanh tô cũng là khối riêng; kích thước lấy từ bản kết cấu hoặc từ bạn. Phương án được giữ trong file `.skp`, nên `check_model` luôn so lại được từng cấu kiện và lỗ cửa.
 - **Lớp hoàn thiện theo từng phòng bằng `create_finishes`.** Sàn, gạch ốp, trần và đá ngoài là khối riêng, tách khỏi tường, dầm, sàn. AI chỉ cần chỉ một điểm trong phòng, plugin tự tìm đường bao, chừa cửa, lỗ thang và dầm, rồi trả về diện tích từng phòng.
 - **Ẩn đường chia khi làm phối cảnh bằng `hide_seams`** (hoặc menu **Hide Seam Lines**). Nét chia giữa cột, dầm, sàn, tường cùng mặt phẳng, cùng màu được chuyển sang tag `A-SEAM` và tắt đi; khối giữ nguyên, bật tag là nét hiện lại.
 - **Hoa văn đúng cỡ viên.** `pattern` trong vật liệu vẽ gạch, đá, gỗ, ngói theo đúng kích thước viên, mạch và màu bạn cho, không cần file ảnh. Muốn dùng ảnh sản phẩm thật thì để ảnh vào `~/.ai_sketch_bridge/materials/` và ghi cỡ ảnh.
 - **Tạo cả bộ scene bằng `create_scene_set`.** Mặt bằng từng tầng, mái, bốn mặt đứng, các mặt cắt bạn chỉ và góc nhìn bên ngoài. Mỗi mặt cắt có hai scene: một bản phẳng cho hồ sơ và một bản phối cảnh cùng vị trí cắt. Mô hình thay đổi thì gọi lại, scene giữ nguyên và mặt cắt được vẽ lại. Đừng Ctrl+Z ngay sau lệnh này: SketchUp 2025 sẽ không lưu được file nữa. Plugin để sẵn một bản sao có đủ scene cạnh file.
+- **Tách nhà theo trình tự thi công bằng `create_build_scenes`.** Mỗi bước một scene, từ bê tông lót, móng, khung từng tầng, tường và lanh tô đến hoàn thiện, cửa, lan can; thêm một bộ scene xem riêng từng loại cấu kiện. Phần kết cấu được tô mỗi loại một màu, tắt bằng menu **Build Step Colors**.
 - **Trục, kích thước và tên phòng trên mặt bằng bằng `annotate_plans`.** Plugin tự đặt chuỗi kích thước quanh nhà (lỗ cửa, trục, phủ bì), ghi tên phòng và tự đo diện tích. AI chỉ cần tên trục, tên phòng và vị trí chữ đọc từ bản vẽ. Nét và chữ đúng cỡ ở tỷ lệ in bạn chọn, và chỉ hiện ở scene mặt bằng của tầng đó. Cung mở cửa (cửa đặt bằng `place_doors`), vị trí mặt cắt và cao độ sàn được đọc từ mô hình; hướng lên thang và cửa khác do AI đọc từ bản vẽ.
 - **Đặt nội thất, thiết bị từ thư viện của bạn.** Chọn thư mục `.skp` một lần ở menu **Object Library…**. AI tìm mẫu bằng `find_objects` theo loại, kích thước và hình, rồi `place_objects` đặt lưng mẫu vào sát tường bạn chỉ, trên sàn hoàn thiện, và báo khi đồ chắn cửa hoặc chồng nhau. File có ký hiệu 2D thì mặt bằng hiện ký hiệu, các scene khác hiện khối. File gốc chỉ được đọc.
 - **Làm tiếp ở cuộc trò chuyện khác bằng hồ sơ dự án.** `save_project` lưu kích thước đã đọc, giả định, câu trả lời của bạn và tiến độ vào file `.skp`. Mở chat mới thì bảo AI gọi `read_project` trước.
