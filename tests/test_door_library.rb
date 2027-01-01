@@ -139,6 +139,7 @@ end
 
 require_relative '../ai_sketch_bridge/assembly_checks'
 require_relative '../ai_sketch_bridge/curves'
+AISketchBridge::SECTION_DICT = 'ai_sketch_bridge' # from sections.rb
 require_relative '../ai_sketch_bridge/geometry'
 require_relative '../ai_sketch_bridge/extrusions'
 require_relative '../ai_sketch_bridge/wall_openings'
@@ -320,6 +321,15 @@ sheet = wall(sheets.entities, south.merge(thickness: 15), [['door', 1000, 1900, 
 check('all: true leaves tiles and cladding alone', ask.call('all' => true, 'dry_run' => true)['openings'].size == 5)
 check('named by its id it can still be chosen', ask.call('wall_ids' => [id.call(sheet)], 'dry_run' => true)['openings'].size == 1)
 storey.entities.delete(sheets)
+faces = MODEL.entities.add_group
+faces.set_attribute('ai_sketch_bridge', 'section_faces', '7')
+cut = faces.entities.add_group
+cut.name = 'A-FINISH-WALL'
+wall(cut.entities, south.merge(thickness: 15), [])
+check('the cut faces of a section are no finish', B.door_scene(MODEL)[:finishes].empty? && B.door_scene(MODEL)[:walls].none? { |w| w[:finish] })
+faces.set_attribute('ai_sketch_bridge', 'section_faces', nil)
+check('  the same group without its mark is one', B.door_scene(MODEL)[:finishes].size == 1)
+MODEL.entities.delete(faces)
 refused('a wall without a type for its openings', /No type given for this door/) { ask.call('wall_ids' => [id.call(w2)]) }
 
 B.answer = false
