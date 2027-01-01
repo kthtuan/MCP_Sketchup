@@ -19,6 +19,7 @@ module Geom
 
   class Point3d < Vector3d
     def transform(t) = Point3d.new(*t.turn([x, y, z]).zip(t.at).map(&:sum))
+    def to_a = [x, y, z]
   end
 
   # Columns of a 3x3 matrix and an origin.
@@ -310,6 +311,13 @@ units = -> { MODEL.definitions.select { |d| B.door_record(d) } }
 
 dry = ask.call('all' => true, 'dry_run' => true)
 check('dry_run lists every opening and builds nothing', dry['openings'].size == 5 && dry['openings'][2].values_at('kind', 'width_mm', 'sill_mm') == ['window', 1200, 900] && units.call.empty? && MODEL.log.empty?)
+# Cladding has the openings of the wall behind it; all: true does not take it for a wall.
+sheets = storey.entities.add_group
+sheets.name = 'A-FINISH-WALL'
+sheet = wall(sheets.entities, south.merge(thickness: 15), [['door', 1000, 1900, 0, 2200]])
+check('all: true leaves tiles and cladding alone', ask.call('all' => true, 'dry_run' => true)['openings'].size == 5)
+check('named by its id it can still be chosen', ask.call('wall_ids' => [id.call(sheet)], 'dry_run' => true)['openings'].size == 1)
+storey.entities.delete(sheets)
 refused('a wall without a type for its openings', /No type given for this door/) { ask.call('wall_ids' => [id.call(w2)]) }
 
 B.answer = false
