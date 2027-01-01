@@ -59,6 +59,9 @@ over = [[[200, 2200, 50], [200, 2200, 200]], [[1100, 3000, 50], [1100, 3000, 200
 stair = F.read([{ 'id' => 'A', 'at_mm' => [1500, 2000], 'floor' => TILE.merge('thick_mm' => 50) }], [], FRAME, FLOORS, [], [foot, over])
 check('a floor stops at the foot of a stair and runs under the rest of it', by.(stair, 'A_FLOOR')) { by.(stair, 'A_FLOOR')[:area] == 2800 * 3600 - 900 * 100 }
 
+head = run([{ 'id' => 'A', 'at_mm' => [1500, 2000], 'floor' => TILE }], [], WALLS + [solid('S1', 'slab', 0, 6000, 0, 4000, -120, 0, [], rings: [[[0, 0], [6000, 0], [6000, 4000], [0, 4000]], [[1000, 1000], [1000, 1400], [1200, 1400], [1200, 1000]]]), solid('C0', 'column', 1000, 1200, 1000, 1400, -3000, 0)])
+check('the floor covers the head of a column that ends in the slab') { by.(head, 'A_FLOOR')[:area] == 2800 * 3600 && by.(head, 'A_FLOOR')[:holes].empty? }
+
 both = run([{ 'id' => 'A', 'at_mm' => [1500, 2000], 'floor' => TILE }, { 'id' => 'B', 'at_mm' => [4500, 2000], 'floor' => TILE }])
 check('a door gets one threshold, not two', names.(both)) { names.(both) == %w[A_FLOOR A_SILL1 B_FLOOR] }
 check('a column is left out of the floor') { by.(both, 'B_FLOOR')[:outer].size == 6 && by.(both, 'B_FLOOR')[:area] == 2700 * 3600 - 200 * 200 }

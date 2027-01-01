@@ -165,8 +165,8 @@ module AISketchBridge
         standing = standing_on(solids, base)
         areas = space(r, standing)
         ground = solids.select { |s| s[:type] == 'slab' && s[:box][5].between?(base - 400, base + 10) }
-        # A beam level with the slab beside it is ground as well.
-        ground += solids.select { |s| s[:type] == 'beam' && ground.any? { |g| (g[:box][5] - s[:box][5]).abs <= TOL } && ground.none? { |g| g[:box][5] > s[:box][5] + TOL && on?(g, (s[:box][0] + s[:box][3]) / 2.0, (s[:box][1] + s[:box][4]) / 2.0) } }
+        # A beam level with the slab beside it is ground as well, and so is the head of a column that ends there.
+        ground += solids.select { |s| %w[beam column].include?(s[:type]) && ground.any? { |g| (g[:box][5] - s[:box][5]).abs <= TOL } && ground.none? { |g| g[:box][5] > s[:box][5] + TOL && on?(g, (s[:box][0] + s[:box][3]) / 2.0, (s[:box][1] + s[:box][4]) / 2.0) } }
         tops = floor(r, level, areas, ground, base, standing, doors, out)
         top = tops.max || base
         lid = r['ceiling'] && (top + number!(r['ceiling']['height_mm'], 'ceiling height_mm', 500..20_000))

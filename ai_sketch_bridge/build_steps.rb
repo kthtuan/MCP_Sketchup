@@ -4,7 +4,7 @@ module AISketchBridge
   module BuildSteps
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
     %i[BELOW FRAME LATER PARTS COLORS KIND AROUND MARK].each { |c| remove_const(c) if const_defined?(c, false) }
-    BELOW = [['Bê tông lót', %w[S-PILE S-BLINDING]], ['Móng', %w[S-FOOTING]], ['Dầm móng', %w[S-GROUND-BEAM]], ['Bể tự hoại, hố ga, hố thang', %w[S-TANK S-PIT]], ['Xây chân tường', %w[A-PLINTH]]].freeze
+    BELOW = [['Bê tông lót', %w[S-PILE S-BLINDING]], ['Móng', %w[S-FOOTING]], ['Dầm móng', %w[S-GROUND-BEAM]], ['Bể, hố', %w[S-TANK S-PIT]], ['Xây chân tường', %w[A-PLINTH]]].freeze
     FRAME = %w[S-COLUMN S-WALL S-BEAM S-SLAB S-STAIR S-PLATE S-REBAR].freeze
     LATER = [['Cầu thang', %w[A-STAIR A-RAMP]], ['Xây tường, lanh tô', %w[A-WALL A-PARTITION S-LINTEL A-PARAPET]], ['Mái', %w[A-ROOF A-CHIMNEY]],
              ['Lát sàn', %w[A-FINISH-FLOOR A-FINISH-SKIRTING]], ['Hoàn thiện tường, trần, mái', %w[A-FINISH-WALL A-FINISH-CEILING A-FINISH-ROOF I-MOLDING A-MOULDING]],
@@ -33,7 +33,8 @@ module AISketchBridge
           steps << { name: format('TC %02d %s', steps.size + 1, title)[0, 50].strip, kinds: shown.dup, storeys: levels }
         end
         holding = ->(kinds) { rows.select { |r| kinds.include?(r[:kind]) }.map { |r| r[:storey] }.compact.uniq }
-        BELOW.each { |title, kinds| add.call(title, kinds & have, holding.call(shown | kinds)) if (kinds & have).any? }
+        BELOW.each { |title, kinds| title = { %w[S-TANK] => 'Bể tự hoại', %w[S-PIT] => 'Hố pit' }[kinds & have] || title
+                     add.call(title, kinds & have, holding.call(shown | kinds)) if (kinds & have).any? }
 
         frame = FRAME & have
         if frame.any?
