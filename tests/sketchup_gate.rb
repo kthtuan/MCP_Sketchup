@@ -165,7 +165,7 @@ module AISketchBridgeGate
         { 'id' => 'Gate_FD1', 'type' => 'door', 'storey' => 1, 'x_from' => 3500, 'x_to' => 4400, 'y_from' => 0, 'y_to' => 200, 'in' => 'Gate_FW1', 'height_mm' => 2200 }
       ]))
       check.call('structure: closed solids of the right size', frame['not_solid'].empty? && frame['off_size'].empty?, frame.slice('not_solid', 'off_size'))
-      check.call('structure: cut at the columns', frame['split'] == { 'Gate_B1' => %w[Gate_B1 Gate_B1.2], 'Gate_FW1' => %w[Gate_FW1 Gate_FW1.2] } && frame['to_look_at'].empty?, frame.slice('split', 'to_look_at'))
+      check.call('structure: cut at the columns', frame['split'] == { 'Gate_B1' => %w[Gate_B1 Gate_B1.2], 'Gate_FW1' => %w[Gate_FW1 Gate_FW1.2], 'Gate_S2' => %w[Gate_S2 Gate_S2.2] } && frame['to_look_at'].empty?, frame.slice('split', 'to_look_at'))
       plan = AISketchBridge::PlanCheck.check(model)
       check.call('structure: matches its plan', plan['fail_count'].zero? && plan['missing_count'].zero? && !plan['openings_not_read'], plan)
 
