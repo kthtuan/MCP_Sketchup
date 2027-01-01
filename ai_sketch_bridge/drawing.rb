@@ -410,7 +410,8 @@ module AISketchBridge
           { type: 'TEXT', layer: layer, p: [fx.(num.(10)), num.(20)], h: num.(40), rot: num.(50), text: clean_text(g[1].first.to_s) }
         when 'MTEXT'
           raw = g[3].join + g[1].join
-          { type: 'TEXT', layer: layer, p: [fx.(num.(10)), num.(20)], h: num.(40), rot: num.(50), text: clean_mtext(raw), middle: g[71].first.to_i == 5 }
+          # The turn is an angle or, in the numbers of dimensions, the direction of the line of text.
+          { type: 'TEXT', layer: layer, p: [fx.(num.(10)), num.(20)], h: num.(40), rot: g[11].any? ? Math.atan2(num.(21), num.(11)) * 180 / Math::PI : num.(50), text: clean_mtext(raw), middle: g[71].first.to_i == 5 }
         when 'DIMENSION'
           { type: 'DIMENSION', layer: layer, value: g[42].first&.to_f, text: clean_mtext(g[1].first.to_s),
             line: [num.(10), num.(20)], p1: [num.(13), num.(23)], p2: [num.(14), num.(24)],

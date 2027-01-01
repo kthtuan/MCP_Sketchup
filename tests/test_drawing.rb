@@ -164,6 +164,9 @@ Dir.mktmpdir do |dir|
   check('result is JSON', json.start_with?('{'))
 end
 
+turns = [[11, 0, 21, 1], [50, 30], [11, 1, 21, 0], []].map { |more| D.build_entity('MTEXT', [8, '0', 10, 0, 20, 0, 40, 5, 1, '6400', *more].each_slice(2).map { |c, v| [c, v.to_s] })[:rot].round(3) }
+check("the turn of MTEXT comes from its direction or its angle: #{turns}", turns == [90.0, 30.0, 0.0, 0.0])
+
 if $failures.zero?
   puts 'drawing: OK'
 else
