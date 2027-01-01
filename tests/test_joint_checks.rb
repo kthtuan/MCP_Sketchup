@@ -258,6 +258,12 @@ check('a tube that stops short of its ball is reported', found.size == 1 && foun
 beam = box(0, 'B1', 'S-BEAM', [0, 0, 2700], [4000, 200, 3000])
 over = box(1, 'S2', 'S-SLAB', [0, -1000, 3020], [4000, 1000, 3140])
 check('a slab floating over a beam is still reported', AISketchBridge.contact_rows([beam, over]).map { |r| [r[0], r[1], r[3].round] } == [['gap_above', 0, 20]])
+flat = box(2, 'S_flat', 'S-SLAB', [0, 200, 2880], [4000, 3000, 3000])
+post = box(3, 'C1', 'S-COLUMN', [1000, 200, 0], [1200, 400, 3000])
+roof = box(4, 'R1', 'S-SLAB', [0, -1000, 3270], [4000, 3000, 3400])
+above = ->(*list) { AISketchBridge.contact_rows(list).select { |r| r[0] == 'gap_above' }.map { |r| [r[1], r[2], r[3].round] } }
+check('a beam and a column that end level with their slab are not short of the roof over it', above.(beam, flat, post, roof).empty?)
+check('  without that slab both are', above.(beam, post, roof) == [[0, 2, 270], [1, 2, 270]])
 lid = box(2, 'R1_CEILING', 'A-FINISH-CEILING', [0, -1000, 2600], [4000, 1000, 2612])
 wall = box(3, 'W_under_stair', 'A-WALL', [0, 0, 0], [4000, 100, 2400])
 check('a ceiling is neither what a beam stands on nor what a wall ends under', AISketchBridge.contact_rows([beam, lid, wall]).none? { |r| r[2] == 1 })

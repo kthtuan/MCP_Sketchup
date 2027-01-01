@@ -226,7 +226,7 @@ module AISketchBridge
       # A flight or a pitched roof starts lower than the wall under it ends, so its box is not above the wall: the real faces tell.
       slanted = part_over(s, solids) if standing && (above.nil? || above[0] - hi[2] > ASSEMBLY_TOL_MM)
       slanted = nil if slanted && slanted[0] > CONTACT_GAP_MAX_MM
-      above = nil if slanted
+      above = nil if slanted || carries_level_slab?(s, solids)
       [['gap_below', below, lo[2] - (below ? below[0] : 0), 'above the part below'],
        ['gap_above', above, (above ? above[0] : 0) - hi[2], 'under the part above']].filter_map do |key, hit, gap, where|
         next unless hit && gap > ASSEMBLY_TOL_MM && gap <= CONTACT_GAP_MAX_MM
@@ -239,8 +239,19 @@ module AISketchBridge
         end
 
         gap = Joints.solid_distance(s, o, ASSEMBLY_TOL_MM)
-        [key, i, hit[1], gap, where] if gap > ASSEMBLY_TOL_MM
+        # The box of a pitched roof starts at its eaves: over a part further in, the roof itself is out of reach.
+        [key, i, hit[1], gap, where] if gap > ASSEMBLY_TOL_MM && gap <= CONTACT_GAP_MAX_MM
       end + (slanted && slanted[0] > ASSEMBLY_TOL_MM ? [['gap_above', i, slanted[1], slanted[0], 'under the part above']] : [])
+    end
+  end
+
+  # A column or beam that ends level with the slab beside it has done its work there: what hangs higher up, such as a roof over a flat slab, is not its to carry.
+  def self.carries_level_slab?(s, solids)
+    return false unless s[:tag] =~ /COLUMN|COL\b|S-BEAM/i
+
+    solids.any? do |o|
+      !o.equal?(s) && o[:tag] =~ /S-SLAB/i && (o[:hi][2] - s[:hi][2]).abs <= ASSEMBLY_TOL_MM &&
+        [0, 1].all? { |k| o[:lo][k] <= s[:hi][k] + ASSEMBLY_TOL_MM && o[:hi][k] >= s[:lo][k] - ASSEMBLY_TOL_MM }
     end
   end
 
