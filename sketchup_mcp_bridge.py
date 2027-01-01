@@ -138,6 +138,8 @@ mcp = FastMCP("AI Sketch Bridge", instructions=LOCAL_MODELING_GUIDE)
 class SurfacePattern(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["tile", "brick", "stone", "wood", "roof"]
+    style: Literal["flat", "wave", "glazed", "interlocking", "barrel", "fish_scale", "pointed", "slate", "shingle", "sheet", "seam"] | None = None
+    mix_rgb: list[tuple[int, int, int]] | None = Field(default=None, min_length=1, max_length=5)
     size_mm: tuple[float, float] | None = None
     joint_mm: float | None = Field(default=None, ge=0, le=50)
     joint_rgb: tuple[int, int, int] | None = None
@@ -151,7 +153,7 @@ class MaterialSpec(BaseModel):
     texture: str | None = Field(default=None, min_length=1, max_length=128)
     size_mm: tuple[float, float] | None = None
     alpha: float | None = Field(default=None, ge=0.0, le=1.0)
-    pattern: SurfacePattern | None = Field(default=None, description="A picture of real pieces drawn for this size, starting at the lower left corner of the part: tile, brick, stone, wood boards or roof tiles. size_mm is the piece, along its row and across it (usual: tile 600x600, brick 220x60, stone 600x300, wood 1200x120, roof 300x340); bond grid, half or third shifts the rows; turn runs them the other way. rgb of the material is the colour of the pieces, joint_rgb that of the joints. Ask the user for the size of the pieces or say which usual one you took. For a photo of a real product use texture with size_mm.")
+    pattern: SurfacePattern | None = Field(default=None, description="A picture of real pieces drawn for this size, starting at the lower left corner of the part: tile, brick, stone, wood boards or roof tiles. size_mm is the piece, along its row and across it (usual: tile 600x600, brick 220x60, stone 600x300, wood 1200x120, roof 300x340); for a roof the style gives the covering: flat or wave concrete tiles, glazed, interlocking clay tiles (22 to the square metre), barrel (half-round covers and pans), fish_scale, pointed, slate, shingle (bitumen), sheet (ribbed metal), seam (standing seam), each with its usual visible size; mix_rgb adds up to 5 more colours spread over the pieces; bond grid, half or third shifts the rows; turn runs them the other way. rgb of the material is the colour of the pieces, joint_rgb that of the joints. Ask the user for the size of the pieces or say which usual one you took. For a photo of a real product use texture with size_mm.")
 
 
 class Box(BaseModel):
