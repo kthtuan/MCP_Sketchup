@@ -77,6 +77,7 @@ refused('all problems come back together', /S9/, /D9/, /Nothing was drawn/) do
   plan([part('W1', 'wall', 0, 6000, 0, 200), part('S9', 'window', 10, 900, 0, 200, 'in' => 'nope'), part('D9', 'door', 0, 900, 0, 200, 'in' => 'W8')])
 end
 refused('a window without heights is asked about, not guessed', /S1: no sill or height/, /D1: no height/, /do not guess/) { plan(defaults: nil) }
+refused('a beam placed by its underside, which would be left aside', /B1: a beam hangs from its top. Give top_mm/) { plan([part('W1', 'wall', 0, 6000, 0, 200), part('B1', 'beam', 0, 6000, 0, 200, 'height_mm' => 300, 'base_mm' => -500)]) }
 refused('an opening outside its wall', /D1: does not lie in wall W1/) { plan([part('W1', 'wall', 0, 6000, 0, 200), part('D1', 'door', 100, 900, 500, 700, 'in' => 'W1')]) }
 refused('a door at the very end of a wall', /W1.*1 mm of wall/) { plan([part('W1', 'wall', 0, 6000, 0, 200), part('D1', 'door', 0, 900, 0, 200, 'in' => 'W1')]) }
 refused('a storey without heights', /storey 2/) { plan(storeys: STOREYS.first(1)) }
