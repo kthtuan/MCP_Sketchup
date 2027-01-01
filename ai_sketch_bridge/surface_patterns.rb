@@ -6,11 +6,13 @@ module AISketchBridge
   # Plain Ruby: tests/test_surface_patterns.rb.
   module SurfacePattern
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[KINDS KEYS BONDS MAX_PX ROOFS MIX_MAX].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[KINDS KEYS BONDS MAX_PX ROOFS MIX_MAX DRAWN].each { |c| remove_const(c) if const_defined?(c, false) }
     KEYS = %w[kind size_mm joint_mm joint_rgb bond turn style mix_rgb].freeze
     BONDS = { 'grid' => 1, 'half' => 2, 'third' => 3 }.freeze # rows until the joints are over each other again
     MAX_PX = 1000
     MIX_MAX = 5
+    # Raise this when coverings are drawn differently: a picture is kept by its name, so a new drawing needs a new name.
+    DRAWN = 2
     # size: usual piece in mm, along the row and across it; tone: how far pieces differ in lightness, of 255.
     KINDS = {
       'tile' => { size: [600, 600], joint: 2, bond: 'grid', rgb: [226, 222, 214], tone: 3 },
@@ -93,7 +95,7 @@ module AISketchBridge
       end
 
       def file_name(spec)
-        format('%s_%gx%g_j%g_%s%s_%02x%02x%02x_%02x%02x%02x%s.png', [spec[:kind], spec[:style]].compact.join('-'), *spec[:size], spec[:joint], spec[:bond], spec[:turn] ? '_turned' : '', *spec[:rgb], *spec[:joint_rgb], spec[:mix].empty? ? '' : "_#{hex(spec[:mix])}")
+        format('%s_%gx%g_j%g_%s%s_%02x%02x%02x_%02x%02x%02x%s.png', [spec[:kind], spec[:style]].compact.join('-'), *spec[:size], spec[:joint], spec[:bond], spec[:turn] ? '_turned' : '', *spec[:rgb], *spec[:joint_rgb], (spec[:mix].empty? ? '' : "_#{hex(spec[:mix])}") + (spec[:style] || spec[:mix].any? ? "_v#{DRAWN}" : ''))
       end
 
       def hex(colours)

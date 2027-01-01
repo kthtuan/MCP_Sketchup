@@ -55,7 +55,8 @@ check('a metal sheet runs through without rows') { pictures['seam'].uniq.size ==
 mixed = P.spec({ 'kind' => 'roof', 'style' => 'flat', 'size_mm' => [1200, 1360], 'mix_rgb' => [[40, 40, 200]] }, [200, 40, 40])
 shot = P.pixels(mixed)
 blue = shot.sum { |r| r.each_slice(3).count { |a, _, c| c > a } } / (shot.size * shot[0].size / 3).to_f
-check('mixed colours share the pieces', blue) { blue.between?(0.4, 0.6) && P.file_name(mixed).end_with?('_2828c8.png') }
+check('mixed colours share the pieces', blue) { blue.between?(0.4, 0.6) && P.file_name(mixed).end_with?("_2828c8_v#{P::DRAWN}.png") }
+check('a new way of drawing gets a new file') { looks.values.all? { |s| P.file_name(s).end_with?("_v#{P::DRAWN}.png") } }
 refused('a style on tiles', /belongs to kind roof/, { 'kind' => 'tile', 'style' => 'flat' })
 refused('an unknown style', /one of flat, wave/, { 'kind' => 'roof', 'style' => 'straw' })
 refused('a mix of no colours', /mix_rgb/, { 'kind' => 'roof', 'mix_rgb' => [] })
