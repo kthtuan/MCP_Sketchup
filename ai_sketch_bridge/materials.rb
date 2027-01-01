@@ -160,8 +160,16 @@ module AISketchBridge
     return if tag_name.nil?
 
     name = validate_visible_name(tag_name, label: 'tag')
-    layer = model.layers[name] || model.layers.add(name)
+    layer = model.layers[name] || model.layers.add(name).tap { |l| (rgb = material_tag_rgb(name)) && l.color = Sketchup::Color.new(*rgb) }
     entity.layer = layer
+  end
+
+  # The colour of a material tag in the tag set of setup_tags. Left to SketchUp a new tag has any colour, and cut faces take it over.
+  def self.material_tag_rgb(name)
+    return unless name.start_with?('m_') && defined?(IFC_BIM_FOLDERS)
+
+    tags = IFC_BIM_FOLDERS.flat_map { |f| f['tags'] }.select { |t| t['name'].to_s.start_with?('m_') }
+    (tags.find { |t| t['name'] == name } || tags.find { |t| t['name'][/\A[^#]+/] == name[/\A[^#]+/] })&.fetch('rgb', nil)
   end
 
   def self.list_materials(model)

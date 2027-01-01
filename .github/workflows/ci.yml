@@ -86,6 +86,7 @@ jobs:
           ruby tests/test_toolbar.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tests/test_joint_checks.rb
+          ruby tests/test_material_tags.rb
           ruby tests/test_opening_units.rb
           ruby tests/test_reload.rb
           ruby tests/test_sections.rb

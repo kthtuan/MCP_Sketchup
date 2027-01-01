@@ -112,6 +112,10 @@ module AISketchBridge
           problems << "#{p['id']}: needs height_mm (#{p['type'] == 'beam' ? 'depth of the beam from the top of the slab' : 'thickness of the slab'}). Ask the user, do not guess."
           return nil
         end
+        if %w[beam slab].include?(p['type']) && p['top_mm'].nil? && number?(p['base_mm']) && !p['base_mm'].zero?
+          problems << "#{p['id']}: a #{p['type']} hangs from its top. Give top_mm, its top above the floor of the storey (0 is level with the floor), and height_mm, not base_mm."
+          return nil
+        end
         bad ? nil : p
       end
 
