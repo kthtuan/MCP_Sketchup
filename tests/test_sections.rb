@@ -60,5 +60,10 @@ check('a turned crop keeps its size', (0..1).map { |i| (turned['max'][i] - turne
 check('a turned crop stands on axes 30 degrees round', (turned['across'][1] - 0.5).abs < 1e-9 && (turned['up'][0] + 0.5).abs < 1e-9, turned)
 check('turning needs a crop', raises? { B.section_crop(nil, [0, 0, 0], [1, 0, 0], [0, 1, 0], 30) })
 
+# A circle of 24 pieces whose ends miss each other by 0.05 mm, with slivers between them.
+spot = ->(i, off) { t = i * Math::PI / 12; [25 * Math.cos(t) + off, 25 * Math.sin(t), 1200.0] }
+ring = (0...24).flat_map { |i| [[spot.(i, 0.05), spot.(i + 1, 0.0)], [spot.(i + 1, 0.0), spot.(i + 1, 0.05)]] }
+whole = B.weld_segments(ring, 0.2)
+check('short pieces of a round cut close to one loop', whole.size == 24 && whole.flatten(1).tally.values.uniq == [2], whole.size)
 abort("#{$failed} failed") if $failed.positive?
 puts 'All section checks passed.'

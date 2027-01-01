@@ -77,6 +77,7 @@ module AISketchBridge
       'name' => '04 Architecture',
       'tags' => [
         { 'name' => 'A-WALL', 'rgb' => [200, 105, 45], 'ifc' => 'IfcWall' },
+        { 'name' => 'A-PLINTH', 'rgb' => [185, 85, 60], 'ifc' => 'IfcWall' },
         { 'name' => 'A-PARTITION', 'rgb' => [215, 150, 95], 'ifc' => 'IfcWall' },
         { 'name' => 'A-OPENING', 'rgb' => [240, 200, 60], 'ifc' => 'IfcOpeningElement' },
         { 'name' => 'A-WALL-CURTAIN', 'rgb' => [95, 180, 220], 'ifc' => 'IfcCurtainWall' },
@@ -92,7 +93,10 @@ module AISketchBridge
         { 'name' => 'A-FINISH-FLOOR', 'rgb' => [190, 180, 160], 'ifc' => 'IfcCovering' },
         { 'name' => 'A-FINISH-WALL', 'rgb' => [225, 195, 150], 'ifc' => 'IfcCovering' },
         { 'name' => 'A-FINISH-CEILING', 'rgb' => [235, 235, 235], 'ifc' => 'IfcCovering' },
-        { 'name' => 'A-FINISH-SKIRTING', 'rgb' => [170, 150, 130], 'ifc' => 'IfcCovering' }
+        { 'name' => 'A-FINISH-SKIRTING', 'rgb' => [170, 150, 130], 'ifc' => 'IfcCovering' },
+        { 'name' => 'A-FINISH-ROOF', 'rgb' => [165, 90, 75], 'ifc' => 'IfcCovering' },
+        { 'name' => 'A-MOULDING', 'rgb' => [210, 205, 190], 'ifc' => 'IfcCovering' },
+        { 'name' => 'A-PLANTER', 'rgb' => [120, 150, 100], 'ifc' => 'IfcFurnishingElement' }
       ]
     },
     {
@@ -112,9 +116,14 @@ module AISketchBridge
       'name' => '06 Structure',
       'tags' => [
         { 'name' => 'S-FOOTING', 'rgb' => [110, 110, 110], 'ifc' => 'IfcFooting' },
+        { 'name' => 'S-BLINDING', 'rgb' => [215, 205, 150], 'ifc' => 'IfcFooting' },
+        { 'name' => 'S-GROUND-BEAM', 'rgb' => [125, 115, 110], 'ifc' => 'IfcFooting' },
+        { 'name' => 'S-TANK', 'rgb' => [110, 155, 140], 'ifc' => 'IfcTank' },
+        { 'name' => 'S-PIT', 'rgb' => [110, 155, 140], 'ifc' => 'IfcSlab' },
         { 'name' => 'S-PILE', 'rgb' => [95, 95, 95], 'ifc' => 'IfcPile' },
         { 'name' => 'S-COLUMN', 'rgb' => [140, 140, 140], 'ifc' => 'IfcColumn' },
         { 'name' => 'S-BEAM', 'rgb' => [155, 155, 155], 'ifc' => 'IfcBeam' },
+        { 'name' => 'S-LINTEL', 'rgb' => [150, 150, 155], 'ifc' => 'IfcBeam' },
         { 'name' => 'S-SLAB', 'rgb' => [175, 175, 175], 'ifc' => 'IfcSlab' },
         { 'name' => 'S-WALL', 'rgb' => [125, 125, 135], 'ifc' => 'IfcWall' },
         { 'name' => 'S-STAIR', 'rgb' => [165, 135, 100], 'ifc' => 'IfcStair' },

@@ -14,7 +14,7 @@
 module AISketchBridge
   module Joints
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TOL_MM GAP_MAX_MM HANG_MM RAIL_FLOOR_MAX_MM MIN_FACING_AREA_MM2 MAX_ROWS POST_MIN_HEIGHT_MM POST_MAX_WIDTH_MM CELL_MM END_TOUCH_MM END_OPEN_MM END_REACH_MM END_SHORT_MM BAR_MIN_MM BAR_MAX_WIDTH_MM BAR_SLENDER WALL_TAG_RE WALL_NAME_RE GLASS_RE PANEL_FIELD_RE MOLDING_RE MOVING_RE KEYS RAILING_TAG_RE RAILING_NAME_RE POST_NAME_RE HANDRAIL_NAME_RE FILL_RE SKIP_TAG_RE GREEN_TAG_RE SKIP_NAME_RE].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TOL_MM GAP_MAX_MM HANG_MM RAIL_FLOOR_MAX_MM MIN_FACING_AREA_MM2 MAX_ROWS POST_MIN_HEIGHT_MM POST_MAX_WIDTH_MM CELL_MM END_TOUCH_MM END_OPEN_MM END_REACH_MM END_SHORT_MM BAR_MIN_MM BAR_MAX_WIDTH_MM BAR_SLENDER WALL_TAG_RE WALL_NAME_RE GLASS_RE PANEL_FIELD_RE MOLDING_RE MOVING_RE KEYS RAILING_TAG_RE RAILING_NAME_RE POST_NAME_RE HANDRAIL_NAME_RE FILL_RE SKIP_TAG_RE GREEN_TAG_RE SKIP_NAME_RE RISER_NAME_RE].each { |c| remove_const(c) if const_defined?(c, false) }
     TOL_MM = 5.0
     GAP_MAX_MM = 50.0
     HANG_MM = 300.0
@@ -47,6 +47,7 @@ module AISketchBridge
     POST_NAME_RE = /baluster|spindle|newel|con tiện|con tien|\bpost\b|trụ lan can|tru lan can/i
     HANDRAIL_NAME_RE = /handrail|hand rail|top rail|tay vịn|tay vin/i
     FILL_RE = /soil|đất|(?<![a-z])dat(?![a-z])|water|nước|(?<![a-z])nuoc(?![a-z])|m_earth|m_fill|m_sand|m_water/i
+    RISER_NAME_RE = /_Riser_\d/i
     SKIP_TAG_RE = /\A(A-DOOR|A-WINDOW|A-GLAZ|A-CURTWALL)|DECOR|ENTOURAGE|PLANT(?!ER)|VEG|TREE|PEOPLE|\bCARS?\b|ANNO/i
     GREEN_TAG_RE = /DECOR|ENTOURAGE|PLANT(?!ER)|VEG|TREE|PEOPLE|\bCARS?\b|ANNO/i
     SKIP_NAME_RE = /tree|plant(?!er)|palm|monstera|shrub|bush|grass|(?<![a-zà-ỹ])cây|person|people|\bcar\b|entourage/i
@@ -326,6 +327,9 @@ module AISketchBridge
     # stair or a sloped roof. Rays from the cut end along the bar measure what is left open.
     # Returns [[triangles of the end, outward direction, key], ...].
     def self.ends_of(s)
+      # The stone on a riser ends in the corner of a winder, where its square end leaves a wedge by design.
+      return [] if s[:own_name].to_s =~ RISER_NAME_RE
+
       if (axis = bar_axis(s))
         return [axis, mul(axis, -1.0)].filter_map do |dir|
           tris = s[:faces].select { |f| dot(f[:n], dir) > 0.2 && !flank?(s, f, dir) }.flat_map { |f| f[:tris] }

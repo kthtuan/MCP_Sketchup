@@ -150,6 +150,7 @@ export const KNOWN_TOOLS = [
   'create_section',
   'update_section',
   'create_scene_set',
+  'create_build_scenes',
   'create_key_board',
   'place_entourage',
   'run_ruby',
@@ -1075,7 +1076,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_walls',
-      description: 'Build all walls, columns, beams and slabs of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Beams and slabs go in the same list and hang from the floor they carry: a slab of storey 2 has its top at base_mm of storey 2 (top_mm shifts it, e.g. -50 under a screed), height_mm is its thickness, points_mm and holes_mm give an outline that is not a rectangle and stair holes; a beam has its box in plan and height_mm = its depth from the top of the slab, as written 200x400 on drawings. A roof slab needs a storey of its own. With a beam or slab in the list the parts are made to meet (fit): columns run up to the slab, beams stop at columns and deeper beams, walls are cut at columns and end under the beam or slab above, unless they have height_mm or top_points_mm. fit: true does the same for walls and columns alone. Give all parts of a house in one call, or parts drawn before are not taken into account. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built. Storeys, kinds and materials are grouped and tagged by themselves (LVL-xx, A-WALL or S-*, m_brick or m_concrete); leave the frame without colours, they come with create_finishes.',
+      description: 'Build all walls, columns, beams and slabs of a house in one call, openings cut in, storeys stacked, straight from the parts that read_drawing mode recognize returns or that plan_project keeps (up to 400 parts, one question to the user, one Undo). Pass the parts as they are: walls and columns with x_from, x_to, y_from, y_to in mm; doors, windows and openings with in = the id of their wall. storeys gives for each storey base_mm (where its walls start, the finished floor) and top_mm (underside of the slab or beam above). An opening takes its own base_mm and height_mm, counted from the floor of its storey, else defaults; arch_rise_mm gives it an arched head (half its width = half round, height_mm is to the crown) and round: true makes a circle. A wall may have its own base_mm, height_mm, or top_points_mm [[distance from its left or front end, height], ...] for a stepped or sloped top. Beams and slabs go in the same list and hang from the floor they carry: a slab of storey 2 has its top at base_mm of storey 2 (top_mm shifts it, e.g. -50 under a screed), height_mm is its thickness, points_mm and holes_mm give an outline that is not a rectangle and stair holes; a beam has its box in plan and height_mm = its depth from the top of the slab, as written 200x400 on drawings. A roof slab needs a storey of its own. With a beam or slab in the list the parts are made to meet (fit): columns run through, beams stop at columns and deeper beams, every slab is divided into the fields between the beams and lies level with them, walls are cut at columns and end under the beam or slab above, unless they have height_mm or top_points_mm. slab_joint over_beams keeps a slab whole on top of its beams. The foundation has types of its own: footing and ground_beam (top_mm and height_mm), plinth (bricks on a ground beam: base_mm and height_mm); put them in a storey of their own, such as name MONG with the base_mm of the ground floor, levels counted from there, negative below. blinding lays lean concrete under all of them: thick_mm, edge_mm past the edges, plot_mm [x_from, y_from, x_to, y_to] where it must stop. lintels lays a concrete lintel over every straight opening, as a part of its own set into the wall: height_mm, bearing_mm on each side; edit_openings moves it with the opening. Sizes of the foundation and of lintels come from the structural drawing or the user, never from you. fit: true does the same for walls and columns alone. Give all parts of a house in one call, or parts drawn before are not taken into account. Heights are not in a floor plan: get them from the user or a section before calling. Everything is checked first; if a part does not fit, nothing is drawn and every problem is listed. Returns the measured box of each part (built) for plan_project, and keeps the plan in the model so check_model and read_project can compare the walls with it later. Other types are listed in not_built. Storeys, kinds and materials are grouped and tagged by themselves (LVL-xx, A-WALL, A-PLINTH or S-*, m_brick or m_concrete); leave the frame without colours, they come with create_finishes.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -1144,6 +1145,19 @@ export function buildCatalog() {
           beam_material: matSchema,
           slab_material: matSchema,
           fit: { type: 'boolean' },
+          slab_joint: { type: 'string', enum: ['between_beams', 'over_beams'] },
+          blinding: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['thick_mm', 'edge_mm'],
+            properties: { thick_mm: { type: 'number', minimum: 20, maximum: 500 }, edge_mm: { type: 'number', minimum: 0, maximum: 1000 }, plot_mm: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number' } } },
+          },
+          lintels: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['height_mm', 'bearing_mm'],
+            properties: { height_mm: { type: 'number', minimum: 50, maximum: 1000 }, bearing_mm: { type: 'number', minimum: 0, maximum: 1000 } },
+          },
         },
       },
       annotations: wr,
@@ -1411,6 +1425,17 @@ export function buildCatalog() {
           cut_line_mm: { type: 'number', minimum: 0, maximum: 2 },
           fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] },
         },
+      },
+      annotations: wr,
+    },
+    {
+      name: 'create_build_scenes',
+      description: 'Make the scenes that take a house apart the way it is built, from the tags of its groups. TC scenes follow the building site, each with everything before it: blinding, footings, ground beams, tank and pits, plinth, the frame storey by storey, walls with lintels, stairs, roof, floors, other finishes, doors, railings, the rest. BP scenes show one sort of part: foundation, columns and beams, slabs, walls, stairs, roof, finishes, doors. All have one camera. steps false or parts false leaves one of the two out. colors (default true) paints the structure in one colour per sort of part, on the groups, so the sorts tell apart; call again with colors, steps and parts false before making perspectives, it takes only these colours off. Every group of a sort needs the tag of its sort (S-FOOTING, S-TANK, S-PIT, A-STAIR, A-RAILING, A-FINISH-ROOF ...) inside its storey group (LVL-xx); a group without a tag but with such a name gets the tag. never_hidden lists the groups no tag switches: tag them and call again. Call it again after parts were added: the scenes it made before are replaced, others stay. Show the user the steps.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model_token'],
+        properties: { model_token: { type: 'string' }, steps: { type: 'boolean' }, parts: { type: 'boolean' }, colors: { type: 'boolean' } },
       },
       annotations: wr,
     },
@@ -2046,7 +2071,7 @@ export async function callLocalTool(tool, args) {
     );
   }
 
-  const seconds = tool === 'create_section' || tool === 'create_scene_set' || tool === 'update_section' || tool === 'run_ruby' || tool === 'edit_plan2d' || tool === 'read_drawing' ? 120 : tool === 'save_project' || tool === 'place_doors' || tool === 'place_objects' || tool === 'annotate_plans' ? 90 : tool === 'read_project' || tool === 'read_plan2d' ? 30 : tool === 'crop_image' || tool === 'cover_doors' || tool === 'find_objects' ? 60 : edit ? 45 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
+  const seconds = tool === 'create_section' || tool === 'create_scene_set' || tool === 'create_build_scenes' || tool === 'update_section' || tool === 'run_ruby' || tool === 'edit_plan2d' || tool === 'read_drawing' ? 120 : tool === 'save_project' || tool === 'place_doors' || tool === 'place_objects' || tool === 'annotate_plans' ? 90 : tool === 'read_project' || tool === 'read_plan2d' ? 30 : tool === 'crop_image' || tool === 'cover_doors' || tool === 'find_objects' ? 60 : edit ? 45 : tool === 'check_clashes' || tool === 'check_model' ? 40 : tool === 'capture_view' && 'views' in args ? 60 : tool === 'capture_view' || tool === 'inspect_entities' ? 15 : 8;
   const payload = { tool };
 
   if (readOnly) {
@@ -2110,7 +2135,7 @@ export async function callLocalTool(tool, args) {
       payload.profiles = args.profiles;
     } else if (tool === 'create_walls') {
       requireCond(Array.isArray(args.parts) && args.parts.length >= 1 && args.parts.length <= 400 && Array.isArray(args.storeys), 'Provide model_token, parts (1 to 400) and storeys.');
-      for (const k of ['parts', 'storeys', 'defaults', 'origin_mm', 'wall_tag', 'column_tag', 'beam_tag', 'slab_tag', 'wall_material', 'column_material', 'beam_material', 'slab_material', 'fit']) if (k in args) payload[k] = args[k];
+      for (const k of ['parts', 'storeys', 'defaults', 'origin_mm', 'wall_tag', 'column_tag', 'beam_tag', 'slab_tag', 'wall_material', 'column_material', 'beam_material', 'slab_material', 'fit', 'slab_joint', 'blinding', 'lintels']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_finishes') {
       requireCond([args.rooms, args.faces].some((l) => Array.isArray(l) && l.length > 0), 'Provide model_token and rooms or faces.');
       for (const k of ['house', 'rooms', 'faces']) if (k in args) payload[k] = args[k];
@@ -2186,6 +2211,8 @@ export async function callLocalTool(tool, args) {
       for (const k of ['house', 'objects']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_scene_set') {
       for (const k of ['house', 'storeys', 'elevations', 'views', 'roof', 'hide_tags_2d', 'hide_tags_3d', 'sections', 'cut_height_mm', 'scale', 'cut_line_mm', 'fill']) if (k in args) payload[k] = args[k];
+    } else if (tool === 'create_build_scenes') {
+      for (const k of ['steps', 'parts', 'colors']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_section') {
       requireCond(typeof args.name === 'string' && ['plan', 'section'].includes(args.kind), 'Provide model_token, name and kind (plan or section).');
       for (const k of ['name', 'kind', 'elevation_mm', 'cut_height_mm', 'line_mm', 'look', 'hide_tags', 'faces', 'fill', 'crop_mm', 'scale', 'cut_line_mm', 'rotate_deg', 'scene', 'extra_scenes']) if (k in args) payload[k] = args[k];

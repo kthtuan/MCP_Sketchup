@@ -33,6 +33,7 @@ Sketchup.require('ai_sketch_bridge/clashes')
 Sketchup.require('ai_sketch_bridge/hatch')
 Sketchup.require('ai_sketch_bridge/sections')
 Sketchup.require('ai_sketch_bridge/scene_set')
+Sketchup.require('ai_sketch_bridge/build_steps')
 Sketchup.require('ai_sketch_bridge/surface_patterns')
 Sketchup.require('ai_sketch_bridge/object_library')
 Sketchup.require('ai_sketch_bridge/plan_notes')
@@ -91,6 +92,7 @@ module AISketchBridge
     File.expand_path('hatch.rb', EXTENSION_ROOT),
     File.expand_path('sections.rb', EXTENSION_ROOT),
     File.expand_path('scene_set.rb', EXTENSION_ROOT),
+    File.expand_path('build_steps.rb', EXTENSION_ROOT),
     File.expand_path('object_library.rb', EXTENSION_ROOT),
     File.expand_path('plan_notes.rb', EXTENSION_ROOT),
     File.expand_path('surface_patterns.rb', EXTENSION_ROOT),
@@ -111,7 +113,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.29.0'
+    '1.30.0'
   end
 
   def self.protocol_version
@@ -125,7 +127,7 @@ module AISketchBridge
       create_boxes create_extrusions create_walls create_finishes hide_seams edit_openings fit_to_part place_doors create_mesh create_curves follow_me boolean_solid
       apply_materials group_entities transform_entities clone_entities
       delete_entities place_component setup_tags
-      create_section update_section create_scene_set create_key_board
+      create_section update_section create_scene_set create_build_scenes create_key_board
       place_entourage run_ruby extrude_svg
       save_project read_project crop_image cover_doors read_plan2d edit_plan2d find_objects place_objects annotate_plans
     ]
@@ -648,6 +650,8 @@ module AISketchBridge
       create_section(model, request)
     when 'create_scene_set'
       create_scene_set(model, request)
+    when 'create_build_scenes'
+      create_build_scenes(model, request)
     when 'find_objects'
       find_objects(model, request)
     when 'annotate_plans'
@@ -885,6 +889,12 @@ module AISketchBridge
     menu.add_item('Hide Seam Lines') do
       done = draw_seams(Sketchup.active_model)
       Sketchup.status_text = "AI Sketch Bridge: #{done['hidden_lines']} seam lines hidden (tag #{SEAM_TAG})."
+    rescue StandardError => e
+      UI.messagebox(e.message)
+    end
+    menu.add_item('Build Step Colors') do
+      on, count = toggle_build_colors(Sketchup.active_model)
+      Sketchup.status_text = "AI Sketch Bridge: colours of #{count} groups #{on ? 'on' : 'off'}."
     rescue StandardError => e
       UI.messagebox(e.message)
     end

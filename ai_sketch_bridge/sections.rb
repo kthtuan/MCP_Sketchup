@@ -1,6 +1,6 @@
 module AISketchBridge
   # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-  %i[SECTION_DICT SECTION_TAG_PREFIX SECTION_FACE_OFFSET_MM KEY_PREFIXES KEY_SEPARATOR CUT_STYLE CUT_LINE_MM CUT_LINE_DEPTH_MM SectionWatcher].each { |c| remove_const(c) if const_defined?(c, false) }
+  %i[SECTION_DICT SECTION_TAG_PREFIX SECTION_FACE_OFFSET_MM KEY_PREFIXES KEY_SEPARATOR CUT_STYLE WELD_MM CUT_LINE_MM CUT_LINE_DEPTH_MM SectionWatcher].each { |c| remove_const(c) if const_defined?(c, false) }
   # Drawings for LayOut: model checks, section planes with scenes, cut faces that carry the
   # material of each m_* tag, and a KEY board of the material tags in use.
   SECTION_DICT = 'ai_sketch_bridge'
@@ -572,7 +572,33 @@ module AISketchBridge
   # The cut faces of one part, left in the given entities. A face is kept when most of its area,
   # judged by its largest triangles, lies inside the part.
   def self.add_part_cut(entities, part, origin, normal)
-    cut_segments(part, origin, normal).each { |a, b| entities.add_line(a, b) }
+    segs = cut_segments(part, origin, normal)
+    count = draw_part_cut(entities, part, segs)
+    return count unless count.zero? && segs.any?
+
+    # A round bar of many faces is cut into pieces too short for SketchUp, and the outline stays open. Ends close together become one.
+    draw_part_cut(entities, part, weld_segments(segs.map { |s| s.map(&:to_a) }, WELD_MM / 25.4).map { |s| s.map { |p| Geom::Point3d.new(*p) } })
+  end
+
+  # Segments [[point, point], ...] whose ends nearer than tol share one point; those that shrink to a point are left out.
+  def self.weld_segments(segs, tol)
+    near = [-1, 0, 1].product([-1, 0, 1], [-1, 0, 1])
+    cells = Hash.new { |h, k| h[k] = [] }
+    one = lambda do |p|
+      cell = p.map { |v| (v / tol).floor }
+      near.each do |d|
+        key = cell.zip(d).map(&:sum)
+        hit = cells.key?(key) && cells[key].find { |q| Math.sqrt(p.zip(q).sum { |a, b| (a - b)**2 }) <= tol }
+        return hit if hit
+      end
+      cells[cell] << p
+      p
+    end
+    segs.map { |s| s.map { |p| one.call(p) } }.reject { |a, b| a.equal?(b) }.uniq { |s| s.sort }
+  end
+
+  def self.draw_part_cut(entities, part, segs)
+    segs.each { |a, b| entities.add_line(a, b) }
     entities.grep(Sketchup::Edge).each { |e| e.find_faces if e.valid? }
     entities.grep(Sketchup::Face).each do |f|
       mesh = f.mesh(0)
@@ -754,6 +780,7 @@ module AISketchBridge
     page
   end
 
+  WELD_MM = 0.2
   CUT_STYLE = 'Section Hatch'
 
   # Hatches need a style that shows textures, without SketchUp's flat section fill over them and,

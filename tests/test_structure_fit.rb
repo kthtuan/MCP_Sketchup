@@ -1,6 +1,8 @@
 # Columns, beams, slabs and walls that meet without overlapping, without SketchUp: ruby tests/test_structure_fit.rb
+require_relative '../ai_sketch_bridge/curves'
 require_relative '../ai_sketch_bridge/wall_openings'
 require_relative '../ai_sketch_bridge/structure_fit'
+require_relative '../ai_sketch_bridge/finishes'
 require_relative '../ai_sketch_bridge/create_walls'
 P = AISketchBridge::WallPlan
 W = AISketchBridge::WallOpenings
@@ -103,6 +105,64 @@ check('unless fit is asked for') { bodies([COLUMNS[2], part('W1', 'wall', 0, 600
 check('fit: false leaves everything uncut') { bodies(house, fit: false).size == 9 }
 narrow = plan([SLAB, part('C1', 'column', 1000, 1200, 0, 100), part('W1', 'wall', 0, 6000, 0, 200)])
 check('a column that fills only part of the wall is reported', narrow[:notes]) { narrow[:notes].any? { |n| n.include?('C1') } && narrow[:split].empty? }
+
+# As it is built: slabs divided by the beams, columns through, a foundation under the ground.
+up = plan(house, panels: true)
+u = up[:bodies].to_h { |x| [x[:id], x] }
+tops = up[:bodies].reject { |x| x[:type] == 'wall' }.map { |x| (x[:origin][2] + x[:depth]).round }.uniq
+check('beam, slab and column end level with the floor', tops) { tops == [3600] }
+check('one panel for every field', up[:split]) { up[:split]['S2'] == ['S2', 'S2.2'] && u['S2'][:origin][0, 2] == [0, 200] && u['S2.2'][:origin][0, 2] == [1200, 200] }
+check('a beam keeps its whole depth') { u['B1'][:origin][2] == 3200 && u['B1'][:depth] == 400 }
+check('walls end as before') { u['W1'][:outer].map(&:last).max == 3200 && u['W2'][:outer].map(&:last).max == 3480 }
+check('nothing overlaps in panels', clashes(up[:bodies])) { clashes(up[:bodies]).zero? && up[:notes].empty? }
+hole = plan([SLAB.merge('holes_mm' => [[[1000, 1000], [3000, 1000], [3000, 3000], [1000, 3000]]]), part('B1', 'beam', 0, 6000, 900, 1000, UP.merge('height_mm' => 300)), part('B2', 'beam', 0, 6000, 0, 180, UP.merge('height_mm' => 300))], panels: true)
+check('a panel keeps the stair hole', hole[:split]) { hole[:split]['S2'].size == 2 && hole[:bodies].any? { |x| x[:type] == 'slab' && x[:outer].size == 8 && x[:holes].empty? } && clashes(hole[:bodies]).zero? }
+strip = plan([SLAB, part('B1', 'beam', 0, 6000, 30, 230, UP.merge('height_mm' => 300))], panels: true)
+check('a strip beside a beam is left out and told', strip[:notes]) { strip[:notes].any? { |n| n.include?('narrower than 50 mm') } && strip[:bodies].size == 2 }
+slant = plan([SLAB.merge('points_mm' => [[0, 0], [6000, 0], [6000, 4000], [1000, 4000]]), BEAM], panels: true)
+check('a slab with a slanted edge stays whole on its beams', slant[:notes]) { slant[:notes].any? { |n| n.include?('one piece') } && slant[:bodies].map { |x| x[:origin][2] }.sort == [3200, 3480] }
+
+under = { 'storey' => 1 }
+base = [part('F1', 'footing', -400, 600, -400, 600, under.merge('top_mm' => -900, 'height_mm' => 400)), part('F2', 'footing', 5400, 6400, -400, 600, under.merge('top_mm' => -900, 'height_mm' => 400)),
+        part('G1', 'ground_beam', 0, 6000, 0, 200, under.merge('top_mm' => -700, 'height_mm' => 400)), part('P1', 'plinth', 0, 6000, 0, 200, under.merge('base_mm' => -700, 'height_mm' => 400)),
+        part('B0', 'beam', 0, 6000, 0, 200, under.merge('height_mm' => 300)), part('S1', 'slab', 0, 6000, 0, 4000, under.merge('height_mm' => 100)), *COLUMNS.first(2)]
+all = plan(base + [SLAB, BEAM], panels: true, blinding: { 'thick_mm' => 100, 'edge_mm' => 100 })
+g = all[:bodies].to_h { |x| [x[:id], [x[:type], x[:origin][2].round, x[:depth].round]] }
+check('columns stand on their footings, the neck for itself', g) { g['C1'] == ['column', 0, 3600] && g['C1.2'] == ['column', -900, 900] }
+check('the ground beam stops at footing and neck') { all[:bodies].select { |x| x[:type] == 'ground_beam' }.map { |x| [x[:origin][0], x[:outer].map(&:first).max] } == [[600, 4800]] }
+# The same foundation as a storey of its own, which the scenes of the building steps want.
+deep = base.map { |x| %w[footing ground_beam plinth].include?(x['type']) ? x.merge('storey' => 9) : x }
+own = AISketchBridge::WallPlan.read(deep + [SLAB, BEAM], STOREYS + [{ 'storey' => 9, 'name' => 'MONG', 'base_mm' => 0, 'top_mm' => 300 }], nil, [0, 0], panels: true)[:bodies]
+check('a foundation with a storey of its own holds the necks', own.map { |x| [x[:id], x[:level]] }) do
+  o = own.to_h { |x| [x[:id], [x[:level], x[:origin][2].round, x[:depth].round]] }
+  o['C1'] == ['LVL-01', 0, 3600] && o['C1.2'] == ['MONG', -900, 900] && own.find { |x| x[:id] == 'P1' }[:origin][0] == 200 && clashes(own).zero?
+end
+bare = AISketchBridge::WallPlan.read(deep.reject { |x| %w[S1 B0].include?(x['id']) } + [SLAB, BEAM], STOREYS + [{ 'storey' => 9, 'name' => 'MONG', 'base_mm' => 0, 'top_mm' => 300 }], nil, [0, 0], panels: true)[:bodies]
+check('without a slab on the ground the neck ends at the floor') { bare.find { |x| x[:id] == 'C1.2' }.then { |x| x[:level] == 'MONG' && x[:depth] == 900 } }
+low = plan([SLAB.merge('top_mm' => -50), BEAM.merge('top_mm' => -50), *COLUMNS.first(2), COLUMNS[0].merge('id' => 'C9', 'storey' => 2)], panels: true)[:bodies].to_h { |x| [x[:id], [x[:origin][2], x[:origin][2] + x[:depth]]] }
+check('a column stands on the one under it, below the finish', low) { low['C1'][1] == 3550 && low['C9'][0] == 3550 }
+check('bricks stand between the necks') { g['P1'] == ['plinth', -700, 200] && all[:bodies].find { |x| x[:id] == 'P1' }[:origin][0] == 200 }
+layers = all[:bodies].select { |x| x[:type] == 'blinding' }.map { |x| [x[:origin].map(&:round), x[:depth]] }
+check('blinding under both, at two levels', layers) { layers == [[[-500, -500, -1400], 100], [[5300, -500, -1400], 100], [[600, -100, -1200], 100]] }
+check('nothing overlaps in the ground') { clashes(all[:bodies]).zero? }
+plot = plan(base, panels: true, blinding: { 'thick_mm' => 100, 'edge_mm' => 100, 'plot_mm' => [-400, -400, 9000, 9000] })[:bodies].find { |x| x[:type] == 'blinding' }
+check('blinding stays on the plot') { plot[:origin][0, 2] == [-400, -400] }
+refused('a footing without a level is asked about', /F1: needs top_mm.*do not guess/) { plan([part('F1', 'footing', 0, 1000, 0, 1000, 'height_mm' => 400)]) }
+refused('blinding needs its sizes', /thick_mm/) { plan(base, blinding: { 'thick_mm' => 100 }) }
+
+beam = plan([SLAB, BEAM, part('W1', 'wall', 0, 6000, 0, 200), part('D1', 'door', 500, 1400, 0, 200, 'in' => 'W1'), part('N1', 'window', 1700, 2900, 0, 200, 'in' => 'W1', 'height_mm' => 1300),
+             part('N2', 'window', 4000, 5000, 0, 200, 'in' => 'W1', 'height_mm' => 2250), part('N3', 'window', 5100, 5900, 0, 200, 'in' => 'W1', 'height_mm' => 1200, 'arch_rise_mm' => 400)], panels: true, lintels: { 'height_mm' => 150, 'bearing_mm' => 200 })
+w = beam[:bodies].find { |x| x[:id] == 'W1' }
+lt = beam[:bodies].select { |x| x[:type] == 'lintel' }.map { |x| [x[:origin].map(&:round), x[:outer].map(&:first).max.round, x[:depth].round] }
+check('lintels lie on the wall at both sides, and share a pier', lt) { lt == [[[300, 0, 2200], 1245, 150], [[1555, 0, 2200], 1545, 150]] }
+check('a window that ends at the beam has none, nor has an arch') { lt.size == 2 }
+check('no lintel overlaps the wall') { clashes(beam[:bodies]).zero? }
+read = W.read(w[:outer], w[:holes].map { |h| h.flat_map { |p| [p[0, 2]] } })
+rows = W.rows(read[:openings])
+check('the openings keep their own sizes', rows) { rows[0].values_at('from_mm', 'to_mm', 'sill_mm', 'head_mm') == [500, 1400, 0, 2200] && rows[0]['lintel_mm'] == [200, 145, 150] && rows[1].values_at('from_mm', 'to_mm', 'sill_mm', 'head_mm') == [1700, 2900, 900, 2200] }
+moved = W.change(read, [{ 'id' => 'o2', 'to_mm' => 2700, 'head_mm' => 2000 }])
+check('a changed opening takes its lintel along') { W.lintels(moved, 0.0)[1].map(&:round) == [1555, 2900, 2000, 2150] }
+check('an arch in its place has none') { W.change(read, [{ 'id' => 'o1', 'arch_rise_mm' => 300 }])[0][:lintel].nil? }
 
 refused('a beam without a depth is asked about', /B1: needs height_mm.*do not guess/) { plan([BEAM.reject { |k, _| k == 'height_mm' }]) }
 refused('a beam no deeper than its slab', /B1: only/) { plan([SLAB, BEAM.merge('height_mm' => 120)]) }

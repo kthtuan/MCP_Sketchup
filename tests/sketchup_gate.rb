@@ -27,7 +27,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials surface_patterns scene curves geometry extrusions wall_openings structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes views hatch sections scene_set company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials surface_patterns scene curves geometry extrusions wall_openings structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes views hatch sections scene_set build_steps company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -165,7 +165,7 @@ module AISketchBridgeGate
         { 'id' => 'Gate_FD1', 'type' => 'door', 'storey' => 1, 'x_from' => 3500, 'x_to' => 4400, 'y_from' => 0, 'y_to' => 200, 'in' => 'Gate_FW1', 'height_mm' => 2200 }
       ]))
       check.call('structure: closed solids of the right size', frame['not_solid'].empty? && frame['off_size'].empty?, frame.slice('not_solid', 'off_size'))
-      check.call('structure: cut at the columns', frame['split'] == { 'Gate_B1' => %w[Gate_B1 Gate_B1.2], 'Gate_FW1' => %w[Gate_FW1 Gate_FW1.2] } && frame['to_look_at'].empty?, frame.slice('split', 'to_look_at'))
+      check.call('structure: cut at the columns', frame['split'] == { 'Gate_B1' => %w[Gate_B1 Gate_B1.2], 'Gate_FW1' => %w[Gate_FW1 Gate_FW1.2], 'Gate_S2' => %w[Gate_S2 Gate_S2.2] } && frame['to_look_at'].empty?, frame.slice('split', 'to_look_at'))
       plan = AISketchBridge::PlanCheck.check(model)
       check.call('structure: matches its plan', plan['fail_count'].zero? && plan['missing_count'].zero? && !plan['openings_not_read'], plan)
 
@@ -347,6 +347,54 @@ module AISketchBridgeGate
       copies = p2.copies_of(level.parent.entities, 1)
       check.call('2D plan: copies follow when the storey gets another height', copies.map { |g| ((g.bounds.min.z - level.bounds.min.z) * 25.4).round }.sort == [3320, 6640, 9960], copies.size)
       copies.each(&:erase!)
+
+      # 9b. A small house with its foundation, lintels and the scenes of the building site.
+      box = ->(id, type, x0, x1, y0, y1, more) { { 'id' => id, 'type' => type, 'x_from' => x0, 'x_to' => x1, 'y_from' => y0, 'y_to' => y1 }.merge(more) }
+      low = { 'storey' => 9 }
+      posts = [[0, 0], [4800, 0], [0, 3800], [4800, 3800]].each_with_index
+      site = posts.flat_map do |(x, y), i|
+        [box.call("Gate_F#{i + 1}", 'footing', x - 300, x + 500, y - 300, y + 500, low.merge('top_mm' => -900, 'height_mm' => 300)), box.call("Gate_BC#{i + 1}", 'column', x, x + 200, y, y + 200, 'storey' => 1)]
+      end
+      { 'X1' => [0, 5000, 0, 200], 'X2' => [0, 5000, 3800, 4000], 'Y1' => [0, 200, 0, 4000], 'Y2' => [4800, 5000, 0, 4000] }.each do |id, at|
+        site << box.call("Gate_G#{id}", 'ground_beam', *at, low.merge('top_mm' => -600, 'height_mm' => 300)) << box.call("Gate_B#{id}", 'beam', *at, 'storey' => 2, 'height_mm' => 350)
+      end
+      site << box.call('Gate_P1', 'plinth', 0, 5000, 0, 200, low.merge('base_mm' => -600, 'height_mm' => 450)) << box.call('Gate_S1', 'slab', 0, 5000, 0, 4000, 'storey' => 1, 'top_mm' => -50, 'height_mm' => 100) <<
+        box.call('Gate_S2', 'slab', 0, 5000, 0, 4000, 'storey' => 2, 'height_mm' => 100) << box.call('Gate_BW1', 'wall', 0, 5000, 0, 200, 'storey' => 1) << box.call('Gate_BD1', 'door', 1500, 2400, 0, 200, 'in' => 'Gate_BW1', 'storey' => 1, 'height_mm' => 2200)
+      raised = b.create_walls(model, t.merge('parent_path' => ['Gate_Site'], 'origin_mm' => [80_000, 0], 'parts' => site, 'blinding' => { 'thick_mm' => 100, 'edge_mm' => 100 }, 'lintels' => { 'height_mm' => 100, 'bearing_mm' => 200 },
+                                             'storeys' => [{ 'storey' => 9, 'name' => 'MONG', 'base_mm' => 0, 'top_mm' => 300 }, { 'storey' => 1, 'base_mm' => 0, 'top_mm' => 3000 }, { 'storey' => 2, 'base_mm' => 3100, 'top_mm' => 6000 }]))
+      check.call('site: closed solids where they were given', raised['not_solid'].empty? && raised['off_size'].empty?, raised.slice('not_solid', 'off_size', 'to_look_at', 'others'))
+      check.call('site: blinding, footings, ground beams, bricks and a lintel', raised['others'].slice('footing', 'ground_beam', 'lintel') == { 'footing' => 4, 'ground_beam' => 4, 'lintel' => 1 } && raised['others']['blinding'].to_i.positive?, raised['others'])
+      top = raised['built'].select { |r| r['id'] =~ /\AGate_(S2|BX1|BC1)\z/ }.map { |r| r['z_to'] }.uniq
+      check.call('site: slab, beam and column level', top == [3100], top)
+      lintel = -> { b.collect_instances_with_tr(model.entities).find { |e, _| e.name == 'LT_Gate_BW1' }&.then { |e, tr| b.world_bounds_mm(e, tr).values_at('min', 'max').flatten.map(&:round) } }
+      was = lintel.call
+      wall_id = b.collect_instances_with_tr(model.entities).find { |e, _| e.name == 'Gate_BW1' }[0].persistent_id.to_s
+      rows = b.inspect_entities(model, { 'target_ids' => [wall_id] }).then { |r| r.values.grep(Array).flatten.find { |x| x.is_a?(Hash) && x['wall'] }.dig('wall', 'openings') }
+      b.edit_openings(model, t.merge('wall_id' => wall_id, 'changes' => [{ 'id' => rows[0]['id'], 'to_mm' => rows[0]['to_mm'] + 300 }]))
+      check.call('site: the lintel follows a wider door', was && lintel.call && lintel.call[3] - was[3] == 300 && lintel.call[0] == was[0], [was, lintel.call, rows])
+      plan = AISketchBridge::PlanCheck.check(model)
+      check.call('site: the lintel is no wall out of place', plan['missing_count'].zero?, plan)
+
+      bare = group.call('Gate_Site').entities.grep(Sketchup::Group).find { |x| x.name == 'LVL-01' }.entities.add_group
+      bare.entities.add_face([0, 0, 0], [500.mm, 0, 0], [500.mm, 500.mm, 0], [0, 500.mm, 0]).pushpull(-300.mm)
+      bare.transform!(Geom::Transformation.translation([82_000.mm, 2000.mm, 0]))
+      bare.name = 'A-STAIR'
+      before = model.pages.map(&:name)
+      film = b.create_build_scenes(model, t)
+      check.call('steps: scenes in the order of the site', film['scenes'].first(5).map { |n| n[6..] } == ['Bê tông lót', 'Móng', 'Dầm móng', 'Xây chân tường', 'Cổ cột'] && film['scenes'].all? { |n| model.pages[n] } && (before - model.pages.map(&:name)).empty?, film)
+      check.call('steps: a group named like a tag gets it', film['tagged_by_name'] == { 'A-STAIR' => 1 } && bare.layer.name == 'A-STAIR', film['tagged_by_name'])
+      off = ->(name) { model.pages[name].layers.map(&:name) }
+      feet = film['scenes'][1]
+      last = film['scenes'].grep(/\ATC/).last
+      check.call('steps: only what stands there by then', (%w[S-GROUND-BEAM S-COLUMN A-WALL LVL-01] - off.call(feet)).empty? && (off.call(feet) & %w[S-FOOTING S-BLINDING LVL-MONG]).empty? && (off.call(last) & %w[S-COLUMN A-WALL LVL-01 LVL-MONG S-FOOTING]).empty?, [off.call(feet), off.call(last)])
+      kind = ->(name) { found = nil; b.collect_instances_with_tr(model.entities).each { |e, _| found ||= e if e.name == name && e.get_attribute('AISketchBridge', 'build_color') }; found }
+      check.call('steps: one colour for a sort of part', kind.call('S-COLUMN')&.material&.name == 'TC S-COLUMN' && kind.call('S-SLAB')&.material&.name == 'TC S-SLAB', film['painted_groups'])
+      twice = b.create_build_scenes(model, t)
+      check.call('steps: replaced the second time', twice['scenes'] == film['scenes'] && twice['replaced'] == film['scenes'].size && model.pages.size == before.size + film['scenes'].size, twice)
+      b.create_build_scenes(model, t.merge('steps' => false, 'parts' => false, 'colors' => false))
+      left = b.collect_instances_with_tr(model.entities).count { |e, _| e.material&.name.to_s.start_with?('TC ') }
+      check.call('steps: the colours come off again', left.zero? && model.pages[last], left)
+      bare.erase!
 
       # 10. No sample runs into another.
       cl = b.check_clashes(model, t)
