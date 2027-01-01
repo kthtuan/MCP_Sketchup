@@ -6,7 +6,7 @@ module AISketchBridge
     %i[BELOW FRAME LATER PARTS COLORS KIND AROUND MARK].each { |c| remove_const(c) if const_defined?(c, false) }
     BELOW = [['Bê tông lót', %w[S-PILE S-BLINDING]], ['Móng', %w[S-FOOTING]], ['Dầm móng', %w[S-GROUND-BEAM]], ['Bể tự hoại, hố ga, hố thang', %w[S-TANK S-PIT]], ['Xây chân tường', %w[A-PLINTH]]].freeze
     FRAME = %w[S-COLUMN S-WALL S-BEAM S-SLAB S-STAIR S-PLATE S-REBAR].freeze
-    LATER = [['Xây tường, lanh tô', %w[A-WALL A-PARTITION S-LINTEL A-PARAPET]], ['Cầu thang', %w[A-STAIR A-RAMP]], ['Mái', %w[A-ROOF A-CHIMNEY]],
+    LATER = [['Cầu thang', %w[A-STAIR A-RAMP]], ['Xây tường, lanh tô', %w[A-WALL A-PARTITION S-LINTEL A-PARAPET]], ['Mái', %w[A-ROOF A-CHIMNEY]],
              ['Lát sàn', %w[A-FINISH-FLOOR A-FINISH-SKIRTING]], ['Hoàn thiện tường, trần, mái', %w[A-FINISH-WALL A-FINISH-CEILING A-FINISH-ROOF I-MOLDING A-MOULDING]],
              ['Cửa', %w[A-OPENING A-DOOR A-WINDOW A-WALL-CURTAIN A-SHADING]], ['Lan can', %w[A-RAILING]]].freeze
     PARTS = [['Móng', BELOW.flat_map(&:last)], ['Cột, dầm', %w[S-COLUMN S-BEAM S-WALL S-LINTEL]], ['Sàn', %w[S-SLAB S-PLATE]], ['Tường xây', %w[A-PLINTH A-WALL A-PARTITION A-PARAPET]],
@@ -14,7 +14,7 @@ module AISketchBridge
              ['Cửa', %w[A-DOOR A-WINDOW A-WALL-CURTAIN A-SHADING]]].freeze
     # One colour for a sort of part, to tell them apart while the finishes are off.
     COLORS = { 'S-BLINDING' => [238, 226, 150], 'S-FOOTING' => [150, 138, 126], 'S-GROUND-BEAM' => [122, 104, 92], 'S-TANK' => [96, 170, 120], 'S-PIT' => [96, 170, 120], 'A-PLINTH' => [196, 72, 56],
-               'S-COLUMN' => [70, 120, 190], 'S-BEAM' => [110, 160, 215], 'S-WALL' => [70, 120, 190], 'S-SLAB' => [240, 240, 236], 'S-STAIR' => [240, 200, 70], 'A-STAIR' => [240, 200, 70],
+               'S-COLUMN' => [70, 120, 190], 'S-BEAM' => [110, 160, 215], 'S-WALL' => [70, 120, 190], 'S-SLAB' => [204, 209, 212], 'S-STAIR' => [240, 200, 70], 'A-STAIR' => [240, 200, 70],
                'S-LINTEL' => [140, 140, 140], 'A-WALL' => [222, 142, 104], 'A-PARTITION' => [222, 142, 104], 'A-PARAPET' => [222, 142, 104] }.freeze
     KIND = /\A(?:A|S|I|M|P|E|F)-[A-Z][A-Z0-9-]*\z/.freeze # a tag for a sort of part, as setup_tags names them
     AROUND = /\A(?:SITE|CTX-)/.freeze # the ground would cover the foundation
@@ -97,8 +97,8 @@ module AISketchBridge
     end
     style = make_build_scenes(model, list, old, found) if list.any?
     { 'scenes' => list.map { |v| v[:name] }, 'replaced' => list.any? ? old.size : 0, 'tagged_by_name' => bare.map(&:name).tally, 'colors' => colors, 'painted_groups' => painted,
-      'never_hidden' => found[:loose].first(30), 'style_warning' => style && style['style_warning'], 'scene_to_keep' => style && style['scene_to_keep'],
-      'note' => 'scene_to_keep holds the style the file started with: tell the user not to delete it, SketchUp 2025 could not save the file any more. After several Undo steps the scenes may show the wrong parts: call this again. TC scenes follow the building site, each with all steps before it. BP scenes show one sort of part. never_hidden lists groups without a tag for their sort: they show as soon as their storey does, so give them one (A-STAIR, A-RAILING, S-TANK ...) and call again. ' \
+      'never_hidden' => found[:loose].first(30), 'style_warning' => style && style['style_warning'],
+      'note' => 'After several Undo steps the scenes may show the wrong parts: call this again. TC scenes follow the building site, each with all steps before it. BP scenes show one sort of part. never_hidden lists groups without a tag for their sort: they show as soon as their storey does, so give them one (A-STAIR, A-RAILING, S-TANK ...) and call again. ' \
                 'The colours show in every scene where no finish covers the structure: call again with colors false, steps false and parts false before you make perspectives.' }.compact
   end
 

@@ -1,6 +1,6 @@
 module AISketchBridge
   # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-  %i[SECTION_DICT SECTION_TAG_PREFIX SECTION_FACE_OFFSET_MM KEY_PREFIXES KEY_SEPARATOR CUT_STYLE FIRST_SCENE CUT_LINE_MM CUT_LINE_DEPTH_MM SectionWatcher].each { |c| remove_const(c) if const_defined?(c, false) }
+  %i[SECTION_DICT SECTION_TAG_PREFIX SECTION_FACE_OFFSET_MM KEY_PREFIXES KEY_SEPARATOR CUT_STYLE CUT_LINE_MM CUT_LINE_DEPTH_MM SectionWatcher].each { |c| remove_const(c) if const_defined?(c, false) }
   # Drawings for LayOut: model checks, section planes with scenes, cut faces that carry the
   # material of each m_* tag, and a KEY board of the material tags in use.
   SECTION_DICT = 'ai_sketch_bridge'
@@ -769,29 +769,6 @@ module AISketchBridge
     !keys.include?('SectionCutWidth') || (outlined ? o['SectionCutWidth'].to_i <= 1 : o['SectionCutWidth'].to_i >= 3)
   end
 
-  FIRST_SCENE = 'Ban đầu'.freeze
-
-  # SketchUp 2025 stops in the middle of a save, without a word, when a file holds further styles and no scene uses the one it
-  # started with. A scene with that style is made first, and made again when somebody deleted it. Returns its name when it was made.
-  def self.keep_first_style(model)
-    styles = model.styles
-    name = model.get_attribute('AISketchBridge', 'first_style')
-    own = ->(s) { s.name.start_with?(CUT_STYLE) }
-    first = (name && styles[name]) || [styles.selected_style, *styles.to_a].compact.find { |s| !own.call(s) }
-    return unless first
-
-    model.set_attribute('AISketchBridge', 'first_style', first.name) unless name == first.name
-    return if model.pages.any? { |p| p.style && p.style.name == first.name }
-
-    now = styles.selected_style
-    styles.selected_style = first unless now.name == first.name
-    title = FIRST_SCENE
-    title = "#{FIRST_SCENE} #{model.pages.size + 1}" if model.pages[title]
-    model.pages.add(title)
-    styles.selected_style = now unless now.name == first.name
-    title
-  end
-
   # Puts the hatch on a style of its own that otherwise looks like the current one: changing the
   # current style would change every scene that uses it. Ruby cannot copy a style, so one of
   # SketchUp's own style files is loaded, renamed and given the current settings.
@@ -800,7 +777,6 @@ module AISketchBridge
     return { 'style' => nil } if own.nil? && cut_look_ready?(model, outlined)
 
     styles = model.styles
-    kept = keep_first_style(model)
     name = [CUT_STYLE, own].compact.join(' ')
     name += ' - drawn cut line' if outlined
     options = model.rendering_options
@@ -836,7 +812,7 @@ module AISketchBridge
       end
       styles.update_selected_style
     end
-    { 'style' => name, 'scene_to_keep' => kept }.compact
+    { 'style' => name }
   end
 
   # The plane through a line drawn in plan, a and b in mm: [origin, normal, direction of the line].
