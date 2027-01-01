@@ -32,4 +32,42 @@ check('a slab in the storey of the foundation has its step') { B.plan([row('S-FO
 check('sorts of parts and nothing else') { %w[A-WALL S-GROUND-BEAM I-SANITARY].all? { |n| n.match?(B::KIND) } && %w[LVL-01 m_brick#1 W1 A-wall SITE].none? { |n| n.match?(B::KIND) } }
 check('necks in the storey of the foundation') { B.plan([row('S-FOOTING', 'MONG', -1500), row('S-COLUMN', 'MONG', -900), row('S-COLUMN', '01', 0)])[:steps].map { |s| s[:name] } == ['TC 01 Móng', 'TC 02 Cổ cột', 'TC 03 Khung 01'] }
 check('names fit a scene tab') { B.plan([row('S-SLAB', 'X' * 80, 0)])[:steps].first[:name].size <= 50 }
+
+# SketchUp 2025 cannot save a file over when no scene uses the style it started with.
+require_relative '../ai_sketch_bridge/sections'
+Look = Struct.new(:name)
+Scene = Struct.new(:name, :style)
+class Looks < Array
+  attr_accessor :selected_style
+
+  def [](key) = key.is_a?(String) ? find { |s| s.name == key } : super
+end
+class Scenes < Looks
+  attr_accessor :looks
+
+  def add(name) = push(Scene.new(name, looks.selected_style))
+end
+class Paper
+  attr_reader :styles, :pages
+
+  def initialize(names, now)
+    @styles = Looks.new(names.map { |n| Look.new(n) })
+    @styles.selected_style = @styles[now]
+    @pages = Scenes.new
+    @pages.looks = @styles
+    @notes = {}
+  end
+
+  def get_attribute(_, key) = @notes[key]
+  def set_attribute(_, key, value) = @notes[key] = value
+end
+file = Paper.new(['Plain'], 'Plain')
+check('a scene holds the first style') { AISketchBridge.keep_first_style(file) == 'Ban đầu' && file.pages.map { |p| p.style.name } == ['Plain'] }
+check('once is enough') { AISketchBridge.keep_first_style(file).nil? && file.pages.size == 1 }
+file.styles << Look.new('Section Hatch TC')
+file.styles.selected_style = file.styles.last
+file.pages.clear
+check('made again when somebody deleted it, and the look on screen stays') { AISketchBridge.keep_first_style(file) && file.pages[0].style.name == 'Plain' && file.styles.selected_style.name == 'Section Hatch TC' }
+older = Paper.new(['Plain', 'Section Hatch'], 'Section Hatch')
+check('a file made before this is mended too') { AISketchBridge.keep_first_style(older) && older.pages[0].style.name == 'Plain' }
 puts "build steps: #{$checks} checks passed"

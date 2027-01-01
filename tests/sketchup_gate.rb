@@ -390,7 +390,9 @@ module AISketchBridgeGate
       kind = ->(name) { found = nil; b.collect_instances_with_tr(model.entities).each { |e, _| found ||= e if e.name == name && e.get_attribute('AISketchBridge', 'build_color') }; found }
       check.call('steps: one colour for a sort of part', kind.call('S-COLUMN')&.material&.name == 'TC S-COLUMN' && kind.call('S-SLAB')&.material&.name == 'TC S-SLAB', film['painted_groups'])
       twice = b.create_build_scenes(model, t)
-      check.call('steps: replaced the second time', twice['scenes'] == film['scenes'] && twice['replaced'] == film['scenes'].size && model.pages.size == before.size + film['scenes'].size, twice)
+      first = model.styles[model.get_attribute('AISketchBridge', 'first_style').to_s]
+      check.call('steps: a scene keeps the first style, or the file could not be saved', first && model.pages.any? { |p| p.style && p.style.name == first.name }, model.pages.map { |p| [p.name, p.style && p.style.name] })
+      check.call('steps: replaced the second time', twice['scenes'] == film['scenes'] && twice['replaced'] == film['scenes'].size && model.pages.size == before.size + film['scenes'].size + (film['scene_to_keep'] ? 1 : 0), twice)
       b.create_build_scenes(model, t.merge('steps' => false, 'parts' => false, 'colors' => false))
       left = b.collect_instances_with_tr(model.entities).count { |e, _| e.material&.name.to_s.start_with?('TC ') }
       check.call('steps: the colours come off again', left.zero? && model.pages[last], left)

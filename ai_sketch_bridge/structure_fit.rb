@@ -168,6 +168,12 @@ module AISketchBridge
 
         floor = floors[c['storey']]
         base = floor[:base] + (c['base_mm'] || 0)
+        # Below the finish the column of the storey under it ends: this one stands on that, not on the finished floor.
+        if c['base_mm'].nil? && fields.any?
+          under = (fields + beams).select { |s| s['z'][1].between?(base - 300, base) && overlap?(s, c) }.map { |s| s['z'][1] }.max
+          c = c.merge('base_mm' => under - base) if under && under < base - TOL
+          base = under if under
+        end
         middle = [(c['x_from'] + c['x_to']) / 2.0, (c['y_from'] + c['y_to']) / 2.0]
         # A column that starts at its footing goes on above the slab of its own floor.
         above = [base, floor[:base]].max + MIN_HEIGHT

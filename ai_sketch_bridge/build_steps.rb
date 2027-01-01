@@ -97,8 +97,8 @@ module AISketchBridge
     end
     style = make_build_scenes(model, list, old, found) if list.any?
     { 'scenes' => list.map { |v| v[:name] }, 'replaced' => list.any? ? old.size : 0, 'tagged_by_name' => bare.map(&:name).tally, 'colors' => colors, 'painted_groups' => painted,
-      'never_hidden' => found[:loose].first(30), 'style_warning' => style && style['style_warning'],
-      'note' => 'TC scenes follow the building site, each with all steps before it. BP scenes show one sort of part. never_hidden lists groups without a tag for their sort: they show as soon as their storey does, so give them one (A-STAIR, A-RAILING, S-TANK ...) and call again. ' \
+      'never_hidden' => found[:loose].first(30), 'style_warning' => style && style['style_warning'], 'scene_to_keep' => style && style['scene_to_keep'],
+      'note' => 'scene_to_keep holds the style the file started with: tell the user not to delete it, SketchUp 2025 could not save the file any more. TC scenes follow the building site, each with all steps before it. BP scenes show one sort of part. never_hidden lists groups without a tag for their sort: they show as soon as their storey does, so give them one (A-STAIR, A-RAILING, S-TANK ...) and call again. ' \
                 'The colours show in every scene where no finish covers the structure: call again with colors false, steps false and parts false before you make perspectives.' }.compact
   end
 

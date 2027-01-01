@@ -69,13 +69,18 @@ module AISketchBridge
   # A path segment named like an existing tag (LVL-01, A-RAILING, m_metal...)
   # gets that tag, so storey, element and material groups are filterable.
   # Other segments (project, object name) stay Untagged. Existing tags are
-  # never created or overwritten here.
+  # never overwritten here. A sort of building part (A-STAIR, S-PIT...) gets its tag even in a file that has none yet,
+  # or the group could not be switched on and off.
   def self.tag_path_group(model, group, seg)
-    layer = model.layers[seg]
+    layer = model.layers[seg] || (element_tag?(seg) ? model.layers.add(seg) : nil)
     return unless layer
     return unless group.layer.nil? || group.layer == model.layers[0]
 
     group.layer = layer
+  end
+
+  def self.element_tag?(name)
+    IFC_BIM_FOLDERS.any? { |f| f['name'].match?(/\A0[4-7] /) && f['tags'].any? { |t| t['name'] == name } }
   end
 
   def self.validate_rotate_3d(rotate_deg, fallback_z: nil)

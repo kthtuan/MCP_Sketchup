@@ -139,6 +139,8 @@ check('a foundation with a storey of its own holds the necks', own.map { |x| [x[
 end
 bare = AISketchBridge::WallPlan.read(deep.reject { |x| %w[S1 B0].include?(x['id']) } + [SLAB, BEAM], STOREYS + [{ 'storey' => 9, 'name' => 'MONG', 'base_mm' => 0, 'top_mm' => 300 }], nil, [0, 0], panels: true)[:bodies]
 check('without a slab on the ground the neck ends at the floor') { bare.find { |x| x[:id] == 'C1.2' }.then { |x| x[:level] == 'MONG' && x[:depth] == 900 } }
+low = plan([SLAB.merge('top_mm' => -50), BEAM.merge('top_mm' => -50), *COLUMNS.first(2), COLUMNS[0].merge('id' => 'C9', 'storey' => 2)], panels: true)[:bodies].to_h { |x| [x[:id], [x[:origin][2], x[:origin][2] + x[:depth]]] }
+check('a column stands on the one under it, below the finish', low) { low['C1'][1] == 3550 && low['C9'][0] == 3550 }
 check('bricks stand between the necks') { g['P1'] == ['plinth', -700, 200] && all[:bodies].find { |x| x[:id] == 'P1' }[:origin][0] == 200 }
 layers = all[:bodies].select { |x| x[:type] == 'blinding' }.map { |x| [x[:origin].map(&:round), x[:depth]] }
 check('blinding under both, at two levels', layers) { layers == [[[-500, -500, -1400], 100], [[5300, -500, -1400], 100], [[600, -100, -1200], 100]] }
