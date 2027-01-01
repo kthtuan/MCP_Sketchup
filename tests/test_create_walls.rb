@@ -67,6 +67,8 @@ check('sizes count from the floor when the wall starts lower') { rows(low[:bodie
 pier = plan([part('W1', 'wall', 0, 300, 0, 200), part('S1', 'window', 0, 300, 50, 150, 'in' => 'W1')])
 check('a pier is turned to suit the opening that runs through it') { pier[:bodies][0][:plane] == 'YZ' }
 
+bare = plan([part('W1', 'wall', 0, 5000, 0, 200, 'base_mm' => -50), part('D1', 'door', 1000, 1900, 0, 200, 'in' => 'W1'), part('S1', 'window', 3000, 4000, 0, 200, 'in' => 'W1')])
+check('a door goes down to the bare slab through the height of the finish') { rows(bare[:bodies][0]).first.values_at(0, 3) == ['door', 0] && rows(bare[:bodies][0]).first[4] == plan([part('W1', 'wall', 0, 5000, 0, 200), part('D1', 'door', 1000, 1900, 0, 200, 'in' => 'W1')]).then { |x| rows(x[:bodies][0]).first[4] } + 50 }
 step = plan([part('W1', 'wall', 0, 6000, 0, 200, 'top_points_mm' => [[0, 3000], [4000, 3000], [4000, 2600], [6000, 2600]]), part('D1', 'door', 4500, 5400, 0, 200, 'in' => 'W1')])[:bodies][0]
 check('a stepped top keeps its corners') { W.outline(W.read(step[:outer], step[:holes])).include?([4000, 2600]) && rows(step) == [['door', 4500, 5400, 0, 2200]] }
 

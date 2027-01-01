@@ -21,12 +21,13 @@ module AISketchBridge
       # solids: [{ id:, type:, box: [x0, y0, z0, x1, y1, z1], openings: [[from, to, sill, head], ...], rings: [outer, *holes] of a slab }]
       # in the mm of the plan; floors: { storey name => level its walls start on }. laid: floor finishes drawn before, [{ box:, rings: }].
       # Returns { pieces: [...], rooms: [...], notes: [...] }. A piece: { name:, layer:, storey:, tag:, material:, at: [x, y, z], plane:, outer:, holes:, depth:, area: }.
-      def read(rooms, faces, solids, floors, laid = [])
+      # stairs: the edges [[x, y, z], [x, y, z]] of every solid of the stairs; the floor stops where they go down to the slab.
+      def read(rooms, faces, solids, floors, laid = [], stairs = [])
         rooms ||= []
         faces ||= []
         raise ArgumentError, "Give rooms (up to #{MAX_ROOMS}) or faces (up to #{MAX_FACES})." unless rooms.is_a?(Array) && faces.is_a?(Array) && (rooms + faces).any? && rooms.size <= MAX_ROOMS && faces.size <= MAX_FACES
 
-        out = { pieces: [], rooms: [], notes: [] }
+        out = { pieces: [], rooms: [], notes: [], stairs: stairs }
         problems = []
         doors = {}
         rooms.each { |r| attempt(r, problems) { room(r, solids, floors, doors, out) } }
@@ -236,11 +237,12 @@ module AISketchBridge
         tops = []
         (under.empty? ? [nil] : under.map { |s| s[:box][5] }.uniq).each do |z|
           here = z ? under.select { |s| s[:box][5] == z } : []
+          feet = feet_in(out[:stairs], z || base, (z || base) + spec['thick_mm'])
           areas.each do |a|
-            points = [a[:outer], *a[:holes], *here.flat_map { |s| s[:rings] || [corners(s[:box])] }].flatten(1)
+            points = [*feet.map { |f| corners([f[0], f[1], 0, f[2], f[3], 0]) }, a[:outer], *a[:holes], *here.flat_map { |s| s[:rings] || [corners(s[:box])] }].flatten(1)
             out[:notes] << "#{r['id']}: a slab here has slanted edges, look at the edge of the finish." if here.any? { |s| (s[:rings] || []).any? { |ring| ring.each_index.any? { |i| (0..1).all? { |k| (ring[i][k] - ring[i - 1][k]).abs > TOL } } } }
             xs, ys = [0, 1].map { |k| ticks(points.map { |p| p[k] }, bounds(a[:outer]).values_at(k, k + 2)) }
-            regions(xs, ys) { |x, y| free?(a, x, y) && (z.nil? || here.any? { |s| on?(s, x, y) }) }.each do |part|
+            regions(xs, ys) { |x, y| free?(a, x, y) && feet.none? { |f| within?(f, x, y) } && (z.nil? || here.any? { |s| on?(s, x, y) }) }.each do |part|
               n += 1
               bottom = z || base
               tops << bottom + spec['thick_mm']
@@ -252,6 +254,19 @@ module AISketchBridge
 
         thresholds(r, level, areas, spec, tops, standing, doors, out) unless spec['threshold'] == false
         tops
+      end
+
+      # The boxes [x0, y0, x1, y1] that stairs fill between two levels.
+      def feet_in(stairs, low, high)
+        stairs.filter_map do |edges|
+          next if edges.flatten(1).map(&:last).then { |z| z.empty? || z.min > high - TOL || z.max < low + TOL }
+
+          spots = edges.flat_map do |p, q|
+            cuts = [low, high].filter_map { |z| [0, 1].map { |k| p[k] + (q[k] - p[k]) * (z - p[2]) / (q[2] - p[2]) } if (p[2] - z) * (q[2] - z) < 0 }
+            [p, q].select { |v| v[2].between?(low - TOL, high + TOL) }.map { |v| v.first(2) } + cuts
+          end
+          spots.transpose.map(&:min) + spots.transpose.map(&:max) if spots.any?
+        end
       end
 
       def slabs_under(areas, ground)
@@ -606,7 +621,7 @@ module AISketchBridge
     house, rows = finish_house(model, request['house'])
     solids, floors, paths = finish_frame(model, rows)
     shift = rows.first['origin'] || [0, 0]
-    plan = FinishPlan.read(request['rooms'], request['faces'], solids, floors, finish_laid(model, paths, shift))
+    plan = FinishPlan.read(request['rooms'], request['faces'], solids, floors, finish_laid(model, paths, shift), finish_stairs(model, paths, shift))
     tags = { 'floor' => 'A-FINISH-FLOOR', 'walls' => 'A-FINISH-WALL', 'ceiling' => 'A-FINISH-CEILING' }
     names = model.layers.map(&:name)
     specs = FinishPlan.from_left(plan[:pieces]).map do |p|
@@ -703,6 +718,28 @@ module AISketchBridge
         { box: low + high, rings: slab_rings(g, low + high) || [[[low[0], low[1]], [high[0], low[1]], [high[0], high[1]], [low[0], high[1]]]] }
       end
     end
+  end
+
+  # The edges of every solid in the stairs of these storeys, in the mm of the plan.
+  def self.finish_stairs(model, paths, shift)
+    out = []
+    walk = lambda do |group, tr|
+      tr *= group.transformation
+      inner = group.definition.entities.select { |e| e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance) }
+      inner.each { |e| walk.call(e, tr) }
+      lines = group.definition.entities.grep(Sketchup::Edge)
+      next if lines.empty? || group.definition.entities.grep(Sketchup::Face).empty?
+
+      out << lines.map { |l| [l.start, l.end].map { |v| v.position.transform(tr).then { |p| [p.x.to_mm - shift[0], p.y.to_mm - shift[1], p.z.to_mm] } } }
+    end
+    paths.each_value do |path|
+      chain = (0...path.size).map { |i| finish_group(model, path[0..i]) }
+      next unless chain.all?
+
+      at = chain.reduce(IDENTITY) { |tr, g| tr * g.transformation }
+      chain.last.definition.entities.grep(Sketchup::Group).each { |g| walk.call(g, at) if [g.layer.name, g.name].any? { |n| %w[A-STAIR S-STAIR].include?(n) } }
+    end
+    out
   end
 
   # persistent id => the groups down to it, itself last.

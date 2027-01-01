@@ -53,6 +53,12 @@ check('a floor fills the room from wall to wall and runs through its door', name
 check('areas are measured') { left[:rooms] == [{ 'id' => 'A', 'storey' => 'LVL-01', 'room_m2' => 10.08, 'floor_m2' => 10.16 }] }
 check('the tag says what it is made of') { by.(left, 'A_FLOOR')[:tag] == 'm_ceramic' }
 
+# A flight 900 wide that starts on the slab at y 2000 and climbs to y 3800: its foot goes 50 down, its underside leaves the floor at 2100.
+foot = [[[200, 2000, 0], [200, 2000, 300]], [[1100, 2000, 0], [1100, 2000, 300]], [[200, 2000, 0], [200, 2200, 100]], [[1100, 2000, 0], [1100, 2200, 100]]]
+over = [[[200, 2200, 50], [200, 2200, 200]], [[1100, 3000, 50], [1100, 3000, 200]]]
+stair = F.read([{ 'id' => 'A', 'at_mm' => [1500, 2000], 'floor' => TILE.merge('thick_mm' => 50) }], [], FRAME, FLOORS, [], [foot, over])
+check('a floor stops at the foot of a stair and runs under the rest of it', by.(stair, 'A_FLOOR')) { by.(stair, 'A_FLOOR')[:area] == 2800 * 3600 - 900 * 100 }
+
 both = run([{ 'id' => 'A', 'at_mm' => [1500, 2000], 'floor' => TILE }, { 'id' => 'B', 'at_mm' => [4500, 2000], 'floor' => TILE }])
 check('a door gets one threshold, not two', names.(both)) { names.(both) == %w[A_FLOOR A_SILL1 B_FLOOR] }
 check('a column is left out of the floor') { by.(both, 'B_FLOOR')[:outer].size == 6 && by.(both, 'B_FLOOR')[:area] == 2700 * 3600 - 200 * 200 }

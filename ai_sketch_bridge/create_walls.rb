@@ -4,7 +4,7 @@ module AISketchBridge
   # Everything is worked out and checked before anything is drawn. Plain Ruby: tests/test_create_walls.rb.
   module WallPlan
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[MAX_PARTS SOLIDS HANGING OPENINGS PART_KEYS STOREY_KEYS DEFAULT_KEYS MAX_PROBLEMS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[MAX_PARTS SOLIDS HANGING OPENINGS PART_KEYS STOREY_KEYS DEFAULT_KEYS MAX_PROBLEMS FINISH_DEEP].each { |c| remove_const(c) if const_defined?(c, false) }
     MAX_PARTS = 400 # in one call
     # Under the ground: footing, the ground_beam between footings, the blinding under both, the plinth of bricks on a ground beam.
     SOLIDS = %w[wall column beam slab footing ground_beam blinding plinth].freeze
@@ -14,6 +14,7 @@ module AISketchBridge
     STOREY_KEYS = %w[storey name base_mm top_mm].freeze
     DEFAULT_KEYS = %w[door_height_mm window_base_mm window_height_mm].freeze
     MAX_PROBLEMS = 20
+    FINISH_DEEP = 150.0 # mm from the slab to the finished floor, at most
 
     class << self
       # Returns { bodies: [...], skipped: [...], split: {}, notes: [] }. Each body is one part ready to extrude.
@@ -292,6 +293,8 @@ module AISketchBridge
         # Sizes count from the finished floor of the storey, also when the wall starts lower or higher.
         up = floor_base + sill - wall_base
         up = 0.0 if up.negative? && sill.zero?
+        # A door stands on the floor finish: where the wall starts on the bare slab, its hole goes down to the slab too.
+        up = 0.0 if !window && sill.zero? && up <= FINISH_DEEP
         { 'from_mm' => o[lo] - wall[lo], 'to_mm' => o[hi] - wall[lo], 'sill_mm' => up, 'head_mm' => floor_base + sill + tall - wall_base }.merge(o.slice('arch_rise_mm', 'round'))
       end
     end

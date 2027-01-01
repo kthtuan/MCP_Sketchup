@@ -14,7 +14,7 @@ module AISketchBridge
              ['Cửa', %w[A-DOOR A-WINDOW A-WALL-CURTAIN A-SHADING]]].freeze
     # One colour for a sort of part, to tell them apart while the finishes are off.
     COLORS = { 'S-BLINDING' => [238, 226, 150], 'S-FOOTING' => [150, 138, 126], 'S-GROUND-BEAM' => [122, 104, 92], 'S-TANK' => [96, 170, 120], 'S-PIT' => [96, 170, 120], 'A-PLINTH' => [196, 72, 56],
-               'S-COLUMN' => [70, 120, 190], 'S-BEAM' => [110, 160, 215], 'S-WALL' => [70, 120, 190], 'S-SLAB' => [204, 209, 212], 'S-STAIR' => [240, 200, 70], 'A-STAIR' => [240, 200, 70],
+               'S-COLUMN' => [70, 120, 190], 'S-BEAM' => [110, 160, 215], 'S-WALL' => [70, 120, 190], 'S-SLAB' => [135, 140, 143], 'S-STAIR' => [240, 200, 70], 'A-STAIR' => [240, 200, 70],
                'S-LINTEL' => [140, 140, 140], 'A-WALL' => [222, 142, 104], 'A-PARTITION' => [222, 142, 104], 'A-PARAPET' => [222, 142, 104] }.freeze
     KIND = /\A(?:A|S|I|M|P|E|F)-[A-Z][A-Z0-9-]*\z/.freeze # a tag for a sort of part, as setup_tags names them
     AROUND = /\A(?:SITE|CTX-)/.freeze # the ground would cover the foundation
