@@ -223,7 +223,7 @@ module AISketchBridge
         when 'sheet'
           at < 0.16 ? 30 : (at < 0.22 ? -34 : 0)
         when 'seam'
-          at < 0.02 ? 46 : (at < 0.05 ? -44 : 0)
+          at < 0.03 ? 60 : (at < 0.075 ? -64 : 0)
         when 'pointed', 'fish_scale' then (0.5 - at) * 16
         else 0
         end
