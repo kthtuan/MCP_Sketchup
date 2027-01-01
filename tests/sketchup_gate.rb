@@ -27,7 +27,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials surface_patterns scene curves geometry extrusions wall_openings bent_walls structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tags clashes views hatch sections scene_set build_steps company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials surface_patterns scene curves geometry extrusions wall_openings bent_walls structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tag_names tags clashes views hatch sections scene_set build_steps company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -446,6 +446,23 @@ module AISketchBridgeGate
       cl = b.check_clashes(model, t)
       check.call('no clashes between samples', cl['clash_count'].zero?, cl['clashes']&.map { |c| [c['a']['path'], c['b']['path']] })
       check.call('clash check measured solids', cl['method'] == 'solid_intersection', cl['method'])
+
+      # 11. Tags written with a dot and back: the scenes still show and hide the same parts.
+      shown = -> { model.pages.map { |x| x.layers.to_a.map { |l| l.persistent_id }.sort } }
+      tag_names = -> { model.layers.map(&:name) }
+      before = [tag_names.call, shown.call]
+      told = b.setup_tags('naming' => 'dot')
+      dotted = tag_names.call
+      check.call('tag names: written with a dot', dotted.include?('A. WALL') && dotted.none? { |n| n == 'A-WALL' } && told['naming']['kept_name_taken'].nil?, [told['naming'], dotted.grep(/\A[A-Z]-/)])
+      check.call('tag names: the scenes keep what they show', shown.call == before[1])
+      check.call('tag names: the file is known as dotted', b.model_tags_summary(model)['standard_detected'] == 'ifc_dot')
+      Sketchup.undo
+      check.call('tag names: one Undo takes it back', tag_names.call == before[0], tag_names.call - before[0])
+      b.setup_tags('naming' => 'dot')
+      b.setup_tags('preset' => 'ifc_full')
+      check.call('tag names: a preset follows the dots', tag_names.call.include?('M. BOILER') && tag_names.call.none? { |n| n.match?(/\A(A|M|LVL)-(?!SEAM|SECTION)/) }, tag_names.call.grep(/\A(A|M|LVL)-/))
+      b.setup_tags('naming' => 'hyphen')
+      check.call('tag names: back to the hyphen', (before[0] - tag_names.call).empty? && tag_names.call.include?('M-BOILER'), before[0] - tag_names.call)
     rescue StandardError => e
       check.call('gate ran to the end', false, "#{e.class}: #{e.message} @ #{e.backtrace.first(3).join(' | ')}")
     end

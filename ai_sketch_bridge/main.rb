@@ -26,6 +26,7 @@ Sketchup.require('ai_sketch_bridge/plan_edit')
 Sketchup.require('ai_sketch_bridge/plan2d')
 Sketchup.require('ai_sketch_bridge/views')
 Sketchup.require('ai_sketch_bridge/tags')
+Sketchup.require('ai_sketch_bridge/tag_names')
 Sketchup.require('ai_sketch_bridge/drawing')
 Sketchup.require('ai_sketch_bridge/plan_reader')
 Sketchup.require('ai_sketch_bridge/sheet_plans')
@@ -86,6 +87,7 @@ module AISketchBridge
     File.expand_path('plan2d.rb', EXTENSION_ROOT),
     File.expand_path('views.rb', EXTENSION_ROOT),
     File.expand_path('tags.rb', EXTENSION_ROOT),
+    File.expand_path('tag_names.rb', EXTENSION_ROOT),
     File.expand_path('drawing.rb', EXTENSION_ROOT),
     File.expand_path('plan_reader.rb', EXTENSION_ROOT),
     File.expand_path('sheet_plans.rb', EXTENSION_ROOT),
@@ -115,7 +117,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.31.0'
+    '1.32.0'
   end
 
   def self.protocol_version
@@ -502,8 +504,10 @@ module AISketchBridge
 
     standard = if non_default.empty?
                  'none'
-               elsif non_default.count { |n| n.match?(/\A(ANNO|LVL|MAT|CTX|SITE|BLDG|[AISMEPF])-[A-Z0-9]/) } >= 3
+               elsif non_default.count { |n| n.match?(/\A(ANNO|LVL|MAT|CTX|SITE|BLDG|[AISMEPFQ])-[A-Z0-9]/) } >= 3
                  'ifc_bim'
+               elsif TagNames.dotted?(non_default)
+                 'ifc_dot'
                elsif non_default.any? { |n| n.match?(/\A[A-Z]-[A-Z]{3,}/) }
                  'discipline_codes'
                else

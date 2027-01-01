@@ -80,7 +80,7 @@ module AISketchBridge
   end
 
   def self.element_tag?(name)
-    IFC_BIM_FOLDERS.any? { |f| f['name'].match?(/\A0[4-7] /) && f['tags'].any? { |t| t['name'] == name } }
+    IFC_FULL_FOLDERS.any? { |f| f['name'].match?(/\A0[4-7] /) && f['tags'].any? { |t| t['name'] == name } }
   end
 
   def self.validate_rotate_3d(rotate_deg, fallback_z: nil)

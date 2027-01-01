@@ -738,6 +738,9 @@ test('edit_openings and capture views reach SketchUp as sent, in all three gatew
     assert.ok(seen[4].deadline - Date.now() / 1000 > 80, 'planning and building get more time');
     await assert.rejects(() => mod.callLocalTool('place_doors', { model_token: 'd'.repeat(32) + ':1', door_type: 'wood_flat' }), /which openings/);
     await assert.rejects(() => mod.callLocalTool('place_objects', { model_token: 'd'.repeat(32) + ':1', objects: [] }), /objects/);
+    await mod.callLocalTool('setup_tags', { model_token: 'd'.repeat(32) + ':1', naming: 'dot' });
+    assert.equal(seen.at(-1).naming, 'dot');
+    await assert.rejects(() => mod.callLocalTool('setup_tags', { model_token: 'd'.repeat(32) + ':1' }), /naming/);
   } finally {
     clearInterval(timer);
     if (prev === undefined) delete process.env.AI_SKETCH_HOME;
