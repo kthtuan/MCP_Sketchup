@@ -67,6 +67,18 @@ check('naming alone renames the tags, the same tags') { names.(tags) == ['Layer0
 B.setup_tags('naming' => 'hyphen')
 check('and back to what they were') { names.(tags) == ['Layer0', 'A-WALL', 'LVL-1', 'LVL-01', 'm_brick#1', 'My tag'] }
 
+tags = file.call('A-WALL', 'S-BEAM', 'S-SLAB', '#2d_graphic', 'A-SEAM', 'I-SYMBOL-2D', 'I-BODY-3D', 'SF-A')
+before = names.(tags)
+B.setup_tags('naming' => 'dot')
+check('a dotted file is known by it, whatever tags the tools keep') { N.standard(names.(tags).drop(1)) == 'ifc_dot' }
+B.setup_tags('naming' => 'hyphen')
+check('a dot name that was there from the start is left alone on the way back') { names.(tags) == before && N.standard(before.drop(1)) == 'ifc_bim' }
+tags = file.call('A. WALL', 'S. BEAM', 'S. SLAB', '#2d_graphic')
+B.setup_tags('naming' => 'dot')
+B.setup_tags('naming' => 'hyphen')
+check('a file made with dot names goes to the hyphen whole') { names.(tags) == %w[Layer0 A-WALL S-BEAM S-SLAB ANNO-2D] }
+check('the other kinds of file') { [N.standard([]), N.standard(%w[A-WALLS]), N.standard(['Tường'])] == %w[none discipline_codes custom] }
+
 tags = file.call('A-WALL', 'A. WALL')
 out = B.setup_tags('naming' => 'dot')
 check('two tags are never joined') { names.(tags) == ['Layer0', 'A-WALL', 'A. WALL'] && out['naming']['kept_name_taken'] == ['A-WALL (A. WALL)'] }

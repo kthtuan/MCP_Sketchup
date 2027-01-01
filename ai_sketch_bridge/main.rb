@@ -502,17 +502,7 @@ module AISketchBridge
       layers.folders.each { |f| folders << f.name.to_s unless f.name.to_s.empty? }
     end
 
-    standard = if non_default.empty?
-                 'none'
-               elsif non_default.count { |n| n.match?(/\A(ANNO|LVL|MAT|CTX|SITE|BLDG|[AISMEPFQ])-[A-Z0-9]/) } >= 3
-                 'ifc_bim'
-               elsif TagNames.dotted?(non_default)
-                 'ifc_dot'
-               elsif non_default.any? { |n| n.match?(/\A[A-Z]-[A-Z]{3,}/) }
-                 'discipline_codes'
-               else
-                 'custom'
-               end
+    standard = TagNames.standard(non_default)
 
     {
       'total_tags' => layers.size,

@@ -3,7 +3,7 @@ module AISketchBridge
   # Many SketchUp templates write them with a dot (A. DOOR, 3. LEVEL 1, !grid, #proxy). setup_tags with naming turns
   # the tags of a model from one way into the other. Only the names change: parts, scenes, colours and folders stay.
   module TagNames
-    %i[PAIRS BACK READ KEEP KEY].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[PAIRS BACK READ KEEP KEY SET].each { |c| remove_const(c) if const_defined?(c, false) }
     PAIRS = {
       'ANNO-GRID' => '!grid', 'ANNO-DIMS' => '!dimension', 'ANNO-TEXT' => '!annotation', 'ANNO-SYMBOL' => '!symbol', 'ANNO-SPACE' => '!space', 'ANNO-ZONE' => '!zone',
       'ANNO-2D' => '#2d_graphic', 'ANNO-ZONE-SPATIAL' => '!spatial_zone', 'GEOM-PROXY' => '#proxy', 'GEOM-VOID' => '#void', 'A-OPENING' => '#opening',
@@ -21,6 +21,7 @@ module AISketchBridge
     # Tags the tools look up by name for their own use.
     KEEP = /\A(?:A-SEAM|A-SECTION.*|I-SYMBOL-2D|I-BODY-3D)\z/.freeze
     KEY = 'hyphen_name'.freeze
+    SET = /\A(?:ANNO|LVL|MAT|CTX|SITE|BLDG|[AISMEPFQ])-[A-Z0-9]/.freeze
 
     class << self
       def dotted(name)
@@ -56,7 +57,20 @@ module AISketchBridge
         end
       end
 
-      def dotted?(names) = names.count { |n| n.match?(/\A(?:[A-Z]|[1-3])\. [A-Z]/) } >= 3
+      # Tags of the tools keep their hyphen in a file with dot names, so the larger part decides.
+      def dotted?(names)
+        dots = names.count { |n| n.match?(/\A(?:[A-Z]|[1-3])\. [A-Z]/) }
+        dots >= 3 && dots > names.count { |n| n.match?(SET) && dotted(n) != n }
+      end
+
+      # How the tags of a model are written, from their names.
+      def standard(names)
+        return 'none' if names.empty?
+        return 'ifc_dot' if dotted?(names)
+        return 'ifc_bim' if names.count { |n| n.match?(SET) } >= 3
+
+        names.any? { |n| n.match?(/\A[A-Z]-[A-Z]{3,}/) } ? 'discipline_codes' : 'custom'
+      end
 
       def naming(value)
         text = value.to_s.strip.downcase
@@ -68,13 +82,18 @@ module AISketchBridge
       # Writes the tags of a model the way asked for. A name that is already taken stays as it is and is listed: two tags are never joined.
       def rename(layers, naming)
         report = { 'renamed' => 0, 'kept_name_taken' => [] }
+        # A single dot name in a file with hyphens is the file's own: it is noted, so that the way back leaves it alone.
+        own = naming == 'dot' && !dotted?(layers.map { |l| l.name.to_s })
         layers.to_a.each do |tag|
           next if tag == layers[0]
 
           old = tag.name.to_s
           first = tag.get_attribute(TAG_DICTIONARY, KEY)
           new = naming == 'dot' ? dotted(old) : (first && dotted(first) == old ? first : hyphen(old))
-          next if new == old
+          if new == old
+            tag.set_attribute(TAG_DICTIONARY, KEY, old) if own && hyphen(old) != old
+            next
+          end
 
           if layers[new]
             report['kept_name_taken'] << "#{old} (#{new})"

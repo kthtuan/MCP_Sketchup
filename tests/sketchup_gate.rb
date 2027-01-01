@@ -455,7 +455,7 @@ module AISketchBridgeGate
       dotted = tag_names.call
       check.call('tag names: written with a dot', dotted.include?('A. WALL') && dotted.none? { |n| n == 'A-WALL' } && told['naming']['kept_name_taken'].nil?, [told['naming'], dotted.grep(/\A[A-Z]-/)])
       check.call('tag names: the scenes keep what they show', shown.call == before[1])
-      check.call('tag names: the file is known as dotted', b.model_tags_summary(model)['standard_detected'] == 'ifc_dot')
+      check.call('tag names: the file is known as dotted', b::TagNames.standard(dotted - ['Layer0', 'Untagged']) == 'ifc_dot')
       Sketchup.undo
       check.call('tag names: one Undo takes it back', tag_names.call == before[0], tag_names.call - before[0])
       b.setup_tags('naming' => 'dot')
