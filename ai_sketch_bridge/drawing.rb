@@ -300,7 +300,7 @@ module AISketchBridge
             when 'INSERT'
               ins = build_entity('INSERT', data)
               if ins && ins[:has_attribs]
-                ins[:attribs], i = read_attribs(pairs, i)
+                ins[:attribs], ins[:texts], i = read_attribs(pairs, i)
               end
               out << ins if ins
             else
@@ -323,8 +323,10 @@ module AISketchBridge
 
       def read_attribs(pairs, i)
         attribs = {}
+        texts = [] # the same values as they stand in the drawing: names of floors, rooms and axes are often attributes
         while i < pairs.size && pairs[i][0] == 0 && pairs[i][1] == 'ATTRIB'
           i += 1
+          start = i
           tag = nil
           val = nil
           while i < pairs.size && pairs[i][0] != 0
@@ -333,12 +335,14 @@ module AISketchBridge
             i += 1
           end
           attribs[tag] = clean_text(val.to_s) if tag
+          shown = build_entity('ATTRIB', pairs[start...i])
+          texts << shown if shown
         end
         if i < pairs.size && pairs[i][0] == 0 && pairs[i][1] == 'SEQEND'
           i += 1
           i += 1 while i < pairs.size && pairs[i][0] != 0
         end
-        [attribs, i]
+        [attribs, texts, i]
       end
 
       def read_old_polyline(data, pairs, i)
@@ -400,8 +404,8 @@ module AISketchBridge
           a1 = num.(51)
           a0, a1 = 180.0 - a1, 180.0 - a0 if neg
           { type: 'ARC', layer: layer, c: [fx.(num.(10)), num.(20)], r: num.(40), a0: a0, a1: a1 }
-        when 'TEXT', 'ATTDEF'
-          return nil if type == 'ATTDEF'
+        when 'TEXT', 'ATTDEF', 'ATTRIB'
+          return nil if type == 'ATTDEF' || (type == 'ATTRIB' && g[70].first.to_i.anybits?(1)) # 1: invisible
 
           { type: 'TEXT', layer: layer, p: [fx.(num.(10)), num.(20)], h: num.(40), rot: num.(50), text: clean_text(g[1].first.to_s) }
         when 'MTEXT'

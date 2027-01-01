@@ -6,7 +6,7 @@ module AISketchBridge
   # tests/test_sheet_plans.rb. Everything here is a suggestion the user or the AI client can change.
   module SheetPlans
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[NOT_FLOORS EXTRA FALSE_FRIENDS NUMBER TITLE_REACH BIN NEAR ENOUGH CLEAR SCATTER SLAB HIGH MANY Plan].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[NOT_FLOORS EXTRA FALSE_FRIENDS NUMBER TITLE_REACH BIN NEAR ENOUGH CLEAR SCATTER SLAB HIGH MANY AXIS Plan].each { |c| remove_const(c) if const_defined?(c, false) }
     # Words of titles, without accents. A drawing of these is no floor plan.
     NOT_FLOORS = /MAT (DUNG|CAT|BEN)|CHI TIET|TRICH DOAN|PHOI CANH|SO DO|ELEVATION|SECTION|DETAIL/
     # A plan of a floor, but not the one that shows its walls and doors best.
@@ -26,7 +26,9 @@ module AISketchBridge
     CLEAR = 0.9          # a second place that fits nearly as well makes the first a guess
 
     # box, walls and columns in mm of the sheet, title as written, floors: ranks from the title (0 = ground floor).
-    Plan = Struct.new(:box, :walls, :columns, :title, :floors, :extra, :region)
+    AXIS = /\A(?:([A-Z])'?|(\d{1,2})'?|([XY])\d{1,2})\z/ # the name in the bubble of a grid axis
+    # axes: { letters or numbers => [0 for x or 1 for y, { name => [where its bubbles stand] }] }
+    Plan = Struct.new(:box, :walls, :columns, :title, :floors, :extra, :region, :axes)
 
     class << self
       # { plans: [Plan], ratio: millimetres of the sheet for one of the file }, the plans in reading order.
@@ -49,12 +51,13 @@ module AISketchBridge
         boxes = PlanReader.plan_groups(walls)
         titles = titles_of(boxes, flat[:texts])
         open_floors(PlanReader.islands(walls), boxes, titles, flat[:texts])
+        grids = axes_of(boxes, flat[:texts])
         list = boxes.each_with_index.map do |box, i|
           title = titles[i]
           words = plain(title)
           Plan.new(box, walls.map(&:rect).select { |r| inside?(r, box) }, columns.select { |r| inside?(r, box) }, title,
                    words.match?(NOT_FLOORS) ? [] : floors(words), words.match?(NOT_FLOORS) || words.match?(EXTRA),
-                   PlanReader.plan_entry(box, flat, file_mm, turn)['region_mm'])
+                   PlanReader.plan_entry(box, flat, file_mm, turn)['region_mm'], grids[i])
         end
         reading_order(list)
       end
@@ -205,8 +208,13 @@ module AISketchBridge
 
       # How far plan has to move to lie over base, and how sure that is: [[dx, dy], sure].
       def shift(base, plan)
-        moves = column_moves(base, plan) + wall_moves(base, plan)
         corner = [base.box[0] - plan.box[0], base.box[1] - plan.box[1]]
+        # Axes that carry the same names on both plans settle it. Walls of a small floor can fit in a wrong place as well.
+        grid = grid_move(base, plan)
+        return [grid.map { |v| v.round(1) }, true] if grid.all?
+
+        corner = corner.zip(grid).map { |c, g| g || c }
+        moves = (column_moves(base, plan) + wall_moves(base, plan)).map { |m| m.zip(grid).map { |v, g| g || v } }
         rated = (moves << corner).uniq { |m| m.map { |v| (v / BIN).round } }.map { |m| [m, fit(base, plan, m)] }
         # Of two places that fit alike the one with outer faces together wins: a floor that is set back at the front
         # still shares its back.
@@ -405,7 +413,44 @@ module AISketchBridge
 
       def moved(plan, move)
         put = ->(r) { [r[0] + move[0], r[1] + move[1], r[2] + move[0], r[3] + move[1]] }
-        Plan.new(put.(plan.box), plan.walls.map(&put), plan.columns.map(&put))
+        axes = plan.axes&.transform_values { |k, names| [k, names.transform_values { |list| list.map { |v| v + move[k] } }] }
+        Plan.new(put.(plan.box), plan.walls.map(&put), plan.columns.map(&put), nil, nil, nil, nil, axes)
+      end
+
+      # The names of the grid axes around each plan, and which way each family of names counts.
+      def axes_of(boxes, texts)
+        # A floor that is set back stands far from the bubbles, which keep their place under the whole house.
+        reach = [TITLE_REACH, *boxes.map { |b| [b[2] - b[0], b[3] - b[1]].max * 1.5 }].max
+        found = boxes.map { Hash.new { |h, family| h[family] = Hash.new { |g, name| g[name] = [] } } }
+        texts.each do |t, p, _, _|
+          next unless (m = t.to_s.strip.match(AXIS))
+
+          away, i = boxes.each_with_index.map { |b, n| [Math.hypot([b[0] - p[0], p[0] - b[2], 0].max, [b[1] - p[1], p[1] - b[3], 0].max), n] }.min
+          found[i][m[1] ? :letters : m[2] ? :numbers : m[3]][t.strip] << p if away.positive? && away <= reach
+        end
+        found.map do |families|
+          families.to_h do |family, names|
+            # Names that count along x stand at other x each, and all at the same y or two.
+            apart = [0, 1].map { |k| names.values.combination(2).count { |a, b| a.none? { |p| b.any? { |q| (p[k] - q[k]).abs < NEAR } } } }
+            k = apart[0] > apart[1] ? 0 : 1
+            [family, apart[0] == apart[1] ? nil : [k, names.transform_values { |list| list.map { |p| p[k] } }]]
+          end.compact
+        end
+      end
+
+      # [dx, dy] that brings axes of the same name together; nil in a direction that fewer than two names agree on.
+      def grid_move(base, plan)
+        [0, 1].map do |k|
+          votes = Hash.new { |h, at| h[at] = {} }
+          (plan.axes || {}).each do |family, (way, names)|
+            other = base.axes&.dig(family)
+            next unless way == k && other && other[0] == k
+
+            names.each { |name, list| (other[1][name] || []).product(list) { |a, b| votes[((a - b) / BIN).round][name] = a - b } }
+          end
+          best, second = votes.values.max_by(2, &:size)
+          best.values.sort[best.size / 2] if best && best.size > 1 && (second.nil? || second.size < best.size)
+        end
       end
 
       # The moves that bring the most columns together.

@@ -428,6 +428,20 @@ sheet.line('KINH', 75, 2950, 75, 5250)
 r = R.recognise(sheet.doc)
 check('a frame that reaches into the wall is a window', rects(r, 'window').any? { |b| close?(b[2, 2], [3000, 5200]) }, r['parts'].inspect)
 
+# Chains of dimensions: one runs the whole front, one the whole depth with a number written by hand, one is only part of it.
+sheet = Sheet.new(at: [5000, 3000])
+draw(sheet)
+def dim(sheet, a, b, at, along, text = nil)
+  p, q, l = along == :x ? [[a, 0], [b, 0], [b, at]] : [[0, a], [0, b], [at, b]]
+  p, q, l = [p, q, l].map { |x, y| sheet.pt(x, y) }
+  sheet.out.concat([0, 'DIMENSION', 8, 'DIM', 2, '*D1', 70, 32, 13, p[0], 23, p[1], 14, q[0], 24, q[1], 10, l[0], 20, l[1], *(text ? [1, text] : [])])
+end
+[[0, 3000], [3000, 5000], [5000, 8000]].each { |a, b| dim(sheet, a, b, -1000, :x) }
+[[0, 3000], [3000, 5000]].each { |a, b| dim(sheet, a, b, -1500, :x) }
+[[0, 7000, '<>'], [7000, 12_000, '5100']].each { |a, b, t| dim(sheet, a, b, -1000, :y, t) }
+got = R.recognise(sheet.doc)['plan_project']
+check('chains of dimensions are read', got['dimension_rows'].map { |r| r.values_at('along', 'parts_mm') } == [['front', [3000, 2000, 3000]], ['depth', [7000, 5100]]] && got['no_dimension_rows'] == false, got['dimension_rows'].inspect)
+
 # More parts than one answer holds.
 sheet = Sheet.new
 (0..15).each { |i| sheet.poly('TUONG', [[0, i * 2000], [30_200, i * 2000], [30_200, i * 2000 + 200], [0, i * 2000 + 200]]) }

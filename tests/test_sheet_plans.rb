@@ -165,3 +165,31 @@ rescue ArgumentError => e
 end
 
 puts 'sheet plans: OK'
+
+# The names of the floors and of the axes are attributes of blocks. The upper floor is set back by half the house, and its
+# walls fit as well at the front.
+def tagged(sheet, x, y, text, hidden: false)
+  sheet.out.concat([0, 'INSERT', 8, 'KY HIEU', 66, 1, 2, 'NHAN', 10, x, 20, y, 0, 'ATTRIB', 8, 'KY HIEU', 10, x, 20, y, 40, 300, 1, text, 2, 'TEN', 70, hidden ? 1 : 0, 0, 'SEQEND', 8, 'KY HIEU'])
+end
+
+def grid(sheet, at, ends: 1)
+  { '1' => 0, '2' => 5000 }.each { |n, x| ends.times { |i| tagged(sheet, at[0] + x, at[1] - 3000 + i * 20_000, n) } }
+  { 'A' => 0, 'B' => 6400, 'C' => 12_800 }.each { |n, y| ends.times { |i| tagged(sheet, at[0] - 3000 + i * 11_000, at[1] + y, n) } }
+end
+HALF = [[0, 0, 200, 6400], [4800, 0, 5000, 6400], [200, 0, 4800, 200], [200, 6200, 4800, 6400]].freeze
+WHOLE = [[0, 0, 200, 12_800], [4800, 0, 5000, 12_800], [200, 0, 4800, 200], [200, 6200, 4800, 6400]].freeze
+upper = HALF.map { |r| [r[0], r[1] + 6400, r[2], r[3] + 6400] }
+
+s = Sheet.new
+s.plan([0, 0], WHOLE, [], nil)
+s.plan([30_000, 0], upper, [], nil)
+check('without names of axes the smaller floor goes to the front', placed(s)[0][1]) { placed(s)[0][1][2] == [-30_000.0, -6400.0] }
+grid(s, [0, 0])
+grid(s, [30_000, 0], ends: 2)
+tagged(s, 2000, -3000, 'MẶT BẰNG TẦNG 1')
+tagged(s, 32_000, -3000, 'MẶT BẰNG TẦNG 2')
+tagged(s, 32_000, -2500, 'MẶT CẮT ẨN', hidden: true)
+tagged(s, 1500, -2000, 'A') # the mark of a section
+s.out.concat([0, 'TEXT', 8, 'CHU', 10, 2000, 20, -2000, 40, 900, 1, 'NHÀ MẪU'])
+got, named, = placed(s)
+check('floors are named by attributes, and axes of the same name lie over one another', got) { named && got.map { |r| r[1, 3] } == [['MẶT BẰNG TẦNG 1', [0.0, 0.0], true], ['MẶT BẰNG TẦNG 2', [-30_000.0, 0.0], true]] }

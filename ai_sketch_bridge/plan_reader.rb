@@ -159,7 +159,7 @@ module AISketchBridge
       end
 
       def collect(doc, region, mapping)
-        out = { segs: [], arcs: [], texts: [], shapes: [], curved: Hash.new(0), hidden: Hash.new(0) }
+        out = { segs: [], arcs: [], texts: [], dims: [], shapes: [], curved: Hash.new(0), hidden: Hash.new(0) }
         roles = Hash.new { |h, n| h[n] = mapping.key?(n.downcase) ? mapping[n.downcase] : role_of(n) }
         block_roles = Hash.new { |h, n| h[n] = (role_of(n) unless role_of(n) == :wall) } # a wall cabinet is no wall
         hidden = Hash.new { |h, n| l = doc[:layers][n]; h[n] = !l.nil? && (l[:color].to_i.negative? || l[:flags].to_i.anybits?(1)) }
@@ -180,12 +180,14 @@ module AISketchBridge
             dash = ent[:ltype] ? plain(ent[:ltype]).match?(DASHED_TYPE) || plain(layer).match?(DASHED_LAYER) : dashed[layer]
             case ent[:type]
             when 'INSERT'
+              kind = parent_role || block_roles[ent[:name]] || (%i[door window opening column ignore].include?(role) ? role : nil)
+              # Attributes stand in the drawing, not in the block. Those of doors and columns are marks, no names.
+              walk.call(ent[:texts], depth, move, layer, nil, nil) if ent[:texts] && !%i[door window opening column].include?(kind)
               block = doc[:blocks][ent[:name]]
               next if block.nil? || depth >= Drawing::MAX_BLOCK_DEPTH
 
               box = Drawing.world_bbox(doc, ent)
               corners = [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]].map(&tp)
-              kind = parent_role || block_roles[ent[:name]] || (%i[door window opening column ignore].include?(role) ? role : nil)
               out[:shapes] << [corners, kind] if kind == :column && inside.(corners)
               inner = mark || (%i[door window opening].include?(kind) ? marks += 1 : nil)
               walk.call(block[:entities], depth + 1, Drawing.moving(move, ent, block[:base]), layer, kind, inner)
@@ -218,6 +220,9 @@ module AISketchBridge
             when 'TEXT'
               at = tp.(ent[:p])
               out[:texts] << [ent[:text], at, ent[:h], layer] if inside.([at])
+            when 'DIMENSION'
+              pts = ent.values_at(:p1, :p2, :line).map(&tp)
+              out[:dims] << [*pts, ent[:text]] if ent[:kind] < 2 && inside.(pts)
             end
           end
         end
@@ -328,6 +333,7 @@ module AISketchBridge
         { segs: raw[:segs].map { |s| Seg.new(f.(s.a), f.(s.b), s.role, s.layer, s.dashed, s.mark) },
           arcs: raw[:arcs].map { |r| Arc.new(f.(r.c), r.r * scale, f.(r.p), f.(r.q), f.(r.m), r.role, r.mark, r.layer) },
           texts: raw[:texts].map { |t, p, h, l| [t, f.(p), h * scale, l] },
+          dims: (raw[:dims] || []).map { |a, b, l, t| [f.(a), f.(b), f.(l), t] },
           shapes: raw[:shapes].map { |pts, role| [pts.map(&f), role] } }
       end
 
@@ -939,11 +945,35 @@ module AISketchBridge
           'wall_mm' => walls.group_by { |w| thickness(w.thick) }.sort_by { |_, l| -l.sum(&:length) }.first(6).map(&:first),
           'counts' => %w[wall door window column].to_h { |t| [t, parts.count { |p| p['type'] == t }] },
           'plan_project' => { 'sources' => ['dxf'], 'front_mm' => (box[2] - box[0]).round, 'front_from' => 'measured', 'depth_mm' => (box[3] - box[1]).round, 'depth_from' => 'measured',
-                              'no_dimension_rows' => true, 'counts' => %w[door window column].map { |t| { 'storey' => storey, 'type' => t, 'count' => parts.count { |p| p['type'] == t } } } },
+                              'dimension_rows' => chains = dimension_rows(flat, box), 'no_dimension_rows' => chains.empty?, 'counts' => %w[door window column].map { |t| { 'storey' => storey, 'type' => t, 'count' => parts.count { |p| p['type'] == t } } } },
           'parts' => listed, 'openings' => details, 'rooms' => rooms(flat, box, ox, oy),
           'layers' => layer_report(raw, wall_layers), 'check' => notes,
           'next_step' => 'Show the user the counts, sizes and every line of check, and correct the draft with the answers. x runs from the left, y from the bottom of the drawing, both from origin_mm. If remote tool plan_project is available call it with the fields of plan_project plus parts, wall_mm and the levels the user gives; build only after the user agrees, then pass all walls, doors, windows and columns to create_walls in one call.'
         }
+      end
+
+      # Chains of dimensions that run from one outer face to the other, as plan_project takes them. A number written by hand
+      # over the measured one is kept: the plan may be wrong there, and plan_project tells the user.
+      def dimension_rows(flat, box)
+        [0, 1].flat_map do |k|
+          lines = flat[:dims].filter_map do |a, b, line, text|
+            s, e = [a[k], b[k]].minmax
+            # The dimension line runs along this direction when it passes the second point sideways.
+            next if e - s < 1 || (line[k] - b[k]).abs > 1 || (line[1 - k] - b[1 - k]).abs < 1
+
+            own = text.to_s.delete(' ')[/\A\d+(?:[.,]\d+)?\z/]
+            [line[1 - k], s, e, own ? own.tr(',', '.').to_f : e - s]
+          end
+          rows = lines.sort_by(&:first).slice_when { |p, q| q[0] - p[0] > 20 }.filter_map do |row|
+            chain = row.uniq { |r| r[1, 2].map(&:round) }.sort_by { |r| r[1] }
+            next if (chain[0][1] - box[k]).abs > 10 || (chain[-1][2] - box[k + 2]).abs > 10 || chain.size > 40
+            next if chain.each_cons(2).any? { |p, q| (q[1] - p[2]).abs > 2 } || chain.any? { |r| r[3] <= 0 }
+
+            at = (row[0][0] - box[1 - k]).round
+            { 'along' => k.zero? ? 'front' : 'depth', 'place' => "#{k.zero? ? 'y' : 'x'} #{at} from the corner of the plan", 'parts_mm' => chain.map { |r| r[3].round }, 'read_twice' => true }
+          end
+          rows.uniq { |r| r['parts_mm'] }.first(8)
+        end
       end
 
       def beam_over?(axis, lo, hi, s, e, flat)
