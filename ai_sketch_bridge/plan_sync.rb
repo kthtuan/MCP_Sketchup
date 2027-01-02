@@ -12,15 +12,17 @@ module AISketchBridge
   # Plain Ruby: tests/test_plan_sync.rb.
   module PlanSync
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-    %i[TOL SHAPE BOX PREFIX STOREY NOT_A_PART KIND_WORDS OTHER_WORDS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[TOL SHAPE BOX PREFIX STOREY NOT_A_PART KIND_WORDS OTHER_WORDS DOORS].each { |c| remove_const(c) if const_defined?(c, false) }
     TOL = 1.0
     SHAPE = %w[box openings along contour points holes stretches odd].freeze
     BOX = %w[x_from y_from z0 x_to y_to z1].freeze
     PREFIX = { 'wall' => 'W', 'column' => 'C', 'beam' => 'B', 'slab' => 'SL', 'door' => 'D', 'window' => 'S' }.freeze
     # Words in names and tags, without accents. Layers that lie on the structure and parts under the ground are never read.
-    NOT_A_PART = /finish|hoan thien|foot|ground|blinding|plinth|lintel|lanh to|\bmong\b|\bgiang\b|curtain|op tuong|\blat\b|skirting|phao/.freeze
-    STOREY = /\A(lvl-|tang\b|ham\b|tret\b|level\b|floor\b|storey\b)/.freeze
-    KIND_WORDS = { 'wall' => /wall|\btuong\b|\bvach\b/, 'column' => /column|\bcot\b/, 'beam' => /beam|\bdam\b/, 'slab' => /slab|\bsan\b/ }.freeze
+    # A-DOOR, A. DOOR, 6_door and "Cửa" all say the same; 7_finishing_wall and A. COVERING WALL are no walls.
+    NOT_A_PART = /finish|covering|\bzones?\b|\bopening\b|hoan thien|foot|ground|blinding|plinth|lintel|lanh to|\bmong\b|\bgiang\b|curtain|op tuong|\blat\b|skirting|phao/.freeze
+    STOREY = /\A(lvl-|tang\b|ham\b|tret\b|level\b|floor\b|storey\b|3 \d\d-|3\. (level|ground|basement|roof|attic|technical|mezzanine)\b)/.freeze
+    DOORS = /\bdoors?\b|\bwindows?\b|\bcua\b/.freeze
+    KIND_WORDS = { 'wall' => /wall|\bpartition\b|\btuong\b|\bvach\b/, 'column' => /column|\bcot\b/, 'beam' => /beam|\bdam\b/, 'slab' => /slab|\bsan\b/ }.freeze
     OTHER_WORDS = /stair|thang|roof|\bmai\b|rail|lan can|ceiling|\btran\b|furn|noi that|door|window|\bcua\b|glass|\bkinh\b|kitchen|\bbep\b|light|\bden\b|plant|\bcay\b|car\b|\bxe\b|equip|sanitary|site|terrain|anno|symbol/.freeze
 
     class << self
@@ -267,6 +269,7 @@ module AISketchBridge
 
           type = f['type'] || guess(solid)
           next unless type
+          next (left['là móng'] += 1) && nil if type == 'column' && footing?(solid)
           next (left['không phải khối hộp'] += 1) && nil unless shape_of?(type, solid)
 
           f.merge('type' => type)
@@ -274,6 +277,8 @@ module AISketchBridge
         return { 'ops' => {}, 'links' => [], 'left_out' => left } if items.empty?
 
         storeys, more = floors(items, doc ? doc['storeys'] : [])
+        low, items = items.partition { |f| f['type'] == 'beam' && lintel?(f['solid'], storeys) }
+        left['là đà cửa, lanh tô'] += low.size if low.any?
         used = ((doc && (doc['parts'] + doc['grids'].to_a)) || []).to_h { |p| [p['id'], true] }
         names = items.map { |f| f['name'] }.tally
         add = []
@@ -326,6 +331,28 @@ module AISketchBridge
 
         KIND_WORDS.each { |type, words| return type if plain.match?(words) }
         plain.match?(OTHER_WORDS) ? false : nil
+      end
+
+      # Wide and low: what a column stands on, also when it is drawn among the columns.
+      def footing?(solid)
+        x, y, z = (0..2).map { |k| solid['box'][k + 3] - solid['box'][k] }
+        [x, y].max >= 600 && z < 1000 && z < [x, y].max * 1.25
+      end
+
+      # A short beam at the height of a door, far from every floor.
+      def lintel?(solid, storeys)
+        x0, y0, _, x1, y1, top = solid['box']
+        at = storeys.select { |s| s['base_mm'] < top }.max_by { |s| s['base_mm'] }
+        [x1 - x0, y1 - y0].max <= 6000 && at && (top - at['base_mm']).between?(1500, 3000) && storeys.all? { |s| (s['base_mm'] - top).abs > 450 } && top < storeys.map { |s| s['top_mm'] }.max
+      end
+
+      def door?(text)
+        bare(text).match?(DOORS) && !never?(text)
+      end
+
+      # 3_03-1F and 3. LEVEL 1 as a person says them.
+      def level_name(text)
+        text.to_s.sub(/\A3_\d\d-/, '').sub(/\A3\. /, '')
       end
 
       # Nothing with such a name is read, nor what is in it.
@@ -750,14 +777,22 @@ module AISketchBridge
         rows = groups.map do |list|
           walls = list.select { |f| f['type'] == 'wall' }
           walls = list if walls.empty?
-          { 'base_mm' => usual(walls, 2), 'top_mm' => usual(walls, 5), 'name' => named ? list[0]['level'] : nil }
+          { 'base_mm' => usual(walls, 2), 'top_mm' => usual(walls, 5), 'name' => named ? level_name(list[0]['level']) : nil }
         end
         rows.sort_by! { |r| r['base_mm'] }
         # Two houses side by side with other names for the same floor.
         rows = rows.each_with_object([]) { |r, out| out << r unless out.any? && r['base_mm'] - out[-1]['base_mm'] < 300 }
-        tops = hang.map { |f| f['solid']['box'][5] }
         known = ->(z) { (rows + old).any? { |r| (r['base_mm'] - z).abs <= 900 } }
-        tops.sort.each { |z| rows << { 'base_mm' => num(z), 'top_mm' => num(z + 3000), 'name' => rows.empty? ? nil : 'Mái' } unless known.call(z) }
+        if rows.empty? && old.empty?
+          hang.map { |f| f['solid']['box'][5] }.sort.each { |z| rows << { 'base_mm' => num(z), 'top_mm' => num(z + 3000), 'name' => nil } unless known.call(z) }
+        else
+          # Slabs and beams belong to the floors the walls stand on. Only what lies over the last of them is a floor more: the roof.
+          last = (rows + old).map { |r| r['base_mm'] }.max
+          over = hang.select { |f| f['solid']['box'][5] > last + 1800 }
+          flat = over.select { |f| f['type'] == 'slab' }.max_by { |f| f['solid']['box'].then { |b| (b[3] - b[0]) * (b[4] - b[1]) } } || over.max_by { |f| f['solid']['box'][5] }
+          z = flat && flat['solid']['box'][5]
+          rows << { 'base_mm' => num(z), 'top_mm' => num(z + 3000), 'name' => 'Mái' } if z && !known.call(z)
+        end
         rows.sort_by! { |r| r['base_mm'] }
         rows.each_cons(2) { |a, b| a['top_mm'] = num(b['base_mm']) if a['top_mm'] > b['base_mm'] && b['base_mm'] - a['base_mm'] >= 300 }
         rows.each { |r| r['top_mm'] = num(r['base_mm'] + 3000) if r['top_mm'] - r['base_mm'] < 300 }

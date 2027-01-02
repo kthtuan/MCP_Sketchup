@@ -26,6 +26,8 @@ Sketchup.require('ai_sketch_bridge/plan_edit')
 Sketchup.require('ai_sketch_bridge/plan2d')
 Sketchup.require('ai_sketch_bridge/plan_sync')
 Sketchup.require('ai_sketch_bridge/plan_links')
+Sketchup.require('ai_sketch_bridge/plan_lines')
+Sketchup.require('ai_sketch_bridge/plan_look')
 Sketchup.require('ai_sketch_bridge/views')
 Sketchup.require('ai_sketch_bridge/tag_names') # before tags: the folders are worked out from the names
 Sketchup.require('ai_sketch_bridge/tags')
@@ -90,6 +92,8 @@ module AISketchBridge
     File.expand_path('plan2d.rb', EXTENSION_ROOT),
     File.expand_path('plan_sync.rb', EXTENSION_ROOT),
     File.expand_path('plan_links.rb', EXTENSION_ROOT),
+    File.expand_path('plan_lines.rb', EXTENSION_ROOT),
+    File.expand_path('plan_look.rb', EXTENSION_ROOT),
     File.expand_path('views.rb', EXTENSION_ROOT),
     File.expand_path('tag_names.rb', EXTENSION_ROOT),
     File.expand_path('tags.rb', EXTENSION_ROOT),
@@ -123,7 +127,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.35.1'
+    '1.36.0'
   end
 
   def self.protocol_version
