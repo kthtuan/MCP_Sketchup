@@ -980,7 +980,7 @@ module AISketchBridge
         # A cut on show hides storeys: the view to come back to is the one before it.
         uncut if @before_cut
         view = view_now
-        like = list.filter_map { |l| l['like'] }.uniq.to_h { |n| [n, tags_of(n, view)] }
+        like = list.filter_map { |l| l['like'] }.uniq.to_h { |n| [n, tags_of(n)] }
         @set = { lines: list, size: list.size, made: [], renewed: [], notes: [], view: view, stairs: stairs, like: like }
         js('setRuns', 1)
         js('say', "Đang tạo 1/#{list.size}...")
@@ -1076,22 +1076,25 @@ module AISketchBridge
 
       # A scene lists the tags it switches from their default, and the folders it hides.
       def shown_in?(page, layer)
-        @page_tags = {} unless @page_tags && @page_tags[:of] == page
-        @page_tags[:of] ||= page
-        off = @page_tags[:layers] ||= (page.layers || []).to_h { |l| [l, true] }
+        on = listed_on?(page, layer)
         folders = @page_tags[:folders] ||= page.layer_folders || []
         folder = layer.folder
         folder = folder.folder while folder && !folders.include?(folder)
-        folder.nil? && off.key?(layer) == ((layer.page_behavior & 1) == 1)
+        folder.nil? && on
       end
 
-      # Tags as a scene shows them. Read by going there, then back.
-      def tags_of(name, view)
+      def listed_on?(page, layer)
+        @page_tags = { of: page } unless @page_tags && @page_tags[:of] == page
+        turned = @page_tags[:layers] ||= (page.layers || []).to_h { |l| [l, true] }
+        turned.key?(layer) == ((layer.page_behavior & 1) == 1)
+      end
+
+      # Tags and their folders as a scene shows them. Read without going there, which would bring its sun and style along.
+      def tags_of(name)
         page = @model.pages[name] or raise ArgumentError, "Không còn scene #{name}. Mở lại danh sách."
-        at_once { @model.pages.selected_page = page }
-        tags = tags_now
-        view_back(view)
-        tags
+        @page_tags = nil
+        off = page.layer_folders || []
+        tags_now.to_h { |l, _on| [l, l.is_a?(Sketchup::Layer) ? listed_on?(page, l) : !off.include?(l)] }
       end
 
       def tags_now
@@ -1127,9 +1130,11 @@ module AISketchBridge
         options['ShowTransition'] = slide
       end
 
+      SUN = %w[DisplayShadows ShadowTime Light Dark UseSunForAllShading DisplayOnAllFaces DisplayOnGroundPlane DisplayFromEdges].freeze
+
       # New scenes leave SketchUp on the last of them: the scene, tags, section and camera of before come back.
       def view_now
-        { page: @model.pages.selected_page, tags: tags_now, style: @model.styles.selected_style, plane: @model.entities.active_section_plane, camera: copy_of(@model.active_view.camera) }
+        { page: @model.pages.selected_page, tags: tags_now, style: @model.styles.selected_style, sun: SUN.to_h { |k| [k, @model.shadow_info[k]] }, plane: @model.entities.active_section_plane, camera: copy_of(@model.active_view.camera) }
       end
 
       def view_back(view)
@@ -1138,6 +1143,7 @@ module AISketchBridge
           @model.pages.selected_page = view[:page] if view[:page]&.valid?
           view[:tags].each { |l, on| l.visible = on if l.valid? && l.visible? != on }
           @model.styles.selected_style = view[:style] if view[:style] && @model.styles.include?(view[:style]) && @model.styles.selected_style != view[:style]
+          view[:sun].each { |k, v| @model.shadow_info[k] = v unless @model.shadow_info[k] == v }
           @model.entities.active_section_plane = view[:plane] if view[:plane].nil? || view[:plane].valid?
           @model.active_view.camera = view[:camera]
         end

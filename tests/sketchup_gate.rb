@@ -519,11 +519,14 @@ module AISketchBridgeGate
         model.pages.add('Gate taken')
         # Sections may take their tags from another scene than the one on screen.
         quiet.visible = true
+        sun = model.shadow_info['DisplayShadows']
+        model.shadow_info['DisplayShadows'] = !sun
         model.pages.add('Gate tags')
+        model.shadow_info['DisplayShadows'] = sun
         quiet.visible = false
         view = p2.send(:view_now)
-        like = { 'Gate tags' => p2.send(:tags_of, 'Gate tags', view) }
-        check.call('drawing set: tags of a scene are read, the view stays', like['Gate tags'][quiet] && !quiet.visible? && p2.send(:shown_in?, model.pages['Gate tags'], quiet) && !p2.send(:shown_in?, model.pages['Gate taken'], quiet))
+        like = { 'Gate tags' => p2.send(:tags_of, 'Gate tags') }
+        check.call('drawing set: tags of a scene are read, the view stays', like['Gate tags'][quiet] && !quiet.visible? && model.shadow_info['DisplayShadows'] == sun && p2.send(:shown_in?, model.pages['Gate tags'], quiet) && !p2.send(:shown_in?, model.pages['Gate taken'], quiet))
         pages = model.pages.size
         p2.define_singleton_method(:visible?) { true }
         set = [sheet.call('VIEW-gate1', 'Gate P1'), sheet.call('VIEW-gate2', 'Gate taken'), { 'id' => 'CUT-gate3', 'name' => 'GT', 'a' => [92_500, -1000], 'b' => [92_500, 9000], 'look' => 'left', 'low' => 0, 'high' => 5000, 'scale' => 100, 'like' => 'Gate tags' }]
@@ -543,7 +546,7 @@ module AISketchBridgeGate
         check.call('drawing set: plan and section each with its own tags', !on_in.call('Gate P1') && on_in.call('Mặt cắt GT-GT'))
         p2.instance_variable_set(:@set, { lines: [sheet.call('VIEW-gate1', 'Gate P1').merge('like' => 'Gate tags')], size: 1, made: [], renewed: [], notes: [], view: view, stairs: [], like: like })
         p2.send(:cut_next)
-        check.call('drawing set: a scene made before takes the tags chosen for it', on_in.call('Gate P1') && !quiet.visible? && model.pages.size == pages + 2)
+        check.call('drawing set: a scene made before takes the tags chosen for it', on_in.call('Gate P1') && !quiet.visible? && model.shadow_info['DisplayShadows'] == sun && model.pages.size == pages + 2)
         %w[VIEW-gate1 CUT-gate3].each { |id| p2.send(:drop_cut, id) }
         ['Gate taken', 'Gate tags'].each { |n| model.pages.erase(model.pages[n]) }
         check.call('drawing set: taken away again', model.pages.size == pages - 2, model.pages.map(&:name))
