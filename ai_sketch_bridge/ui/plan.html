@@ -774,7 +774,9 @@ function field(label, value, set, more) {
 }
 var unfolded = {};
 function side() {
-  if (making) return;
+  // The list of the drawing set stays open while SketchUp changes scene; picking a part or another storey closes it.
+  if (making || (listing === floor && !picked && !offer)) return;
+  listing = null;
   var s = id('side'), p = picked && find(picked), u = underOf(floor), h = sheetOf(u); s.innerHTML = '';
   if (offer) offerSide(s);
   // Sorting the plans of a file comes before anything else on this floor.
@@ -809,7 +811,7 @@ function side() {
   underSide(s);
   if (!inSketchUp) return;
   function more(title, kids) { var d = el('details', { ontoggle: function () { unfolded[title] = d.open; }, open: unfolded[title] ? '' : false }, [el('summary', { text: title })].concat(kids)); s.appendChild(d); }
-  more('Bộ bản vẽ', [el('div', { 'class': 'buttons' }, [el('button', { text: 'Tạo cả bộ mặt bằng, mặt cắt', onclick: setSide })]),
+  more('Bộ bản vẽ', [el('div', { 'class': 'buttons' }, [el('button', { text: 'Tạo cả bộ mặt bằng, mặt cắt', onclick: function () { sketchup.set_list(); } })]),
     el('p', { 'class': 'muted', text: 'Mỗi tầng một mặt bằng, mỗi đường cắt một mặt cắt: tô hatch và tạo scene một lần, để đưa sang LayOut.' })]);
   more('Bộ loại cấu kiện', [el('div', { 'class': 'buttons' }, [el('button', { text: 'Lưu bộ loại', onclick: function () { sketchup.save_types(JSON.stringify(doc.types)); } }), el('button', { text: 'Nạp bộ loại', onclick: function () { sketchup.load_types(JSON.stringify(doc.types)); } })]),
     el('p', { 'class': 'muted', text: 'Lưu trên ổ mạng thì cả công ty dùng chung một bộ.' })]);
@@ -872,17 +874,19 @@ function sectionButtons(s, p, data) {
 // ---- the drawing set: every plan and section in one go
 var ids = 0;
 function newId(kind) { return kind + '-' + Date.now().toString(36) + (ids++).toString(36); }
-// Two sections through the whole house, along it and across, where they run along as little wall as possible.
-function middleCuts() {
+// Two sections through the whole house, along it and across, where they run along as little wall as possible. The one along
+// it goes through a flight of the stair, not between two.
+function middleCuts(stair) {
   var walls = doc.parts.filter(function (p) { return p.type === 'wall'; }); if (!walls.length) return [];
   var ends = ['x', 'y'].map(function (k) { return [Math.min.apply(0, walls.map(function (p) { return p[k + '_from']; })), Math.max.apply(0, walls.map(function (p) { return p[k + '_to']; }))]; });
   var low = Math.min.apply(0, doc.storeys.map(function (f) { return f.base_mm; })) - 1000, high = Math.max.apply(0, doc.storeys.map(function (f) { return f.top_mm; })) + 1500;
   var wide = ends[0][1] - ends[0][0] >= ends[1][1] - ends[1][0], out = [];
   // on: the direction the line runs in, across: where it stands.
-  (wide ? [0, 1] : [1, 0]).forEach(function (on) {
-    var across = 1 - on, k = 'xy'[across], o = 'xy'[on], from = ends[across][0], size = ends[across][1] - from, best = null;
+  (wide ? [0, 1] : [1, 0]).forEach(function (on, turn) {
+    var across = 1 - on, k = 'xy'[across], o = 'xy'[on], from = ends[across][0], size = ends[across][1] - from, best = null, flight = !turn && stair ? [stair[across], stair[across + 2] - stair[across]] : null;
     for (var t = 0; t <= 50; t++) {
       var at = from + size * (.5 + (t % 2 ? 1 : -1) * Math.ceil(t / 2) * .01), along = 0;
+      if (flight) { var n50 = t / 50; at = flight[0] + flight[1] * (n50 <= .5 ? .15 + n50 * .6 : .55 + (n50 - .5) * .6); }
       walls.forEach(function (p) { if (p[o + '_to'] - p[o + '_from'] > p[k + '_to'] - p[k + '_from'] && at > p[k + '_from'] - 300 && at < p[k + '_to'] + 300) along += p[o + '_to'] - p[o + '_from']; });
       if (!best || along < best.along) best = { at: at, along: along };
     }
@@ -893,7 +897,7 @@ function middleCuts() {
   return out;
 }
 // What the set can hold: frames and lines that are here, and new ones for what has none yet.
-function setRows() {
+function setRows(stair) {
   var rows = [], at = floor;
   doc.storeys.forEach(function (f) {
     var have = doc.frames.filter(function (q) { return q.storey === f.storey; });
@@ -904,11 +908,13 @@ function setRows() {
     if (!wrap(q)) rows.push({ it: q, fresh: true, on: f.top_mm - f.base_mm >= 1500, text: q.name, note: 'khung mới' });
   });
   doc.cuts.forEach(function (q) { rows.push({ it: q, on: !q.own, text: q.title || 'Mặt cắt ' + q.name + '-' + q.name, note: q.own ? 'section có sẵn trong file' : '' }); });
-  if (!doc.cuts.length) middleCuts().forEach(function (q, n) { rows.push({ it: q, fresh: true, on: true, text: 'Mặt cắt ' + q.name + '-' + q.name, note: n ? 'ngang nhà, đường mới' : 'dọc nhà, đường mới' }); });
+  if (!doc.cuts.length) middleCuts(stair).forEach(function (q, n) { rows.push({ it: q, fresh: true, on: true, text: 'Mặt cắt ' + q.name + '-' + q.name, note: n ? 'ngang nhà, đường mới' : stair ? 'dọc nhà, qua thang, đường mới' : 'dọc nhà, đường mới' }); });
   return rows;
 }
-function setSide() {
-  var s = id('side'), rows = setRows(), scale = ''; s.innerHTML = '';
+function openSet(d) { setSide(d.stair); }
+function setSide(stair) {
+  listing = floor;
+  var s = id('side'), rows = setRows(stair), scale = ''; s.innerHTML = '';
   s.appendChild(el('h2', { text: 'Tạo cả bộ mặt bằng, mặt cắt' }));
   rows.forEach(function (r) {
     var box = el('input', { type: 'checkbox', onchange: function () { r.on = box.checked; } }); box.checked = r.on;
@@ -919,8 +925,10 @@ function setSide() {
   s.appendChild(el('label', { 'class': 'row' }, [el('span', { text: 'Tỷ lệ in cả bộ 1/' }), all]));
   s.appendChild(el('p', { 'class': 'muted', text: 'Scene ghi lại tag đang bật. Nếu file có scene 2D riêng (cửa mở, ký hiệu) thì chọn scene đó trong SketchUp trước.' }));
   s.appendChild(el('p', { 'class': 'muted', text: 'Tạo scene xong thì đừng Ctrl+Z lùi qua lúc cắt: SketchUp 2025 có thể không lưu được file. Nên lưu file trước.' }));
-  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Tạo', onclick: function () { makeSet(rows, scale); } }), el('button', { text: 'Thôi', onclick: function () { say(''); side(); } })]));
+  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Tạo', onclick: function () { makeSet(rows, scale); } }), el('button', { text: 'Thôi', onclick: function () { listing = null; say(''); side(); } })]));
 }
+// The storey on which the list stands open.
+var listing = null;
 // While SketchUp makes the set: 1, then 0 when it is done or stopped.
 var making = false;
 function setRuns(on) {
@@ -934,7 +942,9 @@ function setRuns(on) {
 function makeSet(rows, scale) {
   var take = rows.filter(function (r) { return r.on; }); if (!take.length) return say('Chưa chọn mặt bằng, mặt cắt nào.', true);
   if (scale !== '' && !(Number(scale) >= 1 && Number(scale) <= 2000)) return say('Tỷ lệ từ 1 đến 2000.', true);
-  keep();
+  // The drawing may have come back from SketchUp since the list was opened: what it held then is looked up again.
+  take = take.filter(function (r) { if (!r.fresh) r.it = doc.frames.concat(doc.cuts).find(function (q) { return q.id === r.it.id; }); return r.it && (r.it.look || doc.storeys.some(function (f) { return f.storey === r.it.storey; })); });
+  listing = null; keep();
   take.forEach(function (r) { if (r.fresh) (r.it.look ? doc.cuts : doc.frames).push(r.it); if (scale !== '') r.it.scale = Number(scale); });
   // Section lines are no solids: kept, but nothing is built for them.
   draw(); sketchup.save(JSON.stringify(doc));

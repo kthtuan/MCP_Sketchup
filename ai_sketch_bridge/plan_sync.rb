@@ -346,6 +346,11 @@ module AISketchBridge
         [x1 - x0, y1 - y0].max <= 6000 && at && (top - at['base_mm']).between?(1500, 3000) && storeys.all? { |s| (s['base_mm'] - top).abs > 450 } && top < storeys.map { |s| s['top_mm'] }.max
       end
 
+      # Not the lift, nor what only belongs to a stair.
+      def stair?(text)
+        bare(text).match?(/\bstairs?\b|\bcau thang\b|\bthang bo\b/) && !bare(text).match?(/rail|lan can|wall|tuong|line|graphic/)
+      end
+
       def door?(text)
         bare(text).match?(DOORS) && !never?(text)
       end

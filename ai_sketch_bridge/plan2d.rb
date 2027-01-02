@@ -594,6 +594,7 @@ module AISketchBridge
         @dialog.add_action_callback('cut') { |_c, json| guard { cut(JSON.parse(json)) } }
         @dialog.add_action_callback('take_sections') { |_c, json| guard { take_sections(JSON.parse(json)) } }
         @dialog.add_action_callback('cut_set') { |_c, json| guard { cut_set(JSON.parse(json)) } }
+        @dialog.add_action_callback('set_list') { |_c| guard { js('openSet', { 'stair' => same_file? ? stair_box : nil }) } }
         @dialog.add_action_callback('stop_set') { |_c| @set[:stop] = true if @set }
         @dialog.add_action_callback('cut_scene') { |_c, id| guard { cut_scene(id) } }
         @dialog.add_action_callback('drop_cut') { |_c, id| guard { drop_cut(id) } }
@@ -976,7 +977,9 @@ module AISketchBridge
 
         raise ArgumentError, 'Đang tạo một bộ rồi.' if @set && @set[:lines].any?
 
-        @set = { lines: list, size: list.size, made: [], renewed: [], notes: [] }
+        # A cut on show hides storeys: the view to come back to is the one before it.
+        uncut if @before_cut
+        @set = { lines: list, size: list.size, made: [], renewed: [], notes: [], view: view_now }
         js('setRuns', 1)
         js('say', "Đang tạo 1/#{list.size}...")
         UI.start_timer(0.05, false) { visible? && guard { cut_next } }
@@ -1020,10 +1023,30 @@ module AISketchBridge
         @set = nil
         js('setRuns', 0)
         uncut
+        view_back(set[:view]) if set[:view]
         text = [("Đã tạo #{set[:made].size} scene" if set[:made].any?), ("cập nhật #{set[:renewed].size} scene" if set[:renewed].any?)].compact.join(', ')
         text = "#{text[0].upcase}#{text[1..]}. Từ đây đừng Ctrl+Z lùi qua lúc cắt." unless text.empty?
         set[:notes] << "Đã dừng, còn #{left} bản chưa tạo." if left.positive?
         js('told', { 'text' => [text, *set[:notes]].reject(&:empty?).join(' '), 'bad' => set[:notes].any? })
+      end
+
+      # New scenes leave SketchUp on the last of them: the scene, tags, section and camera of before come back.
+      def view_now
+        { page: @model.pages.selected_page, tags: @model.layers.to_h { |l| [l, l.visible?] }, plane: @model.entities.active_section_plane, camera: copy_of(@model.active_view.camera) }
+      end
+
+      def view_back(view)
+        options = @model.options['PageOptions']
+        slide = options['ShowTransition']
+        @model.start_operation('Hide Section', true, false, true)
+        options['ShowTransition'] = false
+        @model.pages.selected_page = view[:page] if view[:page]&.valid?
+        view[:tags].each { |l, on| l.visible = on if l.valid? && l.visible? != on }
+        @model.entities.active_section_plane = view[:plane] if view[:plane].nil? || view[:plane].valid?
+        @model.active_view.camera = view[:camera]
+        @model.commit_operation
+      ensure
+        options['ShowTransition'] = slide
       end
 
       # [what to say, true when nothing was cut]
@@ -1043,11 +1066,11 @@ module AISketchBridge
         taken = @model.pages[name] && (old.nil? || @model.pages[name] != page) && !line['title']
         raise ArgumentError, "Trong file đã có section hoặc scene khác tên #{name}. Đổi tên ở đây." if planes.any? { |s| s != old && s.name == name } || taken
 
-        @before_cut ||= { camera: copy_of(@model.active_view.camera), style: @model.styles.selected_style, tags: [] }
+        @before_cut ||= { camera: copy_of(@model.active_view.camera), style: @model.styles.selected_style, tags: {} }
         ask.update('model_token' => AISketchBridge.model_token(@model), 'deadline' => Time.now.to_f + 60, 'name' => name)
         ask['hide_tags'] = tags_off(false).map(&:name) unless page || line['title']
         result = old ? move_cut(old, page, ask, !chosen.nil?) : AISketchBridge.create_section(@model, ask, panel_cut: line['id'])
-        show_storeys unless page || line['title']
+        show_storeys(line) unless page || line['title']
         page ||= @model.pages[name]
         (@cut_pages ||= {})[[file_of(@model), line['id']]] = page
         scene_names
@@ -1068,15 +1091,63 @@ module AISketchBridge
         @model.layers.select { |l| (!l.visible? || !open.call(l.folder)) && !l.name.start_with?(SECTION_TAG_PREFIX) && PlanSync.storey?(l.name) == storeys }
       end
 
-      # Part of the same Undo step as the cut. Shown again as they were with "Hiện lại cả nhà".
-      def show_storeys
-        off = tags_off(true).reject(&:visible?)
-        return if off.empty?
+      # A plan shows the storeys it goes through, a section all of them. Part of the same Undo step as the cut; as they were
+      # again with "Hiện lại cả nhà".
+      def show_storeys(line)
+        storeys = @model.layers.select { |l| PlanSync.storey?(l.name) }
+        wanted = line['size'] ? storeys_at(section_of(line['id'])) : storeys
+        wanted = storeys if wanted.empty?
+        turn = storeys.reject { |l| l.visible? == wanted.include?(l) }
+        return if turn.empty?
 
-        @before_cut[:tags] |= off
+        turn.each { |l| @before_cut[:tags][l] = l.visible? unless @before_cut[:tags].key?(l) }
         @model.start_operation('Create Section', true, false, true)
-        off.each { |l| l.visible = true }
+        turn.each { |l| l.visible = !l.visible? }
         @model.commit_operation
+      end
+
+      # Tags of storeys with something on both sides of a level plane.
+      def storeys_at(plane)
+        level = AISketchBridge.plane_of(plane)[0].z
+        found = []
+        walk = lambda do |entities, tr, depth|
+          entities.each do |e|
+            next unless e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)
+
+            world = tr * e.transformation
+            if PlanSync.storey?(e.layer.name)
+              low, high = (0..7).map { |i| e.definition.bounds.corner(i).transform(world).z }.minmax
+              found << e.layer if low < level && high > level
+            elsif depth < 2
+              walk.call(e.definition.entities, world, depth + 1)
+            end
+          end
+        end
+        walk.call(@model.entities, IDENTITY, 0)
+        found.uniq
+      end
+
+      # The stair of the house in the axes of the panel, [x0, y0, x1, y1] in mm, so that a section can go through it.
+      def stair_box
+        frame = plan_frame(@model) or return nil
+        boxes = []
+        nodes = 0
+        walk = lambda do |entities, tr, depth|
+          entities.each do |e|
+            next unless e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)
+            return if (nodes += 1) > 20_000
+
+            world = tr * e.transformation
+            if [e.layer.name, e.name.to_s, e.definition.name].any? { |t| PlanSync.stair?(t) }
+              pts = (0..7).map { |i| e.definition.bounds.corner(i).transform(world) }
+              boxes << [pts.map(&:x).min, pts.map(&:y).min, pts.map(&:x).max, pts.map(&:y).max].map { |v| v.to_mm.round }
+            elsif depth < 4
+              walk.call(e.definition.entities, world, depth + 1)
+            end
+          end
+        end
+        walk.call(@model.entities, frame.inverse, 0)
+        boxes.select { |x0, y0, x1, y1| [x1 - x0, y1 - y0].min >= 700 && [x1 - x0, y1 - y0].max <= 12_000 }.max_by { |x0, y0, x1, y1| (x1 - x0) * (y1 - y0) }
       end
 
       def house_group
@@ -1275,7 +1346,7 @@ module AISketchBridge
         @model.entities.active_section_plane = nil
         cut_tags.each { |l| l.visible = false }
         if @before_cut
-          @before_cut[:tags].each { |l| l.visible = false if l.valid? }
+          @before_cut[:tags].each { |l, on| l.visible = on if l.valid? }
           @model.styles.selected_style = @before_cut[:style] if @before_cut[:style] && @model.styles.include?(@before_cut[:style])
           @model.active_view.camera = @before_cut[:camera]
         end
