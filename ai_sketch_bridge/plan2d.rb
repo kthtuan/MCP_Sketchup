@@ -592,6 +592,7 @@ module AISketchBridge
         @dialog.add_action_callback('repeat') { |_c, storey| guard { repeat_now(storey.to_i) } }
         @dialog.add_action_callback('cut') { |_c, json| guard { cut(JSON.parse(json)) } }
         @dialog.add_action_callback('take_sections') { |_c, json| guard { take_sections(JSON.parse(json)) } }
+        @dialog.add_action_callback('cut_set') { |_c, json| guard { cut_set(JSON.parse(json)) } }
         @dialog.add_action_callback('cut_scene') { |_c, id| guard { cut_scene(id) } }
         @dialog.add_action_callback('drop_cut') { |_c, id| guard { drop_cut(id) } }
         @dialog.add_action_callback('uncut') { |_c| guard { uncut } }
@@ -960,6 +961,54 @@ module AISketchBridge
       # A line or a frame of the panel becomes a section plane with hatched faces; pressed again it moves there. Its scene is
       # a button of its own.
       def cut(line)
+        text, bad = cut_line(line)
+        js('told', { 'text' => text, 'bad' => bad })
+      end
+
+      # All plans and sections of a drawing set, each with its scene, one at a time so that SketchUp answers in between.
+      # One that fails does not stop the others.
+      def cut_set(list)
+        same_model?
+        raise ArgumentError, 'Chưa chọn mặt bằng, mặt cắt nào.' if list.empty?
+
+        @set = { lines: list, size: list.size, made: [], renewed: [], notes: [] }
+        js('say', "Đang tạo 1/#{list.size}...")
+        UI.start_timer(0.05, false) { visible? && guard { cut_next } }
+      end
+
+      def cut_next
+        set = @set or return
+        line = set[:lines].shift
+        label = line['title'] || (line['size'] ? line['name'] : "Mặt cắt #{line['name']}-#{line['name']}")
+        begin
+          known = cut_page(line['id'], section_of(line['id']))
+          text, bad = cut_line(line)
+          if bad
+            set[:notes] << text
+          elsif known || line['scene']
+            set[:renewed] << label
+          else
+            make_scene(line['id'])
+            set[:made] << label
+          end
+        rescue StandardError => e
+          raise unless same_file?
+
+          set[:notes] << "#{label}: #{said(e.message)}"
+        end
+        if set[:lines].any?
+          js('say', "Đang tạo #{set[:size] - set[:lines].size + 1}/#{set[:size]}...")
+          return UI.start_timer(0.05, false) { visible? && guard { cut_next } }
+        end
+        @set = nil
+        uncut
+        text = [("Đã tạo #{set[:made].size} scene" if set[:made].any?), ("cập nhật #{set[:renewed].size} scene" if set[:renewed].any?)].compact.join(', ')
+        text = "#{text[0].upcase}#{text[1..]}. Từ đây đừng Ctrl+Z lùi qua lúc cắt." unless text.empty?
+        js('told', { 'text' => [text, *set[:notes]].reject(&:empty?).join(' '), 'bad' => set[:notes].any? })
+      end
+
+      # [what to say, true when nothing was cut]
+      def cut_line(line)
         same_model?
         house = house_group
         raise ArgumentError, 'Chưa có 3D để cắt. Bấm Dựng 3D trước.' unless house || line['title'] || solids_there?
@@ -985,7 +1034,7 @@ module AISketchBridge
         scene_names
         text = result['empty_cut'] ? "#{name} không cắt qua khối nào." : "Đã cắt #{name}.#{" Scene #{page.name} đã cập nhật." if page}"
         text += " #{result['open_parts_skipped']} khối hở không tô hatch được." if result['open_parts_skipped'].to_i.positive?
-        js('told', { 'text' => text, 'bad' => result['empty_cut'] == true })
+        [text, result['empty_cut'] == true]
       end
 
       # A house the plan did not draw can be cut as well.
@@ -1184,10 +1233,16 @@ module AISketchBridge
           js('told', { 'text' => "#{name} đã có scene. Bấm Cắt trong SketchUp để cập nhật." })
           return
         end
+        make_scene(id)
+        js('told', { 'text' => "Đã tạo scene #{name}. Từ đây đừng Ctrl+Z lùi qua lúc cắt." })
+      end
+
+      def make_scene(id)
+        plane = section_of(id)
+        name = plane.name
         faces = @model.entities.grep(Sketchup::Group).find { |g| g.get_attribute(SECTION_DICT, 'section_faces') == plane.persistent_id.to_s }
         layer = faces ? faces.layer : AISketchBridge.section_tag(@model, name)
         (@cut_pages ||= {})[[file_of(@model), id]] = AISketchBridge.section_scenes(@model, plane, name, layer, []).first
-        js('told', { 'text' => "Đã tạo scene #{name}. Từ đây đừng Ctrl+Z lùi qua lúc cắt." })
       end
 
       def section_of(id)
