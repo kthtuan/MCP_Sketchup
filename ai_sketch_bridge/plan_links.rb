@@ -256,6 +256,8 @@ module AISketchBridge
 
       # Something in the model changed. SketchUp may tell it several times for one move.
       def model_changed
+        # Lines of a section that are still being read are of the model before.
+        @look_turn = @look_turn.to_i + 1
         return if @building
 
         @dirty = true
@@ -286,6 +288,7 @@ module AISketchBridge
         back = frame.inverse
         found = []
         left = Hash.new(0)
+        doors = Hash.new(0)
         nodes = 0
         stop = Time.now.to_f + SCAN_SECONDS
         walk = lambda do |entities, tr, names, level, depth|
@@ -306,7 +309,7 @@ module AISketchBridge
             if PlanSync.door?(layer) || (!e.definition.group? && own.any? { |t| PlanSync.door?(t) })
               # The units themselves, not the group that holds those of a storey.
               units = e.definition.group? ? inside.count { |k| k.respond_to?(:definition) } : 1
-              next left['là cửa dựng sẵn'] += [units, 1].max
+              next doors[level] += [units, 1].max
             end
             # A house named after its roof still has walls in it; a tag says what all of it is.
             next if whole && PlanSync.named(layer) == false && !PlanSync.storey?(layer)
@@ -324,6 +327,9 @@ module AISketchBridge
           end
         end
         walk.call(model.entities, back, nil, nil, 0)
+        # Where storeys have names, doors outside of them are copies in groups for drawings.
+        count = doors.size > 1 ? doors.reject { |level, _| level.nil? }.values.sum : doors.values.sum
+        left['là cửa dựng sẵn'] = count if count.positive?
         [found, left]
       end
 

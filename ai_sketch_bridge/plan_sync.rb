@@ -343,7 +343,7 @@ module AISketchBridge
       def lintel?(solid, storeys)
         x0, y0, _, x1, y1, top = solid['box']
         at = storeys.select { |s| s['base_mm'] < top }.max_by { |s| s['base_mm'] }
-        [x1 - x0, y1 - y0].max <= 4500 && at && (top - at['base_mm']).between?(1500, 3000) && storeys.all? { |s| (s['base_mm'] - top).abs > 600 } && top < storeys.map { |s| s['top_mm'] }.max
+        [x1 - x0, y1 - y0].max <= 6000 && at && (top - at['base_mm']).between?(1500, 3000) && storeys.all? { |s| (s['base_mm'] - top).abs > 450 } && top < storeys.map { |s| s['top_mm'] }.max
       end
 
       def door?(text)

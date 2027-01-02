@@ -22,4 +22,5 @@ check('the cut of a box closes, a lone piece stays a line') { closed.size == 1 &
 check('two boxes that touch stay two or more outlines') { L.rings(box + box.map { |a, b, c, d| [a, b + 1000, c, d + 1000] })[0].size == 2 }
 check('the hatch by tag') { [['m_brick#1', '4_wall'], ['m_concrete#1', '4_wall'], ['W1', '4_wall'], ['S. COLUMN'], ['m_wood', '4_wall'], ['7_doors', '4_wall'], ['Ghế']].map { |n| L.matter(n) } == %w[b c b c o o o] }
 check('the section plane of the file says where to cut') { L.height(0, 3480, [1300, 5406, 2900]) == 1300 && L.height(3600, 6900, [1300]) == 4800 }
+check('foundations are cut under the floor above') { L.height(-500, -200, [1300], -50) == -100 && L.height(0, 3480, [], 3600) == 1200 }
 puts 'plan lines: OK'

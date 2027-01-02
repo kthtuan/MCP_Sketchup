@@ -764,9 +764,11 @@ function bars() {
   doc.storeys.forEach(function (s) { tabs.appendChild(el('button', { role: 'tab', text: s.name || 'Tầng ' + s.storey, 'aria-selected': s.storey === floor, onclick: function () { floor = s.storey; picked = null; start = null; bars(); side(); draw(); } })); });
   var on = tabs.querySelector('[aria-selected=true]'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
+// more.quiet: what is set is not part of the drawing, so nothing is saved or built for it.
 function field(label, value, set, more) {
+  var quiet = more && more.quiet; if (quiet) { more = Object.assign({}, more); delete more.quiet; }
   var input = el('input', Object.assign({ type: typeof value === 'string' ? 'text' : 'number', value: value == null ? '' : typeof value === 'number' ? round(value) : value, 'aria-label': label }, more || {}));
-  input.addEventListener('change', function () { var v = input.type === 'number' ? (input.value === '' ? null : Number(input.value)) : input.value.trim(); keep(); var why = set(v); if (why) { past.pop(); say(why, true); side(); } else { say(''); changed(); bars(); } });
+  input.addEventListener('change', function () { var v = input.type === 'number' ? (input.value === '' ? null : Number(input.value)) : input.value.trim(); if (quiet) { var no = set(v); say(no || '', !!no); if (no) side(); return; } keep(); var why = set(v); if (why) { past.pop(); say(why, true); side(); } else { say(''); changed(); bars(); } });
   return el('label', { 'class': 'row' }, [el('span', { text: label }), input]);
 }
 var unfolded = {};
@@ -787,7 +789,7 @@ function side() {
   s.appendChild(field('Đỉnh tường', f.top_mm, function (v) { if (v == null || v - f.base_mm < 300) return 'Đỉnh tường phải cao hơn nền ít nhất 300.'; f.top_mm = v; }));
   if (inSketchUp && id('asCut').checked) s.appendChild(field('Cắt trên nền', lookAt[floor] || (looks[floor] && looks[floor].cut != null ? looks[floor].cut - f.base_mm : 1200), function (v) {
     if (v == null || v < 100 || v > f.top_mm - f.base_mm + 1000) return 'Nhập từ 100 tới ' + (f.top_mm - f.base_mm + 1000) + '.'; lookAt[floor] = v; lookAgain(0);
-  }, { title: 'Mặt cắt ngang để hiện nét trên bảng. File có section ngang ở tầng này thì lấy theo section đó.' }));
+  }, { quiet: true, title: 'Mặt cắt ngang để hiện nét trên bảng. File có section ngang ở tầng này thì lấy theo section đó.' }));
   if (id('asCut').checked && looks[floor] && looks[floor].left) s.appendChild(el('p', { 'class': 'muted', text: looks[floor].left + ' khối quá nhiều mặt không hiện trong nét mặt cắt.' }));
   // From floor to floor. The storeys above keep their own heights and move along.
   var above = doc.storeys.slice(doc.storeys.indexOf(f) + 1), pitch = f.floors ? f.pitch_mm : above.length ? above[0].base_mm - f.base_mm : f.top_mm - f.base_mm + 120;
@@ -1295,22 +1297,24 @@ function offerDraw() {
 // ---- the section of the model as the sheet: what is cut, and under it what one sees looking down
 var looks = {}, lookAt = {}, lookOn = false, lookShot = null, lookWait = null, INK = { b: '#1f2a33', c: '#1f2a33', o: '#3d4a53' };
 function place(p) { return [p.type, p.storey, p.x_from, p.y_from, p.x_to, p.y_to].join(); }
-// After a change in 3D. The old picture stays until the new one is here; a slow model waits longer, so that SketchUp is not held up.
+// After a change in 3D. The old picture stays until the new one is here.
 function lookAgain(ms) {
-  Object.keys(looks).forEach(function (k) { looks[k].old = true; }); clearTimeout(lookWait); var l = looks[floor];
-  lookWait = setTimeout(function () { lookWait = null; drawSoon(); }, ms != null ? ms : Math.max(500, Math.min(8000, ((l && l.ms) || 0) * 4)));
+  Object.keys(looks).forEach(function (k) { looks[k].old = true; }); clearTimeout(lookWait);
+  lookWait = setTimeout(function () { lookWait = null; drawSoon(); }, ms != null ? ms : 400);
 }
 function lookAsk() {
-  var l = looks[floor], f = doc.storeys.find(function (q) { return q.storey === floor; });
+  var l = looks[floor], k = doc.storeys.findIndex(function (q) { return q.storey === floor; }), f = doc.storeys[k], up = doc.storeys[k + 1];
   if (!inSketchUp || !lookOn || !f || lookWait || drag || (l && (!l.old || l.asked))) return;
   if (l) { l.asked = true; l.old = false; } else looks[floor] = { asked: true };
-  sketchup.look(JSON.stringify({ storey: floor, base_mm: f.base_mm, top_mm: f.top_mm, over: lookAt[floor] || null }));
+  sketchup.look(JSON.stringify({ storey: floor, base_mm: f.base_mm, top_mm: f.top_mm, next_mm: up ? up.base_mm : null, over: lookAt[floor] || null }));
 }
 function lookStart(d) { looks.coming = d; d.faces = []; d.lines = []; }
 function lookMore(d) { var c = looks.coming; if (!c || c.storey !== d.storey) return; if (d.faces) c.faces.push(d.faces); if (d.lines) c.lines.push(d.lines); }
 function lookDone(d) {
   var c = looks.coming, was = looks[d.storey] || {}; delete looks.coming;
   // A group is open in SketchUp, or the file could not be read: what stood here stays, the next change asks again.
+  // again: the model changed while it was read, or another storey was asked for meanwhile.
+  if (d.again) { was.asked = false; was.old = true; looks[d.storey] = was; if (!lookWait) lookAgain(); return; }
   if (d.busy || !c) { was.asked = false; was.old = false; looks[d.storey] = was; return; }
   var steps = [], list = [].concat.apply([], c.faces), at = {};
   function path(rings, all) {
@@ -1319,7 +1323,7 @@ function lookDone(d) {
     return p;
   }
   list.forEach(function (f) { steps.push({ z: f[0], fill: path(f[1], true), line: path(f[1]) }); });
-  [].concat.apply([], c.lines).forEach(function (l) { var s = at[l[0]]; if (!s) { s = at[l[0]] = { z: l[0], line: new Path2D() }; steps.push(s); } s.line.moveTo(l[1], l[2]); s.line.lineTo(l[3], l[4]); });
+  [].concat.apply([], c.lines).forEach(function (l) { var k = l[0] + '/' + l[5], s = at[k]; if (!s) { s = at[k] = { z: l[0], dash: l[5], line: new Path2D() }; steps.push(s); } s.line.moveTo(l[1], l[2]); s.line.lineTo(l[3], l[4]); });
   steps.sort(function (a, b) { return a.z - b.z; });
   var cuts = c.cuts.map(function (q) {
     var fill = new Path2D(), line = new Path2D();
@@ -1344,7 +1348,7 @@ function lookPaint(l, d) {
   var s = view.s, px = 1 / s;
   g.setTransform(d * s, 0, 0, -d * s, -view.x * s * d, view.y * s * d); g.lineJoin = 'round';
   g.fillStyle = '#fff'; g.strokeStyle = '#8b969e'; g.lineWidth = .8 * px;
-  l.steps.forEach(function (q) { if (q.fill) g.fill(q.fill, 'evenodd'); g.stroke(q.line); });
+  l.steps.forEach(function (q) { if (q.fill) g.fill(q.fill, 'evenodd'); if (q.dash) g.setLineDash([6 * px, 4 * px]); g.stroke(q.line); if (q.dash) g.setLineDash([]); });
   l.cuts.forEach(function (q) {
     var h = hatch(q.of); h.setTransform(new DOMMatrix().scale(px / 2, px / 2)); g.fillStyle = h; g.fill(q.fill, 'evenodd');
     g.strokeStyle = INK[q.of]; g.lineWidth = (q.of === 'o' ? 1.2 : 2) * px; g.stroke(q.line);

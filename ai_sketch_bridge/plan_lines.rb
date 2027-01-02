@@ -101,8 +101,10 @@ module AISketchBridge
       end
 
       # The height to cut at: that of a level section plane of the file in this storey, or the usual one.
-      def height(base, top, planes)
-        planes.select { |z| z.between?(base + 600, [top, base + 2200].min) }.min_by { |z| (z - base - CUT).abs } || base + CUT
+      def height(base, top, planes, above = nil)
+        found = planes.select { |z| z.between?(base + 600, [top, base + 2200].min) }.min_by { |z| (z - base - CUT).abs } || base + CUT
+        # A low storey, such as the foundations, is cut under the floor above it.
+        above && above > base && found >= above ? above - 50.0 : found
       end
     end
   end
