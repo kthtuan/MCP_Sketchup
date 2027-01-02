@@ -1730,7 +1730,7 @@ export function buildCatalog() {
     },
     {
       name: 'setup_tags',
-      description: 'Create SketchUp Tag Folders, Tags, RGB colors, and dash line styles from a built-in IFC4-based preset ("ifc_bim" for a house, "ifc_compact", "ifc_full" with every IFC4 element class, mostly MEP) and/or a custom folders array (e.g. a company template) in one undoable step. Each tag may carry an IFC4 class (ifc) stored as a tag attribute. materials: true also creates one material per m_* tag, named like the tag, from <tag>.skm or <tag>.jpg/.png in the materials folder or else the tag colour; existing materials of the template are never changed. textures: true gives every m_* material that has only a colour a texture: <tag>.skm or a picture in the materials folder first, else SketchUp\'s own material for that family (brick, marble/stone, concrete, wood, metal, tile, plaster, roofing, ground); materials that already have a texture are never changed. It can be sent alone. naming: "dot" writes the tags of the model as A. DOOR, 3. LEVEL 1, !grid, "hyphen" back as A-DOOR, LVL-01, ANNO-GRID: names only, parts and scenes stay; it can be sent alone. The building tools look for the hyphen names, so build with them and turn to dot names last, and only when the user wants them.',
+      description: 'Create SketchUp Tag Folders, Tags, RGB colors, and dash line styles from a built-in IFC4-based preset ("ifc_bim" with every IFC4 element class, in folders by discipline such as (A) ARCHITECTURAL, or "ifc_compact" for a house without surroundings and services) and/or a custom folders array (e.g. a company template) in one undoable step. Each tag may carry an IFC4 class (ifc) stored as a tag attribute. materials: true also creates one material per m_* tag, named like the tag, from <tag>.skm or <tag>.jpg/.png in the materials folder or else the tag colour; existing materials of the template are never changed. textures: true gives every m_* material that has only a colour a texture: <tag>.skm or a picture in the materials folder first, else SketchUp\'s own material for that family (brick, marble/stone, concrete, wood, metal, tile, plaster, roofing, ground); materials that already have a texture are never changed. It can be sent alone. naming: "dot" writes the tags of the model as A. DOOR, 3. LEVEL 1, !grid, "hyphen" back as A-DOOR, LVL-01, ANNO-GRID: names only, parts and scenes stay; it can be sent alone. The building tools take either and find the tag of the file (A-DOOR finds A. DOOR), so change the writing only when the user wants it.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -2167,7 +2167,7 @@ export async function callLocalTool(tool, args) {
     } else if (tool === 'setup_tags') {
       requireCond(
         typeof args.preset === 'string' || Array.isArray(args.folders) || args.textures === true || typeof args.naming === 'string',
-        'Provide model_token and preset ("ifc_bim", "ifc_compact", "ifc_full"), folders, naming or textures: true.'
+        'Provide model_token and preset ("ifc_bim", "ifc_compact"), folders, naming or textures: true.'
       );
       if (typeof args.preset === 'string') payload.preset = args.preset;
       if (Array.isArray(args.folders)) payload.folders = args.folders;

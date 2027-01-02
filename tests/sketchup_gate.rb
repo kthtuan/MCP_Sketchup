@@ -35,6 +35,9 @@ module AISketchBridgeGate
       b.define_singleton_method(:confirm_edit) { |_m, always_ask: false| true }
       b.define_singleton_method(:ensure_root_editing_context) { |_m| nil }
       t = { 'model_token' => 'gate' }
+      # GATE_DOTS=1 builds everything in a file that writes its tags A. DOOR.
+      dots = ENV['GATE_DOTS'] == '1'
+      b.setup_tags('preset' => 'ifc_compact', 'naming' => 'dot') if dots
       group = ->(name) { model.entities.grep(Sketchup::Group).find { |g| g.name == name } }
       quality = lambda do |label, name|
         row = b.quality_report(group.call(name))
@@ -207,7 +210,7 @@ module AISketchBridgeGate
       check.call('scenes: flat and in perspective', own.size == 2 && own.all? { |a, c| !a.camera.perspective? && c.camera.perspective? }, own.flatten.map(&:name))
       cut_tags = ->(page) { model.layers.select { |l| l.name.start_with?('SF-') } - page.layers.to_a }
       check.call('scenes: a pair shows its own cut faces, an elevation none', own.all? { |a, c| cut_tags.call(a).size == 1 && cut_tags.call(a) == cut_tags.call(c) } && cut_tags.call(model.pages['MĐ trước']).empty?)
-      paved = model.layers['A-FINISH-FLOOR']
+      paved = b.tag_layer(model, 'A-FINISH-FLOOR')
       bare = model.pages.select { |x| set['scenes'].include?(x.name) && x.layers.to_a.include?(paved) }.map(&:name)
       rest = set['scenes'].grep(/\AMB (?!mái)/).reject { |n| n.end_with?(' - PC') }
       # page.layers lists the tags a scene switches from their default, which is on.
@@ -382,8 +385,8 @@ module AISketchBridgeGate
       before = model.pages.map(&:name)
       film = b.create_build_scenes(model, t)
       check.call('steps: scenes in the order of the site', film['scenes'].first(5).map { |n| n[6..] } == ['Bê tông lót', 'Móng', 'Dầm móng', 'Xây chân tường', 'Cổ cột'] && film['scenes'].all? { |n| model.pages[n] } && (before - model.pages.map(&:name)).empty?, film)
-      check.call('steps: a group named like a tag gets it', film['tagged_by_name'] == { 'A-STAIR' => 1 } && bare.layer.name == 'A-STAIR', film['tagged_by_name'])
-      off = ->(name) { model.pages[name].layers.map(&:name) }
+      check.call('steps: a group named like a tag gets it', film['tagged_by_name'] == { 'A-STAIR' => 1 } && b.tag_key(bare.layer) == 'A-STAIR', film['tagged_by_name'])
+      off = ->(name) { model.pages[name].layers.map { |l| b.tag_key(l) } }
       feet = film['scenes'][1]
       last = film['scenes'].grep(/\ATC/).last
       check.call('steps: only what stands there by then', (%w[S-GROUND-BEAM S-COLUMN A-WALL LVL-01] - off.call(feet)).empty? && (off.call(feet) & %w[S-FOOTING S-BLINDING LVL-MONG]).empty? && (off.call(last) & %w[S-COLUMN A-WALL LVL-01 LVL-MONG S-FOOTING]).empty?, [off.call(feet), off.call(last)])
@@ -452,21 +455,37 @@ module AISketchBridgeGate
       check.call('clash check measured solids', cl['method'] == 'solid_intersection', cl['method'])
 
       # 11. Tags written with a dot and back: the scenes still show and hide the same parts.
-      shown = -> { model.pages.map { |x| x.layers.to_a.map { |l| l.persistent_id }.sort } }
       tag_names = -> { model.layers.map(&:name) }
-      before = [tag_names.call, shown.call]
-      told = b.setup_tags('naming' => 'dot')
-      dotted = tag_names.call
-      check.call('tag names: written with a dot', dotted.include?('A. WALL') && dotted.none? { |n| n == 'A-WALL' } && told['naming']['kept_name_taken'].nil?, [told['naming'], dotted.grep(/\A[A-Z]-/)])
-      check.call('tag names: the scenes keep what they show', shown.call == before[1])
-      check.call('tag names: the file is known as dotted', b::TagNames.standard(dotted - ['Layer0', 'Untagged']) == 'ifc_dot')
-      Sketchup.undo
-      check.call('tag names: one Undo takes it back', tag_names.call == before[0], tag_names.call - before[0])
-      b.setup_tags('naming' => 'dot')
-      b.setup_tags('preset' => 'ifc_full')
-      check.call('tag names: a preset follows the dots', tag_names.call.include?('M. BOILER') && tag_names.call.none? { |n| n.match?(/\A(A|M|LVL)-(?!SEAM|SECTION)/) }, tag_names.call.grep(/\A(A|M|LVL)-/))
-      b.setup_tags('naming' => 'hyphen')
-      check.call('tag names: back to the hyphen', (before[0] - tag_names.call).empty? && tag_names.call.include?('M-BOILER'), before[0] - tag_names.call)
+      if dots
+        twice = model.layers.select { |l| l.name == b.tag_key(l) && b::TagNames.dotted(l.name) != l.name }.map(&:name)
+        check.call('dot names: no tool made a second tag with a hyphen', twice.empty?, twice)
+      else
+        shown = -> { model.pages.map { |x| x.layers.to_a.map { |l| l.persistent_id }.sort } }
+        before = [tag_names.call, shown.call]
+        told = b.setup_tags('naming' => 'dot')
+        dotted = tag_names.call
+        check.call('tag names: written with a dot', dotted.include?('A. WALL') && dotted.none? { |n| n == 'A-WALL' } && told['naming']['kept_name_taken'].nil?, [told['naming'], dotted.grep(/\A[A-Z]-/)])
+        check.call('tag names: the scenes keep what they show', shown.call == before[1])
+        check.call('tag names: the file is known as dotted', b::TagNames.standard(dotted - ['Layer0', 'Untagged']) == 'ifc_dot')
+        Sketchup.undo
+        check.call('tag names: one Undo takes it back', tag_names.call == before[0], tag_names.call - before[0])
+        b.setup_tags('naming' => 'dot')
+        b.setup_tags('preset' => 'ifc_bim')
+        check.call('tag names: a preset follows the dots', tag_names.call.include?('M. BOILER') && tag_names.call.none? { |n| n.match?(/\A(A|M|LVL)-(?!SEAM|SECTION)/) }, tag_names.call.grep(/\A(A|M|LVL)-/))
+        b.setup_tags('naming' => 'hyphen')
+        check.call('tag names: back to the hyphen', (before[0] - tag_names.call).empty? && tag_names.call.include?('M-BOILER'), before[0] - tag_names.call)
+      end
+
+      # 12. The folders of the preset, in a file that still has those of 1.32.0.
+      wall = b.tag_layer!(model, 'A-WALL')
+      model.layers.add_folder('04 Architecture').add_layer(wall)
+      mine = model.layers.add_folder('06 Structure')
+      mine.add_layer(model.layers.add('Gate own tag'))
+      (model.layers.folders.find { |f| f.name.start_with?('(S)') } || model.layers.add_folder('(S)')).name = '(S) Gate'
+      b.setup_tags('preset' => 'ifc_bim')
+      folders = model.layers.folders.map(&:name)
+      check.call('tag folders: as in the preset, none twice', (b::IFC_BIM_FOLDERS.map { |f| f['name'] } - ['(S) STRUCTURAL'] - folders).empty? && folders.uniq.size == folders.size && folders.none? { |n| n == '(S) STRUCTURAL' }, folders)
+      check.call('tag folders: the tags moved, the old folder is gone, one with a tag of the user stays', wall.folder.name == '(A) ARCHITECTURAL' && !folders.include?('04 Architecture') && folders.include?('06 Structure'), folders)
     rescue StandardError => e
       check.call('gate ran to the end', false, "#{e.class}: #{e.message} @ #{e.backtrace.first(3).join(' | ')}")
     end

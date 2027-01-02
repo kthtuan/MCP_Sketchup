@@ -31,7 +31,7 @@ module AISketchBridge
 
   # What a part is: the nearest tag that says more than its material. A wall is an m_brick#1 inside an A-WALL.
   def self.part_tag_name(model, part)
-    tags = part[:chain].reverse.map(&:layer).compact.reject { |l| l == model.layers[0] }.map(&:name)
+    tags = part[:chain].reverse.map(&:layer).compact.reject { |l| l == model.layers[0] }.map { |l| tag_key(l) }
     tags.find { |n| !n.start_with?('m_') } || tags.first || ''
   end
 
@@ -77,7 +77,7 @@ module AISketchBridge
     lo, hi = box
     centre = (0..2).map { |i| (lo[i] + hi[i]) / 2.0 }
     around = part[:chain][0..-2]
-    unit = around.last && around.last.layer && around.last.layer.name =~ OPENING_TAG_RE
+    unit = around.last && tag_key(around.last.layer) =~ OPENING_TAG_RE
     hits = frames.each_with_index.filter_map do |(frame, (flo, fhi)), n|
       d = depth_axis([flo, fhi])
       side = 1 - d
@@ -141,7 +141,7 @@ module AISketchBridge
     inside = ->(p) { p[:chain].any? { |e| e.is_a?(Sketchup::ComponentInstance) } }
     { 'no_material_tag' => single.reject { |p| part_material_tag(p) || inside.(p) },
       'no_name' => single.reject { |p| named.(p[:entity]) || inside.(p) },
-      'no_storey' => single.select { |p| built.(p) && p[:chain].none? { |e| e.layer&.name.to_s.start_with?('LVL-') || e.name =~ STOREY_NAME_RE } },
+      'no_storey' => single.select { |p| built.(p) && p[:chain].none? { |e| tag_key(e.layer).to_s.start_with?('LVL-') || e.name =~ STOREY_NAME_RE } },
       'colour_on_structure' => single.select { |p| part_tag_name(model, p) =~ /\AS-(BEAM|COLUMN|SLAB|FOOTING|GROUND-BEAM|LINTEL)|\AA-WALL\z/ && p[:chain].any? { |e| e.material && !e.get_attribute('AISketchBridge', 'build_color') } } }
   end
 
@@ -150,13 +150,13 @@ module AISketchBridge
     found = Hash.new { |h, k| h[k] = [] }
     parts.each do |part|
       own = name_of_its_own(part)
-      own_tag = part[:entity].layer ? part[:entity].layer.name : ''
+      own_tag = tag_key(part[:entity].layer).to_s
       next unless own =~ MOLDING_NAME_RE || own_tag =~ /MOLD|TRIM/i
 
       # The casing of a library unit belongs to its component and is replaced with it.
       next if part[:chain].any? { |e| e.definition.respond_to?(:get_attribute) && e.definition.get_attribute('AISketchBridge', 'door_spec') }
 
-      host = part[:chain][0..-2].find { |e| e.layer && e.layer.name =~ HOST_TAG_RE }
+      host = part[:chain][0..-2].find { |e| tag_key(e.layer) =~ HOST_TAG_RE }
       found['molding_inside_wall_or_opening'] << part.merge(detail: "inside #{host.layer.name} '#{host.name}'") if host
     end
     model.entities.each do |e|

@@ -2,13 +2,15 @@ module AISketchBridge
   # Two ways to write the same tags. The plugin works with the hyphen names of the US National CAD Standard (A-DOOR).
   # Many SketchUp templates write them with a dot (A. DOOR, 3. LEVEL 1, !grid, #proxy). setup_tags with naming turns
   # the tags of a model from one way into the other. Only the names change: parts, scenes, colours and folders stay.
+  # The tools ask by the hyphen name and find either: tag_key, tag_layer and tag_layer! at the end of this file.
   module TagNames
-    %i[PAIRS BACK READ KEEP KEY SET].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[PAIRS BACK READ KEEP KEY SET DEFAULT DOT_NAME COUNTED].each { |c| remove_const(c) if const_defined?(c, false) }
     PAIRS = {
-      'ANNO-GRID' => '!grid', 'ANNO-DIMS' => '!dimension', 'ANNO-TEXT' => '!annotation', 'ANNO-SYMBOL' => '!symbol', 'ANNO-SPACE' => '!space', 'ANNO-ZONE' => '!zone',
-      'ANNO-2D' => '#2d_graphic', 'ANNO-ZONE-SPATIAL' => '!spatial_zone', 'GEOM-PROXY' => '#proxy', 'GEOM-VOID' => '#void', 'A-OPENING' => '#opening',
-      'PHASE-EXISTING' => '@EXISTING', 'PHASE-DEMOLISH' => '@DEMOLITION', 'SITE' => '1. SITE', 'BLDG' => '2. BUILDING',
-      'SITE-LANDSCAPE' => 'L. SOFTSCAPE', 'SITE-HARDSCAPE' => 'L. HARDSCAPE', 'CTX-TERRAIN' => 'L. TOPOGRAPHY', 'CTX-WATER' => 'L. WATER FEATURE', 'CTX-VEGETATION' => 'L. TREE', 'CTX-PEOPLE' => 'C. HUMAN',
+      'ANNO-GRID' => '!grid', 'ANNO-DIMS' => '!dimension', 'ANNO-TEXT' => '!annotation', 'ANNO-LABEL' => '!label', 'ANNO-SYMBOL' => '!symbol', 'ANNO-SPACE' => '!space', 'ANNO-ZONE' => '!zone',
+      'ANNO-2D' => '#2d_graphic', 'ANNO-ZONE-SPATIAL' => '!spatial_zone', 'GEOM-PROXY' => '#proxy', 'GEOM-VOID' => '#void', 'GEOM-HIGHPOLY' => '#highpoly', 'GEOM-LOWPOLY' => '#lowpoly', 'GEOM-3D' => '#3d_object', 'A-OPENING' => '#opening',
+      'PHASE-EXISTING' => '@EXISTING', 'PHASE-DEMOLISH' => '@DEMOLITION', 'REF-CAD' => 'Reference: CAD', 'REF-IMAGE' => 'Reference: IMAGE',
+      'SITE' => '1. SITE', 'SITE-BOUNDARY' => '1. BOUNDARY PROPERTY', 'SITE-SETBACK' => '1. BOUNDARY SETBACK', 'BLDG' => '2. BUILDING',
+      'SITE-LANDSCAPE' => 'L. SOFTSCAPE', 'SITE-HARDSCAPE' => 'L. HARDSCAPE', 'CTX-TERRAIN' => 'L. TOPOGRAPHY', 'CTX-WATER' => 'L. WATER FEATURE', 'CTX-VEGETATION' => 'L. TREE', 'CTX-PEOPLE' => 'C. HUMAN', 'CTX-WATERWAY' => 'C. WATER',
       'A-WALL-CURTAIN' => 'A. CURTAIN WALL', 'A-FINISH-FLOOR' => 'A. COVERING FLOOR', 'A-FINISH-WALL' => 'A. COVERING WALL', 'A-FINISH-CEILING' => 'A. COVERING CEILING',
       'A-FINISH-SKIRTING' => 'A. COVERING SKIRTING', 'A-FINISH-ROOF' => 'A. COVERING ROOF', 'A-ELEVATOR' => 'Q. TRANSPORT ELEMENT',
       'I-FURNITURE' => 'Q. FURNITURE', 'I-FURNITURE-ELEMENT' => 'Q. FURNITURE ELEMENT', 'I-SANITARY' => 'Q. SANITARY', 'I-APPLIANCE' => 'Q. ELECTRIC APPLIANCE', 'I-LIGHTING' => 'E. LIGHT FIXTURE',
@@ -17,11 +19,16 @@ module AISketchBridge
     }.freeze
     BACK = PAIRS.invert.freeze
     # Further dot names met in templates, read but never written.
-    READ = { '2. SITE' => 'SITE', '1. SITE ELEMENT' => 'SITE', '1. BOUNDARY PROPERTY' => 'SITE-BOUNDARY', '!label' => 'ANNO-TEXT' }.freeze
+    READ = { '2. SITE' => 'SITE', '1. SITE ELEMENT' => 'SITE', '1. BOUNDARY' => 'SITE-BOUNDARY' }.freeze
     # Tags the tools look up by name for their own use.
     KEEP = /\A(?:A-SEAM|A-SECTION.*|I-SYMBOL-2D|I-BODY-3D)\z/.freeze
     KEY = 'hyphen_name'.freeze
-    SET = /\A(?:ANNO|LVL|MAT|CTX|SITE|BLDG|[AISMEPFQ])-[A-Z0-9]/.freeze
+    # How a file without tags of its own is written: 'hyphen' or 'dot'.
+    DEFAULT = 'hyphen'.freeze
+    DOT_NAME = /\A(?:[A-Z]\. |[1-3]\. |[!#@]|Reference: )/.freeze
+    # Numbers are no sign of a storey in a company file: only these are read as one. The rest has the note of KEY.
+    COUNTED = /\A(?:1\. (?:SITE|BOUNDARY)|2\. (?:SITE|BUILDING)|3\. (?:LEVEL \d|BASEMENT \d))/.freeze
+    SET = /\A(?:ANNO|LVL|MAT|CTX|SITE|BLDG|[AISMEPFQL])-[A-Z0-9]/.freeze
 
     class << self
       def dotted(name)
@@ -72,6 +79,39 @@ module AISketchBridge
         names.any? { |n| n.match?(/\A[A-Z]-[A-Z]{3,}/) } ? 'discipline_codes' : 'custom'
       end
 
+      # The hyphen name of a tag, however the file writes it. Names of no set come back as they are.
+      def key(layer)
+        name = layer.name.to_s
+        return name unless name.match?(DOT_NAME)
+
+        first = layer.get_attribute(TAG_DICTIONARY, KEY)
+        return first if first && dotted(first) == name
+
+        name.match?(/\A[1-3]/) && !name.match?(COUNTED) ? name : hyphen(name)
+      end
+
+      def file_dotted?(layers)
+        names = layers.map { |l| l.name.to_s } - %w[Layer0 Untagged]
+        dotted?(names) || (DEFAULT == 'dot' && standard(names) == 'none')
+      end
+
+      # The tag of this name in either writing. Where a file has both, the one written as the rest of the file.
+      def find(layers, name)
+        other = name.match?(DOT_NAME) ? hyphen(name) : dotted(name)
+        found = [layers[name], other == name ? nil : layers[other]].compact
+        return found.first if found.size < 2
+
+        found.find { |l| l.name.match?(DOT_NAME) == file_dotted?(layers) } || found.first
+      end
+
+      def find_or_add(layers, name)
+        tag = find(layers, name)
+        return tag if tag
+        return layers.add(name) if dotted(name) == name || !file_dotted?(layers)
+
+        layers.add(dotted(name)).tap { |l| l.set_attribute(TAG_DICTIONARY, KEY, name) }
+      end
+
       def naming(value)
         text = value.to_s.strip.downcase
         raise ArgumentError, 'naming must be "hyphen" (A-DOOR) or "dot" (A. DOOR).' unless %w[hyphen dot].include?(text)
@@ -107,4 +147,8 @@ module AISketchBridge
       end
     end
   end
+
+  def self.tag_key(layer) = layer && TagNames.key(layer)
+  def self.tag_layer(model, name) = name && TagNames.find(model.layers, name)
+  def self.tag_layer!(model, name) = TagNames.find_or_add(model.layers, name)
 end

@@ -6,7 +6,7 @@ require 'zlib'
 
 module AISketchBridge
   # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
-  %i[TAG_DICTIONARY IFC_BIM_FOLDERS IFC_MORE_CLASSES IFC_FULL_FOLDERS COMPACT_FOLDER_NAMES TAG_PRESETS LEGACY_PRESET_ALIASES NAME_HEADERS FOLDER_HEADERS COLOR_HEADERS DASH_HEADERS IFC_HEADERS SKIPPED_TAG_NAMES MATERIAL_TILE_MM BUILTIN_TEXTURES].each { |c| remove_const(c) if const_defined?(c, false) }
+  %i[TAG_DICTIONARY IFC_TAG_SETS IFC_MORE_CLASSES TAG_TREE OLD_TAG_FOLDERS IFC_BIM_FOLDERS COMPACT_SETS TAG_PRESETS LEGACY_PRESET_ALIASES NAME_HEADERS FOLDER_HEADERS COLOR_HEADERS DASH_HEADERS IFC_HEADERS SKIPPED_TAG_NAMES MATERIAL_TILE_MM BUILTIN_TEXTURES].each { |c| remove_const(c) if const_defined?(c, false) }
   # Built-in tag presets authored for AI Sketch Bridge.
   # Structure follows the open IFC4 spatial hierarchy (ISO 16739-1): Site > Building > Storey > Element.
   # Element tags are written DISCIPLINE-ELEMENT[-DETAIL] with the discipline letters and the hyphen of the US National
@@ -16,7 +16,8 @@ module AISketchBridge
   # Company or course templates are loaded by the user from their own .xlsx/.csv/.json file and are never bundled.
   TAG_DICTIONARY = 'ai_sketch_bridge'.freeze
 
-  IFC_BIM_FOLDERS = [
+  # The tags by subject. The folders they come in are worked out from TAG_TREE below.
+  IFC_TAG_SETS = [
     {
       'name' => '00 Annotation',
       'tags' => [
@@ -216,10 +217,17 @@ module AISketchBridge
     }
   ].freeze
 
-  # Element classes of IFC4 that a house seldom needs. ifc_full adds them to the folders of ifc_bim: name and class in turn.
+  # The rest of the element classes of IFC4, and the tags of surroundings, phases and references: name and class in turn, - for no class.
   IFC_MORE_CLASSES = {
-    '00 Annotation' => [[40, 110, 150], %w[ANNO-ZONE-SPATIAL IfcSpatialZone GEOM-VOID IfcVoidingFeature]],
-    '02 Site' => [[90, 120, 160], %w[SITE-UTILITY IfcDistributionElement]],
+    '00 Annotation' => [[40, 110, 150], %w[ANNO-ZONE-SPATIAL IfcSpatialZone GEOM-VOID IfcVoidingFeature ANNO-LABEL IfcAnnotation GEOM-HIGHPOLY - GEOM-LOWPOLY - GEOM-3D -
+      PHASE-NEW - PHASE-REUSE - PHASE-TEMPORARY - PHASE-INTERNAL - PHASE-EXTERNAL - REF-CAD - REF-IMAGE -]],
+    '01 Context' => [[130, 140, 125], %w[
+      L-SHRUB IfcGeographicElement L-LAWN IfcGeographicElement L-WALKWAY IfcCivilElement CTX-TOPOGRAPHIC IfcGeographicElement CTX-WATERWAY IfcGeographicElement
+      CTX-BOUNDARY - CTX-LANDUSE-1 - CTX-LANDUSE-2 - CTX-ROAD IfcCivilElement CTX-SIDEWALK IfcCivilElement CTX-TRAIL IfcCivilElement CTX-RAILWAY IfcCivilElement
+      CTX-BRIDGE IfcCivilElement CTX-TUNNEL IfcCivilElement CTX-DAM IfcCivilElement CTX-MOAT IfcCivilElement CTX-DRAIN IfcCivilElement
+      CTX-WATER-SUPPLY IfcCivilElement CTX-WATER-WASTE IfcCivilElement CTX-POWER-SUPPLY IfcCivilElement CTX-TELECOMMUNICATION IfcCivilElement
+    ]],
+    '02 Site' => [[90, 120, 160], %w[SITE-UTILITY IfcDistributionElement SITE-SETBACK -]],
     '04 Architecture' => [[160, 130, 95], %w[A-STAIR-FLIGHT IfcStairFlight A-RAMP-FLIGHT IfcRampFlight]],
     '05 Interior' => [[175, 125, 80], %w[I-FURNITURE-ELEMENT IfcSystemFurnitureElement]],
     '06 Structure' => [[140, 150, 165], %w[S-MEMBER IfcMember S-REBAR-MESH IfcReinforcingMesh S-TENDON IfcTendon S-TENDON-ANCHOR IfcTendonAnchor]],
@@ -241,22 +249,41 @@ module AISketchBridge
       Q-UNITARY-CONTROL-ELEMENT IfcUnitaryControlElement
     ]]
   }.freeze
-  IFC_FULL_FOLDERS = IFC_BIM_FOLDERS.map do |folder|
-    rgb, words = IFC_MORE_CLASSES[folder['name']]
-    by_letter = { 'M' => [70, 150, 110], 'E' => [225, 140, 40], 'P' => [75, 110, 180], 'Q' => [130, 140, 150] }
-    folder.merge('tags' => folder['tags'] + (words || []).each_slice(2).map { |name, ifc| { 'name' => name, 'rgb' => rgb || by_letter[name[0]], 'ifc' => ifc } })
-  end.freeze
+  COMPACT_SETS = ['00 Annotation', '03 Storeys', '04 Architecture', '05 Interior', '06 Structure', '08 Materials'].freeze
 
-  COMPACT_FOLDER_NAMES = ['00 Annotation', '03 Storeys', '04 Architecture', '05 Interior', '06 Structure', '08 Materials'].freeze
+  # The folders, in the order SketchUp sorts them, and the tags of each by their dot name.
+  TAG_TREE = [
+    ['! INFORMATION', /\A!/], ['# BASIC', /\A(?:#|edge_|face_)/], ['(1) SITE', /\A1\. /], ['(2) BUILDINGS', /\A2\. /], ['(3) BUILDING STORIES', /\A3\. /],
+    ['(A) ARCHITECTURAL', /\A[AI]\. /], ['(C) CIVIL', /\AC\. /], ['(E) ELECTRICAL', /\AE\. /], ['(F) FIRE PROTECTION', /\AF\. /], ['(L) LANDSCAPE', /\AL\. /],
+    ['(M) MECHANICAL', /\AM\. /], ['(P) PLUMBING', /\AP\. /], ['(Q) EQUIPMENT', /\AQ\. /], ['(S) STRUCTURAL', /\AS\. /],
+    ['@ MATERIALS', /\Am_/], ['@ REFERENCES', /\AReference: /], ['@ STATUS', /\A@/]
+  ].freeze
+  # Folders of the presets up to 1.32.0. Once the preset has moved their tags, the empty ones go.
+  OLD_TAG_FOLDERS = IFC_TAG_SETS.map { |f| f['name'] }.freeze
+
+  def self.tag_tree(sets)
+    tags = sets.flat_map { |f| f['tags'] }
+    TAG_TREE.filter_map do |name, sign|
+      own = tags.select { |t| TagNames.dotted(t['name']).match?(sign) }
+      { 'name' => name, 'tags' => own } if own.any?
+    end
+  end
+
+  IFC_BIM_FOLDERS = tag_tree(IFC_TAG_SETS.map do |set|
+    rgb, words = IFC_MORE_CLASSES[set['name']]
+    by_letter = { 'M' => [70, 150, 110], 'E' => [225, 140, 40], 'P' => [75, 110, 180], 'Q' => [130, 140, 150] }
+    more = (words || []).each_slice(2).map { |name, ifc| { 'name' => name, 'rgb' => rgb || by_letter[name[0]] }.merge(ifc == '-' ? {} : { 'ifc' => ifc }) }
+    set.merge('tags' => set['tags'] + more)
+  end).freeze
 
   TAG_PRESETS = {
     'ifc_bim' => IFC_BIM_FOLDERS,
-    'ifc_full' => IFC_FULL_FOLDERS,
-    'ifc_compact' => IFC_BIM_FOLDERS.select { |f| COMPACT_FOLDER_NAMES.include?(f['name']) }.freeze
+    'ifc_compact' => tag_tree(IFC_TAG_SETS.select { |f| COMPACT_SETS.include?(f['name']) }).freeze
   }.freeze
 
   # Older preset identifiers are still accepted so existing prompts keep working; they map to the neutral presets.
   LEGACY_PRESET_ALIASES = {
+    'ifc_full' => 'ifc_bim', # a set of its own in 1.32.0
     'kts_bim_ifc' => 'ifc_bim',
     'vbo_storey' => 'ifc_bim',
     'aia_arch' => 'ifc_compact'
@@ -317,13 +344,15 @@ module AISketchBridge
     nil
   end
 
-  def self.find_or_create_tag_folder(layers, folder_name)
+  def self.find_or_create_tag_folder(layers, folder_name, preset = false)
     return [nil, false] unless layers.respond_to?(:add_folder) && layers.respond_to?(:folders)
 
     clean = folder_name.to_s.strip
     return [nil, false] if clean.empty?
 
-    existing = layers.folders.find { |f| f.name == clean }
+    # (S) STRUCTURAL takes up the folder a template calls (S) STRUCTURE.
+    code = preset && clean[/\A\(\w\)/]
+    existing = layers.folders.find { |f| f.name == clean } || (code && layers.folders.find { |f| f.name.start_with?(code) })
     return [existing, false] if existing
 
     [layers.add_folder(clean), true]
@@ -536,6 +565,12 @@ module AISketchBridge
     end
   end
 
+  def self.drop_old_tag_folders(layers)
+    return unless layers.respond_to?(:remove_folder)
+
+    layers.folders.to_a.each { |f| layers.remove_folder(f) if OLD_TAG_FOLDERS.include?(f.name) && f.layers.to_a.empty? && f.folders.to_a.empty? }
+  end
+
   # MCP entry point: same token check and Yes/No confirmation as the geometry tools.
   # The Load Tag Template menu calls setup_tags directly because the user started it.
   def self.setup_tags_via_mcp(model, request)
@@ -567,7 +602,7 @@ module AISketchBridge
     folder_specs = []
     naming = params['naming'] && TagNames.naming(params['naming'])
     # A preset follows the way the file already writes its tags, so that it never gets a second set.
-    dot = naming ? naming == 'dot' : TagNames.dotted?(model.layers.map { |l| l.name.to_s })
+    dot = naming ? naming == 'dot' : TagNames.file_dotted?(model.layers)
 
     unless preset.empty?
       unless TAG_PRESETS.key?(preset)
@@ -576,6 +611,7 @@ module AISketchBridge
 
       wanted = TAG_PRESETS[preset]
       wanted = wanted.map { |f| f.merge('tags' => f['tags'].map { |t| t.merge('name' => TagNames.dotted(t['name']), 'hyphen' => t['name']) }) } if dot
+      wanted = wanted.map { |f| f.merge('preset' => true) }
       folder_specs.concat(wanted)
     end
 
@@ -585,7 +621,7 @@ module AISketchBridge
       folder_specs.concat(custom_folders)
     end
 
-    raise ArgumentError, 'Provide preset ("ifc_bim", "ifc_compact", "ifc_full"), naming or a non-empty folders array.' if folder_specs.empty? && !naming && params['textures'] != true
+    raise ArgumentError, 'Provide preset ("ifc_bim", "ifc_compact"), naming or a non-empty folders array.' if folder_specs.empty? && !naming && params['textures'] != true
 
     layers = model.layers
     created_folders = 0
@@ -605,7 +641,7 @@ module AISketchBridge
 
         folder_obj = nil
         unless fname.empty?
-          folder_obj, was_created = find_or_create_tag_folder(layers, fname)
+          folder_obj, was_created = find_or_create_tag_folder(layers, fname, fspec['preset'])
           created_folders += 1 if was_created
         end
 
@@ -640,6 +676,8 @@ module AISketchBridge
         end
       end
 
+      drop_old_tag_folders(layers) unless preset.empty?
+
       materials = params['materials'] == true ? load_tag_materials(model, folder_specs) : nil
       textures = params['textures'] == true ? add_tag_textures(model) : nil
       model.commit_operation
@@ -657,7 +695,7 @@ module AISketchBridge
       'naming' => names,
       'materials' => materials,
       'textures' => textures,
-      'naming_note' => (dot ? 'The building tools look for the hyphen names (A-WALL). Before building more, call setup_tags with naming "hyphen"; call it with "dot" again when done.' : nil),
+      'naming_note' => (dot ? 'This file writes A. WALL. The building tools take A-WALL or A. WALL and find the same tag.' : nil),
       'next_step' => (created_tags.positive? ? 'Tell the user: while tags are still empty, SketchUp may ask on saving whether to purge unused items. Answer No, or the empty tags are removed.' : nil)
     }.compact
   end
@@ -809,13 +847,12 @@ module AISketchBridge
 
   def self.load_tag_template_dialog
     choices = [
-      'IFC4 BIM',
+      'IFC4 BIM (Full)',
       'IFC4 BIM (Compact)',
-      'IFC4 BIM + all element classes (MEP)',
       'Import Company Template (.xlsx / .csv / .json)...'
     ]
     writing = ['A-DOOR', 'A. DOOR']
-    now = writing[TagNames.dotted?(Sketchup.active_model.layers.map { |l| l.name.to_s }) ? 1 : 0]
+    now = writing[TagNames.file_dotted?(Sketchup.active_model.layers) ? 1 : 0]
     res = UI.inputbox(['Tag Template:', 'Tag names (a change renames the tags in this file):', 'Create missing m_* materials:', 'Add textures to colour-only m_* materials:'],
                       [choices[0], now, 'Yes', 'Yes'], [choices.join('|'), writing.join('|'), 'Yes|No', 'Yes|No'],
                       'AI Sketch Bridge — Load Tag Template')
@@ -824,7 +861,7 @@ module AISketchBridge
     selected = res[0].to_s
     with_materials = res[2] == 'Yes'
     with_textures = res[3] == 'Yes'
-    presets = { choices[0] => 'ifc_bim', choices[1] => 'ifc_compact', choices[2] => 'ifc_full' }
+    presets = { choices[0] => 'ifc_bim', choices[1] => 'ifc_compact' }
     summary = if presets[selected]
                 setup_tags({ 'preset' => presets[selected], 'naming' => (res[1] == now ? nil : { writing[0] => 'hyphen', writing[1] => 'dot' }[res[1]]), 'materials' => with_materials, 'textures' => with_textures })
               else

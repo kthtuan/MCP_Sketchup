@@ -213,7 +213,7 @@ module AISketchBridge
       l = e.layer
       l && l != e.model.layers[0] && l.name != 'I-BODY-3D' && !l.name.start_with?('m_') && !l.name.start_with?(SECTION_TAG_PREFIX)
     end
-    holder ? holder.layer.name : nil
+    holder && tag_key(holder.layer)
   end
 
   # The SketchUp material behind a key: the key itself, or the part after KEY_SEPARATOR.
@@ -239,7 +239,7 @@ module AISketchBridge
     solid = {}
     sections.each do |sp|
       origin, normal = plane_of(sp)
-      hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| model.layers[n] }.compact
+      hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| tag_layer(model, n) }.compact
       hidden_here = scene_hidden(model, sp)
       parts.each do |p|
         next unless cut_visible?(p, hidden, hidden_here) && straddles?(p, origin, normal)
@@ -704,7 +704,7 @@ module AISketchBridge
     raise ArgumentError, 'hide_tags accepts up to 64 tag names.' unless names.is_a?(Array) && names.size <= 64
 
     names.map do |n|
-      layer = model.layers[validate_visible_name(n, label: 'Tag')]
+      layer = tag_layer(model, validate_visible_name(n, label: 'Tag'))
       raise ArgumentError, "Tag not found: #{n}" unless layer
 
       layer
@@ -1018,7 +1018,7 @@ module AISketchBridge
       end
     end
     erase_section_faces(model, sp)
-    hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| model.layers[n] }.compact
+    hidden = Array(sp.get_attribute(SECTION_DICT, 'hide_tags')).map { |n| tag_layer(model, n) }.compact
     sp.set_attribute(SECTION_DICT, 'fill', fill)
     result = build_section_faces(model, sp, layer, hidden, fill)
     model.pages.each { |p| p.set_visibility(layer, show_in.include?(p.name)) } if show_in

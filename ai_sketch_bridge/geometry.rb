@@ -72,7 +72,7 @@ module AISketchBridge
   # never overwritten here. A sort of building part (A-STAIR, S-PIT...) gets its tag even in a file that has none yet,
   # or the group could not be switched on and off.
   def self.tag_path_group(model, group, seg)
-    layer = model.layers[seg] || (element_tag?(seg) ? model.layers.add(seg) : nil)
+    layer = tag_layer(model, seg) || (element_tag?(seg) ? tag_layer!(model, seg) : nil)
     return unless layer
     return unless group.layer.nil? || group.layer == model.layers[0]
 
@@ -80,7 +80,7 @@ module AISketchBridge
   end
 
   def self.element_tag?(name)
-    IFC_FULL_FOLDERS.any? { |f| f['name'].match?(/\A0[4-7] /) && f['tags'].any? { |t| t['name'] == name } }
+    name.match?(/\A[AISMEPFQ]-/) && IFC_BIM_FOLDERS.any? { |f| f['tags'].any? { |t| t['name'] == name } }
   end
 
   def self.validate_rotate_3d(rotate_deg, fallback_z: nil)

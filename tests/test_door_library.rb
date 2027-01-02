@@ -137,6 +137,7 @@ module Sketchup
   def self.status_text=(_); end
 end
 
+require_relative '../ai_sketch_bridge/tag_names'
 require_relative '../ai_sketch_bridge/assembly_checks'
 require_relative '../ai_sketch_bridge/curves'
 AISketchBridge::SECTION_DICT = 'ai_sketch_bridge' # from sections.rb

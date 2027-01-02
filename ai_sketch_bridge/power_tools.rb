@@ -183,7 +183,7 @@ module AISketchBridge
              Geom::Transformation.scaling(ORIGIN, k)
         inst = model.active_entities.add_instance(defn, tr)
         inst.name = s[:name] if s[:name]
-        inst.layer = (model.layers[s[:tag]] || model.layers.add(s[:tag])) if s[:tag]
+        inst.layer = tag_layer!(model, s[:tag]) if s[:tag]
         ids << inst.persistent_id.to_s
       end
       model.commit_operation

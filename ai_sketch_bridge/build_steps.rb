@@ -17,7 +17,7 @@ module AISketchBridge
                'S-COLUMN' => [70, 120, 190], 'S-BEAM' => [110, 160, 215], 'S-WALL' => [70, 120, 190], 'S-SLAB' => [135, 140, 143], 'S-STAIR' => [240, 200, 70], 'A-STAIR' => [240, 200, 70],
                'S-LINTEL' => [140, 140, 140], 'A-WALL' => [222, 142, 104], 'A-PARTITION' => [222, 142, 104], 'A-PARAPET' => [222, 142, 104] }.freeze
     KIND = /\A(?:A|S|I|M|P|E|F|Q)-[A-Z][A-Z0-9-]*\z/.freeze # a tag for a sort of part, as setup_tags names them
-    AROUND = /\A(?:SITE|CTX-)/.freeze # the ground would cover the foundation
+    AROUND = /\A(?:SITE|CTX-|L-)/.freeze # the ground would cover the foundation
     MARK = 'build_scene'.freeze
 
     class << self
@@ -88,7 +88,7 @@ module AISketchBridge
 
     model.start_operation('Create Build Scenes', true)
     begin
-      bare.each { |g| g.layer = model.layers[g.name] || model.layers.add(g.name) }
+      bare.each { |g| g.layer = tag_layer!(model, g.name) }
       painted = paint_kinds(model, found[:kinds], colors)
       if list.any?
         model.entities.active_section_plane = nil
@@ -127,7 +127,7 @@ module AISketchBridge
     # The railing of a stair lies inside it and has a step of its own.
     within = lambda do |stair, tr, storey|
       stair.definition.entities.grep(Sketchup::Group).each do |e|
-        if e.layer.name == 'A-RAILING' then add.call('A-RAILING', e, tr, storey)
+        if tag_key(e.layer) == 'A-RAILING' then add.call('A-RAILING', e, tr, storey)
         elsif !e.layer.name.start_with?('m_') then within.call(e, tr * e.transformation, storey)
         end
       end
@@ -137,7 +137,7 @@ module AISketchBridge
         next unless e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)
         next if e.get_attribute(SECTION_DICT, 'section_faces') || e.get_attribute(SECTION_DICT, 'key_board')
 
-        tag = e.layer == model.layers[0] ? nil : e.layer.name
+        tag = e.layer == model.layers[0] ? nil : tag_key(e.layer)
         next if tag && (tag.match?(BuildSteps::AROUND) || tag.match?(/\A(?:ANNO|A-SECTION|SECTION)/))
 
         named = tag.nil? && e.name.match?(BuildSteps::KIND)
@@ -191,14 +191,14 @@ module AISketchBridge
     kinds = found[:kinds].map { |r| r[:kind] }.uniq
     storeys = found[:kinds].map { |r| r[:storey] }.compact.uniq
     symbol, body = object_tags(model)
-    away = model.layers.select { |l| l.name.start_with?('ANNO-') || l.name.match?(BuildSteps::AROUND) } | [symbol].compact | note_tags(model)
+    away = model.layers.select { |l| tag_key(l).match?(/\AANNO-/) || tag_key(l).match?(BuildSteps::AROUND) } | [symbol].compact | note_tags(model)
     style = use_cut_style(model, nil, 'TC', SceneSet::PAPER.merge('BackgroundColor' => Sketchup::Color.new(255, 255, 255)))
     aim_outside(model.active_view, box, Geom::Vector3d.new(1, -1.4, 0.9).normalize)
     list.each do |v|
       page = by_daylight(model) { model.pages.add(v[:name]) }
       page.set_attribute('AISketchBridge', BuildSteps::MARK, true)
-      kinds.each { |k| page.set_visibility(model.layers[k], v[:kinds].include?(k)) }
-      storeys.each { |s| page.set_visibility(model.layers[s], v[:storeys].include?(s)) }
+      kinds.each { |k| page.set_visibility(tag_layer(model, k), v[:kinds].include?(k)) }
+      storeys.each { |s| page.set_visibility(tag_layer(model, s), v[:storeys].include?(s)) }
       away.each { |l| page.set_visibility(l, false) }
       # A new scene takes over what the scene on screen hides, and a plan hides the bodies of furniture.
       page.set_visibility(body, true) if body
