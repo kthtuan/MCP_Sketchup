@@ -27,7 +27,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials surface_patterns scene curves geometry extrusions wall_openings bent_walls structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tag_names tags clashes views hatch hatch_tags sections scene_set build_steps company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials surface_patterns scene curves geometry extrusions wall_openings bent_walls structure_fit create_walls plan_check finishes seams plan_edit plan_sync plan2d plan_links drawing plan_reader sheet_plans underlay tag_names tags clashes views hatch hatch_tags sections scene_set build_steps company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -403,6 +403,118 @@ module AISketchBridgeGate
       copies = p2.copies_of(level.parent.entities, 1)
       check.call('2D plan: copies follow when the storey gets another height', copies.map { |g| ((g.bounds.min.z - level.bounds.min.z) * 25.4).round }.sort == [3320, 6640, 9960], copies.size)
       copies.each(&:erase!)
+
+      # 9a. 2D and 3D follow each other: what is changed in 3D goes into the drawing, and a build leaves it alone.
+      sync = b::PlanSync
+      doc = { 'version' => 1, 'types' => {}, 'grids' => [], 'storeys' => [{ 'storey' => 1, 'name' => 'Tầng 1', 'base_mm' => 500, 'top_mm' => 3700 }],
+              'parts' => [wall.call('Gate_Y1', 70_000, 76_000, 0, 200), wall.call('Gate_Y2', 70_000, 70_200, 200, 4000),
+                          { 'id' => 'Gate_YD', 'type' => 'door', 'storey' => 1, 'x_from' => 71_000, 'x_to' => 71_900, 'y_from' => 0, 'y_to' => 200, 'in' => 'Gate_Y1', 'height_mm' => 2200 }] }
+      doc, = b::PlanEdit.merge(nil, doc.slice('storeys').merge('add' => doc['parts']))
+      p2.build(model, doc, 'replace')
+      part = ->(d, id) { d['parts'].find { |x| x['id'] == id } }
+      at = ->(d, id) { part.call(d, id)&.values_at('x_from', 'x_to', 'y_from', 'y_to') }
+      check.call('2D and 3D: an untouched house changes nothing', p2.caught_up(model, doc) == doc)
+      y1 = find.call('Gate_Y1').first
+      y1.transform!(Geom::Transformation.translation([0, -700.mm, 0]))
+      doc = p2.caught_up(model, doc)
+      check.call('2D and 3D: a wall moved by hand moves in the drawing with its door', at.call(doc, 'Gate_Y1') == [70_000, 76_000, -700, -500] && at.call(doc, 'Gate_YD') == [71_000, 71_900, -700, -500], doc['parts'])
+      pid = y1.persistent_id
+      check.call('2D and 3D: and the build does not draw it again', p2.build(model, doc).values_at(:drawn, :changed) == [0, nil] && find.call('Gate_Y1').map(&:persistent_id) == [pid])
+      check.call('2D and 3D: the plan the model is checked against knows it', !(b::PlanCheck.check(model)['fail'] || []).any? { |f| f['id'] == 'Gate_Y1' })
+      house = group.call(p2::HOUSE)
+      level, walls_group = y1.parent.instances.first.then { |g| [g.parent.instances.first, g] }
+      house.transform!(Geom::Transformation.translation([0, 0, 250.mm]) * Geom::Transformation.rotation(ORIGIN, Z_AXIS, 30.degrees))
+      check.call('2D and 3D: the whole house moved and turned changes nothing', p2.caught_up(model, doc) == doc)
+      p2.plan_frame(model)
+      [[house], [house, level], [house, level, walls_group]].each do |path|
+        model.active_path = path
+        check.call("2D and 3D: nor does an open group (#{path.size} deep)", p2.pulled(model, doc)&.first == doc)
+      end
+      turned = house.definition && p2.instance_variable_get(:@frames)[house.persistent_id]
+      y1.transform!(turned * Geom::Transformation.translation([0, 300.mm, 0]) * turned.inverse)
+      check.call('2D and 3D: a wall moved inside its open group', at.call(p2.pulled(model, doc)[0], 'Gate_Y1') == [70_000, 76_000, -400, -200], at.call(p2.pulled(model, doc)[0], 'Gate_Y1'))
+      model.close_active while model.active_path
+      doc = p2.caught_up(model, doc)
+      check.call('2D and 3D: and after it was closed', at.call(doc, 'Gate_Y1') == [70_000, 76_000, -400, -200], at.call(doc, 'Gate_Y1'))
+      p2.build(model, doc)
+      house.transform!(Geom::Transformation.rotation(ORIGIN, Z_AXIS, -30.degrees) * Geom::Transformation.translation([0, 0, -250.mm]))
+      y1 = find.call('Gate_Y1').first
+      y1.transform!(Geom::Transformation.scaling(Geom::Point3d.new(70_000.mm, -400.mm, 500.mm), 1, 1.5, 1))
+      doc = p2.caught_up(model, doc)
+      check.call('2D and 3D: scaled to another thickness it keeps its sort and its door', part.call(doc, 'Gate_Y1')['kind'] == 'Tường 300' && at.call(doc, 'Gate_YD') == [71_000, 71_900, -400, -100], doc['parts'])
+      p2.build(model, doc)
+      twin = find.call('Gate_Y1').first.copy
+      twin.transform!(Geom::Transformation.translation([0, 6000.mm, 0]))
+      doc = p2.caught_up(model, doc)
+      check.call('2D and 3D: a copy is a new wall with a door of its own', doc['parts'].count { |x| x['type'] == 'wall' } == 3 && doc['parts'].count { |x| x['type'] == 'door' } == 2, doc['parts'])
+      check.call('2D and 3D: and stays as it is', p2.build(model, doc)[:drawn].zero? && twin.valid?)
+      twin.erase!
+      doc = p2.caught_up(model, doc)
+      check.call('2D and 3D: deleted in 3D, gone from the drawing', doc['parts'].size == 3, doc['parts'])
+      p2.build(model, doc)
+
+      # A house the plan did not draw: read into a drawing, linked, and drawn again in its own group only where it is changed.
+      own_house = model.entities.add_group
+      own_house.name = 'Gate_Nha'
+      solid = lambda do |name, x0, y0, x1, y1, z|
+        g = own_house.entities.add_group
+        g.name = name
+        f = g.entities.add_face([[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map { |x, y| Geom::Point3d.new(x.mm, y.mm, 0) })
+        f.reverse! if f.normal.z.negative?
+        f.pushpull(z.mm)
+        g
+      end
+      long = solid.call('', 90_000, 0, 96_000, 220, 3300)
+      solid.call('', 90_000, 220, 90_220, 5000, 3300)
+      solid.call('Cột', 95_000, 4000, 95_300, 4300, 3300)
+      solid.call('Bàn', 92_000, 2000, 93_200, 2600, 750)
+      own_house.transform!(Geom::Transformation.translation([0, 0, 1000.mm]))
+      long.layer = b.tag_layer!(model, 'A-WALL')
+      long.material = 'red'
+      seen = p2.solids_in(model, p2.links_of(model))[0].select { |f| f['solid']['box'][0] >= 89_000 && f['solid']['box'][3] <= 97_000 }
+      got = sync.recognise(seen, doc)
+      read = b::PlanEdit.merge(doc, got['ops'])[0]
+      check.call('2D from 3D: two walls and a column, no table', got['ops']['add'].map { |x| x['type'] }.sort == %w[column wall wall], got['ops'])
+      p2.instance_variable_set(:@model, model)
+      p2.take_links(read, got['links'])
+      count = model.entities.size
+      check.call('2D from 3D: taken, nothing is drawn over it', p2.build(model, read)[:drawn].zero? && model.entities.size == count && long.valid?)
+      before = read
+      model.start_operation('Delete', true)
+      long.erase!
+      model.commit_operation
+      read = p2.caught_up(model, read)
+      lost = before['parts'].size - read['parts'].size
+      Sketchup.undo
+      read = p2.caught_up(model, read)
+      by_id = ->(d) { d['parts'].sort_by { |x| x['id'] } }
+      check.call('2D from 3D: deleted, then undone: the same wall again', lost == 1 && by_id.call(read) == by_id.call(before) && p2.build(model, read)[:drawn].zero?, [lost, read['parts']])
+      long = own_house.entities.grep(Sketchup::Group).find { |g| g.layer.name == 'A-WALL' }
+      model.start_operation('Move', true)
+      long.transform!(Geom::Transformation.translation([0, 400.mm, 0]))
+      model.commit_operation
+      read = p2.caught_up(model, read)
+      Sketchup.undo
+      read = p2.caught_up(model, read)
+      steps = 0
+      counter = Class.new(Sketchup::ModelObserver) { define_method(:onTransactionCommit) { |_| steps += 1 } }.new
+      model.add_observer(counter)
+      idle = p2.build(model, read)
+      model.remove_observer(counter)
+      check.call('2D from 3D: moved, undone, built: no step that costs the Redo', idle[:drawn].zero? && steps.zero?, [idle, steps])
+      long = own_house.entities.grep(Sketchup::Group).find { |g| g.layer.name == 'A-WALL' }
+      long.transform!(Geom::Transformation.translation([0, 1000.mm, 0]))
+      read = p2.caught_up(model, read)
+      id = got['links'].find { |l| l['entity'] == long.persistent_id.to_s }['ids'][0]
+      check.call('2D from 3D: then it follows as well', at.call(read, id) == [90_000, 96_000, 1000, 1220], read['parts'])
+      check.call('2D from 3D: and is left alone', p2.build(model, read)[:drawn].zero? && long.valid?)
+      part.call(read, id)['x_to'] = 97_000
+      wide = p2.build(model, read, 'live')
+      fresh = own_house.entities.grep(Sketchup::Group).max_by { |g| g.bounds.max.x }
+      box = b.world_bounds_mm(fresh, own_house.transformation)
+      check.call('2D from 3D: a wall changed in the drawing is drawn in its own group, with its tag and colour', wide[:drawn] == 1 && !long.valid? && box['min'] == [90_000, 1000, 1000] && box['max'] == [97_000, 1220, 4300] && fresh.layer.name == 'A-WALL' && fresh.material&.name == 'red', [wide, box, fresh.layer.name])
+      own_house.erase!
+      p2.instance_variable_set(:@model, nil)
 
       # 9b. A small house with its foundation, lintels and the scenes of the building site.
       box = ->(id, type, x0, x1, y0, y1, more) { { 'id' => id, 'type' => type, 'x_from' => x0, 'x_to' => x1, 'y_from' => y0, 'y_to' => y1 }.merge(more) }

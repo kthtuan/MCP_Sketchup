@@ -57,6 +57,8 @@ jobs:
           ruby -c ai_sketch_bridge/door_samples.rb
           ruby -c ai_sketch_bridge/structure_fit.rb
           ruby -c ai_sketch_bridge/plan2d.rb
+          ruby -c ai_sketch_bridge/plan_sync.rb
+          ruby -c ai_sketch_bridge/plan_links.rb
           ruby -c ai_sketch_bridge/plan_edit.rb
           ruby -c ai_sketch_bridge/sheet_plans.rb
           ruby -c ai_sketch_bridge/underlay.rb
@@ -109,6 +111,7 @@ jobs:
           ruby tests/test_door_samples.rb
           ruby tests/test_structure_fit.rb
           ruby tests/test_plan2d.rb
+          ruby tests/test_plan_sync.rb
           ruby tests/test_plan_edit.rb
           ruby tests/test_sheet_plans.rb
           ruby tests/test_underlay.rb

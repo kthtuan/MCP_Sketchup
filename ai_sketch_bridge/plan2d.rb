@@ -57,6 +57,11 @@ module AISketchBridge
       def onPreSaveModel(model)
         Plan2d.before_save(model)
       end
+
+      # Anything drawn, moved or deleted, in this panel or by hand. Opening and closing a group counts as well.
+      def onTransactionCommit(_model)
+        Plan2d.model_changed
+      end
     end
 
     class << self
@@ -106,62 +111,74 @@ module AISketchBridge
         model.set_attribute(PlanCheck::DICT, key, JSON.generate(value))
       end
 
-      # id => what is different now, for parts the last build drew.
-      def changed_by_hand(model, rows)
-        homes = homes(model, rows)
-        rows.each_with_object({}) do |entry, out|
-          entity = model.find_entity_by_persistent_id(entry['entity'].to_i)
-          tr = entity && homes[entity.parent]&.last
-          next out[entry['id']] = 'đã bị xóa hoặc đưa ra khỏi nhóm' unless tr
-
-          box = AISketchBridge.world_bounds_mm(entity, tr)
-          wall = entry['openings'].any? ? AISketchBridge.read_wall(entity, tr) : nil
-          now = { box: box['min'] + box['max'], openings: wall && PlanCheck.openings(WallOpenings.rows(wall[:state][:openings])) }
-          list = PlanCheck.differences(entry, now)
-          out[entry['id']] = said(list.join('; ')) if list.any?
+      # body id => what is different now, for the solids of these links.
+      def changed_by_hand(links, now)
+        links.each_with_object({}) do |l, out|
+          solid = now[l['entity']]
+          list = solid ? PlanSync.differences(l, solid) : ['đã bị xóa hoặc đưa ra khỏi nhóm']
+          list = ["không còn là khối của bảng: #{solid['odd']}"] if solid && solid['odd']
+          l['ids'].each { |id| out[id] = said(list.join('; ')) } if list.any?
         end
       end
 
       # Where the groups that hold parts stand: { definition => [groups from the house down, axes seen from the house] }.
       # Moving the whole house changes nothing. A storey the user copied shares its definition with the copies: the one
-      # whose parts lie where they were drawn is the drawing, the others are the user's.
+      # whose parts lie where they were drawn is the drawing, the others are the user's. A solid the plan did not draw
+      # stands in groups of the user, with the groups from the model down.
       # Only the groups around the parts are read, so a stroke costs the same in a small and a large model.
+      # nil when the place of the house is not known, because it is open for editing.
       def homes(model, rows)
-        parts = rows.filter_map { |e| (g = model.find_entity_by_persistent_id(e['entity'].to_i)) && [e, g] }
+        gathered(model, rows) { stands_of(model, rows) }
+      end
+
+      def stands_of(model, rows)
+        parts = rows.filter_map { |e| (g = find_solid(model, e['entity'])) && [e, g] }
+        frame = plan_frame(model)
+        return nil if frame.nil?
+
+        back = frame.inverse
         seen = {}.compare_by_identity
+        free = {}.compare_by_identity
         parts.group_by { |_, g| g.parent }.each_with_object({}.compare_by_identity) do |(around, list), out|
+          ours = list[0][0]['house']
+          next out[around] = [[], back] if around.is_a?(Sketchup::Model) && !ours
           next unless around.is_a?(Sketchup::ComponentDefinition)
 
-          found = routes(around, seen)
+          found = ours ? routes(around, seen, model) : ways(around, free).map { |chain, tr| [chain, back * tr] }
           found = [found.max_by { |_, tr| list.first(5).count { |e, g| lies_there?(e, g, tr) } }] if found.size > 1
           out[around] = found[0] if found.any?
         end
       end
 
-      def routes(around, seen)
+      def routes(around, seen, model)
         seen[around] ||= around.instances.flat_map do |g|
-          next g.name == HOUSE ? [[[g], IDENTITY]] : [] if g.parent.is_a?(Sketchup::Model)
+          if g.parent.is_a?(Sketchup::Model)
+            next [] unless g.name == HOUSE
 
-          routes(g.parent, seen).map { |chain, tr| [chain + [g], tr * g.transformation] }
+            frame = house_frame(model, g)
+            # Nothing of an open group gives its own place, so what is in it is seen from the remembered one.
+            next frame ? [[[g], frame.inverse * g.transformation]] : []
+          end
+
+          routes(g.parent, seen, model).map { |chain, tr| [chain + [g], tr * g.transformation] }
         end
       end
 
       def lies_there?(entry, entity, tr)
-        box = AISketchBridge.world_bounds_mm(entity, tr)
-        PlanCheck.differences(entry, { box: box['min'] + box['max'], openings: nil }).empty?
+        PlanCheck.differences(entry, { box: box_of(entity, tr), openings: nil }).empty?
       end
 
       # Drawing into a group that has copies would change the copies. The groups of the drawing that a build touches get
       # definitions of their own first; their parts are new entities then, so the plan is told. Inside the operation.
       # Returns the entities to draw into by group path.
       def part_from_copies(model, rows, ids, paths)
-        at = rows.filter_map { |e| (g = model.find_entity_by_persistent_id(e['entity'].to_i)) && [e, g] }.group_by { |_, g| g.parent }
+        at = rows.filter_map { |e| (g = find_solid(model, e['entity'])) && [e, g] }.group_by { |_, g| g.parent }
         levels = paths.map { |path| path[0, 2] }
         into = {}
         ours = homes(model, rows).map do |around, (chain, _)|
           mine = at[around]
           { names: chain.map(&:name), like: chain.map { |g| [g.name, g.transformation.to_a] }, top: chain[0], shared: chain.any? { |g| g.definition.instances.size > 1 },
-            touched: mine.any? { |e, _| ids.include?(e['id']) }, leaf: chain[-1], parts: mine.map { |e, g| [e, g.name, g.transformation.to_a] } }
+            touched: mine.any? { |e, _| ids.include?(e['ids'][0]) }, leaf: chain[-1], parts: mine.map { |e, g| [e, g.name, g.transformation.to_a] } }
         end
         levels |= ours.select { |h| h[:touched] }.map { |h| h[:names][0, 2] }
         whole = ours.any? { |h| h[:top].definition.instances.size > 1 }
@@ -170,11 +187,11 @@ module AISketchBridge
           if h[:shared] && (whole || h[:touched] || levels.include?(h[:names][0, 2]))
             h[:leaf] = h[:like].drop(1).reduce(own(h[:top])) { |g, (name, tr)| own(same_one(g.entities.grep(Sketchup::Group), name, tr)) }
             kids = h[:leaf].entities.select { |k| k.is_a?(Sketchup::Group) || k.is_a?(Sketchup::ComponentInstance) }.group_by(&:name)
-            h[:parts].each { |e, name, tr| (k = same_one(kids[name] || [], name, tr)) && moved[e['id']] = k.persistent_id.to_s }
+            h[:parts].each { |e, name, tr| (k = same_one(kids[name] || [], name, tr)) && moved[e['ids'][0]] = k.persistent_id.to_s }
           end
           into[h[:names]] ||= h[:leaf].entities
         end
-        rows.each { |e| e['entity'] = moved[e['id']] if moved[e['id']] }
+        rows.each { |e| e['entity'] = moved[e['ids'][0]] if moved[e['ids'][0]] }
         PlanCheck.renew(model, HOUSE, moved) if moved.any?
         into
       end
@@ -213,7 +230,7 @@ module AISketchBridge
       # The group in the house that holds the parts of a storey.
       def level_of(model, doc, number)
         ids = doc['parts'].select { |p| p['storey'] == number }.to_h { |p| [p['id'], true] }
-        homes(model, PlanCheck.stored(model).select { |e| e['house'] == HOUSE && ids[e['id']] }).values.filter_map { |chain, _| chain[1] }.first
+        homes(model, links_of(model).select { |l| l['house'] && (ids[l['ids'][0]] || ids[l['ids'][0].sub(/\.\d+\z/, '')]) }).values.filter_map { |chain, _| chain[1] }.first
       end
 
       def copies_of(around, number)
@@ -250,15 +267,28 @@ module AISketchBridge
       # Returns { changed: } when the user has to choose first, or { drawn:, erased:, kept:, notes: }.
       # mode 'live' follows every stroke: it looks only at the parts the stroke touches, leaves those changed by hand
       # as they are, draws the rest, and gives the ones that are not in kept yet as changed: too.
+      # Changed by hand are solids that are not as the plan last saw them; what PlanSync has pulled into the drawing is not.
       def build(model, doc, mode = '', kept = [])
         AISketchBridge.ensure_root_editing_context(model)
+        gathered(model, links_of(model)) { draw_changes(model, doc, mode, kept) }
+      end
+
+      def draw_changes(model, doc, mode, kept)
         list, notes = bodies(doc)
-        prints = list.to_h { |b| [b[:id], print_of(b)] }
+        by_id = list.to_h { |b| [b[:id], b] }
+        prints = by_id.transform_values { |b| print_of(b) }
         built = stored(model, BUILT_KEY) || {}
-        rows = PlanCheck.stored(model).select { |e| e['house'] == HOUSE && built.key?(e['id']) }
+        links = JSON.parse(JSON.generate(links_of(model)))
+        link_of = links.flat_map { |l| l['ids'].map { |id| [id, l] } }.to_h
+        # A solid that was deleted in 3D, or that stands elsewhere since, is not what the last build drew.
+        built = built.merge(links.flat_map { |l| l['prints'].to_a }.to_h)
+        known = link_of.transform_values { nil }.merge(built.to_h { |id, text| [id, link_of[id] ? text : nil] })
         live = mode == 'live'
-        touched = live ? steps(prints, built, [], '')[:erase] : built.keys
-        changed = changed_by_hand(model, rows.select { |e| touched.include?(e['id']) })
+        first = steps(prints, known, [], '')
+        touched = first[:draw] | first[:erase]
+        near = live ? links.select { |l| l['prints'] || (l['ids'] & touched).any? } : links
+        now = look(model, near) or raise ArgumentError, 'Đóng group đang mở trong SketchUp rồi bấm lại.'
+        changed = changed_by_hand(near, now).slice(*known.keys)
         ask = live ? changed.reject { |id, _| kept.include?(id) } : changed
         ask = ask.map { |id, what| { 'id' => id, 'what' => what } }
         return { changed: ask } if ask.any? && !live && !%w[keep replace].include?(mode)
@@ -266,36 +296,137 @@ module AISketchBridge
         asked = live && ask.any? ? { changed: ask } : {}
 
         mode = 'keep' if live
-        todo = steps(prints, built, changed.keys, mode)
+        todo = steps(prints, known, changed.keys, mode)
+        # What was moved by hand and is in the drawing since stands as it should: it is not drawn again.
+        stands = todo[:draw].select do |id|
+          l = link_of[id]
+          l && l['ids'] == [id] && !changed.key?(id) && PlanSync.same?(PlanSync.expected(by_id[id]), now[l['entity']])
+        end
+        stands |= near.select { |l| l['prints'] }.flat_map { |l| l['ids'] }.select { |id| by_id[id] && !changed.key?(id) && !todo[:draw].include?(id) }
+        draw = todo[:draw] - stands
+        hit = links.select { |l| (l['ids'] & (draw | todo[:gone])).any? }
+        # One solid may stand for several parts, a wall that turns a corner: they are drawn together.
+        draw |= hit.flat_map { |l| l['ids'] }.select { |id| by_id[id] }
+        stands -= draw
         # Grid lines and the like: no step to undo in SketchUp for something that does not show there.
-        return { drawn: 0, erased: 0, kept: changed.keys, notes: notes, open: [], unsaved: true }.merge(asked) if live && todo[:draw].empty? && todo[:erase].empty?
+        return { drawn: 0, erased: 0, kept: changed.keys, notes: notes, open: [], unsaved: true }.merge(asked) if live && draw.empty? && hit.empty?
 
-        specs = AISketchBridge.structure_specs(list.select { |b| todo[:draw].include?(b[:id]) }, [HOUSE], {}, AISketchBridge.material_tags(model))
+        # Nothing to draw and nothing to save: an empty step would only cost the user their Redo.
+        # A wall moved in 3D and moved back by Undo still carries its prints: those of the file say that it is settled.
+        was = stored(model, BUILT_KEY) || {}
+        idle = draw.empty? && hit.empty? && stands.all? { |id| was[id] == prints[id] } && doc == stored(model, KEY) &&
+               links.map { |l| l.reject { |k, _| k == 'prints' } } == (stored(model, LINK_KEY) || {})['list']
+        return { drawn: 0, erased: 0, kept: changed.keys, notes: notes, open: [] } if idle
+
+        specs = AISketchBridge.structure_specs(draw.map { |id| by_id[id] }, [HOUSE], {}, AISketchBridge.material_tags(model))
+        made = []
+        @building = true
         model.start_operation('Build 2D Plan', true)
         begin
-          AISketchBridge.structure_tags(model, specs)
-          into = part_from_copies(model, rows, todo[:erase], specs.map(&:last).uniq)
-          old = rows.select { |e| todo[:erase].include?(e['id']) }.to_h { |e| [e['id'], model.find_entity_by_persistent_id(e['entity'].to_i)] }.compact
-          made = specs.group_by { |_, _, path| path }.flat_map do |path, some|
+          ours, theirs = links.partition { |l| l['house'] }
+          alone(model, theirs, hit - ours)
+          beside = hit.select { |l| l['house'].nil? && find_solid(model, l['entity']) }.flat_map { |l| l['ids'].map { |id| [id, l] } }.to_h
+          outside, inside = specs.partition { |b, _, _| beside[b[:id]] || beside[b[:id].sub(/\.\d+\z/, '')] }
+          AISketchBridge.structure_tags(model, inside)
+          into = part_from_copies(model, ours, hit.flat_map { |l| l['ids'] }, inside.map(&:last).uniq)
+          old = hit.to_h { |l| [l, find_solid(model, l['entity'])] }.compact
+          inside.group_by { |_, _, path| path }.each do |path, some|
             target = into[path] || AISketchBridge.resolve_parent_path_entities(model, path)
-            some.map { |b, spec, _| [b, AISketchBridge.extrude_group(model, target, spec, []), spec] }
+            some.each { |b, spec, _| made << [b, AISketchBridge.extrude_group(model, target, spec, []), spec, old[link_of[b[:id]]], HOUSE] }
           end
-          AISketchBridge.tag_storeys(model, specs)
-          # A colour put on the whole part stays on the part that replaces it.
-          made.each { |b, group, _| group.material = old[b[:id]].material if old[b[:id]]&.material }
+          AISketchBridge.tag_storeys(model, inside)
+          places = homes(model, hit.reject { |l| l['house'] })
+          outside.each do |b, spec, _|
+            was = old[beside[b[:id]] || beside[b[:id].sub(/\.\d+\z/, '')]] or next
+            around, tr = was.parent, places[was.parent].last
+            group = AISketchBridge.extrude_group(model, around.entities, spec, [])
+            group.transformation = tr.inverse * group.transformation unless tr.identity?
+            made << [b, group, spec, was, nil]
+          end
+          made.each { |b, group, spec, was, house| like_before(model, group, was, spec, house ? nil : b[:id]) if was }
+          swap_checks(model, hit.reject { |l| l['house'] }, made, old)
           old.each_value { |e| e.erase! if e.valid? }
           PlanCheck.forget(model, HOUSE, todo[:gone]) if todo[:gone].any?
-          PlanCheck.remember(model, made.map { |b, group, spec| AISketchBridge.structure_entry(b, group, spec, HOUSE, [0, 0]) }) if made.any?
-          store(model, BUILT_KEY, built.reject { |id, _| todo[:gone].include?(id) }.merge(prints.slice(*todo[:draw])))
+          drawn = made.select { |m| m[4] }
+          PlanCheck.remember(model, drawn.map { |b, group, spec, _, _| AISketchBridge.structure_entry(b, group, spec, HOUSE, [0, 0]) }) if drawn.any?
+          settle(model, stands, link_of, now)
+          links = links.reject { |l| hit.include?(l) }.map { |l| l.reject { |k, _| k == 'prints' } } + made.map { |b, group, _, _, house| PlanSync.link([b[:id]], group.persistent_id, house, PlanSync.expected(b)) }
+          store(model, BUILT_KEY, built.reject { |id, _| todo[:gone].include?(id) }.merge(prints.slice(*(draw | stands))))
+          store(model, LINK_KEY, { 'list' => links })
           store(model, KEY, doc)
+          before = [@links, @links_for]
+          @links, @links_for = links, model
           follow_up(model, doc)
           model.commit_operation
         rescue StandardError
+          @links, @links_for = before if before
           model.abort_operation
           raise
+        ensure
+          @building = false
         end
+        @links = visible? && model == @model ? links : nil
+        @links_for = @links && model
         show(model) if built.empty? && made.any?
-        { drawn: made.size, erased: todo[:gone].size, kept: mode == 'keep' ? changed.keys : [], notes: notes, open: made.reject { |_, g, _| g.manifold? }.map { |b, _, _| b[:id] } }.merge(asked)
+        { drawn: made.size, erased: (todo[:gone] & link_of.keys).size, kept: mode == 'keep' ? changed.keys : [], notes: notes, open: made.reject { |m| m[1].manifold? }.map { |m| m[0][:id] } }.merge(asked)
+      end
+
+      # Solids that were changed by hand and that the drawing follows are the approved ones from now on.
+      def settle(model, ids, link_of, now)
+        ours, theirs = ids.partition { |id| link_of[id]['house'] }
+        entry = ->(id) { { 'id' => id, 'entity' => link_of[id]['entity'], 'house' => HOUSE, 'origin' => [0, 0] }.merge(now[link_of[id]['entity']].slice('box', 'openings')) }
+        PlanCheck.remember(model, ours.map(&entry)) if ours.any?
+        ours.each { |id| (e = find_solid(model, link_of[id]['entity'])) && e.name != id && e.name = id }
+        theirs.map { |id| link_of[id]['entity'] }.uniq.each { |at| e = find_solid(model, at) and PlanCheck.swap(model, at, [e]) }
+      end
+
+      # The plan of a house built by create_walls follows when the panel draws one of its walls again.
+      def swap_checks(_model, links, made, old)
+        links.each do |l|
+          was = old[l] or next
+          PlanCheck.swap(was.model, was.persistent_id.to_s, made.select { |m| m[3] == was }.map { |m| m[1] })
+        end
+      end
+
+      # A part that is drawn again keeps what the user gave the old one: tag, colours, name in their own groups, and the
+      # attributes other tools left on it.
+      # id: of the part, for a solid in the groups of the user.
+      def like_before(model, group, was, spec, id)
+        group.material = was.material if was.material
+        group.layer = was.layer if id || (was.layer && was.layer != model.layers[0] && was.layer.name != spec[:tag])
+        group.name = was.name if id && !was.name.empty? && !id.match?(/\.\d+\z/)
+        group.visible = was.visible?
+        (was.attribute_dictionaries || []).to_a.each do |dict|
+          next if dict.name == 'GSU_ContributorsInfo'
+
+          dict.each_pair { |k, v| group.set_attribute(dict.name, k, v) }
+        end
+        sides = ->(g) { g.definition.entities.grep(Sketchup::Face).group_by { |f| f.normal.transform(g.transformation).normalize.to_a.map { |c| c.round(1) + 0.0 } } }
+        painted = sides.call(was).transform_values { |l| l.max_by(&:area) }.select { |_, f| f.material || f.back_material }
+        return if painted.empty?
+
+        sides.call(group).each do |way, faces|
+          f = painted[way] or next
+          faces.each { |x| x.material, x.back_material = f.material, f.back_material }
+        end
+      end
+
+      # The user may have copied the groups around a solid of theirs since it was read: the one with the solid gets a
+      # definition of its own before something changes in it. Inside the operation.
+      def alone(model, links, hit)
+        return if hit.empty?
+
+        places = homes(model, links)
+        hit.filter_map { |l| find_solid(model, l['entity'])&.parent }.uniq.each do |around|
+          chain, = places[around]
+          next if chain.nil? || chain.none? { |g| g.definition.instances.size > 1 }
+
+          mine = links.select { |l| find_solid(model, l['entity'])&.parent == around }.map { |l| (e = find_solid(model, l['entity'])) && [l, e.name, e.transformation.to_a] }
+          like = chain.map { |g| [g.name, g.transformation.to_a] }
+          kids = ->(g) { g.definition.entities.select { |k| k.respond_to?(:definition) } }
+          leaf = like.drop(1).reduce(own(chain[0])) { |g, (name, tr)| own(same_one(kids.call(g), name, tr)) }
+          mine.each { |l, name, tr| (k = same_one(kids.call(leaf), name, tr)) && l['entity'] = k.persistent_id.to_s }
+        end
       end
 
       # The first parts may lie outside of what the view shows.
@@ -310,16 +441,24 @@ module AISketchBridge
         @doc && model == @model && visible? ? @doc : stored(model, KEY)
       end
 
+      # File > Open often puts the next file in the same Model object, so the object alone does not tell which file it is.
+      def file_of(model)
+        [model.object_id, AISketchBridge.model_epoch]
+      end
+
+      def of_file?(proposal, model)
+        proposal['model'] == file_of(model)
+      end
+
       def visible?
         !@dialog.nil? && @dialog.visible?
       end
 
       # storey: only the parts of that one. A drawing too long for one answer comes as counts per storey.
       def read(model, storey = nil)
-        doc = current(model)
+        doc, links, did = current(model).then { |d| (d && pulled(model, d)) || [d, links_of(model), {}] }
         raise ArgumentError, "There is no storey #{storey} in the drawing." if storey && !(doc && doc['storeys'].any? { |s| s['storey'] == storey })
 
-        rows = PlanCheck.stored(model).select { |e| e['house'] == HOUSE }
         out = { 'plan' => doc && doc.slice('storeys', 'grids', 'types', 'parts'), 'group' => HOUSE, 'panel_open' => visible? }
         # origin_mm places what read_drawing finds in a DXF on the same spot as the panel does.
         under = ((doc && doc['under']) || []).map { |u| u.slice('storey', 'path', 'page', 'title').merge('origin_mm' => [-u['x'], -u['y']], 'scaled_by' => u['mm']) }
@@ -330,9 +469,9 @@ module AISketchBridge
           out['plan']['parts'] = storey ? doc['parts'].select { |p| p['storey'] == storey } : []
           out['parts_per_storey'] = counts(doc['parts'])
         end
-        by_hand = changed_by_hand(model, rows)
+        by_hand = did['lost'] ? { HOUSE => 'deleted in SketchUp' } : changed_by_hand(links, look(model, links) || {})
         out['changed_in_3d'] = by_hand if by_hand.any?
-        out['proposal'] = brief(@proposal).slice('status', 'note', 'added', 'changed', 'removed', 'underlays', 'read', 'left_out', 'check') if @proposal && @proposal['model'] == model.object_id
+        out['proposal'] = brief(@proposal).slice('status', 'note', 'added', 'changed', 'removed', 'underlays', 'read', 'left_out', 'check') if @proposal && of_file?(@proposal, model)
         out['next_step'] = doc ? 'edit_plan2d changes it by id. Sizes are mm; a beam or slab of a storey carries the floor of that storey.' : 'There is no drawing yet. edit_plan2d starts one: send storeys and add.'
         out['next_step'] = "The drawing has #{doc['parts'].size} parts, so only their number is given. Call again with storey for the parts of one storey. #{out['next_step']}" if out['parts_per_storey'] && !storey
         out
@@ -348,10 +487,18 @@ module AISketchBridge
 
         ops = request.slice(*PlanEdit::KEYS)
         Array(ops['underlays']).each { |u| Underlay.path_of(u['path']) if u.is_a?(Hash) && !Underlay.elsewhere?(u['path']) }
-        doc, did = PlanEdit.merge(current(model), ops)
+        doc, did = PlanEdit.merge(visible? ? current(model) : caught_up(model, current(model)), ops)
         ops, doc, did = read_for_client(model, ops, doc, did)
         check(doc)
         @proposal = nil
+        if AISketchBridge.auto_approve? && visible? && @dirty && (got = pulled(model, current(model)))
+          # What was changed in 3D a moment ago first, then the edit.
+          @doc, @links, = got
+          @links_for = model
+          @dirty = false
+          doc, did = PlanEdit.merge(@doc, ops)
+          check(doc)
+        end
         if AISketchBridge.auto_approve?
           # Undo of what follows comes back to the drawing of the user, with the strokes that are not built.
           store_only(model, @doc) if visible? && @doc && @doc != stored(model, KEY)
@@ -362,11 +509,13 @@ module AISketchBridge
           js('take', { 'doc' => doc, 'built' => true }) if visible?
           out = { 'status' => 'drawn', 'drawn' => result[:drawn], 'erased' => result[:erased], 'to_look_at' => result[:notes], 'not_solid' => result[:open] }
           out['kept_as_changed_in_3d'] = result[:kept] if result[:kept].any?
+          forget_links
           return out.merge(brief(did))
         end
 
-        @proposal = { 'status' => 'waiting', 'note' => request['note'].to_s[0, 400], 'ops' => ops, 'doc' => doc, 'model' => model.object_id }.merge(did)
+        @proposal = { 'status' => 'waiting', 'note' => request['note'].to_s[0, 400], 'ops' => ops, 'doc' => doc, 'model' => file_of(model) }.merge(did)
         visible? ? push_proposal : open
+        forget_links
         { 'status' => 'waiting_for_user', 'next_step' => 'Nothing is drawn yet: the changes are shown dashed in the 2D plan panel. Ask the user to take or decline them there, then call read_plan2d: proposal.status says accepted or declined. A new edit_plan2d replaces a proposal that still waits.' }.merge(brief(did))
       end
 
@@ -395,7 +544,11 @@ module AISketchBridge
       def open
         return @dialog.bring_to_front if visible?
 
+        AISketchBridge.install_model_observer
         @doc = nil
+        @links = nil
+        @dirty = false
+        @loaded = false
         @before_cut = nil
         @kept = []
         @dialog = UI::HtmlDialog.new(dialog_title: TITLE, preferences_key: 'AISketchBridge_Plan2d', scrollable: false, resizable: true,
@@ -403,6 +556,9 @@ module AISketchBridge
         @dialog.add_action_callback('ready') { |_c| guard { load_plan } }
         @dialog.add_action_callback('save') { |_c, json| guard { @doc = JSON.parse(json) if same_model? } }
         @dialog.add_action_callback('build') { |_c, json, mode| guard { build_now(JSON.parse(json), mode.to_s) } }
+        @dialog.add_action_callback('pull') { |_c, json, rev, after| guard { pull_asked(JSON.parse(json), rev, after) } }
+        @dialog.add_action_callback('took') { |_c, rev| guard { took(rev) } }
+        @dialog.add_action_callback('read_model') { |_c| guard { read_model(true) } }
         @dialog.add_action_callback('accept') { |_c, json| guard { accept(JSON.parse(json)) } }
         @dialog.add_action_callback('decline') { |_c| @proposal['status'] = 'declined' if @proposal }
         @dialog.add_action_callback('save_types') { |_c, json| guard { save_types(JSON.parse(json)) } }
@@ -427,23 +583,32 @@ module AISketchBridge
       def undone
         return unless visible? && @model && @model.valid?
 
-        # Undo of something else in the model leaves the panel alone.
+        # Undo of something else in the model leaves the drawing alone, but it may have moved a wall back.
         now = built_text
-        return if now == @seen
-
-        @seen = now
-        @doc = nil
-        js('follow', stored(@model, KEY))
+        if now != @seen
+          @seen = now
+          @doc = nil
+          @links = nil
+          js('follow', stored(@model, KEY))
+        end
+        model_changed
       end
 
       def before_save(model)
-        return unless @doc && model == @model && @doc != stored(model, KEY)
+        return unless model == @model && visible? && same_file?
+
+        list = @links && { 'list' => @links }
+        return if (@doc.nil? || @doc == stored(model, KEY)) && (list.nil? || list == stored(model, LINK_KEY))
 
         # Part of the step before it, so Undo is not spent on something that does not show.
         # The drawing stays here as well, in case that step is undone.
+        @building = true
         model.start_operation('Save 2D Plan', true, false, true)
-        store(model, KEY, @doc)
+        store(model, KEY, @doc) if @doc
+        store(model, LINK_KEY, list) if list
         model.commit_operation
+      ensure
+        @building = false
       end
 
       private
@@ -456,17 +621,80 @@ module AISketchBridge
       def load_plan
         watch(false)
         @model = Sketchup.active_model
+        @epoch = AISketchBridge.model_epoch
         watch(true)
+        @doc = nil
+        @links = nil
+        @gone = {}
+        @frames = {}
+        @pending = nil
+        @dirty = false
+        @kept = []
+        @before_cut = nil
         @seen = built_text
         doc = stored(@model, KEY)
         js('companyTypes', company_types) unless doc
         js('setPlan', doc)
         scene_names
         push_proposal
+        @loaded = true
+        return model_changed if doc && doc['parts'].to_a.any?
+        return if @proposal && @proposal['status'] == 'waiting' && of_file?(@proposal, @model)
+
+        # A file that has walls but no plan: they are offered at once.
+        js('say', 'Đang xem mô hình có tường, cột, dầm, sàn nào không...')
+        UI.start_timer(0.1, false) { guard { js('say', ''); read_model(false) } if visible? && same_file? }
+      end
+
+      # ---- 3D into the panel
+      # The panel sends the drawing it has now; it takes the answer only if nobody drew in between, and says so.
+      # after: what it was about to build.
+      def pull_asked(doc, rev, after)
+        same_model?
+        @dirty = false
+        got = pulled(@model, doc)
+        unless got
+          @dirty = true
+          return js('pulled', { 'rev' => rev, 'after' => after })
+        end
+        new, links, did = got
+        @pending = { rev: rev, doc: new, links: links }
+        js('pulled', { 'rev' => rev, 'after' => after, 'doc' => PlanSync.any?(did) ? new : nil, 'text' => pulled_text(did), 'bad' => did['lost'] || did['odd'].any? }.compact)
+      end
+
+      def took(rev)
+        return unless @pending && @pending[:rev] == rev
+
+        @doc = @pending[:doc] if @pending[:doc] != stored(@model, KEY)
+        @links = @pending[:links]
+        @links_for = @model
+        @pending = nil
+      end
+
+      def pulled_text(did)
+        return 'Nhóm PLAN-2D trong SketchUp đã bị xóa hoặc tách. Bảng giữ nguyên, bấm Dựng 3D để dựng lại.' if did['lost']
+
+        names = ->(list) { list.uniq.first(5).join(', ') + (list.uniq.size > 5 ? " và #{list.uniq.size - 5} phần khác" : '') }
+        out = { 'changed' => 'sửa', 'added' => 'thêm', 'removed' => 'xóa' }.filter_map { |k, word| "#{word} #{names.(did[k])}" if did[k].any? }
+        text = out.any? ? "Bảng đã theo 3D: #{out.join('; ')}." : ''
+        text += " #{names.(did['odd'])} đã thành hình bảng chưa vẽ được, giữ nguyên trong 3D." if did['odd'].any? && did['odd'] - @kept.to_a != []
+        text.strip
+      end
+
+      # What an AI client changed outside of the panel is in the file; the panel keeps its own.
+      def forget_links
+        return if visible?
+
+        @links = nil
+        @links_for = nil
+      end
+
+      def same_file?
+        @model && @model.valid? && @model == Sketchup.active_model && @epoch == AISketchBridge.model_epoch
       end
 
       def push_proposal
-        return unless @proposal && @proposal['status'] == 'waiting' && @proposal['model'] == @model.object_id
+        return unless @proposal && @proposal['status'] == 'waiting' && of_file?(@proposal, @model)
 
         js('propose', @proposal.slice('title', 'note', 'doc', 'added', 'changed', 'removed', 'underlays'))
       end
@@ -475,20 +703,29 @@ module AISketchBridge
       def accept(doc)
         same_model?
         return unless @proposal && @proposal['status'] == 'waiting'
+        raise ArgumentError, 'Đề xuất này của file khác, không nhận vào file đang mở. Bấm Bỏ để đóng.' unless of_file?(@proposal, @model)
 
         ops = PlanEdit.still_there(doc, @proposal['ops'])
+        # The sheet starts with two storeys nobody asked for; the model has its own.
+        doc = doc.merge('storeys' => []) if @proposal['links'] && doc['parts'].empty? && ops['storeys']
         raise ArgumentError, 'Các phần AI muốn sửa đã bị xóa khỏi bảng. Bấm Bỏ để đóng đề xuất.' if ops.values.all?(&:empty?)
 
         doc, = PlanEdit.merge(doc, ops)
         check(doc)
         @proposal['status'] = 'accepted'
+        return take_links(doc, @proposal['links']) if @proposal['links']
+
         js('take', { 'doc' => doc })
       end
 
       def store_only(model, doc)
+        @building = true
         model.start_operation('Save 2D Plan', true)
         store(model, KEY, doc)
+        store(model, LINK_KEY, { 'list' => @links }) if @links && @links_for.equal?(model)
         model.commit_operation
+      ensure
+        @building = false
       end
 
       # ---- the drawing under the sheet
@@ -565,7 +802,7 @@ module AISketchBridge
         notes = ["Đọc được #{named.filter_map { |k, v| "#{count[k]} #{v}" if count[k] }.join(', ')}."]
         notes << 'Mặt bằng không ghi chiều cao nên cửa lấy cao, bậu của loại đang chọn. Xem lại sau khi nhận.' if count['door'] || count['window']
         notes << "Chưa đặt được #{left_out.join(', ')}, cần vẽ tay." if left_out.any?
-        @proposal = { 'status' => 'waiting', 'title' => 'Đọc từ bản vẽ lót', 'note' => (notes + unclear.first(6)).join(' '), 'ops' => { 'add' => add }, 'doc' => merged, 'model' => @model.object_id }.merge(did)
+        @proposal = { 'status' => 'waiting', 'title' => 'Đọc từ bản vẽ lót', 'note' => (notes + unclear.first(6)).join(' '), 'ops' => { 'add' => add }, 'doc' => merged, 'model' => file_of(@model) }.merge(did)
         push_proposal
       end
 
@@ -646,13 +883,16 @@ module AISketchBridge
 
       # The panel belongs to the file it was opened in.
       def same_model?
-        return true if @model && @model.valid? && @model == Sketchup.active_model
+        return true if same_file?
 
         raise ArgumentError, 'Bảng này thuộc file khác. Đóng bảng rồi mở lại để vẽ cho file đang mở.'
       end
 
       def build_now(doc, mode)
         same_model?
+        # A wall moved in 3D a moment ago goes into the drawing first.
+        return js('stale', { 'after' => mode }) if @dirty && plan_frame(@model)
+
         @doc = doc
         live = mode == 'live'
         result = build(@model, doc, mode, @kept)
@@ -717,7 +957,7 @@ module AISketchBridge
         ask.update('model_token' => AISketchBridge.model_token(@model), 'deadline' => Time.now.to_f + 60, 'name' => name)
         result = old ? move_cut(old, page, ask, !chosen.nil?) : AISketchBridge.create_section(@model, ask, panel_cut: line['id'])
         page ||= @model.pages[name]
-        (@cut_pages ||= {})[[@model.object_id, line['id']]] = page
+        (@cut_pages ||= {})[[file_of(@model), line['id']]] = page
         scene_names
         text = result['empty_cut'] ? "#{name} không cắt qua khối nào." : "Đã cắt #{name}.#{" Scene #{page.name} đã cập nhật." if page}"
         text += " #{result['open_parts_skipped']} khối hở không tô hatch được." if result['open_parts_skipped'].to_i.positive?
@@ -751,7 +991,7 @@ module AISketchBridge
 
       # The scene of a section line. Undo gives a section its old name back, not its scene, so the scene is kept in mind.
       def cut_page(id, plane)
-        known = (@cut_pages || {})[[@model.object_id, id]]
+        known = (@cut_pages || {})[[file_of(@model), id]]
         known = nil unless known && known.valid? && @model.pages.include?(known)
         known || (plane && (@model.pages[plane.get_attribute(SECTION_DICT, 'scene').to_s] || @model.pages[plane.name]))
       end
@@ -898,7 +1138,7 @@ module AISketchBridge
         end
         faces = @model.entities.grep(Sketchup::Group).find { |g| g.get_attribute(SECTION_DICT, 'section_faces') == plane.persistent_id.to_s }
         layer = faces ? faces.layer : AISketchBridge.section_tag(@model, name)
-        (@cut_pages ||= {})[[@model.object_id, id]] = AISketchBridge.section_scenes(@model, plane, name, layer, []).first
+        (@cut_pages ||= {})[[file_of(@model), id]] = AISketchBridge.section_scenes(@model, plane, name, layer, []).first
         js('told', { 'text' => "Đã tạo scene #{name}. Từ đây đừng Ctrl+Z lùi qua lúc cắt." })
       end
 
@@ -966,12 +1206,16 @@ module AISketchBridge
       # What was drawn since the last build goes into the file when the panel closes.
       def keep_drawing
         doc = @doc
+        if same_file? && @dirty && (doc || stored(@model, KEY)) && (got = pulled(@model, doc || stored(@model, KEY)))
+          doc, @links, = got
+          @links_for = @model
+        end
         watch(false)
         @doc = nil
         @dialog = nil
-        return unless doc && doc != (@model && @model.valid? ? stored(@model, KEY) : nil) && @model && @model.valid? && @model == Sketchup.active_model
-
-        store_only(@model, doc)
+        store_only(@model, doc) if doc && same_file? && doc != stored(@model, KEY)
+      ensure
+        @links = nil
       end
 
       def guard

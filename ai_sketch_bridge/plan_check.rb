@@ -51,6 +51,25 @@ module AISketchBridge
         write(model, stored(model).reject { |e| e['house'] == house && ids.include?(e['id']) })
       end
 
+      # The 2D plan drew a part of a house it did not build again, in one or more pieces, or took it away.
+      def swap(model, entity_id, groups)
+        list = stored(model)
+        entry = list.find { |e| e['entity'] == entity_id }
+        return unless entry
+
+        back = AISketchBridge.path_transform(model, entry['house'] ? [entry['house']] : []).inverse
+        places = AISketchBridge.collect_instances_with_tr(model.entities).to_h { |e, tr| [e.persistent_id, tr] }
+        fresh = groups.each_with_index.map do |g, i|
+          tr = back * (places[g.persistent_id] || IDENTITY)
+          box = AISketchBridge.world_bounds_mm(g, tr)
+          wall = AISketchBridge.read_wall(g, tr)
+          entry.merge('id' => i.zero? ? entry['id'] : "#{entry['id']}.#{i + 1}", 'entity' => g.persistent_id.to_s, 'box' => box['min'] + box['max'], 'openings' => wall ? openings(WallOpenings.rows(wall[:state][:openings])) : [])
+        end
+        at = list.index(entry)
+        list[at, 1] = fresh
+        write(model, list)
+      end
+
       # edit_openings changes the plan on purpose: the new openings are the approved ones from now on.
       def change_openings(model, entity_id, rows)
         list = stored(model)

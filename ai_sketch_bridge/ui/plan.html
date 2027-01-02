@@ -78,7 +78,7 @@
     <div id="edges" title="Phím Tab để đổi"><span>Nét vẽ là (Tab)</span><div id="alignList" role="group" aria-label="Nét vẽ là"></div></div>
   </nav>
   <div id="sheet"><canvas id="c" tabindex="0" aria-label="Mặt bằng"></canvas><div id="typed" hidden></div><input id="dimIn" type="number" aria-label="Kích thước" hidden>
-    <div id="begin" hidden><b>Tầng này chưa có gì</b><button id="beginDraw" class="main">Vẽ tường ngay trên bảng</button><button id="beginUnder">Nạp bản vẽ DWG, DXF, PDF để vẽ theo</button></div>
+    <div id="begin" hidden><b>Tầng này chưa có gì</b><button id="beginDraw" class="main">Vẽ tường ngay trên bảng</button><button id="beginUnder">Nạp bản vẽ DWG, DXF, PDF để vẽ theo</button><button id="beginModel" title="Tường, cột, dầm, sàn đang có trong SketchUp thành cấu kiện trên bảng">Đọc từ mô hình 3D</button></div>
     <div id="say" role="status" hidden></div>
     <div id="look" hidden><canvas id="v"></canvas><span>Xem thử 3D (kéo để xoay)</span></div></div>
   <aside id="side"></aside>
@@ -365,6 +365,32 @@ function shape(p, t) {
   });
 }
 
+// The type with the sizes a part has now. None yet: one of the same sort, so "Tường gạch 220" made thinner is "Tường gạch 150".
+function sizesOf(p) {
+  var o = along(p)[1], w = p.in && find(p.in), long = w && along(w)[0];
+  return p.in ? { wide: p[hi(long)] - p[lo(long)], height: p.height_mm, sill: p.base_mm || 0 } : { thick: p.type === 'wall' ? p[hi(o)] - p[lo(o)] : p.height_mm, wide: p.type === 'beam' ? p[hi(o)] - p[lo(o)] : p.x_to - p.x_from, deep: p.y_to - p.y_from, height: p.height_mm };
+}
+function retype(p) {
+  var keys = Object.keys(FIELDS[p.type]), all = sizesOf(p), list = doc.types[p.type], old = type(p); keys.forEach(function (k) { all[k] = round(all[k]); });
+  function fits(t) { return keys.every(function (k) { return Math.abs(t[k] - all[k]) <= 0.5; }); }
+  function sort(t) { return t.name.replace(/\s*\([^)]*\)$/, '').replace(/\d+([.,]\d+)?(\s*[x×]\s*\d+([.,]\d+)?)*/, '').trim().toLowerCase(); }
+  function words(t) { return keys.slice(0, 2).map(function (k) { return round(t[k]); }).join('x'); }
+  if (old && fits(old)) return;
+  var same = list.find(function (t) { return fits(t) && (!old || sort(t) === sort(old)); });
+  if (!same) {
+    var like = old || { name: NAMES[p.type] + ' 0', none: 1 }, was = old ? words(old) : '0', at = like.name.search(new RegExp('(^|[^0-9])' + was.replace(/\./g, '\\.') + '(?![0-9])'));
+    var name = at < 0 ? like.name.replace(/\s*\([^)]*\)$/, '') + ' (' + words(all) + ')' : like.name.slice(0, at) + like.name.slice(at).replace(was, words(all));
+    if (list.some(function (t) { return t.id === name; })) name += ' (' + (list.length + 1) + ')';
+    same = Object.assign({}, old || {}, { id: name, name: name }); keys.forEach(function (k) { same[k] = all[k]; }); list.push(same);
+  }
+  p.kind = same.id;
+}
+// The thickness of one wall or the width of one beam, about its middle, with the walls that end on it.
+function setThick(p, v) {
+  var k = along(p)[0], long = p[hi(k)] - p[lo(k)]; if (!(v >= 20 && v <= 1500)) return 'Nhập số từ 20 đến 1500.'; if (v >= long) return 'Phải nhỏ hơn chiều dài.';
+  shape(p, p.type === 'wall' ? { thick: v } : { wide: v, height: p.height_mm }); retype(p); bars();
+}
+
 // ---- drawing
 function sx(x) { return (x - view.x) * view.s; }
 function sy(y) { return (view.y - y) * view.s; }
@@ -464,7 +490,7 @@ function guides() {
 // Sizes that the drawing and the side panel both change. Each returns why it cannot be.
 function setLong(p, v) { var k = along(p)[0]; if (!(v >= 50)) return 'Dài ít nhất 50.'; if (doc.parts.some(function (q) { return q.in === p.id && q[hi(k)] > p[lo(k)] + v - 10; })) return 'Có cửa nằm ngoài chiều dài mới.'; p[hi(k)] = p[lo(k)] + v; }
 function setGap(p, v) { var w = find(p.in), k = along(w)[0], size = p[hi(k)] - p[lo(k)], old = p[lo(k)]; if (v == null || !(v >= 0) || w[lo(k)] + v + size > w[hi(k)]) return 'Cửa ra ngoài tường.'; p[lo(k)] = w[lo(k)] + v; p[hi(k)] = p[lo(k)] + size; if (clash(p)) { p[lo(k)] = old; p[hi(k)] = old + size; return 'Đè lên cửa khác.'; } }
-function setWide(p, v) { var w = find(p.in), k = along(w)[0], old = p[hi(k)]; if (!(v >= 100) || p[lo(k)] + v > w[hi(k)]) return 'Cửa ra ngoài tường.'; p[hi(k)] = p[lo(k)] + v; if (clash(p)) { p[hi(k)] = old; return 'Đè lên cửa khác.'; } }
+function setWide(p, v) { var w = find(p.in), k = along(w)[0], old = p[hi(k)]; if (!(v >= 100) || p[lo(k)] + v > w[hi(k)]) return 'Cửa ra ngoài tường.'; p[hi(k)] = p[lo(k)] + v; if (clash(p)) { p[hi(k)] = old; return 'Đè lên cửa khác.'; } retype(p); bars(); }
 // The nearest wall on each side that runs along this one, and how far its face is.
 function besides(p) {
   var k = along(p)[0], o = along(p)[1], out = [];
@@ -490,7 +516,7 @@ function measure(p) {
   }
   var long = p.type === 'wall' || p.type === 'beam' ? along(p)[0] : null, slab = p.type === 'slab' && !p.points_mm && !(p.holes_mm || []).length;
   ['x', 'y'].forEach(function (k) {
-    var set = long === k ? function (v) { return setLong(p, v); } : slab ? function (v) { if (!(v >= 50)) return 'Ít nhất 50.'; p[hi(k)] = p[lo(k)] + v; } : null;
+    var set = long === k ? function (v) { return setLong(p, v); } : long ? function (v) { return setThick(p, v); } : slab ? function (v) { if (!(v >= 50)) return 'Ít nhất 50.'; p[hi(k)] = p[lo(k)] + v; } : null;
     dim(k, p[lo(k)], p[hi(k)], k === 'x' ? sy(p.y_from) + 26 : sx(p.x_from) - 26, c, set);
   });
   if (p.type !== 'wall' || tool !== 'select') return;
@@ -770,9 +796,12 @@ function side() {
   function more(title, kids) { var d = el('details', { ontoggle: function () { unfolded[title] = d.open; }, open: unfolded[title] ? '' : false }, [el('summary', { text: title })].concat(kids)); s.appendChild(d); }
   more('Bộ loại cấu kiện', [el('div', { 'class': 'buttons' }, [el('button', { text: 'Lưu bộ loại', onclick: function () { sketchup.save_types(JSON.stringify(doc.types)); } }), el('button', { text: 'Nạp bộ loại', onclick: function () { sketchup.load_types(JSON.stringify(doc.types)); } })]),
     el('p', { 'class': 'muted', text: 'Lưu trên ổ mạng thì cả công ty dùng chung một bộ.' })]);
+  more('Mô hình 3D có sẵn', [el('div', { 'class': 'buttons' }, [el('button', { text: 'Đọc từ mô hình 3D', onclick: readModel })]),
+    el('p', { 'class': 'muted', text: 'Tường, cột, dầm, sàn, cửa trong SketchUp mà bảng chưa có thành cấu kiện ở đây. Khối 3D giữ nguyên.' })]);
   more('Section có sẵn', [el('div', { 'class': 'buttons' }, [el('button', { text: 'Lấy section trong file', onclick: function () { sketchup.take_sections(JSON.stringify(doc.cuts.concat(doc.frames).map(function (q) { return q.id; }))); } })]),
     el('p', { 'class': 'muted', text: 'Section đã đặt trong SketchUp thành đường cắt và khung ở đây, để tô hatch, crop và cập nhật.' })]);
 }
+function readModel() { say('Đang đọc mô hình...'); sketchup.read_model(); }
 function cutSide(s, p) {
   s.appendChild(el('h2', { text: p.title || 'Mặt cắt ' + p.name + '-' + p.name }));
   s.appendChild(field('Tên', p.name, function (v) { if (!v || v.length > 12 || doc.cuts.some(function (q) { return q !== p && q.name === v; })) return 'Tên này đã có, bỏ trống hoặc dài quá 12 chữ.'; p.name = v; delete p.title; }));
@@ -855,13 +884,14 @@ function partSide(s, p) {
   doc.types[p.type].forEach(function (q) { sel.appendChild(el('option', { value: q.id, text: q.name, selected: q === t ? '' : false })); });
   s.appendChild(el('label', { 'class': 'row' }, [el('span', { text: 'Loại' }), sel]));
   if (p.type === 'wall' || p.type === 'beam') s.appendChild(field('Dài', p[hi(k)] - p[lo(k)], function (v) { return setLong(p, v); }));
+  if (p.type === 'wall' || p.type === 'beam') s.appendChild(field(p.type === 'wall' ? 'Dày' : 'Rộng', p[hi(along(p)[1])] - p[lo(along(p)[1])], function (v) { return setThick(p, v); }));
   if (p.type === 'wall') s.appendChild(field('Cao riêng', p.height_mm, function (v) { if (v == null) delete p.height_mm; else if (v < 50) return 'Cao ít nhất 50.'; else p.height_mm = v; }, { placeholder: 'theo tầng' }));
   if (p.in) {
     s.appendChild(field('Cách đầu tường', p[lo(k)] - w[lo(k)], function (v) { return setGap(p, v); }));
     s.appendChild(field('Rộng', p[hi(k)] - p[lo(k)], function (v) { return setWide(p, v); }));
-  } else ['x', 'y'].forEach(function (c) { if ((p.type === 'slab' && !p.points_mm) || p.type === 'column') s.appendChild(field(c === 'x' ? 'Rộng X' : 'Rộng Y', p[hi(c)] - p[lo(c)], function (v) { if (!(v >= 50)) return 'Ít nhất 50.'; p[hi(c)] = p[lo(c)] + v; })); s.appendChild(field(c === 'x' ? 'Từ X' : 'Từ Y', p[lo(c)], function (v) { if (v == null) return 'Nhập một số.'; var from = Object.assign({}, p); move(p, c === 'x' ? v - p.x_from : 0, c === 'y' ? v - p.y_from : 0, from); })); });
-  if (p.type !== 'wall' && p.type !== 'column') s.appendChild(field(p.type === 'slab' ? 'Dày' : 'Cao', p.height_mm, function (v) { if (!(v >= 20)) return 'Nhập số lớn hơn 20.'; p.height_mm = v; }));
-  if (p.type === 'window') s.appendChild(field('Bậu cửa', p.base_mm, function (v) { if (!(v >= 0)) return 'Bậu không được âm.'; p.base_mm = v; }));
+  } else ['x', 'y'].forEach(function (c) { if ((p.type === 'slab' && !p.points_mm) || p.type === 'column') s.appendChild(field(c === 'x' ? 'Rộng X' : 'Rộng Y', p[hi(c)] - p[lo(c)], function (v) { if (!(v >= 50)) return 'Ít nhất 50.'; p[hi(c)] = p[lo(c)] + v; if (p.type === 'column') retype(p); })); s.appendChild(field(c === 'x' ? 'Từ X' : 'Từ Y', p[lo(c)], function (v) { if (v == null) return 'Nhập một số.'; var from = Object.assign({}, p); move(p, c === 'x' ? v - p.x_from : 0, c === 'y' ? v - p.y_from : 0, from); })); });
+  if (p.type !== 'wall' && p.type !== 'column') s.appendChild(field(p.type === 'slab' ? 'Dày' : 'Cao', p.height_mm, function (v) { if (!(v >= 20)) return 'Nhập số lớn hơn 20.'; p.height_mm = v; retype(p); }));
+  if (p.type === 'window') s.appendChild(field('Bậu cửa', p.base_mm, function (v) { if (!(v >= 0)) return 'Bậu không được âm.'; p.base_mm = v; retype(p); }));
   s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { text: 'Sửa loại này', onclick: function () { kindSide(p.type, p.kind); } }), el('button', { text: 'Xóa', onclick: function () { remove(p); } })]));
 }
 // Sizes of a type. Saving changes every part of that type; "Tạo loại mới" leaves them alone.
@@ -996,6 +1026,7 @@ function pickUnder() {
   var pick = el('input', { type: 'file', accept: 'image/png,image/jpeg', onchange: function () { load(pick.files[0]); } }); pick.click();
 }
 id('loadUnder').onclick = id('beginUnder').onclick = pickUnder;
+id('beginModel').onclick = readModel; id('beginModel').hidden = !inSketchUp;
 id('beginDraw').onclick = function () { use('wall'); cv.focus(); };
 function underSide(s) {
   var u = underOf(floor), h = sheetOf(u), ready = h && h.ready;
@@ -1175,7 +1206,9 @@ id('look').addEventListener('pointerup', function () { id('look').onpointermove 
 
 // ---- called by SketchUp
 function companyTypes(types) { company = types; }
-function setPlan(data) { doc = ready(data); past = []; ahead = []; floor = doc.storeys[0].storey; picked = null; bars(); side(); whole(); opened = view.x; fetchAll(); }
+// Parts without a type, or with one that is not there, get the one of their sizes.
+function mend() { doc.parts.forEach(function (p) { if (FIELDS[p.type] && !type(p) && (!p.in || find(p.in))) retype(p); }); }
+function setPlan(data) { doc = ready(data); mend(); offer = null; left = null; start = null; marks = null; past = []; ahead = []; floor = doc.storeys[0].storey; picked = null; bars(); side(); whole(); opened = view.x; fetchAll(); say(''); }
 function drawn(text) { if (text) say(text, true); }
 // SketchUp went back or forward one step. Grid lines, section lines and new types show only here, so they stay.
 function follow(data) {
@@ -1184,6 +1217,25 @@ function follow(data) {
   Object.keys(old.types).forEach(function (k) { old.types[k].forEach(function (t) { if (!doc.types[k].some(function (q) { return q.id === t.id; })) doc.types[k].push(t); }); });
   if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (f) { return f.storey === floor; })) floor = doc.storeys[0].storey;
   bars(); side(); draw(); sketchup.save(JSON.stringify(doc));
+}
+// Something changed in 3D. The drawing goes to SketchUp and comes back with it; after: what was to be built.
+var pulls = 0, sent = null;
+function stale(d) {
+  if (drag && !drag.pan) return setTimeout(function () { stale(d); }, 200);
+  sent = { rev: ++pulls, doc: JSON.stringify(doc) }; sketchup.pull(sent.doc, sent.rev, d.after == null ? null : d.after);
+}
+function pulled(d) {
+  if (!sent || d.rev !== sent.rev) return;
+  // Drawn on meanwhile: once more, with the new strokes.
+  if (JSON.stringify(doc) !== sent.doc) return stale(d);
+  sketchup.took(d.rev);
+  if (d.doc) {
+    keep(); doc = ready(d.doc); if (picked && !find(picked)) picked = null;
+    if (!doc.storeys.some(function (f) { return f.storey === floor; })) floor = doc.storeys[0].storey;
+    bars(); side(); draw();
+  }
+  if (d.after != null) return sketchup.build(JSON.stringify(doc), d.after);
+  if (d.text && !start) say(d.text, d.bad);
 }
 // What an AI client proposes: dashed on the sheet, with the choice at the top of the side panel.
 // Storeys that only the proposal has get a tab while it waits, or there would be nothing to look at.
@@ -1209,7 +1261,7 @@ function take(data) {
   keep(); offer = null; doc = ready(data.doc); start = null; id('typed').hidden = true;
   if (picked && !find(picked)) picked = null; if (!doc.storeys.some(function (s) { return s.storey === floor; })) floor = doc.storeys[0].storey;
   if (more.length > 20) whole();
-  fetchAll(); bars(); if (data.built) { side(); draw(); say('AI vừa sửa bản vẽ. Hoàn tác để lấy lại bản trước.'); } else { say('Đã nhận đề xuất.'); changed(); }
+  fetchAll(); bars(); if (data.built) { side(); draw(); say(data.said || 'AI vừa sửa bản vẽ. Hoàn tác để lấy lại bản trước.'); } else { say('Đã nhận đề xuất.'); changed(); }
 }
 var left = null;
 function takeTypes(types) { keep(); doc.types = types; doc = ready(doc); bars(); changed(); }
