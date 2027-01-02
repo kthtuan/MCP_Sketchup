@@ -774,6 +774,7 @@ function field(label, value, set, more) {
 }
 var unfolded = {};
 function side() {
+  if (making) return;
   var s = id('side'), p = picked && find(picked), u = underOf(floor), h = sheetOf(u); s.innerHTML = '';
   if (offer) offerSide(s);
   // Sorting the plans of a file comes before anything else on this floor.
@@ -920,13 +921,23 @@ function setSide() {
   s.appendChild(el('p', { 'class': 'muted', text: 'Tạo scene xong thì đừng Ctrl+Z lùi qua lúc cắt: SketchUp 2025 có thể không lưu được file. Nên lưu file trước.' }));
   s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Tạo', onclick: function () { makeSet(rows, scale); } }), el('button', { text: 'Thôi', onclick: function () { say(''); side(); } })]));
 }
+// While SketchUp makes the set: 1, then 0 when it is done or stopped.
+var making = false;
+function setRuns(on) {
+  making = !!on; if (!on) return side();
+  var s = id('side'); s.innerHTML = '';
+  s.appendChild(el('h2', { text: 'Đang tạo bộ bản vẽ' }));
+  s.appendChild(el('p', { 'class': 'muted', text: 'Bản đã tạo xong vẫn giữ khi dừng.' }));
+  var stop = el('button', { text: 'Dừng lại', onclick: function () { stop.disabled = true; sketchup.stop_set(); } });
+  s.appendChild(el('div', { 'class': 'buttons' }, [stop]));
+}
 function makeSet(rows, scale) {
   var take = rows.filter(function (r) { return r.on; }); if (!take.length) return say('Chưa chọn mặt bằng, mặt cắt nào.', true);
   if (scale !== '' && !(Number(scale) >= 1 && Number(scale) <= 2000)) return say('Tỷ lệ từ 1 đến 2000.', true);
   keep();
   take.forEach(function (r) { if (r.fresh) (r.it.look ? doc.cuts : doc.frames).push(r.it); if (scale !== '') r.it.scale = Number(scale); });
   // Section lines are no solids: kept, but nothing is built for them.
-  side(); draw(); sketchup.save(JSON.stringify(doc));
+  draw(); sketchup.save(JSON.stringify(doc));
   sketchup.cut_set(JSON.stringify(take.map(function (r) {
     var q = r.it; if (q.look) return q;
     return Object.assign({ base: doc.storeys.find(function (f) { return f.storey === q.storey; }).base_mm }, q.was && q.was === placed(q) ? { keep_view: true } : {}, q);

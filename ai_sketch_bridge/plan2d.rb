@@ -571,6 +571,7 @@ module AISketchBridge
         @dirty = false
         @loaded = false
         @before_cut = nil
+        @set = nil
         @kept = []
         @dialog = UI::HtmlDialog.new(dialog_title: TITLE, preferences_key: 'AISketchBridge_Plan2d', scrollable: false, resizable: true,
                                      width: 1100, height: 760, min_width: 640, min_height: 420, style: UI::HtmlDialog::STYLE_DIALOG)
@@ -593,6 +594,7 @@ module AISketchBridge
         @dialog.add_action_callback('cut') { |_c, json| guard { cut(JSON.parse(json)) } }
         @dialog.add_action_callback('take_sections') { |_c, json| guard { take_sections(JSON.parse(json)) } }
         @dialog.add_action_callback('cut_set') { |_c, json| guard { cut_set(JSON.parse(json)) } }
+        @dialog.add_action_callback('stop_set') { |_c| @set[:stop] = true if @set }
         @dialog.add_action_callback('cut_scene') { |_c, id| guard { cut_scene(id) } }
         @dialog.add_action_callback('drop_cut') { |_c, id| guard { drop_cut(id) } }
         @dialog.add_action_callback('uncut') { |_c| guard { uncut } }
@@ -653,6 +655,7 @@ module AISketchBridge
         @pending = nil
         @dirty = false
         @kept = []
+        @set = nil
         @before_cut = nil
         @seen = built_text
         doc = file_doc(@model)
@@ -971,13 +974,18 @@ module AISketchBridge
         same_model?
         raise ArgumentError, 'Chưa chọn mặt bằng, mặt cắt nào.' if list.empty?
 
+        raise ArgumentError, 'Đang tạo một bộ rồi.' if @set && @set[:lines].any?
+
         @set = { lines: list, size: list.size, made: [], renewed: [], notes: [] }
+        js('setRuns', 1)
         js('say', "Đang tạo 1/#{list.size}...")
         UI.start_timer(0.05, false) { visible? && guard { cut_next } }
       end
 
       def cut_next
         set = @set or return
+        return end_set(set) if set[:stop] || set[:lines].empty?
+
         line = set[:lines].shift
         label = line['title'] || (line['size'] ? line['name'] : "Mặt cắt #{line['name']}-#{line['name']}")
         begin
@@ -1000,10 +1008,21 @@ module AISketchBridge
           js('say', "Đang tạo #{set[:size] - set[:lines].size + 1}/#{set[:size]}...")
           return UI.start_timer(0.05, false) { visible? && guard { cut_next } }
         end
+        end_set(set)
+      rescue StandardError
         @set = nil
+        js('setRuns', 0)
+        raise
+      end
+
+      def end_set(set)
+        left = set[:lines].size
+        @set = nil
+        js('setRuns', 0)
         uncut
         text = [("Đã tạo #{set[:made].size} scene" if set[:made].any?), ("cập nhật #{set[:renewed].size} scene" if set[:renewed].any?)].compact.join(', ')
         text = "#{text[0].upcase}#{text[1..]}. Từ đây đừng Ctrl+Z lùi qua lúc cắt." unless text.empty?
+        set[:notes] << "Đã dừng, còn #{left} bản chưa tạo." if left.positive?
         js('told', { 'text' => [text, *set[:notes]].reject(&:empty?).join(' '), 'bad' => set[:notes].any? })
       end
 
