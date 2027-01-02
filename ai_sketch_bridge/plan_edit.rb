@@ -7,7 +7,7 @@ module AISketchBridge
     # Reloading this file (Reload bridge, a new version over a running one) must use the new values.
     %i[KEYS PART_KEYS STOREY_KEYS GRID_KEYS UNDER_KEYS READ_KEYS KINDS BOX FORMAT MAX_TYPES].each { |c| remove_const(c) if const_defined?(c, false) }
     KEYS = %w[storeys grids underlays add change remove].freeze
-    PART_KEYS = %w[id type storey x_from x_to y_from y_to in base_mm height_mm top_mm points_mm holes_mm].freeze
+    PART_KEYS = %w[id type storey x_from x_to y_from y_to in base_mm height_mm top_mm points_mm holes_mm as_is top_points_mm].freeze
     STOREY_KEYS = %w[storey name base_mm top_mm].freeze
     GRID_KEYS = %w[id axis at].freeze
     UNDER_KEYS = %w[storey path page origin_mm region_mm scaled_by print_scale read layer_roles].freeze

@@ -149,6 +149,11 @@ module AISketchBridge
             solids(doc, links, part, mine, now, done)
           end
         end
+        links.each do |l|
+          next if l['house'] || l['stretches'] || l['ids'].size > 1 || !done['changed'].include?(l['ids'][0])
+
+          (p = doc['parts'].find { |q| q['id'] == l['ids'][0] }) && p['as_is'] && crown(p, l)
+        end
         # Links to parts the panel has dropped meanwhile stay: the next build erases their solids.
         sizes_back(doc, links, now, done['changed'])
         add_fresh(doc, links, fresh, done) if fresh.any?
@@ -191,6 +196,61 @@ module AISketchBridge
         [doc, links, back]
       end
 
+      # Parts of solids the plan did not draw are marked, with the sizes the solids have.
+      def marked(doc, links)
+        theirs = links.reject { |l| l['house'] }
+        parts = doc['parts'].to_h { |p| [p['id'], p] }
+        return doc if theirs.all? { |l| owners(l, parts).all? { |id| parts[id]['as_is'] } }
+
+        doc = copy(doc)
+        parts = doc['parts'].to_h { |p| [p['id'], p] }
+        theirs.each do |l|
+          owners(l, parts).each do |id|
+            next if parts[id]['as_is']
+
+            solid = l['stretches'] ? l['stretches'].find { |s| s['id'] == id } : l
+            as_is(doc, parts[id], solid) if solid && theirs.one? { |o| owners(o, parts).include?(id) }
+          end
+        end
+        doc
+      end
+
+      def as_is(doc, part, solid)
+        part['as_is'] = true
+        floor = doc['storeys'].find { |s| s['storey'] == part['storey'] }['base_mm']
+        low, high = solid['box'].values_at(2, 5)
+        part['height_mm'] = num(high - low)
+        %w[beam slab].include?(part['type']) ? optional(part, 'top_mm', high - floor) : optional(part, 'base_mm', low - floor)
+        crown(part, solid)
+      end
+
+      # The stepped or sloped top of a wall that was read.
+      def crown(part, solid)
+        part.delete('top_points_mm')
+        return unless part['type'] == 'wall' && solid['contour']
+
+        line = solid['contour'].map { |u, v| [u.abs < 0.5 ? 0 : u, v.abs < 0.5 ? 0 : v] }
+        long = line.map(&:first).max
+        [line, line.reverse].each do |ring|
+          i = ring.index([0, 0]) or next
+          ring = ring.rotate(i)
+          next unless ring[1][1].zero? && (ring[1][0] - long).abs < 0.5
+
+          top = ring.drop(2).reverse
+          part['top_points_mm'] = top if top.size > 1 && top.each_cons(2).all? { |a, b| b[0] >= a[0] } && top[0][0].zero? && (top[-1][0] - long).abs < 0.5 && top.all? { |p| p[1] >= 50 }
+        end
+      end
+
+      # Its top on the length it has now; a height the user gave it makes it level.
+      def topped(part)
+        line = part['top_points_mm'] or return part
+        level = part['height_mm'] && (line.map(&:last).max - part['height_mm']).abs > TOL
+        return part.reject { |k, _| k == 'top_points_mm' } if level
+
+        by = [part['x_to'] - part['x_from'], part['y_to'] - part['y_from']].max.to_f / line[-1][0]
+        (by - 1).abs < 0.0001 ? part : part.merge('top_points_mm' => line.map { |u, v| [u * by, v] })
+      end
+
       def any?(done)
         %w[changed added removed].any? { |k| done[k].any? }
       end
@@ -216,13 +276,14 @@ module AISketchBridge
         storeys, more = floors(items, doc ? doc['storeys'] : [])
         used = ((doc && (doc['parts'] + doc['grids'].to_a)) || []).to_h { |p| [p['id'], true] }
         names = items.map { |f| f['name'] }.tally
-        slabs = items.select { |f| f['type'] == 'slab' }.map { |f| f['solid'] }
         add = []
         links = items.map do |f|
           own = f['name'].to_s
           own = nil if names[f['name']] > 1 || !own.size.between?(1, 64) || own.match?(/\.\d+\z/) || used[own]
           made = (f['solid']['stretches'] || [f['solid']]).flat_map do |s|
-            part, *doors = parts_of(f['type'], s, storeys, used, f['solid']['stretches'] ? nil : own, slabs)
+            part, *doors = parts_of(f['type'], s, storeys, used, f['solid']['stretches'] ? nil : own)
+            part['as_is'] = true
+            crown(part, s)
             add.push(part, *doors)
             part['id']
           end
@@ -235,7 +296,7 @@ module AISketchBridge
 
       # Parts whose height is the one the storey gives them anyway go back to that. bodies: of this doc without their heights.
       def sizes_back(doc, links, now, ids)
-        tried = doc['parts'].select { |p| ids.include?(p['id']) && %w[wall column].include?(p['type']) && p['height_mm'] }
+        tried = doc['parts'].select { |p| ids.include?(p['id']) && %w[wall column].include?(p['type']) && p['height_mm'] && !p['top_points_mm'] }
         return if tried.empty?
 
         free = tried.to_h { |p| [p['id'], true] }
@@ -606,7 +667,8 @@ module AISketchBridge
             owners(l, parts).each { |id| drop(doc, id) && done['removed'] << id }
             taken = ids(doc)
             l['ids'] = solid['stretches'].map do |s|
-              part, *holes = parts_of('wall', s, doc['storeys'], taken, nil, [])
+              part, *holes = parts_of('wall', s, doc['storeys'], taken, nil)
+              part['as_is'] = true unless l['house']
               doc['parts'].push(part, *holes)
               ([part] + holes).each { |p| kind(doc, p, p['in'] && part) }
               done['added'] << part['id']
@@ -632,7 +694,11 @@ module AISketchBridge
           next if f['solid']['odd'] || !shape_of?(f['type'], f['solid'])
 
           made = (f['solid']['stretches'] || [f['solid']]).map do |s|
-            part, *holes = parts_of(f['type'], s, doc['storeys'], taken, nil, [])
+            part, *holes = parts_of(f['type'], s, doc['storeys'], taken, nil)
+            unless f['house']
+              part['as_is'] = true
+              crown(part, s)
+            end
             part['kind'] = kinds[f['name']]
             ([part] + holes).each { |p| kind(doc, p, p['in'] && part) }
             doc['parts'].push(part, *holes)
@@ -650,7 +716,7 @@ module AISketchBridge
       end
 
       # ---- a solid as a part, with its doors and windows
-      def parts_of(type, solid, storeys, used, name, slabs)
+      def parts_of(type, solid, storeys, used, name)
         box = solid['box']
         hang = %w[beam slab].include?(type)
         at = hang ? storeys.min_by { |s| (s['base_mm'] - box[5]).abs } : (storeys.select { |s| s['base_mm'] <= box[2] + 300 }.max_by { |s| s['base_mm'] } || storeys.min_by { |s| s['base_mm'] })
@@ -659,8 +725,6 @@ module AISketchBridge
         whole_box(part, solid)
         if hang
           top = box[5]
-          # Under a slab: its height counts from the top of that slab.
-          top = at['base_mm'] if type == 'beam' && (at['base_mm'] - top).between?(TOL, 400) && slabs.any? { |s| (s['box'][2] - top).abs <= 5 && (s['box'][5] - at['base_mm']).abs <= 5 && across?(s['box'], box) }
           optional(part, 'top_mm', top - at['base_mm'])
           part['height_mm'] = num(top - box[2])
           outline(part, solid) if type == 'slab'
@@ -675,10 +739,6 @@ module AISketchBridge
         return [part] if solid['along'] != %w[x y][k]
 
         [part] + solid['openings'].map { |o| opening({}, part, [box[k] + o[0], box[k] + o[1], box[2] + o[2], box[2] + o[3]], at['base_mm'], used) }
-      end
-
-      def across?(a, b)
-        [0, 1].all? { |i| [a[i + 3], b[i + 3]].min - [a[i], b[i]].max > TOL }
       end
 
       # ---- storeys of a model

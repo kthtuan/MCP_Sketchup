@@ -207,4 +207,26 @@ check('an undo in the panel was first: only its solid is tied to it again') { ba
 other = JSON.parse(JSON.generate(less))
 other['parts'] << part('W1', 'wall', 9000, 9900, 0, 200)
 check('another wall drawn under its name since is left alone') { S.returned(other, after, kept) == [other, after, []] }
+
+# ---- what was read from a model is never cut or taken away by what stands around it
+steps = [[0, 0], [5000, 0], [5000, 2800], [2000, 2800], [2000, 3100], [0, 3100]]
+model = [found(1, 'wall', upright(0, 0, 0, 900, 200, 2000), 'name' => 'GF_T4'),
+         found(2, 'column', upright(-200, -200, 0, 1000, 1000, 3000), 'name' => 'C9'),
+         found(3, 'wall', upright(0, 4000, 0, 5000, 4200, 3100).merge('contour' => steps), 'name' => 'T5'),
+         found(4, 'beam', upright(0, 4000, 2600, 5000, 4200, 3000), 'name' => 'B9'), found(5, 'slab', flat(0, 0, 3000, 5000, 5000, 3120), 'name' => 'SL9')]
+got = S.recognise(model)
+read, = AISketchBridge::PlanEdit.merge(nil, got['ops'])
+now = model.to_h { |f| [f['entity'], f['solid']] }
+S.sizes_back(read, got['links'], now, read['parts'].map { |p| p['id'] })
+check('a wall inside of a column, a beam in a wall, a stepped top: all as they are') { agrees?(read, got['links'], now) }
+more = JSON.parse(JSON.generate(read))
+more['parts'] << part('W1', 'wall', -3000, 3000, 4050, 4150, 'kind' => 'g')
+ids = P2.bodies(more)[0].to_h { |b| [b[:id], S.expected(b)] }
+check('a wall drawn across them is cut, they are not') { model.all? { |f| S.same?(ids[f['name']], f['solid']) } }
+wide = JSON.parse(JSON.generate(read))
+of(wide, 'T5')['x_to'] = 10_000
+check('a stepped top stretches with its wall') { S.expected(P2.bodies(wide)[0].find { |b| b[:id] == 'T5' })['contour'].map(&:first).sort == [0, 0, 4000, 4000, 10_000, 10_000] }
+old = JSON.parse(JSON.generate(read))
+old['parts'].each { |p| p.delete('as_is') || true }.each { |p| p.delete('top_points_mm') }
+check('a file of 1.35.0 gets the marks when it is opened') { agrees?(S.marked(old, got['links']), got['links'], now) }
 puts 'plan sync: OK'

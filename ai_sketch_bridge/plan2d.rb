@@ -72,8 +72,20 @@ module AISketchBridge
         return [[], []] if parts.empty?
         raise ArgumentError, "Bản vẽ 2D chỉ giữ được #{MAX_PARTS} cấu kiện. Các tầng giống nhau thì vẽ một tầng, dựng xong rồi chép nhóm của tầng đó trong SketchUp." if parts.size > MAX_PARTS
 
-        plan = WallPlan.read(parts, doc['storeys'].map { |s| s.slice(*WallPlan::STOREY_KEYS) }, {}, [0, 0], fit: true, most: MAX_PARTS)
-        [plan[:bodies], plan[:notes]]
+        storeys = doc['storeys'].map { |s| s.slice(*WallPlan::STOREY_KEYS) }
+        read = ->(list, fit) { WallPlan.read(list.map { |p| p.reject { |k, _| k == 'as_is' } }, storeys, {}, [0, 0], fit: fit, most: MAX_PARTS) }
+        # What was read from the model stands there already: it is taken as it is and never cut to fit what is around it.
+        # The rest is cut to fit it.
+        whole = parts.select { |p| p['as_is'] }.to_h { |p| [p['id'], true] }
+        return read.call(parts, true).values_at(:bodies, :notes) if whole.empty?
+
+        theirs, ours = parts.partition { |p| whole[p['id']] || whole[p['in']] }
+        kept = read.call(theirs.map { |p| PlanSync.topped(p) }, false)[:bodies]
+        return [kept, []] if ours.empty?
+
+        plan = read.call(ours + theirs.reject { |p| p['in'] }, true)
+        cut = plan[:bodies].reject { |b| whole[b[:id]] || whole[b[:id].sub(/\.\d+\z/, '')] }
+        [cut + kept, plan[:notes].reject { |n| whole[n[/\A[^:\s]+/]] }]
       end
 
       # What a build would refuse is refused before the panel shows it.
@@ -297,6 +309,9 @@ module AISketchBridge
 
         mode = 'keep' if live
         todo = steps(prints, known, changed.keys, mode)
+        # Only what the user took out of the drawing is taken out of a model the panel did not draw.
+        here = doc['parts'].to_h { |p| [p['id'], true] }
+        todo[:gone] = todo[:gone].reject { |id| (l = link_of[id]) && l['house'].nil? && (here[id] || here[id.sub(/\.\d+\z/, '')]) }
         # What was moved by hand and is in the drawing since stands as it should: it is not drawn again.
         stands = todo[:draw].select do |id|
           l = link_of[id]
@@ -438,7 +453,13 @@ module AISketchBridge
       # ---- AI clients
       # The drawing as it is now, also what is not built yet.
       def current(model)
-        @doc && model == @model && visible? ? @doc : stored(model, KEY)
+        @doc && model == @model && visible? ? @doc : file_doc(model)
+      end
+
+      # The drawing of the file. 1.35.0 did not mark the parts it read from the model.
+      def file_doc(model)
+        doc = stored(model, KEY)
+        doc && PlanSync.marked(doc, links_of(model))
       end
 
       # File > Open often puts the next file in the same Model object, so the object alone does not tell which file it is.
@@ -589,7 +610,7 @@ module AISketchBridge
           @seen = now
           @doc = nil
           @links = nil
-          js('follow', stored(@model, KEY))
+          js('follow', file_doc(@model))
         end
         model_changed
       end
@@ -632,7 +653,7 @@ module AISketchBridge
         @kept = []
         @before_cut = nil
         @seen = built_text
-        doc = stored(@model, KEY)
+        doc = file_doc(@model)
         js('companyTypes', company_types) unless doc
         js('setPlan', doc)
         scene_names

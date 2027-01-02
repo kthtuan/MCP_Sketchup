@@ -471,14 +471,23 @@ module AISketchBridgeGate
       own_house.transform!(Geom::Transformation.translation([0, 0, 1000.mm]))
       long.layer = b.tag_layer!(model, 'A-WALL')
       long.material = 'red'
+      solid.call('Cột to', 91_800, 2900, 93_000, 4100, 3300)
+      solid.call('Tường nhỏ', 92_000, 3000, 92_800, 3100, 3300)
       seen = p2.solids_in(model, p2.links_of(model))[0].select { |f| f['solid']['box'][0] >= 89_000 && f['solid']['box'][3] <= 97_000 }
       got = sync.recognise(seen, doc)
       read = b::PlanEdit.merge(doc, got['ops'])[0]
-      check.call('2D from 3D: two walls and a column, no table', got['ops']['add'].map { |x| x['type'] }.sort == %w[column wall wall], got['ops'])
+      check.call('2D from 3D: three walls and two columns, no table', got['ops']['add'].map { |x| x['type'] }.sort == %w[column column wall wall wall], got['ops'])
       p2.instance_variable_set(:@model, model)
       p2.take_links(read, got['links'])
       count = model.entities.size
       check.call('2D from 3D: taken, nothing is drawn over it', p2.build(model, read)[:drawn].zero? && model.entities.size == count && long.valid?)
+      near = JSON.parse(JSON.generate(read))
+      near['parts'] << wall.call('Gate_Y9', 90_500, 95_500, 3040, 3140)
+      count = own_house.entities.size
+      cut = p2.build(model, near, 'live')
+      check.call('2D from 3D: a wall inside of a column stays when something is drawn beside it', own_house.entities.size == count && cut[:erased].zero? && cut[:drawn] >= 1, [cut, own_house.entities.size, count])
+      p2.build(model, read)
+      check.call('2D from 3D: and when that is taken out again', own_house.entities.size == count, own_house.entities.size)
       before = read
       model.start_operation('Delete', true)
       long.erase!
