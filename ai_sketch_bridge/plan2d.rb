@@ -618,6 +618,7 @@ module AISketchBridge
         watch(true)
         @doc = nil
         @links = nil
+        @gone = {}
         @frames = {}
         @pending = nil
         @dirty = false

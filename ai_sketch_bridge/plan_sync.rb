@@ -155,6 +155,42 @@ module AISketchBridge
         [doc, links, done]
       end
 
+      # What to keep of the solids that were deleted in 3D, in case Undo brings them back: { entity => what stood for it }.
+      # before, after: [doc, links] around a pull.
+      def lost(before, after, now)
+        left = after[1].to_h { |l| [l['entity'], true] }
+        before[1].reject { |l| now[l['entity']] || left[l['entity']] }.to_h do |l|
+          ids = l['ids'].flat_map { |id| [id, id.sub(/\.\d+\z/, '')] }.uniq
+          [l['entity'], { 'ids' => ids, 'was' => copy(around(*before, ids)), 'then' => copy(around(*after, ids)) }]
+        end
+      end
+
+      # kept: of lost, for solids that are there again. [doc, links, ids that came back]. What the user has changed in the
+      # drawing since the solid was deleted stays as it is.
+      def returned(doc, links, kept)
+        doc = copy(doc)
+        links = copy(links)
+        back = []
+        kept.each do |entity, k|
+          next if links.any? { |l| l['entity'] == entity }
+
+          parts, solids = around(doc, links, k['ids'])
+          # An undo in the panel may have brought the part back already, without its solid.
+          again = same_places?(parts, k['was'][0])
+          next unless again || (same_places?(parts, k['then'][0]) && solids.map { |l| l['entity'] }.sort == k['then'][1].map { |l| l['entity'] }.sort)
+
+          links = links - solids + copy(k['was'][1])
+          next if again
+
+          here = parts.to_h { |p| [p['id'], true] }
+          taken = (doc['parts'] + doc['grids'].to_a).to_h { |p| [p['id'], true] }
+          put = copy(k['was'][0]).reject { |p| taken[p['id']] && !here[p['id']] }
+          doc['parts'] = doc['parts'].reject { |p| here[p['id']] } + put
+          back.concat(put.map { |p| p['id'] })
+        end
+        [doc, links, back]
+      end
+
       def any?(done)
         %w[changed added removed].any? { |k| done[k].any? }
       end
@@ -265,6 +301,16 @@ module AISketchBridge
 
       def copy(value)
         JSON.parse(JSON.generate(value))
+      end
+
+      # The parts of these ids with their doors, and the links to them.
+      def around(doc, links, ids)
+        [doc['parts'].select { |p| ids.include?(p['id']) || ids.include?(p['in']) }, links.select { |l| l['ids'].any? { |id| ids.include?(id) || ids.include?(id.sub(/\.\d+\z/, '')) } }]
+      end
+
+      def same_places?(a, b)
+        at = ->(list) { list.map { |p| p.values_at('id', 'storey', 'x_from', 'x_to', 'y_from', 'y_to').map { |v| v.is_a?(Numeric) ? v.to_f.round(1) : v } }.sort_by(&:first) }
+        at.call(a) == at.call(b)
       end
 
       def same_ring?(a, b)

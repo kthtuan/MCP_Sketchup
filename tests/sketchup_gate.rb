@@ -479,6 +479,17 @@ module AISketchBridgeGate
       p2.take_links(read, got['links'])
       count = model.entities.size
       check.call('2D from 3D: taken, nothing is drawn over it', p2.build(model, read)[:drawn].zero? && model.entities.size == count && long.valid?)
+      before = read
+      model.start_operation('Delete', true)
+      long.erase!
+      model.commit_operation
+      read = p2.caught_up(model, read)
+      lost = before['parts'].size - read['parts'].size
+      Sketchup.undo
+      read = p2.caught_up(model, read)
+      by_id = ->(d) { d['parts'].sort_by { |x| x['id'] } }
+      check.call('2D from 3D: deleted, then undone: the same wall again', lost == 1 && by_id.call(read) == by_id.call(before) && p2.build(model, read)[:drawn].zero?, [lost, read['parts']])
+      long = own_house.entities.grep(Sketchup::Group).find { |g| g.layer.name == 'A-WALL' }
       long.transform!(Geom::Transformation.translation([0, 1000.mm, 0]))
       read = p2.caught_up(model, read)
       id = got['links'].find { |l| l['entity'] == long.persistent_id.to_s }['ids'][0]

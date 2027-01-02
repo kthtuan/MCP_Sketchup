@@ -146,6 +146,8 @@ module AISketchBridge
         holes = (top.loops - [top.outer_loop]).map { |l| WallOpenings.send(:drop_straight, flat.call(l)) }
         out = { 'box' => box.map { |v| PlanSync.num(v) }, 'openings' => [] }
         out['points'] = ring unless PlanSync.rectangle?(ring)
+        # A parapet is too low for read_wall.
+        out['along'] = box[3] - box[0] >= box[4] - box[1] ? 'x' : 'y' if out['points'].nil? && holes.empty?
         out['holes'] = holes if holes.any?
         # An L of walls is a flat solid too; as high as a storey it is walls.
         box[5] - box[2] >= BentWalls::MIN_HEIGHT && (out['points'] || out['holes']) ? nil : out
@@ -199,12 +201,26 @@ module AISketchBridge
       # [doc, links, what was done], or nil when it cannot be told now.
       def pulled(model, doc)
         links = links_of(model)
+        doc, links, back = came_back(model, doc, links)
         now, more = gathered(model, links) { [look(model, links), strays(model, links)] }
         return nil unless now
 
+        before = [doc, links]
         doc, links, did = PlanSync.pull(doc, links, now, more)
+        (@gone ||= {}).merge!(PlanSync.lost(before, [doc, links], now)) unless did['lost']
+        did['added'] |= back
         remember_prints(doc, links, now) if PlanSync.any?(did)
         [doc, links, did]
+      end
+
+      # Undo in SketchUp may bring back what was deleted there: it is the same part again, with its type and its doors.
+      def came_back(model, doc, links)
+        here = links.to_h { |l| [l['entity'], true] }
+        away = (@gone || {}).reject { |id, _| here[id] }
+        return [doc, links, []] if away.empty?
+
+        alive = gathered(model, away.keys.map { |id| { 'entity' => id } }) { away.select { |id, _| find_solid(model, id) } }
+        alive.empty? ? [doc, links, []] : PlanSync.returned(doc, links, alive)
       end
 
       # The drawing follows these solids, so the next build leaves them as they are. One of the plan that runs into a
@@ -253,6 +269,8 @@ module AISketchBridge
 
       # Another file took the place of this one, often in the same Model object.
       def file_changed
+        @gone = nil
+        forget_links
         return unless visible? && @loaded
 
         UI.start_timer(0, false) { guard { load_plan } if visible? && @epoch != AISketchBridge.model_epoch }

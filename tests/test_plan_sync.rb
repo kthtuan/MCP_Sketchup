@@ -191,4 +191,20 @@ shift(gone, 0, 700, 0)
 gone['stretches'].each { |s| shift(s, 0, 700, 0) }
 went, after, = S.pull(read, got['links'], { '1' => gone })
 check('and both move with it') { went['parts'].zip(read['parts']).all? { |a, b| a['y_from'] == b['y_from'] + 700 && a['x_from'] == b['x_from'] } && S.same?(after[0], gone) }
+
+# ---- deleted in 3D, and back with Undo
+plan = doc
+links, now = built(plan)
+all = now.dup
+at = entity(links, 'W1')
+now[at] = nil
+less, after, = S.pull(plan, links, now)
+kept = S.lost([plan, links], [less, after], now)
+back, again, ids = S.returned(less, after, kept)
+check('a wall that Undo brings back is the same wall, with its doors') { kept.keys == [at] && less['parts'].size == 1 && ids.sort == %w[D1 S1 W1] && back['parts'].sort_by { |p| p['id'] } == plan['parts'].sort_by { |p| p['id'] } && agrees?(back, again, all) }
+back, again, ids = S.returned(plan, after, kept)
+check('an undo in the panel was first: only its solid is tied to it again') { back == plan && ids.empty? && agrees?(back, again, all) }
+other = JSON.parse(JSON.generate(less))
+other['parts'] << part('W1', 'wall', 9000, 9900, 0, 200)
+check('another wall drawn under its name since is left alone') { S.returned(other, after, kept) == [other, after, []] }
 puts 'plan sync: OK'

@@ -1208,7 +1208,7 @@ id('look').addEventListener('pointerup', function () { id('look').onpointermove 
 function companyTypes(types) { company = types; }
 // Parts without a type, or with one that is not there, get the one of their sizes.
 function mend() { doc.parts.forEach(function (p) { if (FIELDS[p.type] && !type(p) && (!p.in || find(p.in))) retype(p); }); }
-function setPlan(data) { doc = ready(data); mend(); offer = null; left = null; start = null; marks = null; past = []; ahead = []; floor = doc.storeys[0].storey; picked = null; bars(); side(); whole(); opened = view.x; fetchAll(); }
+function setPlan(data) { doc = ready(data); mend(); offer = null; left = null; start = null; marks = null; past = []; ahead = []; floor = doc.storeys[0].storey; picked = null; bars(); side(); whole(); opened = view.x; fetchAll(); say(''); }
 function drawn(text) { if (text) say(text, true); }
 // SketchUp went back or forward one step. Grid lines, section lines and new types show only here, so they stay.
 function follow(data) {
