@@ -68,7 +68,9 @@ module AISketchBridge
 
       def draw_faces(entities, tr, names, cut, low, out)
         faces = entities.grep(Sketchup::Face)
-        loose = entities.grep(Sketchup::Edge).select { |e| e.faces.empty? }
+        # A dashed edge is drawn once, as a line: two faces that share it would fill each other's gaps.
+        dashed = Hash.new { |h, layer| h[layer] = dashed?(layer) }
+        loose = entities.grep(Sketchup::Edge).select { |e| e.faces.empty? || dashed[e.layer] }
         return if faces.empty? && loose.empty?
         return out['left'] += 1 if faces.size > PlanLines::MAX_IN_ONE || out['faces'].size > PlanLines::MAX_FACES
 
@@ -77,7 +79,7 @@ module AISketchBridge
         faces.each do |f|
           next if f.hidden? || !shown?(f.layer)
 
-          rings = f.loops.sort_by { |l| l.outer? ? 0 : 1 }.map { |l| ring_of(l, places) }
+          rings = f.loops.sort_by { |l| l.outer? ? 0 : 1 }.map { |l| ring_of(l, places, dashed) }
           zs = rings[0].map { |p| p[2] }.minmax
           next if zs[0] >= cut || zs[1] <= low
 
@@ -90,11 +92,11 @@ module AISketchBridge
           out['faces'] << [[zs[1], cut].min.round, rings.map { |r| r.flat_map { |x, y, _, line| [x.round, y.round, line ? 1 : 0] } }]
         end
         loose.each do |e|
-          next if e.hidden? || !shown?(e.layer)
+          next if e.hidden? || e.soft? || e.smooth? || !shown?(e.layer)
 
           a, b = [e.start, e.end].map { |v| places[v] }
           z = [a[2], b[2]].max
-          out['lines'] << [z.round + 1, *a.first(2).map(&:round), *b.first(2).map(&:round), dashed?(e.layer) ? 1 : 0] if z < cut && z > low
+          out['lines'] << [z.round + 1, *a.first(2).map(&:round), *b.first(2).map(&:round), dashed[e.layer] ? 1 : 0] if z < cut && z > low
         end
         return if segs.empty?
 
@@ -102,13 +104,13 @@ module AISketchBridge
         out['cuts'] << [PlanLines.matter(names), closed, open]
       end
 
-      def ring_of(loop, places)
+      def ring_of(loop, places, dashed)
         points = loop.vertices
         edges = loop.edges
         from = edges.index { |e| (e.start == points[0] && e.end == points[1]) || (e.end == points[0] && e.start == points[1]) } || 0
         points.each_with_index.map do |v, i|
           e = edges[(from + i) % edges.size]
-          places[v].dup << !(e.soft? || e.smooth? || e.hidden?)
+          places[v].dup << !(e.soft? || e.smooth? || e.hidden? || dashed[e.layer])
         end
       end
 
