@@ -962,7 +962,7 @@ module AISketchBridge
       def cut(line)
         same_model?
         house = house_group
-        raise ArgumentError, 'Chưa có 3D để cắt. Bấm Dựng 3D trước.' unless house || line['title']
+        raise ArgumentError, 'Chưa có 3D để cắt. Bấm Dựng 3D trước.' unless house || line['title'] || solids_there?
 
         AISketchBridge.ensure_root_editing_context(@model)
         # The house may have been moved or turned in SketchUp.
@@ -975,15 +975,40 @@ module AISketchBridge
         taken = @model.pages[name] && (old.nil? || @model.pages[name] != page) && !line['title']
         raise ArgumentError, "Trong file đã có section hoặc scene khác tên #{name}. Đổi tên ở đây." if planes.any? { |s| s != old && s.name == name } || taken
 
-        @before_cut ||= { camera: copy_of(@model.active_view.camera), style: @model.styles.selected_style }
+        @before_cut ||= { camera: copy_of(@model.active_view.camera), style: @model.styles.selected_style, tags: [] }
         ask.update('model_token' => AISketchBridge.model_token(@model), 'deadline' => Time.now.to_f + 60, 'name' => name)
+        ask['hide_tags'] = tags_off(false).map(&:name) unless page || line['title']
         result = old ? move_cut(old, page, ask, !chosen.nil?) : AISketchBridge.create_section(@model, ask, panel_cut: line['id'])
+        show_storeys unless page || line['title']
         page ||= @model.pages[name]
         (@cut_pages ||= {})[[file_of(@model), line['id']]] = page
         scene_names
         text = result['empty_cut'] ? "#{name} không cắt qua khối nào." : "Đã cắt #{name}.#{" Scene #{page.name} đã cập nhật." if page}"
         text += " #{result['open_parts_skipped']} khối hở không tô hatch được." if result['open_parts_skipped'].to_i.positive?
         js('told', { 'text' => text, 'bad' => result['empty_cut'] == true })
+      end
+
+      # A house the plan did not draw can be cut as well.
+      def solids_there?
+        @model.entities.any? { |e| (e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)) && !e.get_attribute(SECTION_DICT, 'section_faces') }
+      end
+
+      # Tags that are off now, those of storeys or the others. What is off is neither drawn nor hatched, except a storey:
+      # the view on screen shows one of them, and the cut may go through another.
+      def tags_off(storeys)
+        open = ->(folder) { folder.nil? || (folder.visible? && open.call(folder.folder)) }
+        @model.layers.select { |l| (!l.visible? || !open.call(l.folder)) && !l.name.start_with?(SECTION_TAG_PREFIX) && PlanSync.storey?(l.name) == storeys }
+      end
+
+      # Part of the same Undo step as the cut. Shown again as they were with "Hiện lại cả nhà".
+      def show_storeys
+        off = tags_off(true).reject(&:visible?)
+        return if off.empty?
+
+        @before_cut[:tags] |= off
+        @model.start_operation('Create Section', true, false, true)
+        off.each { |l| l.visible = true }
+        @model.commit_operation
       end
 
       def house_group
@@ -1035,6 +1060,7 @@ module AISketchBridge
         begin
           plane.set_plane([origin, normal])
           plane.name = name
+          plane.set_attribute(SECTION_DICT, 'hide_tags', ask['hide_tags']) if ask['hide_tags'] && !own_scene
           plane.set_attribute(SECTION_DICT, 'scene', own_scene && page ? page.name : name)
           AISketchBridge.store_crop(plane, crop)
           AISketchBridge.store_section_pen(plane, AISketchBridge.section_pen(ask, plane))
@@ -1175,6 +1201,7 @@ module AISketchBridge
         @model.entities.active_section_plane = nil
         cut_tags.each { |l| l.visible = false }
         if @before_cut
+          @before_cut[:tags].each { |l| l.visible = false if l.valid? }
           @model.styles.selected_style = @before_cut[:style] if @before_cut[:style] && @model.styles.include?(@before_cut[:style])
           @model.active_view.camera = @before_cut[:camera]
         end

@@ -12,7 +12,8 @@ module AISketchBridge
   KEY_PREFIXES = %w[m_ face_ edge_].freeze
   KEY_SEPARATOR = ' · '
 
-  # Leaf parts with faces, their world transformation and the instances above them.
+  # Leaf parts with faces, their world transformation and the instances above them. With a block only what it says yes to
+  # is gone into, so that a section of a large house reads what it cuts and not the rest.
   def self.document_parts(model, budget: 6000)
     out = []
     walk = lambda do |entities, tr, chain, depth|
@@ -22,6 +23,8 @@ module AISketchBridge
         raise ArgumentError, 'Model is too large to check at once.' if out.size >= budget
 
         world = tr * e.transformation
+        next if block_given? && !yield(entity: e, tr: world)
+
         here = chain + [e]
         ents = e.definition.entities
         nested = ents.any? { |c| c.is_a?(Sketchup::Group) || c.is_a?(Sketchup::ComponentInstance) }
@@ -235,7 +238,8 @@ module AISketchBridge
     out = {}
     return out if sections.empty?
 
-    parts = document_parts(model).reject { |p| p[:nested] }
+    planes = sections.map { |sp| plane_of(sp) }
+    parts = document_parts(model) { |p| planes.any? { |origin, normal| straddles?(p, origin, normal) } }.reject { |p| p[:nested] }
     solid = {}
     sections.each do |sp|
       origin, normal = plane_of(sp)
@@ -617,7 +621,7 @@ module AISketchBridge
   def self.build_section_faces(model, sp, layer, hidden_layers = [], fill = 'hatch')
     origin, normal = plane_of(sp)
     hidden_here = scene_hidden(model, sp)
-    parts = document_parts(model).reject { |p| p[:nested] }.select { |p| cut_visible?(p, hidden_layers, hidden_here) }
+    parts = document_parts(model) { |p| straddles?(p, origin, normal) }.reject { |p| p[:nested] }.select { |p| cut_visible?(p, hidden_layers, hidden_here) }
     pen = section_pen({}, sp)
     crop = stored_crop(sp)
     crossing = parts.select { |p| straddles?(p, origin, normal) }
@@ -905,7 +909,8 @@ module AISketchBridge
       crop = section_crop(request['crop_mm'], origin, along, Z_AXIS)
       summary = "section along (#{a.join(', ')}) → (#{b.join(', ')}), looking #{look}"
     end
-    hide = validate_tags(model, request['hide_tags'])
+    # The panel sends every tag that is off, under the names they have.
+    hide = panel_cut ? Array(request['hide_tags']).filter_map { |n| model.layers[n] } : validate_tags(model, request['hide_tags'])
     faces = request.key?('faces') ? request['faces'] == true : true
     fill = section_fill_of(request)
     pen = section_pen(request)
