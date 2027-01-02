@@ -1392,7 +1392,7 @@ export function buildCatalog() {
     },
     {
       name: 'create_scene_set',
-      description: "Make the scenes of a drawing set in one call from a house built with create_walls or the 2D plan: a plan of every storey, the roof from above, four elevations, the sections given, and two views from outside. Every plan and section comes as a pair on one cut: a flat scene for LayOut and one in perspective (its name ends with - PC), both with hatched cut faces. Names: MB plan, MĐ elevation, MC section, PC perspective. storeys limits the plans to these storey groups; elevations (front, back, left, right) and views (front_right, front_left, back_right, back_left) choose others, an empty list leaves them out; roof false leaves the roof out. sections: name and line_mm, two points in the mm of the plan, look left or right of that line; ask the user where to cut, for example through the stairs and a bathroom. hide_tags_2d are tags to hide in the flat scenes (such as 3D furniture that has a 2D symbol), hide_tags_3d in the perspective ones; ANNO- tags are hidden there anyway. A storey whose cut would lie above the house gets no plan. The flat plans leave out the floor finish, whose pattern would lie under the drawing; the perspective shows it. scale is the print scale (default 100). Sizes on paper are returned for each cut. Do it last, after the finishes, doors and hide_seams. Call it again after the model changed: scenes that exist stay as they are and their cuts are drawn again. The model must have been saved once. Undo right after it breaks the file, as SketchUp 2025 cannot save a scene without its section: tell the user to delete a section together with its scenes, and where copy_with_scenes, the copy kept beside the file, is.",
+      description: "Make the scenes of a drawing set in one call from a house built with create_walls or the 2D plan: a plan of every storey, the roof from above, four elevations, the sections given, and two views from outside. Every plan and section comes as a pair on one cut: a flat scene for LayOut and one in perspective (its name ends with - PC), both with hatched cut faces. Names: MB plan, MĐ elevation, MC section, PC perspective. storeys limits the plans to these storey groups; elevations (front, back, left, right) and views (front_right, front_left, back_right, back_left) choose others, an empty list leaves them out; roof false leaves the roof out. sections: name and line_mm, two points in the mm of the plan, look left or right of that line; ask the user where to cut, for example through the stairs and a bathroom. hide_tags_2d are tags to hide in the flat scenes (such as 3D furniture that has a 2D symbol), hide_tags_3d in the perspective ones; ANNO- tags are hidden there anyway. A storey whose cut would lie above the house gets no plan. flat_look technical gives the flat scenes a black and white look (Hidden Line with Color by Tag) with their hatches and texts; colour is the default, and the user switches scenes that exist with the 2D Technical Look button. The flat plans leave out the floor finish, whose pattern would lie under the drawing; the perspective shows it. scale is the print scale (default 100). Sizes on paper are returned for each cut. Do it last, after the finishes, doors and hide_seams. Call it again after the model changed: scenes that exist stay as they are and their cuts are drawn again. The model must have been saved once. Undo right after it breaks the file, as SketchUp 2025 cannot save a scene without its section: tell the user to delete a section together with its scenes, and where copy_with_scenes, the copy kept beside the file, is.",
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -1424,6 +1424,7 @@ export function buildCatalog() {
           scale: { type: 'number', minimum: 1, maximum: 2000 },
           cut_line_mm: { type: 'number', minimum: 0, maximum: 2 },
           fill: { type: 'string', enum: ['hatch', 'material', 'white', 'black'] },
+          flat_look: { type: 'string', enum: ['colour', 'technical'] },
         },
       },
       annotations: wr,
@@ -2212,7 +2213,7 @@ export async function callLocalTool(tool, args) {
       requireCond(Array.isArray(args.objects) && args.objects.length > 0, 'Provide model_token and objects.');
       for (const k of ['house', 'objects']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_scene_set') {
-      for (const k of ['house', 'storeys', 'elevations', 'views', 'roof', 'hide_tags_2d', 'hide_tags_3d', 'sections', 'cut_height_mm', 'scale', 'cut_line_mm', 'fill']) if (k in args) payload[k] = args[k];
+      for (const k of ['house', 'storeys', 'elevations', 'views', 'roof', 'hide_tags_2d', 'hide_tags_3d', 'sections', 'cut_height_mm', 'scale', 'cut_line_mm', 'fill', 'flat_look']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_build_scenes') {
       for (const k of ['steps', 'parts', 'colors']) if (k in args) payload[k] = args[k];
     } else if (tool === 'create_section') {

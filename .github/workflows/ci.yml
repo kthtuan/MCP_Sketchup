@@ -90,6 +90,7 @@ jobs:
           ruby tests/test_joint_checks.rb
           ruby tests/test_material_tags.rb
           ruby tests/test_tag_names.rb
+          ruby tests/test_hatch_tags.rb
           ruby tests/test_opening_units.rb
           ruby tests/test_reload.rb
           ruby tests/test_sections.rb

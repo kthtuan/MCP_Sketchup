@@ -154,6 +154,9 @@ module AISketchBridge
     old = old.filter_map { |v| planes[v[:name]] if v[:pair] }
     raise 'Save the model once first (File > Save), then call again: SketchUp cannot copy a model that was never saved, and that copy is the way back if somebody undoes this step.' if model.path.empty? && fresh.any? { |v| v[:pair] }
 
+    raise ArgumentError, 'flat_look must be colour or technical.' unless [nil, 'colour', 'technical'].include?(request['flat_look'])
+
+    technical = request['flat_look'] == 'technical'
     fill = section_fill_of(request)
     pen = section_pen({ 'scale' => 100 }.merge(request.slice('scale', 'cut_line_mm')))
     names = fresh.flat_map { |v| [v[:name], v[:pair]].compact }
@@ -191,7 +194,7 @@ module AISketchBridge
     look = { 'DisplaySectionPlanes' => false }
     line = cuts.map { |v| v[:faces]['cut_line_mm'] }.compact.first
     # The one in perspective first: it takes over the sky and ground on screen, the flat one goes without.
-    looks = { deep: -> { use_cut_style(model, line, '3D', look) }, flat: -> { use_cut_style(model, line, '2D', SceneSet::PAPER.merge('BackgroundColor' => Sketchup::Color.new(255, 255, 255))) } }
+    looks = { deep: -> { use_cut_style(model, line, '3D', look) }, flat: -> { technical ? use_technical_style(model, line) : use_cut_style(model, line, '2D', SceneSet::PAPER.merge('BackgroundColor' => Sketchup::Color.new(255, 255, 255))) } }
     outside, flat = (fresh - cuts).partition { |v| v[:kind] == 'view' }
     outside.each do |v|
       aim_outside(model.active_view, box, Geom::Vector3d.new(*v[:direction]).normalize)
@@ -211,7 +214,7 @@ module AISketchBridge
     # Undo takes sections away only when this call made some.
     copy = copy_with_scenes(model) if cuts.any?
     missing = (cuts.map { |v| v[:faces] } + redrawn.values).flat_map { |r| r['missing_hatch_materials'] || [] }.uniq
-    { 'scenes' => names, 'cuts_drawn_again' => redrawn.keys, 'without_cut_faces' => (cuts.select { |v| v[:faces]['empty_cut'] }.map { |v| v[:name] } + redrawn.select { |_, r| r['empty_cut'] }.keys), 'missing_hatch_materials' => missing,
+    { 'scenes' => names, 'cuts_drawn_again' => redrawn.keys, 'without_cut_faces' => (cuts.select { |v| v[:faces]['empty_cut'] }.map { |v| v[:name] } + redrawn.select { |_, r| r['empty_cut'] }.keys), 'missing_hatch_materials' => missing, 'hatch_tags_warning' => (cuts.map { |v| v[:faces] } + redrawn.values).filter_map { |r| r['hatch_tags_warning'] }.first,
       'plans_left_out_above_the_house' => SceneSet.over_top(request, floors, frame), 'styles' => styles.map { |x| x['style'] }, 'style_warning' => styles.map { |x| x['style_warning'] }.compact.first, 'copy_with_scenes' => copy, 'copy_warning' => (cuts.any? && copy.nil? ? 'No copy could be written. Tell the user to save the file now, before anything else.' : nil), 'paper_size_mm' => cuts.to_h { |v| [v[:name], crop_sizes(v[:plane])['paper_size_mm']] }, 'seams_hidden' => !model.layers[SEAM_TAG].nil?,
       'note' => 'MB plans, MĐ elevations, MC sections, PC perspectives; a name with - PC is the same cut in perspective. After the model changed, call it again: the scenes stay and their cuts are drawn again. ' \
                 'Tell the user to delete a section with its scenes, not to undo past this step: after Undo SketchUp 2025 cannot save the file any more. Tell the user where copy_with_scenes is.' }

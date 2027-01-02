@@ -677,6 +677,8 @@ module AISketchBridge
     depth = outline.positive? ? CUT_LINE_DEPTH_MM : SECTION_FACE_OFFSET_MM
     holder.transform!(Geom::Transformation.translation(normal.clone.tap { |v| v.length = depth.mm }))
     holder.erase! if holder.entities.length.zero?
+    # The same hatches on tags, for the black and white look.
+    tagged = holder.valid? ? paint_hatch_tags(model, [holder]) : {}
     {
       'faces_group_id' => holder.valid? ? holder.persistent_id.to_s : nil,
       'fill' => fill,
@@ -684,6 +686,7 @@ module AISketchBridge
       'cut_line_mm' => outline.positive? ? pen[:pen] : nil,
       'materials' => stats.reject { |s| s['faces'].zero? },
       'missing_hatch_materials' => missing.uniq,
+      'hatch_tags_warning' => tagged['hatch_tags_warning'],
       'empty_cut' => stats.all? { |s| s['faces'].zero? },
       'solid_parts_without_faces' => uncut.size,
       'solid_parts_without_faces_sample' => uncut.first(10).map { |p| part_label(p) },
@@ -785,22 +788,37 @@ module AISketchBridge
 
   # Hatches need a style that shows textures, without SketchUp's flat section fill over them and,
   # beside a drawn outline, without its thick cut line (it turns thin layers solid black).
-  def self.cut_look_ready?(model, outlined)
+  # technical: black and white for the 2D drawing, Hidden Line with the hatches of the tags (hatch_tags.rb).
+  def self.cut_look_ready?(model, outlined, technical = false)
     o = model.rendering_options
     keys = o.keys
     return false if keys.include?('SectionCutFilled') && o['SectionCutFilled']
-    return false if keys.include?('RenderMode') && [0, 1, 5].include?(o['RenderMode'])
-    return false if keys.include?('Texture') && o['Texture'] == false
-    return false if keys.include?('DisplayColorByLayer') && o['DisplayColorByLayer']
+    if technical
+      return false unless o['RenderMode'] == 1 && o['DisplayColorByLayer']
+    else
+      return false if keys.include?('RenderMode') && [0, 1, 5].include?(o['RenderMode'])
+      return false if keys.include?('Texture') && o['Texture'] == false
+      return false if keys.include?('DisplayColorByLayer') && o['DisplayColorByLayer']
+    end
 
     !keys.include?('SectionCutWidth') || (outlined ? o['SectionCutWidth'].to_i <= 1 : o['SectionCutWidth'].to_i >= 3)
+  end
+
+  # Hidden Line with Color by Tag on screen, where the hatch tags can be made.
+  def self.tag_look?(model)
+    o = model.rendering_options
+    HatchTags.available? && o['RenderMode'] == 1 && o['DisplayColorByLayer'] == true
   end
 
   # Puts the hatch on a style of its own that otherwise looks like the current one: changing the
   # current style would change every scene that uses it. Ruby cannot copy a style, so one of
   # SketchUp's own style files is loaded, renamed and given the current settings.
   # own: a style of this name beside the usual one, made with the values of extra on top of the look on screen.
-  def self.use_cut_style(model, outlined, own = nil, extra = {})
+  def self.use_cut_style(model, outlined, own = nil, extra = {}, technical: false)
+    if own.nil? && tag_look?(model)
+      # Black and white already, here or in a style of the user's: the hatches show there by their tags, and it stays that way.
+      return cut_look_ready?(model, outlined, true) ? { 'style' => nil } : use_technical_style(model, outlined)
+    end
     return { 'style' => nil } if own.nil? && cut_look_ready?(model, outlined)
 
     styles = model.styles
@@ -833,8 +851,8 @@ module AISketchBridge
       styles.update_selected_style
     end
     styles.selected_style = styles[name]
-    unless cut_look_ready?(model, outlined)
-      { 'RenderMode' => 2, 'Texture' => true, 'DisplayColorByLayer' => false, 'SectionCutFilled' => false, 'SectionCutWidth' => outlined ? 1 : 3 }.each do |k, v|
+    unless cut_look_ready?(model, outlined, technical)
+      (technical ? { 'RenderMode' => 1, 'Texture' => false, 'DisplayColorByLayer' => true } : { 'RenderMode' => 2, 'Texture' => true, 'DisplayColorByLayer' => false }).merge('SectionCutFilled' => false, 'SectionCutWidth' => outlined ? 1 : 3).each do |k, v|
         options[k] = v if options.keys.include?(k)
       end
       styles.update_selected_style

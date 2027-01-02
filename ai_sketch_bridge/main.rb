@@ -33,6 +33,7 @@ Sketchup.require('ai_sketch_bridge/sheet_plans')
 Sketchup.require('ai_sketch_bridge/underlay')
 Sketchup.require('ai_sketch_bridge/clashes')
 Sketchup.require('ai_sketch_bridge/hatch')
+Sketchup.require('ai_sketch_bridge/hatch_tags')
 Sketchup.require('ai_sketch_bridge/sections')
 Sketchup.require('ai_sketch_bridge/scene_set')
 Sketchup.require('ai_sketch_bridge/build_steps')
@@ -94,6 +95,7 @@ module AISketchBridge
     File.expand_path('underlay.rb', EXTENSION_ROOT),
     File.expand_path('clashes.rb', EXTENSION_ROOT),
     File.expand_path('hatch.rb', EXTENSION_ROOT),
+    File.expand_path('hatch_tags.rb', EXTENSION_ROOT),
     File.expand_path('sections.rb', EXTENSION_ROOT),
     File.expand_path('scene_set.rb', EXTENSION_ROOT),
     File.expand_path('build_steps.rb', EXTENSION_ROOT),
@@ -117,7 +119,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.33.0'
+    '1.34.0'
   end
 
   def self.protocol_version
@@ -515,12 +517,13 @@ module AISketchBridge
     }
   end
 
-  # The tags of the user first, then the parts of a building; surroundings, services and edges of the preset come last.
+  # The tags of the user first, then the parts of a building; surroundings, services and edges of the preset come last, the tags of the
+  # hatches after them.
   def self.tags_to_show(layers, names)
     preset = IFC_BIM_FOLDERS.flat_map { |f| f['tags'].map { |t| t['name'] } }
     names.sort_by.with_index do |name, i|
       key = tag_key(layers[name]).to_s
-      [if !preset.include?(key) then 0 elsif key.match?(/\A(?:LVL|[ASI]|ANNO)-/) then 1 elsif key.start_with?('m_') then 2 else 3 end, i]
+      [if layers[name].get_attribute(SECTION_DICT, HatchTags::KEY) then 4 elsif !preset.include?(key) then 0 elsif key.match?(/\A(?:LVL|[ASI]|ANNO)-/) then 1 elsif key.start_with?('m_') then 2 else 3 end, i]
     end
   end
 
@@ -888,6 +891,9 @@ module AISketchBridge
     menu.add_item('AI Connection...') { ConnectionDialog.open }
     menu.add_item('Load Tag Template...') { load_tag_template_dialog }
     menu.add_item('Section Hatch...') { open_section_hatch }
+    look_item = menu.add_item('2D Technical Look - This Scene') { switch_technical_look_from_menu }
+    menu.set_validation_proc(look_item) { technical_style?(Sketchup.active_model&.styles&.selected_style) ? MF_CHECKED : MF_UNCHECKED }
+    menu.add_item('2D Technical Look - All 2D Scenes') { switch_technical_look_from_menu(all: true) }
     menu.add_item('Doors and Windows...') { DoorDialog.open }
     menu.add_item('Object Library...') { choose_object_library }
     menu.add_item('2D Plan...') { Plan2d.open }
@@ -923,6 +929,8 @@ module AISketchBridge
     connect_cmd = toolbar_command('AI Connection', 'connect', 'Server token, bridge status and MCP setup for ChatGPT, Antigravity and Claude.') { ConnectionDialog.open }
     tags_cmd = toolbar_command('Load Tag Template', 'tags', 'Load the IFC4 tag set or your office template, and create missing m_* materials.') { load_tag_template_dialog }
     hatch_cmd = toolbar_command('Section Hatch', 'hatch', 'Choose the hatch pattern, scale and colours of each m_* material in section cuts, then rebuild all sections.') { open_section_hatch }
+    look_cmd = toolbar_command('2D Technical Look', 'look2d', 'Turn the scene on screen black and white (Hidden Line) with its hatches and texts, and back to colour. All 2D scenes at once: see the menu.') { switch_technical_look_from_menu }
+    look_cmd.set_validation_proc { technical_style?(Sketchup.active_model&.styles&.selected_style) ? MF_CHECKED : MF_UNCHECKED }
     doors_cmd = toolbar_command('Doors and Windows', 'doors', 'Pick a door or window type and click the wall openings; change the type of doors already there.') { DoorDialog.open }
     plan_cmd = toolbar_command('2D Plan', 'plan', 'Draw walls, columns, beams, slabs and openings in plan and build them in 3D.') { Plan2d.open }
     start_cmd = toolbar_command('Start bridge', 'start', 'Let AI clients on this computer reach this SketchUp window.') { start_from_toolbar }
@@ -936,6 +944,7 @@ module AISketchBridge
     toolbar.add_item(connect_cmd)
     toolbar.add_item(tags_cmd)
     toolbar.add_item(hatch_cmd)
+    toolbar.add_item(look_cmd)
     toolbar.add_item(doors_cmd)
     toolbar.add_item(plan_cmd)
     toolbar.add_separator
