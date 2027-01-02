@@ -68,6 +68,7 @@
   <button id="redo" title="Ctrl+Y">Làm lại</button>
   <button id="fit">Vừa màn hình</button>
   <label id="follows" title="Vẽ tới đâu, SketchUp hiện 3D tới đó"><input type="checkbox" id="live" checked> 3D theo nét vẽ</label>
+  <label id="sections" title="Hiện mọi thứ trong mô hình 3D như mặt cắt ngang của tầng: nét cắt, hatch, cửa, đồ đạc"><input type="checkbox" id="asCut" checked> Nét mặt cắt 3D</label>
   <button id="build" class="main">Dựng 3D</button>
 </header>
 <div id="room">
@@ -424,6 +425,7 @@ function draw() {
   for (var step = 1000; step * view.s < 14; step *= 5);
   for (var x = Math.ceil(view.x / step) * step; sx(x) < W; x += step) line(sx(x), 0, sx(x), H, '#eef1f3');
   for (var y = Math.floor(view.y / step) * step; sy(y) < H; y -= step) line(0, sy(y), W, sy(y), '#eef1f3');
+  var seen = lookDraw();
   underDraw();
   // The axes of SketchUp in their colours: X red, Y green, dotted on the negative side.
   var ox = sx(0), oy = sy(0), red = '#d23c32', green = '#2f9e44';
@@ -437,8 +439,13 @@ function draw() {
     g.beginPath(); g.arc(q.axis === 'x' ? p : b, q.axis === 'x' ? b : p, 12, 0, 7); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 1.2; g.strokeStyle = c; g.stroke();
     text(q.id, q.axis === 'x' ? p : b, q.axis === 'x' ? b : p, c, 'center');
   });
-  var low = below();
+  var low = seen ? null : below();
   doc.parts.filter(function (p) { return p.storey === low && (p.type === 'wall' || p.type === 'column'); }).forEach(function (p) { box(p, 'rgba(93,106,115,.07)', '#c3cbd0', 1); });
+  // The section of the model shows what is built; the strokes that are not stay as they are drawn.
+  if (seen) {
+    parts.filter(function (p) { return p.type === 'beam' && seen[p.id] === place(p); }).forEach(function (p) { box(p, null, '#a794c0', 1, [6, 5]); });
+    parts = parts.filter(function (p) { return seen[p.id] !== place(p); });
+  }
   parts.filter(function (p) { return p.type === 'slab'; }).forEach(function (p) { shapeOf(p, 'rgba(80,130,170,.10)', '#6b93ad', 1, [6, 4]); });
   // Lines first, fills over them: walls that meet read as one outline.
   var walls = parts.filter(function (p) { return p.type === 'wall'; });
@@ -778,6 +785,10 @@ function side() {
   s.appendChild(field('Tên', f.name || '', function (v) { f.name = v || 'Tầng ' + f.storey; }));
   s.appendChild(field('Cao độ nền', f.base_mm, function (v) { if (v == null || f.top_mm - v < 300) return 'Nền phải thấp hơn đỉnh tường ít nhất 300.'; f.base_mm = v; }));
   s.appendChild(field('Đỉnh tường', f.top_mm, function (v) { if (v == null || v - f.base_mm < 300) return 'Đỉnh tường phải cao hơn nền ít nhất 300.'; f.top_mm = v; }));
+  if (inSketchUp && id('asCut').checked) s.appendChild(field('Cắt trên nền', lookAt[floor] || (looks[floor] && looks[floor].cut != null ? looks[floor].cut - f.base_mm : 1200), function (v) {
+    if (v == null || v < 100 || v > f.top_mm - f.base_mm + 1000) return 'Nhập từ 100 tới ' + (f.top_mm - f.base_mm + 1000) + '.'; lookAt[floor] = v; lookAgain(0);
+  }, { title: 'Mặt cắt ngang để hiện nét trên bảng. File có section ngang ở tầng này thì lấy theo section đó.' }));
+  if (id('asCut').checked && looks[floor] && looks[floor].left) s.appendChild(el('p', { 'class': 'muted', text: looks[floor].left + ' khối quá nhiều mặt không hiện trong nét mặt cắt.' }));
   // From floor to floor. The storeys above keep their own heights and move along.
   var above = doc.storeys.slice(doc.storeys.indexOf(f) + 1), pitch = f.floors ? f.pitch_mm : above.length ? above[0].base_mm - f.base_mm : f.top_mm - f.base_mm + 120;
   s.appendChild(field('Cao tầng', pitch, function (v) {
@@ -1208,8 +1219,8 @@ id('look').addEventListener('pointerup', function () { id('look').onpointermove 
 function companyTypes(types) { company = types; }
 // Parts without a type, or with one that is not there, get the one of their sizes.
 function mend() { doc.parts.forEach(function (p) { if (FIELDS[p.type] && !type(p) && (!p.in || find(p.in))) retype(p); }); }
-function setPlan(data) { doc = ready(data); mend(); offer = null; left = null; start = null; marks = null; past = []; ahead = []; floor = doc.storeys[0].storey; picked = null; bars(); side(); whole(); opened = view.x; fetchAll(); say(''); }
-function drawn(text) { if (text) say(text, true); }
+function setPlan(data) { doc = ready(data); mend(); offer = null; left = null; start = null; marks = null; past = []; ahead = []; floor = doc.storeys[0].storey; picked = null; looks = {}; lookAt = {}; lookOn = true; bars(); side(); whole(); opened = view.x; fetchAll(); say(''); }
+function drawn(text) { if (text) say(text, true); lookAgain(); }
 // SketchUp went back or forward one step. Grid lines, section lines and new types show only here, so they stay.
 function follow(data) {
   keep(); calm(); var old = doc, now = ready(data); start = null; id('typed').hidden = true;
@@ -1221,6 +1232,7 @@ function follow(data) {
 // Something changed in 3D. The drawing goes to SketchUp and comes back with it; after: what was to be built.
 var pulls = 0, sent = null;
 function stale(d) {
+  lookAgain();
   if (drag && !drag.pan) return setTimeout(function () { stale(d); }, 200);
   sent = { rev: ++pulls, doc: JSON.stringify(doc) }; sketchup.pull(sent.doc, sent.rev, d.after == null ? null : d.after);
 }
@@ -1280,8 +1292,82 @@ function offerDraw() {
   doc.parts.forEach(function (p) { if (here(p) && offer.removed.indexOf(p.id) >= 0) shapeOf(p, 'rgba(163,38,27,.12)', '#a3261b', 2, [7, 4]); });
   offer.doc.grids.forEach(function (q) { if (doc.grids.some(function (o) { return o.id === q.id && o.at === q.at; })) return; if (q.axis === 'x') line(sx(q.at), 0, sx(q.at), cv.clientHeight, '#C7861F', 1.5, [7, 4]); else line(0, sy(q.at), cv.clientWidth, sy(q.at), '#C7861F', 1.5, [7, 4]); });
 }
+// ---- the section of the model as the sheet: what is cut, and under it what one sees looking down
+var looks = {}, lookAt = {}, lookOn = false, lookShot = null, lookWait = null, INK = { b: '#1f2a33', c: '#1f2a33', o: '#3d4a53' };
+function place(p) { return [p.type, p.storey, p.x_from, p.y_from, p.x_to, p.y_to].join(); }
+// After a change in 3D. The old picture stays until the new one is here; a slow model waits longer, so that SketchUp is not held up.
+function lookAgain(ms) {
+  Object.keys(looks).forEach(function (k) { looks[k].old = true; }); clearTimeout(lookWait); var l = looks[floor];
+  lookWait = setTimeout(function () { lookWait = null; drawSoon(); }, ms != null ? ms : Math.max(500, Math.min(8000, ((l && l.ms) || 0) * 4)));
+}
+function lookAsk() {
+  var l = looks[floor], f = doc.storeys.find(function (q) { return q.storey === floor; });
+  if (!inSketchUp || !lookOn || !f || lookWait || drag || (l && (!l.old || l.asked))) return;
+  if (l) { l.asked = true; l.old = false; } else looks[floor] = { asked: true };
+  sketchup.look(JSON.stringify({ storey: floor, base_mm: f.base_mm, top_mm: f.top_mm, over: lookAt[floor] || null }));
+}
+function lookStart(d) { looks.coming = d; d.faces = []; d.lines = []; }
+function lookMore(d) { var c = looks.coming; if (!c || c.storey !== d.storey) return; if (d.faces) c.faces.push(d.faces); if (d.lines) c.lines.push(d.lines); }
+function lookDone(d) {
+  var c = looks.coming, was = looks[d.storey] || {}; delete looks.coming;
+  // A group is open in SketchUp, or the file could not be read: what stood here stays, the next change asks again.
+  if (d.busy || !c) { was.asked = false; was.old = false; looks[d.storey] = was; return; }
+  var steps = [], list = [].concat.apply([], c.faces), at = {};
+  function path(rings, all) {
+    var p = new Path2D();
+    rings.forEach(function (r) { var n = r.length / 3, open = true; for (var i = 0; i < n; i++) { var j = (i + 1) % n; if (all) { if (i) p.lineTo(r[i * 3], r[i * 3 + 1]); else p.moveTo(r[0], r[1]); } else if (r[i * 3 + 2]) { if (open) p.moveTo(r[i * 3], r[i * 3 + 1]); p.lineTo(r[j * 3], r[j * 3 + 1]); open = false; } else open = true; } if (all) p.closePath(); });
+    return p;
+  }
+  list.forEach(function (f) { steps.push({ z: f[0], fill: path(f[1], true), line: path(f[1]) }); });
+  [].concat.apply([], c.lines).forEach(function (l) { var s = at[l[0]]; if (!s) { s = at[l[0]] = { z: l[0], line: new Path2D() }; steps.push(s); } s.line.moveTo(l[1], l[2]); s.line.lineTo(l[3], l[4]); });
+  steps.sort(function (a, b) { return a.z - b.z; });
+  var cuts = c.cuts.map(function (q) {
+    var fill = new Path2D(), line = new Path2D();
+    q[1].forEach(function (r) { [fill, line].forEach(function (p) { for (var i = 0; i < r.length; i += 2) { if (i) p.lineTo(r[i], r[i + 1]); else p.moveTo(r[i], r[i + 1]); } p.closePath(); }); });
+    q[2].forEach(function (s) { line.moveTo(s[0], s[1]); line.lineTo(s[2], s[3]); });
+    return { of: q[0], fill: fill, line: line };
+  }).sort(function (a, b) { return 'obc'.indexOf(a.of) - 'obc'.indexOf(b.of); });
+  var shown = {}; (c.shown || []).forEach(function (p) { shown[p.id] = place(p); });
+  looks[d.storey] = { steps: steps, cuts: cuts, shown: shown, cut: c.cut, left: c.left, ms: d.ms, old: was.old };
+  if (d.storey === floor) { if (!picked && !(document.activeElement && id('side').contains(document.activeElement))) side(); draw(); }
+}
+// Hatches keep their size on the screen: brick in one direction, concrete close and grey.
+var HATCH = {};
+function hatch(of) {
+  if (HATCH[of]) return HATCH[of];
+  var t = document.createElement('canvas'), k = of === 'c' ? 10 : 14; t.width = t.height = k; var h = t.getContext('2d');
+  h.fillStyle = of === 'c' ? '#c3cad0' : of === 'b' ? '#f4e6df' : '#e9edef'; h.fillRect(0, 0, k, k);
+  if (of !== 'o') { h.strokeStyle = of === 'c' ? '#5d6a73' : '#a86a52'; h.lineWidth = 1.4; h.beginPath(); [-k, 0, k].forEach(function (o) { h.moveTo(o - 1, k + 1); h.lineTo(o + k + 1, -1); }); h.stroke(); }
+  return (HATCH[of] = g.createPattern(t, 'repeat'));
+}
+function lookPaint(l, d) {
+  var s = view.s, px = 1 / s;
+  g.setTransform(d * s, 0, 0, -d * s, -view.x * s * d, view.y * s * d); g.lineJoin = 'round';
+  g.fillStyle = '#fff'; g.strokeStyle = '#8b969e'; g.lineWidth = .8 * px;
+  l.steps.forEach(function (q) { if (q.fill) g.fill(q.fill, 'evenodd'); g.stroke(q.line); });
+  l.cuts.forEach(function (q) {
+    var h = hatch(q.of); h.setTransform(new DOMMatrix().scale(px / 2, px / 2)); g.fillStyle = h; g.fill(q.fill, 'evenodd');
+    g.strokeStyle = INK[q.of]; g.lineWidth = (q.of === 'o' ? 1.2 : 2) * px; g.stroke(q.line);
+  });
+}
+// Draws it and gives the parts it shows, or nothing when there is none for this storey.
+function lookDraw() {
+  if (!id('asCut').checked) return null;
+  lookAsk();
+  var l = looks[floor]; if (!l || !l.steps) return null;
+  var W = cv.clientWidth, H = cv.clientHeight, same = lookShot && lookShot.of === l && lookShot.w === cv.width && lookShot.h === cv.height;
+  if (!same || ((lookShot.x !== view.x || lookShot.y !== view.y || lookShot.s !== view.s) && (!gliding || lookShot.cost < 8))) {
+    var began = performance.now(), page = lookShot ? lookShot.page : document.createElement('canvas'), d = window.devicePixelRatio || 1, sheet = g;
+    page.width = cv.width; page.height = cv.height; g = page.getContext('2d');
+    try { lookPaint(l, d); } finally { g = sheet; }
+    lookShot = { page: page, of: l, w: cv.width, h: cv.height, x: view.x, y: view.y, s: view.s, cost: performance.now() - began };
+  }
+  var k = view.s / lookShot.s; g.drawImage(lookShot.page, sx(lookShot.x), sy(lookShot.y), W * k, H * k);
+  return l.shown;
+}
+id('asCut').onchange = function () { side(); draw(); };
 id('live').onchange = function () { if (this.checked) changed(); };
-function told(data) { say(data.text, data.bad); if (!data.bad) side(); }
+function told(data) { lookAgain(); say(data.text, data.bad); if (!data.bad) side(); }
 // Parts changed by hand in 3D: nothing is drawn until the user says which side counts.
 function askChanged(data) {
   var list = data.list;

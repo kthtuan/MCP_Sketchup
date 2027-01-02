@@ -481,6 +481,12 @@ module AISketchBridgeGate
       p2.take_links(read, got['links'])
       count = model.entities.size
       check.call('2D from 3D: taken, nothing is drawn over it', p2.build(model, read)[:drawn].zero? && model.entities.size == count && long.valid?)
+      seen = p2.plan_lines(model, { 'base_mm' => 500, 'top_mm' => 3700 }, 1000)
+      inside = ->(x, y) { ->(r) { r.each_slice(2).map(&:first).minmax.then { |a, c| a <= x && x <= c } && r.each_slice(2).map(&:last).minmax.then { |a, c| a <= y && y <= c } } }
+      rings = seen['cuts'].flat_map { |c| c[1] }
+      check.call('section look: the cut wall and column are closed outlines at 1500', seen['cut'] == 1500 && rings.any? { |r| r.minmax && inside.call(92_400, 3050).call(r) } && at.call(doc, 'Gate_Y1').then { |x0, _, y0, _| rings.any? { |r| inside.call(x0 + 100, y0 + 100).call(r) } }, [seen['cut'], rings.size])
+      table = seen['faces'].find { |z, r| z == 750 && inside.call(92_600, 2300).call(r[0].each_slice(3).flat_map { |p| p[0, 2] }) }
+      check.call('section look: the table is seen from above with four lines, and is not cut', table && table[1][0].each_slice(3).map(&:last) == [1, 1, 1, 1] && rings.none? { |r| r.each_slice(2).all? { |x, y| x.between?(92_000, 93_200) && y.between?(2000, 2600) } }, table)
       near = JSON.parse(JSON.generate(read))
       near['parts'] << wall.call('Gate_Y9', 90_500, 95_500, 3040, 3140)
       count = own_house.entities.size

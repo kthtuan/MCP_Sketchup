@@ -301,8 +301,13 @@ module AISketchBridge
 
             inside = e.definition.entities
             whole = inside.any? { |k| k.respond_to?(:definition) }
-            floor = [e.name.to_s, layer].find { |t| PlanSync.storey?(t) } if whole
+            floor = [layer, e.name.to_s].find { |t| PlanSync.storey?(t) } if whole
             sorts = own.reject { |t| PlanSync.storey?(t) }.map { |t| PlanSync.named(t) }.compact
+            if PlanSync.door?(layer) || (!e.definition.group? && own.any? { |t| PlanSync.door?(t) })
+              # The units themselves, not the group that holds those of a storey.
+              units = e.definition.group? ? inside.count { |k| k.respond_to?(:definition) } : 1
+              next left['là cửa dựng sẵn'] += [units, 1].max
+            end
             # A house named after its roof still has walls in it; a tag says what all of it is.
             next if whole && PlanSync.named(layer) == false && !PlanSync.storey?(layer)
 

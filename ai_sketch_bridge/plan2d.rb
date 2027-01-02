@@ -578,6 +578,7 @@ module AISketchBridge
         @dialog.add_action_callback('save') { |_c, json| guard { @doc = JSON.parse(json) if same_model? } }
         @dialog.add_action_callback('build') { |_c, json, mode| guard { build_now(JSON.parse(json), mode.to_s) } }
         @dialog.add_action_callback('pull') { |_c, json, rev, after| guard { pull_asked(JSON.parse(json), rev, after) } }
+        @dialog.add_action_callback('look') { |_c, json| guard { send_lines(JSON.parse(json)) } }
         @dialog.add_action_callback('took') { |_c, rev| guard { took(rev) } }
         @dialog.add_action_callback('read_model') { |_c| guard { read_model(true) } }
         @dialog.add_action_callback('accept') { |_c, json| guard { accept(JSON.parse(json)) } }
