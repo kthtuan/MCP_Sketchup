@@ -134,7 +134,7 @@ module AISketchBridge
       cover = v[:storey] && notes_cover(model, house, v[:storey]) or next
       v[:crop] = [v[:crop][0].zip(cover[0, 2]).map { |a, b| [a, b - 500].min }, v[:crop][1].zip(cover[2, 2]).map { |a, b| [a, b + 500].max }]
     end
-    hidden = { flat: validate_tags(model, request['hide_tags_2d']), deep: validate_tags(model, request['hide_tags_3d']) | model.layers.select { |l| l.name.start_with?('ANNO-') } }
+    hidden = { flat: validate_tags(model, request['hide_tags_2d']), deep: validate_tags(model, request['hide_tags_3d']) | model.layers.select { |l| tag_key(l).start_with?('ANNO-') } }
     # Pieces from the user's library: a plan shows their lines, everything else their bodies.
     symbol, body = object_tags(model)
     hidden[:plan] = hidden[:flat] | [body].compact
@@ -225,7 +225,7 @@ module AISketchBridge
     walk = lambda do |entities, tr, depth|
       entities.each do |e|
         next unless (e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)) && !e.hidden? && e.layer.visible?
-        next if e.layer.name.match?(/\A(ANNO|A-SECTION|SECTION)/) || e.get_attribute(SECTION_DICT, 'section_faces') || e.get_attribute(SECTION_DICT, 'key_board')
+        next if tag_key(e.layer).match?(/\A(ANNO|A-SECTION|SECTION)/) || e.get_attribute(SECTION_DICT, 'section_faces') || e.get_attribute(SECTION_DICT, 'key_board')
 
         pts = (0..7).map { |i| p = e.bounds.corner(i).transform(tr).transform(back); [p.x.to_mm - origin[0], p.y.to_mm - origin[1], p.z.to_mm] }
         box = pts.transpose.map(&:min) + pts.transpose.map(&:max)
@@ -277,7 +277,7 @@ module AISketchBridge
     tags.call(flat, view[:kind] == 'plan' ? :plan : :flat)
     show_own_notes(model, flat)
     # The pattern of the floors would lie under the lines and texts of the drawing.
-    paved = model.layers['A-FINISH-FLOOR']
+    paved = tag_layer(model, 'A-FINISH-FLOOR')
     if paved && view[:kind] == 'plan'
       flat.set_visibility(paved, false)
       # On the scene on screen this switched it off in the view as well, and the next scenes would take that over.

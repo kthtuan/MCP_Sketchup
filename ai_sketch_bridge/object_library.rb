@@ -457,12 +457,12 @@ module AISketchBridge
       loaded = Hash.new { |h, k| h[k] = load_object(model, k) }
       plan.each { |p| part_tags(model, loaded[p[:file]]) }
       plan.each do |p|
-        model.layers[p[:tag]] || model.layers.add(p[:tag])
+        tag_layer!(model, p[:tag])
         target = resolve_parent_path_entities(model, p[:path])
         move = [p[:move][0] + shift[0], p[:move][1] + shift[1], p[:move][2]].map(&:mm)
         item = target.add_instance(loaded[p[:file]], Geom::Transformation.translation(move) * Geom::Transformation.rotation(ORIGIN, Z_AXIS, p[:turn].degrees))
         item.name = p[:id]
-        item.layer = model.layers[p[:tag]]
+        item.layer = tag_layer!(model, p[:tag])
         item.set_attribute('AISketchBridge', 'object_file', p[:file])
         made << item
       end

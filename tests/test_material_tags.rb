@@ -1,4 +1,5 @@
 # The colour a new material tag gets, without SketchUp: ruby tests/test_material_tags.rb
+require_relative '../ai_sketch_bridge/tag_names'
 require_relative '../ai_sketch_bridge/tags'
 require_relative '../ai_sketch_bridge/materials'
 rgb = ->(name) { AISketchBridge.material_tag_rgb(name) }

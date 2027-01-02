@@ -160,7 +160,7 @@ module AISketchBridge
     return if tag_name.nil?
 
     name = validate_visible_name(tag_name, label: 'tag')
-    layer = model.layers[name] || model.layers.add(name).tap { |l| (rgb = material_tag_rgb(name)) && l.color = Sketchup::Color.new(*rgb) }
+    layer = tag_layer(model, name) || tag_layer!(model, name).tap { |l| (rgb = material_tag_rgb(name)) && l.color = Sketchup::Color.new(*rgb) }
     entity.layer = layer
   end
 

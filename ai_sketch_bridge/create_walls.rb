@@ -411,7 +411,7 @@ module AISketchBridge
 
   # The groups of the kinds take the tag of their name when they are made, so a new file needs these tags first.
   def self.structure_tags(model, specs)
-    specs.map { |_, _, path| path.last }.uniq.each { |kind| model.layers[kind] || model.layers.add(kind) }
+    specs.map { |_, _, path| path.last }.uniq.each { |kind| tag_layer!(model, kind) }
   end
 
   # A storey group is filtered by its own tag: LVL-01, or LVL- and the name the user gave the storey.
@@ -423,7 +423,7 @@ module AISketchBridge
       next unless group && (group.layer.nil? || group.layer == model.layers[0])
 
       name = path.last.start_with?('LVL-') ? path.last : "LVL-#{path.last}"
-      group.layer = model.layers[name] || model.layers.add(name)
+      group.layer = tag_layer!(model, name)
     end
   end
 

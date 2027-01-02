@@ -31,7 +31,7 @@ Trên Windows, biên dịch thêm bridge C# và chạy `Bridge-Setup.exe --test-
 
 Cách chạy:
 
-1. Lưu một file `.skp` trống (ví dụ `gate.skp`). Không chạy trên file dự án: cổng chỉ dựng vào model trống, trừ khi đặt `GATE_CLEAR=1`.
+1. Lưu một file `.skp` trống (ví dụ `gate.skp`). Không chạy trên file dự án: cổng chỉ dựng vào model trống, trừ khi đặt `GATE_CLEAR=1`. Chạy thêm một lượt với `GATE_DOTS=1` khi sửa chỗ nào tìm tag theo tên: cả cổng dựng trong file viết tag kiểu `A. DOOR`.
 2. Chạy:
    ```powershell
    & "C:\Program Files\SketchUp\SketchUp 2025\SketchUp\SketchUp.exe" -RubyStartup "$PWD\tests\sketchup_gate.rb" "C:\duong-dan\gate.skp"

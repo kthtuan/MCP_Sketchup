@@ -62,7 +62,7 @@ module AISketchBridge
       record = door_record(entity.definition)
       if record
         doors << { entity: entity, parent_tr: parent_tr, record: record }
-      elsif entity.layer.name !~ OPENING_TAG_RE && entity.name !~ FRAME_NAME_RE
+      elsif tag_key(entity.layer) !~ OPENING_TAG_RE && entity.name !~ FRAME_NAME_RE
         # A wall that turns corners counts once for each of its straight stretches.
         read_walls(entity, parent_tr).each do |wall|
           o = wall[:origin]
@@ -90,7 +90,7 @@ module AISketchBridge
   def self.finish_kind(entity)
     holder = entity.parent
     group = holder.is_a?(Sketchup::ComponentDefinition) && holder.instances.first
-    group && [group.layer&.name, group.name].compact.find { |n| n =~ /\AA-FINISH-(FLOOR|WALL)/i }
+    group && [tag_key(group.layer), group.name].compact.find { |n| n =~ /\AA-FINISH-(FLOOR|WALL)/i }
   end
 
   def self.door_record(definition)
@@ -595,7 +595,7 @@ module AISketchBridge
     entity = wall[:entity]
     holder = entity.parent
     beside = holder.is_a?(Sketchup::ComponentDefinition) && holder.instances.first
-    unless beside && (beside.name == entity.layer.name || (beside.layer && beside.name == beside.layer.name && beside.name !~ /\A(LVL-|m_)/) || beside.name =~ /\AA-WALL/i)
+    unless beside && (beside.name == tag_key(entity.layer) || (beside.name == tag_key(beside.layer) && beside.name !~ /\A(LVL-|m_)/) || beside.name =~ /\AA-WALL/i)
       return [entity.parent.entities, wall[:parent_tr]]
     end
 
@@ -605,7 +605,7 @@ module AISketchBridge
     unless group
       group = entities.add_group
       group.name = tag
-      group.layer = model.layers[tag] || model.layers.add(tag)
+      group.layer = tag_layer!(model, tag)
     end
     [group.definition.entities, outer * group.transformation]
   end

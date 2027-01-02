@@ -693,7 +693,7 @@ module AISketchBridge
       next unless chain
 
       holder = chain[-2]
-      type = kinds[holder&.layer&.name] || kinds[holder&.name] || kinds[entity.layer.name] or next
+      type = kinds[tag_key(holder&.layer)] || kinds[holder&.name] || kinds[tag_key(entity.layer)] or next
       box = row['box']
       box = [box[0] - dx, box[1] - dy, box[2], box[3] - dx, box[4] - dy, box[5]]
       storey = chain[-3]
@@ -737,7 +737,7 @@ module AISketchBridge
       next unless chain.all?
 
       at = chain.reduce(IDENTITY) { |tr, g| tr * g.transformation }
-      chain.last.definition.entities.grep(Sketchup::Group).each { |g| walk.call(g, at) if [g.layer.name, g.name].any? { |n| %w[A-STAIR S-STAIR].include?(n) } }
+      chain.last.definition.entities.grep(Sketchup::Group).each { |g| walk.call(g, at) if [tag_key(g.layer), g.name].any? { |n| %w[A-STAIR S-STAIR].include?(n) } }
     end
     out
   end

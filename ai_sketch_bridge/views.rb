@@ -65,7 +65,7 @@ module AISketchBridge
     base = base.to_s.sub(/\.(png|jpe?g)\z/i, '')
     raise ArgumentError, 'filename: use 1-64 letters, digits, spaces, - or _.' unless base.match?(/\A[\p{L}\p{N}_-][\p{L}\p{N} _-]{0,63}\z/)
 
-    specs.flat_map { |s| s[:hide] }.uniq.each { |t| raise ArgumentError, "Tag not found: #{t}" unless model.layers[t] }
+    specs.flat_map { |s| s[:hide] }.uniq.each { |t| raise ArgumentError, "Tag not found: #{t}" unless tag_layer(model, t) }
     raise ArgumentError, 'The model is empty.' if model.entities.length.zero?
 
     FileUtils.mkdir_p(CAPTURES_DIR, :mode => 0700)
@@ -97,7 +97,7 @@ module AISketchBridge
 
     model.start_operation('Capture view', true)
     begin
-      names.each { |n| model.layers[n].visible = false }
+      names.each { |n| tag_layer(model, n).visible = false }
       yield
     ensure
       model.abort_operation

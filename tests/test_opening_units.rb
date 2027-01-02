@@ -15,6 +15,7 @@ Definition = Struct.new(:name, :bounds)
 Entity = Struct.new(:name, :layer, :definition, :material)
 Model = Struct.new(:layers)
 
+require_relative '../ai_sketch_bridge/tag_names'
 require_relative '../ai_sketch_bridge/assembly_checks'
 B = AISketchBridge
 MODEL = Model.new([Layer.new('Untagged')])

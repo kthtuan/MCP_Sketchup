@@ -485,7 +485,7 @@ module AISketchBridge
   def self.plan_grounds(nodes, back)
     nodes.flat_map do |entity, tr|
       holder = entity.parent.is_a?(Sketchup::ComponentDefinition) ? entity.parent.instances.first : nil
-      next [] unless [entity, holder].compact.any? { |e| [e.layer&.name, e.name].any? { |n| n.to_s.match?(/\A(A-FINISH-FLOOR|S-SLAB)/i) } }
+      next [] unless [entity, holder].compact.any? { |e| [tag_key(e.layer), e.name].any? { |n| n.to_s.match?(/\A(A-FINISH-FLOOR|S-SLAB)/i) } }
 
       all = back * tr * entity.transformation
       entity.definition.entities.grep(Sketchup::Face).select { |f| f.normal.transform(all).z > 0.999 }.map do |f|
@@ -576,7 +576,7 @@ module AISketchBridge
     drawn = made[:drawn]
     used = drawn[:lines].map(&:last) | drawn[:texts].map { |t| t[:tag] } | (drawn[:circles].any? ? ['ANNO-DIMS'] : []) | (drawn[:arcs].any? || drawn[:fills].any? ? ['ANNO-SYMBOL'] : [])
     parts = used.to_h do |tag|
-      layer = model.layers[tag] || model.layers.add(tag).tap do |l|
+      layer = tag_layer(model, tag) || tag_layer!(model, tag).tap do |l|
         dash = tag == 'ANNO-GRID' && find_line_style(model, 'Long-dash dash')
         l.line_style = dash if dash && l.respond_to?(:line_style=)
       end

@@ -8,8 +8,8 @@ module Sketchup
     @model = model
   end
 end
-require_relative '../ai_sketch_bridge/tags'
 require_relative '../ai_sketch_bridge/tag_names'
+require_relative '../ai_sketch_bridge/tags'
 B = AISketchBridge
 N = B::TagNames
 def check(label)
@@ -44,13 +44,21 @@ file = lambda do |*names|
 end
 names = ->(tags) { tags.map(&:name) }
 
-full = B::IFC_FULL_FOLDERS.flat_map { |f| f['tags'] }
-house = B::IFC_BIM_FOLDERS.flat_map { |f| f['tags'] }
-check('the full set holds the house set, each name once') { (house - full).empty? && full.map { |t| t['name'] }.uniq.size == full.size }
-check('every added tag has a colour and a class of its own') do
-  added = full - house
-  added.size == 70 && added.all? { |t| t['rgb'].is_a?(Array) && t['ifc'].match?(/\AIfc[A-Z]/) } && added.map { |t| t['ifc'] }.uniq.size == added.size
+full = B::IFC_BIM_FOLDERS.flat_map { |f| f['tags'] }
+loose = B::IFC_TAG_SETS.flat_map { |f| f['tags'] } + B::IFC_MORE_CLASSES.values.flat_map { |_, words| words.each_slice(2).map { |n, _| { 'name' => n } } }
+check('every tag has one folder, a colour, and a class of IFC4 where it has one') do
+  full.map { |t| t['name'] }.sort == loose.map { |t| t['name'] }.sort && full.map { |t| t['name'] }.uniq.size == full.size &&
+    full.all? { |t| t['rgb'].is_a?(Array) && (t['ifc'].nil? || t['ifc'].match?(/\AIfc[A-Z]/)) }
 end
+folder = ->(name) { B::IFC_BIM_FOLDERS.find { |f| f['tags'].any? { |t| t['name'] == name } }['name'] }
+check('the folders are those of the sample') do
+  B::IFC_BIM_FOLDERS.map { |f| f['name'] } == ['! INFORMATION', '# BASIC', '(1) SITE', '(2) BUILDINGS', '(3) BUILDING STORIES', '(A) ARCHITECTURAL', '(C) CIVIL', '(E) ELECTRICAL', '(F) FIRE PROTECTION',
+                                               '(L) LANDSCAPE', '(M) MECHANICAL', '(P) PLUMBING', '(Q) EQUIPMENT', '(S) STRUCTURAL', '@ MATERIALS', '@ REFERENCES', '@ STATUS'] &&
+    { 'ANNO-GRID' => '! INFORMATION', 'edge_dash' => '# BASIC', 'A-OPENING' => '# BASIC', 'A-DOOR' => '(A) ARCHITECTURAL', 'I-SANITARY' => '(Q) EQUIPMENT', 'I-CABINET' => '(A) ARCHITECTURAL', 'L-SHRUB' => '(L) LANDSCAPE',
+      'CTX-ROAD' => '(C) CIVIL', 'm_brick#1' => '@ MATERIALS', 'PHASE-NEW' => '@ STATUS', 'REF-CAD' => '@ REFERENCES' }.all? { |n, f| folder.(n) == f }
+end
+compact = B::TAG_PRESETS['ifc_compact'].flat_map { |f| f['tags'] }.map { |t| t['name'] }
+check('the short set has walls, slabs and materials, no roads or ducts') { %w[A-WALL S-SLAB m_brick#1 LVL-01].all? { |n| compact.include?(n) } && compact.none? { |n| n.match?(/\A(CTX|M|face)/) } }
 check('every name goes to dots and back, and no two share a dot name') do
   plain = full.map { |t| t['name'] }
   plain.all? { |n| N.hyphen(N.dotted(n)) == n } && plain.map { |n| N.dotted(n) }.uniq.size == plain.size
@@ -88,7 +96,23 @@ B.setup_tags('preset' => 'ifc_full')
 check('a preset follows a file with dot names') { tags.size == full.size + 1 && names.(tags).none? { |n| n.match?(/\A(A|LVL|M)-/) } && tags['M. BOILER'].get_attribute(nil, 'ifc_class') == 'IfcBoiler' }
 tags = file.call
 B.setup_tags('preset' => 'ifc_bim')
-check('an empty file gets hyphen names') { tags['A-DOOR'] && tags['A. DOOR'].nil? && tags.size == house.size + 1 }
+check('an empty file gets hyphen names') { tags['A-DOOR'] && tags['A. DOOR'].nil? && tags.size == full.size + 1 }
+
+# The tools ask for A-DOOR and get the tag of the file, whichever way it is written.
+model = ->(tags) { Model.new(tags) }
+tags = file.call('A. WALL', 'A. DOOR', '3. LEVEL 1', '!grid')
+check('a tag is found in either writing') { B.tag_layer(model.(tags), 'A-DOOR').name == 'A. DOOR' && B.tag_layer(model.(tags), 'ANNO-GRID').name == '!grid' && B.tag_layer(model.(tags), 'S-BEAM').nil? }
+added = %w[S-BEAM LVL-MONG A-SEAM m_brick#1].map { |n| B.tag_layer!(model.(tags), n) }
+check('a new tag is written as the rest of the file') { added.map(&:name) == ['S. BEAM', '3. MONG', 'A-SEAM', 'm_brick#1'] && added.map { |t| B.tag_key(t) } == %w[S-BEAM LVL-MONG A-SEAM m_brick#1] }
+check('asking again gives the same tag') { B.tag_layer!(model.(tags), 'S-BEAM').equal?(added[0]) && tags.size == 9 }
+tags = file.call('A-WALL', 'A-DOOR', '3. PHASE TWO', 'A. ROOF')
+check('numbers of a company are no storeys') { B.tag_key(tags['3. PHASE TWO']) == '3. PHASE TWO' && B.tag_key(nil).nil? }
+check('a file with hyphens gets hyphens, its one dot name is used') { B.tag_layer!(model.(tags), 'S-BEAM').name == 'S-BEAM' && B.tag_layer!(model.(tags), 'A-ROOF').name == 'A. ROOF' }
+tags = file.call('A-WALL', 'A. WALL', 'A. DOOR', 'A. ROOF', 'S. BEAM')
+check('of two, the one written as the rest of the file') { B.tag_layer(model.(tags), 'A-WALL').name == 'A. WALL' }
+tags = file.call('A-WALL', 'A-DOOR', 'S-BEAM', '#2d_graphic', '#3d_object', '1. SITE ELEMENT')
+B.setup_tags('preset' => 'ifc_bim')
+check('the preset makes no second tag beside one written the other way') { tags.size == full.size + 1 && %w[ANNO-2D GEOM-3D SITE].none? { |n| tags[n] } }
 check('an unknown way of writing is refused') do
   B.setup_tags('naming' => 'AIA')
   false

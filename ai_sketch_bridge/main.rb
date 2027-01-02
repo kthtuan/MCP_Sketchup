@@ -25,8 +25,8 @@ Sketchup.require('ai_sketch_bridge/seams')
 Sketchup.require('ai_sketch_bridge/plan_edit')
 Sketchup.require('ai_sketch_bridge/plan2d')
 Sketchup.require('ai_sketch_bridge/views')
+Sketchup.require('ai_sketch_bridge/tag_names') # before tags: the folders are worked out from the names
 Sketchup.require('ai_sketch_bridge/tags')
-Sketchup.require('ai_sketch_bridge/tag_names')
 Sketchup.require('ai_sketch_bridge/drawing')
 Sketchup.require('ai_sketch_bridge/plan_reader')
 Sketchup.require('ai_sketch_bridge/sheet_plans')
@@ -86,8 +86,8 @@ module AISketchBridge
     File.expand_path('plan_edit.rb', EXTENSION_ROOT),
     File.expand_path('plan2d.rb', EXTENSION_ROOT),
     File.expand_path('views.rb', EXTENSION_ROOT),
-    File.expand_path('tags.rb', EXTENSION_ROOT),
     File.expand_path('tag_names.rb', EXTENSION_ROOT),
+    File.expand_path('tags.rb', EXTENSION_ROOT),
     File.expand_path('drawing.rb', EXTENSION_ROOT),
     File.expand_path('plan_reader.rb', EXTENSION_ROOT),
     File.expand_path('sheet_plans.rb', EXTENSION_ROOT),
@@ -117,7 +117,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.32.0'
+    '1.33.0'
   end
 
   def self.protocol_version
@@ -511,8 +511,17 @@ module AISketchBridge
       # for the innermost material groups so the model's own section-hatch mapping applies.
       'material_tags' => non_default.select { |n| n.match?(/\Am_[a-z]/) || n.start_with?('MAT-') }.first(60),
       'folders' => folders.first(40),
-      'tags' => non_default.first(120)
+      'tags' => tags_to_show(layers, non_default).first(120)
     }
+  end
+
+  # The tags of the user first, then the parts of a building; surroundings, services and edges of the preset come last.
+  def self.tags_to_show(layers, names)
+    preset = IFC_BIM_FOLDERS.flat_map { |f| f['tags'].map { |t| t['name'] } }
+    names.sort_by.with_index do |name, i|
+      key = tag_key(layers[name]).to_s
+      [if !preset.include?(key) then 0 elsif key.match?(/\A(?:LVL|[ASI]|ANNO)-/) then 1 elsif key.start_with?('m_') then 2 else 3 end, i]
+    end
   end
 
   def self.receipts_journal

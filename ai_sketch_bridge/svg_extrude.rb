@@ -246,7 +246,7 @@ module AISketchBridge
         # chamfers drawn at a sharper angle stay hard.
         finish_surface(ents, 11.degrees)
         g.transform!(place)
-        g.layer = model.layers[s[:tag]] || model.layers.add(s[:tag]) if s[:tag]
+        g.layer = tag_layer!(model, s[:tag]) if s[:tag]
         if s[:material]
           m = model.materials[s[:material]] || model.materials.add(s[:material])
           g.material = m
