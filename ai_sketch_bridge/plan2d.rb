@@ -311,6 +311,10 @@ module AISketchBridge
         # Grid lines and the like: no step to undo in SketchUp for something that does not show there.
         return { drawn: 0, erased: 0, kept: changed.keys, notes: notes, open: [], unsaved: true }.merge(asked) if live && draw.empty? && hit.empty?
 
+        # Nothing to draw and nothing to save: an empty step would only cost the user their Redo.
+        idle = draw.empty? && hit.empty? && stands.empty? && doc == stored(model, KEY) && links == (stored(model, LINK_KEY) || {})['list']
+        return { drawn: 0, erased: 0, kept: changed.keys, notes: notes, open: [] } if idle
+
         specs = AISketchBridge.structure_specs(draw.map { |id| by_id[id] }, [HOUSE], {}, AISketchBridge.material_tags(model))
         made = []
         @building = true
