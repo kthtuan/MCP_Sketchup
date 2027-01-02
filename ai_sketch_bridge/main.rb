@@ -127,7 +127,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.36.0'
+    '1.37.0'
   end
 
   def self.protocol_version
@@ -468,6 +468,9 @@ module AISketchBridge
     # the switch epoch and the file path into one integer. The path itself
     # never leaves SketchUp.
     stamp = Zlib.crc32([model.object_id, model_epoch, model.path.to_s].join(':'))
+    # The panels work with the bridge off as well: there is no session then, and nobody outside who could use the token.
+    return stamp.to_s unless @session
+
     "#{File.basename(@session)}:#{stamp}"
   end
 

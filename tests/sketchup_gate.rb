@@ -34,6 +34,7 @@ module AISketchBridgeGate
       b.define_singleton_method(:check_deadline) { |_r| nil }
       b.define_singleton_method(:confirm_edit) { |_m, always_ask: false| true }
       b.define_singleton_method(:ensure_root_editing_context) { |_m| nil }
+      b.define_singleton_method(:model_epoch) { 1 } unless b.respond_to?(:model_epoch)
       t = { 'model_token' => 'gate' }
       # GATE_DOTS=1 builds everything in a file that writes its tags A. DOOR.
       dots = ENV['GATE_DOTS'] == '1'
@@ -487,6 +488,78 @@ module AISketchBridgeGate
       check.call('section look: the cut wall and column are closed outlines at 1900', seen['cut'] == 1900 && rings.any? { |r| r.minmax && inside.call(92_400, 3050).call(r) } && at.call(doc, 'Gate_Y1').then { |x0, _, y0, _| rings.any? { |r| inside.call(x0 + 100, y0 + 100).call(r) } }, [seen['cut'], rings.size])
       table = seen['faces'].find { |z, r| z == 1750 && inside.call(92_600, 2300).call(r[0].each_slice(3).flat_map { |p| p[0, 2] }) }
       check.call('section look: the table is seen from above with four lines, and is not cut', table && table[1][0].each_slice(3).map(&:last) == [1, 1, 1, 1] && rings.none? { |r| r.each_slice(2).all? { |x, y| x.between?(92_000, 93_200) && y.between?(2000, 2600) } }, table)
+      # A house without the group of the plan is cut as well, and only what shows is hatched.
+      far = group.call(p2::HOUSE)
+      far.name = 'Gate set aside'
+      quiet = model.layers.add('Gate copies')
+      twin = solid.call('Gate bản sao', 92_000, 5000, 93_000, 6000, 3300)
+      twin.layer = quiet
+      upstairs = model.layers.add('3_03-GATE')
+      level_part = solid.call('Gate tầng', 92_000, 7000, 93_000, 8000, 3300)
+      level_part.layer = upstairs
+      [quiet, upstairs].each { |l| l.visible = false }
+      said_now = []
+      p2.define_singleton_method(:js) { |name, data| said_now << [name, data] }
+      p2.instance_variable_set(:@epoch, b.model_epoch)
+      p2.instance_variable_set(:@before_cut, nil)
+      begin
+        p2.send(:cut, { 'id' => 'VIEW-gate', 'name' => 'Gate mặt bằng', 'size' => [8000, 10_000], 'at' => [92_500, 4000], 'angle' => 0, 'base' => 500, 'cut' => 1200, 'scale' => 100 })
+        plane = p2.send(:section_of, 'VIEW-gate')
+        faces = model.entities.grep(Sketchup::Group).find { |g| g.get_attribute(b::SECTION_DICT, 'section_faces') == plane.persistent_id.to_s }
+        mids = faces.entities.grep(Sketchup::Group).flat_map { |g| g.entities.grep(Sketchup::Face).map { |f| f.bounds.center.transform(faces.transformation * g.transformation).to_a.first(2).map { |v| v.to_mm.round } } }
+        check.call('cut from the panel: a house that stood there before is cut and hatched', mids.any? { |x, y| x == 92_500 && y == 7500 } && said_now.any? { |n, d| n == 'told' && !d['bad'] }, [mids, said_now.last])
+        check.call('cut from the panel: what is off is not hatched, a storey that is off shows', mids.none? { |x, y| x == 92_500 && y == 5500 } && upstairs.visible? && !quiet.visible?, mids)
+        p2.send(:uncut)
+        check.call('cut from the panel: the whole house again, the storey is off as before', !upstairs.visible? && model.entities.active_section_plane.nil?)
+        p2.send(:drop_cut, 'VIEW-gate')
+        # The set of drawings: each line its section and scene, one that fails does not stop the rest.
+        sheet = ->(id, name) { { 'id' => id, 'name' => name, 'size' => [8000, 10_000], 'at' => [92_500, 4000], 'angle' => 0, 'base' => 500, 'cut' => 1200, 'scale' => 100 } }
+        p2.instance_variable_set(:@set, nil)
+        said_now.clear
+        model.pages.add('Gate taken')
+        # Sections may take their tags from another scene than the one on screen.
+        quiet.visible = true
+        sun = model.shadow_info['DisplayShadows']
+        model.shadow_info['DisplayShadows'] = !sun
+        model.pages.add('Gate tags')
+        model.shadow_info['DisplayShadows'] = sun
+        quiet.visible = false
+        view = p2.send(:view_now)
+        like = { 'Gate tags' => p2.send(:tags_of, 'Gate tags') }
+        check.call('drawing set: tags of a scene are read, the view stays', like['Gate tags'][quiet] && !quiet.visible? && model.shadow_info['DisplayShadows'] == sun && p2.send(:shown_in?, model.pages['Gate tags'], quiet) && !p2.send(:shown_in?, model.pages['Gate taken'], quiet))
+        pages = model.pages.size
+        p2.define_singleton_method(:visible?) { true }
+        set = [sheet.call('VIEW-gate1', 'Gate P1'), sheet.call('VIEW-gate2', 'Gate taken'), { 'id' => 'CUT-gate3', 'name' => 'GT', 'a' => [92_500, -1000], 'b' => [92_500, 9000], 'look' => 'left', 'low' => 0, 'high' => 5000, 'scale' => 100, 'like' => 'Gate tags' }]
+        p2.instance_variable_set(:@set, { lines: set, size: 3, made: [], renewed: [], notes: [], view: view, stairs: [], like: like })
+        timer = UI.method(:start_timer)
+        UI.define_singleton_method(:start_timer) { |*_a, &_b| nil }
+        begin
+          3.times { p2.send(:cut_next) }
+        ensure
+          UI.define_singleton_method(:start_timer, timer)
+        end
+        last = said_now.reverse.find { |n, _| n == 'told' }
+        check.call('drawing set: two scenes made, the taken name is told', model.pages.size == pages + 2 && model.pages['Gate P1'] && model.pages['Mặt cắt GT-GT'] && last[1]['text'].include?('Đã tạo 2 scene') && last[1]['text'].include?('Gate taken'), last)
+        tags = ->(page) { page.layers.to_a.map(&:name).grep(/\ASF-/) }
+        check.call('drawing set: back to the whole house', model.entities.active_section_plane.nil? && !upstairs.visible?, tags.call(model.pages['Gate P1']))
+        on_in = ->(name) { p2.instance_variable_set(:@page_tags, nil); p2.send(:shown_in?, model.pages[name], quiet) }
+        check.call('drawing set: plan and section each with its own tags', !on_in.call('Gate P1') && on_in.call('Mặt cắt GT-GT'))
+        p2.instance_variable_set(:@set, { lines: [sheet.call('VIEW-gate1', 'Gate P1').merge('like' => 'Gate tags')], size: 1, made: [], renewed: [], notes: [], view: view, stairs: [], like: like })
+        p2.send(:cut_next)
+        check.call('drawing set: a scene made before takes the tags chosen for it', on_in.call('Gate P1') && !quiet.visible? && model.shadow_info['DisplayShadows'] == sun && model.pages.size == pages + 2)
+        %w[VIEW-gate1 CUT-gate3].each { |id| p2.send(:drop_cut, id) }
+        ['Gate taken', 'Gate tags'].each { |n| model.pages.erase(model.pages[n]) }
+        check.call('drawing set: taken away again', model.pages.size == pages - 2, model.pages.map(&:name))
+      ensure
+        %i[js visible?].each { |m| p2.singleton_class.send(:remove_method, m) if p2.singleton_methods(false).include?(m) }
+        load File.join(ROOT, 'ai_sketch_bridge', 'plan2d.rb')
+        load File.join(ROOT, 'ai_sketch_bridge', 'plan_links.rb')
+        load File.join(ROOT, 'ai_sketch_bridge', 'plan_look.rb')
+        p2.instance_variable_set(:@model, model)
+        far.name = p2::HOUSE
+        [twin, level_part].each { |e| e.erase! if e.valid? }
+        [quiet, upstairs].each { |l| model.layers.remove(l) }
+      end
       near = JSON.parse(JSON.generate(read))
       near['parts'] << wall.call('Gate_Y9', 90_500, 95_500, 3040, 3140)
       count = own_house.entities.size
