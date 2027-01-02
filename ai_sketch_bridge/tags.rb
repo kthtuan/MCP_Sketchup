@@ -649,7 +649,8 @@ module AISketchBridge
           tname = tspec.is_a?(Hash) ? tspec['name'].to_s.strip : tspec.to_s.strip
           next if tname.empty? || tname.casecmp('untagged').zero? || tname.casecmp('layer0').zero?
 
-          existing = layers[tname]
+          # A file with A-WALL may write one tag as #2d_graphic: that is ANNO-2D, and the preset makes no second one.
+          existing = fspec['preset'] ? TagNames.find(layers, tname) : layers[tname]
           if existing
             tag = existing
             updated_tags += 1

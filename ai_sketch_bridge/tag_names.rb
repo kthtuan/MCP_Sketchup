@@ -97,8 +97,8 @@ module AISketchBridge
 
       # The tag of this name in either writing. Where a file has both, the one written as the rest of the file.
       def find(layers, name)
-        other = name.match?(DOT_NAME) ? hyphen(name) : dotted(name)
-        found = [layers[name], other == name ? nil : layers[other]].compact
+        plain = name.match?(DOT_NAME) ? hyphen(name) : name
+        found = [name, plain, dotted(plain), *READ.keys.select { |k| READ[k] == plain }].uniq.filter_map { |n| layers[n] }
         return found.first if found.size < 2
 
         found.find { |l| l.name.match?(DOT_NAME) == file_dotted?(layers) } || found.first

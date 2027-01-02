@@ -479,12 +479,16 @@ module AISketchBridgeGate
       # 12. The folders of the preset, in a file that still has those of 1.32.0.
       wall = b.tag_layer!(model, 'A-WALL')
       model.layers.add_folder('04 Architecture').add_layer(wall)
+      other = model.layers[dots ? 'A-CHIMNEY' : 'A. CHIMNEY'] || model.layers.add(dots ? 'A-CHIMNEY' : 'A. CHIMNEY')
+      one = model.layers[dots ? 'A. CHIMNEY' : 'A-CHIMNEY']
+      model.layers.remove(one) if one
       mine = model.layers.add_folder('06 Structure')
       mine.add_layer(model.layers.add('Gate own tag'))
       (model.layers.folders.find { |f| f.name.start_with?('(S)') } || model.layers.add_folder('(S)')).name = '(S) Gate'
       b.setup_tags('preset' => 'ifc_bim')
       folders = model.layers.folders.map(&:name)
       check.call('tag folders: as in the preset, none twice', (b::IFC_BIM_FOLDERS.map { |f| f['name'] } - ['(S) STRUCTURAL'] - folders).empty? && folders.uniq.size == folders.size && folders.none? { |n| n == '(S) STRUCTURAL' }, folders)
+      check.call('tag folders: a tag written the other way is taken, not doubled', other.valid? && other.folder&.name == '(A) ARCHITECTURAL' && model.layers.count { |l| b.tag_key(l) == 'A-CHIMNEY' } == 1, model.layers.map(&:name).grep(/CHIMNEY/))
       check.call('tag folders: the tags moved, the old folder is gone, one with a tag of the user stays', wall.folder.name == '(A) ARCHITECTURAL' && !folders.include?('04 Architecture') && folders.include?('06 Structure'), folders)
     rescue StandardError => e
       check.call('gate ran to the end', false, "#{e.class}: #{e.message} @ #{e.backtrace.first(3).join(' | ')}")

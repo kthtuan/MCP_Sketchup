@@ -110,6 +110,9 @@ check('numbers of a company are no storeys') { B.tag_key(tags['3. PHASE TWO']) =
 check('a file with hyphens gets hyphens, its one dot name is used') { B.tag_layer!(model.(tags), 'S-BEAM').name == 'S-BEAM' && B.tag_layer!(model.(tags), 'A-ROOF').name == 'A. ROOF' }
 tags = file.call('A-WALL', 'A. WALL', 'A. DOOR', 'A. ROOF', 'S. BEAM')
 check('of two, the one written as the rest of the file') { B.tag_layer(model.(tags), 'A-WALL').name == 'A. WALL' }
+tags = file.call('A-WALL', 'A-DOOR', 'S-BEAM', '#2d_graphic', '#3d_object', '1. SITE ELEMENT')
+B.setup_tags('preset' => 'ifc_bim')
+check('the preset makes no second tag beside one written the other way') { tags.size == full.size + 1 && %w[ANNO-2D GEOM-3D SITE].none? { |n| tags[n] } }
 check('an unknown way of writing is refused') do
   B.setup_tags('naming' => 'AIA')
   false
