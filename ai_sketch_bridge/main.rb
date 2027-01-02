@@ -24,6 +24,8 @@ Sketchup.require('ai_sketch_bridge/finishes')
 Sketchup.require('ai_sketch_bridge/seams')
 Sketchup.require('ai_sketch_bridge/plan_edit')
 Sketchup.require('ai_sketch_bridge/plan2d')
+Sketchup.require('ai_sketch_bridge/plan_sync')
+Sketchup.require('ai_sketch_bridge/plan_links')
 Sketchup.require('ai_sketch_bridge/views')
 Sketchup.require('ai_sketch_bridge/tag_names') # before tags: the folders are worked out from the names
 Sketchup.require('ai_sketch_bridge/tags')
@@ -86,6 +88,8 @@ module AISketchBridge
     File.expand_path('seams.rb', EXTENSION_ROOT),
     File.expand_path('plan_edit.rb', EXTENSION_ROOT),
     File.expand_path('plan2d.rb', EXTENSION_ROOT),
+    File.expand_path('plan_sync.rb', EXTENSION_ROOT),
+    File.expand_path('plan_links.rb', EXTENSION_ROOT),
     File.expand_path('views.rb', EXTENSION_ROOT),
     File.expand_path('tag_names.rb', EXTENSION_ROOT),
     File.expand_path('tags.rb', EXTENSION_ROOT),
@@ -119,7 +123,7 @@ module AISketchBridge
   ].freeze
 
   def self.extension_version
-    '1.34.0'
+    '1.35.0'
   end
 
   def self.protocol_version
@@ -440,6 +444,7 @@ module AISketchBridge
   def self.bump_model_epoch
     @model_epoch = model_epoch + 1
     end_auto_approve # switching files always turns auto-approve off
+    Plan2d.file_changed if defined?(Plan2d)
   end
 
   def self.model_epoch

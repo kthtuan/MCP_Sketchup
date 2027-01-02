@@ -100,6 +100,35 @@ module AISketchBridge
         raise ArgumentError, 'File này không phải bộ loại cấu kiện.'
       end
 
+      # The type with the sizes of the part; made when there is none. A part that has a type and got other sizes stays of its
+      # sort: "Tường gạch 220" made thinner becomes "Tường gạch 150", not any other wall of 150.
+      def kind(doc, p, walls)
+        short = [p['x_to'] - p['x_from'], p['y_to'] - p['y_from']].min
+        sizes = case p['type']
+                when 'wall' then [short]
+                when 'column' then [p['x_to'] - p['x_from'], p['y_to'] - p['y_from']]
+                when 'beam' then [short, p['height_mm']]
+                when 'slab' then [p['height_mm']]
+                else
+                  lo, hi = along(walls[p['in']])
+                  [p[hi] - p[lo], p['height_mm'], p['base_mm']].first(KINDS[p['type']][0].size)
+                end
+        sizes = sizes.map { |v| (v % 1).zero? ? v.to_i : v.round(1) }
+        keys, name = KINDS[p['type']]
+        list = (doc['types'][p['type']] ||= [])
+        old = list.find { |t| t['id'] == p['kind'] }
+        same = list.select { |t| keys.zip(sizes).all? { |k, v| (t[k].to_f - v).abs <= 0.5 } }
+        return old['id'] if same.include?(old)
+
+        same = same.select { |t| sort_of(t) == sort_of(old) } if old
+        return same.first['id'] if same.any?
+
+        text = old ? renamed(old, keys, sizes) : format(name, *sizes)
+        id = list.any? { |t| t['id'] == text } ? "#{text} (#{list.size + 1})" : text
+        list << (old || {}).merge('id' => id, 'name' => id).merge(keys.zip(sizes).to_h)
+        id
+      end
+
       private
 
       def number?(v)
@@ -250,27 +279,15 @@ module AISketchBridge
         end
       end
 
-      # The type with the sizes of the part; made when there is none.
-      def kind(doc, p, walls)
-        short = [p['x_to'] - p['x_from'], p['y_to'] - p['y_from']].min
-        sizes = case p['type']
-                when 'wall' then [short]
-                when 'column' then [p['x_to'] - p['x_from'], p['y_to'] - p['y_from']]
-                when 'beam' then [short, p['height_mm']]
-                when 'slab' then [p['height_mm']]
-                else
-                  lo, hi = along(walls[p['in']])
-                  [p[hi] - p[lo], p['height_mm'], p['base_mm']].first(KINDS[p['type']][0].size)
-                end
-        keys, name = KINDS[p['type']]
-        list = (doc['types'][p['type']] ||= [])
-        same = list.select { |t| keys.zip(sizes).all? { |k, v| (t[k].to_f - v).abs <= 0.5 } }
-        return (same.find { |t| t['id'] == p['kind'] } || same.first)['id'] if same.any?
+      def sort_of(type)
+        type['name'].to_s.gsub(/\s*\([^)]*\)\z/, '').gsub(/\d+(?:[.,]\d+)?(?:\s*[x×]\s*\d+(?:[.,]\d+)?)*/, '').strip.downcase
+      end
 
-        text = format(name, *sizes.map { |v| (v % 1).zero? ? v.to_i : v.round(1) })
-        id = list.any? { |t| t['id'] == text } ? "#{text} (#{list.size + 1})" : text
-        list << { 'id' => id, 'name' => id }.merge(keys.zip(sizes).to_h)
-        id
+      def renamed(old, keys, sizes)
+        text = ->(list) { list.first(2).map { |v| (v.to_f % 1).zero? ? v.to_i : v.to_f.round(1) }.join('x') }
+        was, now = text.call(old.values_at(*keys)), text.call(sizes)
+        name = old['name'].to_s
+        name.match?(/(?<!\d)#{Regexp.escape(was)}(?!\d)/) ? name.sub(/(?<!\d)#{Regexp.escape(was)}(?!\d)/, now) : "#{name.sub(/\s*\([^)]*\)\z/, '')} (#{now})"
       end
     end
   end

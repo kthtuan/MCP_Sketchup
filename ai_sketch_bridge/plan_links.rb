@@ -1,0 +1,364 @@
+module AISketchBridge
+  # The SketchUp half of PlanSync: reads the solids that stand for parts of the 2D plan, notices when they were changed,
+  # and finds walls, columns, beams and slabs in a model that has no plan yet.
+  module Plan2d
+    %i[LINK_KEY MAX_NODES SCAN_SECONDS].each { |c| remove_const(c) if const_defined?(c, false) }
+    LINK_KEY = 'plan2d_links'
+    MAX_NODES = 20_000
+    SCAN_SECONDS = 20.0
+
+    class << self
+      # ---- links
+      # Those the panel works with, else those of the file. A file of an older version has none: they are made from its last build.
+      def links_of(model)
+        return @links if @links && @links_for.equal?(model)
+
+        built = stored(model, BUILT_KEY) || {}
+        rows = PlanCheck.stored(model).select { |e| e['house'] == HOUSE && built.key?(e['id']) }.to_h { |e| [e['id'], e] }
+        list = (stored(model, LINK_KEY) || {})['list']
+        unless list.is_a?(Array)
+          return rows.map { |id, e| PlanSync.link([id], e['entity'], HOUSE, PlanSync.expected(body_of(built[id]))) }
+        end
+        # An older version of the plugin may have built in between.
+        list.each { |l| (e = l['house'] && rows[l['ids'][0]]) && l['entity'] != e['entity'] && !find_solid(model, l['entity']) && l['entity'] = e['entity'] }
+      end
+
+      def body_of(text)
+        JSON.parse(text).to_h.transform_keys(&:to_sym)
+      end
+
+      def find_solid(model, id)
+        found = model.find_entity_by_persistent_id(id.to_i)
+        found if found&.valid? && found.respond_to?(:definition)
+      end
+
+      # ---- frames
+      # Where the house stands. An open group gives its own place as none, so it is remembered from before it was opened.
+      def house_frame(model, group)
+        @frames ||= {}
+        open = model.active_path.to_a.include?(group)
+        return @frames[group.persistent_id] if open
+
+        @frames[group.persistent_id] = group.transformation
+      end
+
+      # The house of the plan, when its place is known now.
+      def plan_frame(model)
+        group = model.entities.grep(Sketchup::Group).find { |g| g.name == HOUSE }
+        group ? house_frame(model, group) : IDENTITY
+      end
+
+      # The ways from the model down to a definition: [[groups, axes]], for solids the plan did not draw.
+      def ways(around, seen)
+        seen[around] ||= around.instances.flat_map do |g|
+          next [[[g], g.transformation]] if g.parent.is_a?(Sketchup::Model)
+
+          ways(g.parent, seen).map { |chain, tr| [chain + [g], tr * g.transformation] }
+        end
+      end
+
+      # ---- solids
+      # entity => solid as PlanSync takes it, nil for one that is gone. nil instead of the list when the place of the house is not known.
+      def look(model, links)
+        return {} if links.empty?
+
+        homes = homes(model, links)
+        return nil unless homes
+
+        links.to_h do |l|
+          entity = find_solid(model, l['entity'])
+          tr = entity && homes[entity.parent]&.last
+          [l['entity'], tr && solid_of(entity, tr, l)]
+        end
+      end
+
+      # was: the link, to leave out reading what is plainly as it was.
+      def solid_of(entity, tr, was = nil)
+        box = AISketchBridge.world_bounds_mm(entity, tr).values_at('min', 'max').flatten
+        faces = entity.definition.entities.grep(Sketchup::Face)
+        return was.slice(*PlanSync::SHAPE) if was && faces.size == 6 && plain?(was) && was['box'].zip(box).all? { |a, b| (a - b).abs <= 0.2 }
+
+        return { 'box' => box, 'odd' => 'có group con bên trong' } if entity.definition.entities.any? { |e| e.respond_to?(:definition) }
+        return { 'box' => box, 'odd' => 'không có mặt' } if faces.empty?
+        return { 'box' => box, 'odd' => 'quá nhiều mặt' } if faces.size > BentWalls::FACES.max
+
+        wall = AISketchBridge.read_wall(entity, tr)
+        if wall
+          way = wall[:along].x.abs > 0.99999 ? 'x' : wall[:along].y.abs > 0.99999 ? 'y' : nil
+          return { 'box' => box, 'odd' => 'nghiêng so với trục X, Y' } unless way
+
+          return PlanSync.upright(box, way, wall[:state])
+        end
+        flat_solid(entity, tr, faces, box) || bent_solid(entity, tr, faces, box) || { 'box' => box, 'odd' => 'không phải khối hộp' }
+      end
+
+      def plain?(link)
+        link['openings'].to_a.empty? && %w[contour points holes stretches odd].none? { |k| link[k] }
+      end
+
+      # One level top, one level underside, everything else upright: a slab of any outline, a beam, a column.
+      def flat_solid(entity, tr, faces, box)
+        world = tr * entity.transformation
+        up = faces.map { |f| f.normal.transform(world).normalize.z }
+        return nil unless up.all? { |z| z.abs < 0.001 || z.abs > 0.999 }
+
+        level = faces.zip(up).select { |_, z| z.abs > 0.999 }.map(&:first)
+        return nil unless level.size == 2
+
+        top = level.max_by { |f| f.vertices[0].position.transform(world).z }
+        flat = ->(loop) { loop.vertices.map { |v| v.position.transform(world).to_a.first(2).map { |c| PlanSync.num(c.to_mm) } } }
+        ring = WallOpenings.send(:drop_straight, flat.call(top.outer_loop))
+        return nil if ring.size > 200
+
+        holes = (top.loops - [top.outer_loop]).map { |l| WallOpenings.send(:drop_straight, flat.call(l)) }
+        out = { 'box' => box.map { |v| PlanSync.num(v) }, 'openings' => [] }
+        out['points'] = ring unless PlanSync.rectangle?(ring)
+        out['holes'] = holes if holes.any?
+        # An L of walls is a flat solid too; as high as a storey it is walls.
+        box[5] - box[2] >= BentWalls::MIN_HEIGHT && (out['points'] || out['holes']) ? nil : out
+      end
+
+      def bent_solid(entity, tr, faces, box)
+        return nil unless BentWalls::FACES.cover?(faces.size) && box[5] - box[2] >= BentWalls::MIN_HEIGHT
+
+        rings = AISketchBridge.face_rings(faces, tr * entity.transformation)
+        found = BentWalls.stretches(rings)
+        doors = found.sum { |s| s[:state][:openings].select { |o| o[:kind] == 'door' }.sum { |o| (o[:to] - o[:from]) * s[:thickness] } }
+        area = ->(r) { r.zip(r.rotate).sum { |a, b| a[0] * b[1] - b[0] * a[1] }.abs / 2.0 }
+        under = rings.select { |f| f[:normal][2] < -0.999 && (f[:ring][0][2] - box[2]).abs < 1 }.sum { |f| area.call(f[:ring]) - f[:holes].sum(&area) }
+        list = PlanSync.bent(found, under + doors)
+        list && { 'box' => box.map { |v| PlanSync.num(v) }, 'openings' => [], 'stretches' => list }
+      rescue ArgumentError
+        nil
+      end
+
+      # Solids the user copied or drew in the groups the plan draws into, and copies of linked solids beside them.
+      def strays(model, links)
+        homes = homes(model, links) or return []
+        known = links.to_h { |l| [l['entity'].to_i, true] }
+        kinds = (@doc || stored(model, KEY) || {})['parts'].to_a.to_h { |p| [p['id'], p['type']] }
+        likes = {}.compare_by_identity
+        linked = links.filter_map { |l| (e = find_solid(model, l['entity'])) && [l, e] }
+        linked.each { |l, e| likes[e.definition] = kinds[l['ids'][0].sub(/\.\d+\z/, '')] || kinds[l['ids'][0]] }
+        around = linked.group_by { |_, e| e.parent }.map { |parent, list| [parent, homes[parent], list[0][0]['house']] }.select { |_, home, _| home }
+        # A wall drawn in a storey whose walls are all gone or not there yet still lies in a group of the plan.
+        around.select { |_, _, house| house }.map { |_, (chain, _), _| chain[1] }.compact.uniq.each do |level|
+          level.definition.entities.grep(Sketchup::Group).each do |g|
+            next if around.any? { |parent, _, _| parent == g.definition } || g.definition.instances.size > 1
+
+            home = routes(g.definition, {}.compare_by_identity, model).find { |chain, _| chain[1] == level }
+            around << [g.definition, home, HOUSE] if home
+          end
+        end
+        around.flat_map do |parent, (chain, tr), house|
+          type = chain.last && KIND_TAGS.key(chain.last.name)
+          parent.entities.select { |e| e.respond_to?(:definition) && !known[e.persistent_id] && !e.hidden? }.filter_map do |e|
+            sort = likes[e.definition] || (house && type)
+            next unless %w[wall column beam slab].include?(sort)
+
+            solid = solid_of(e, tr)
+            { 'entity' => e.persistent_id.to_s, 'name' => e.name.to_s, 'type' => sort, 'house' => house, 'solid' => solid } unless solid['odd']
+          end
+        end
+      end
+
+      # ---- 3D into the plan
+      # [doc, links, what was done], or nil when it cannot be told now.
+      def pulled(model, doc)
+        links = links_of(model)
+        now = look(model, links)
+        return nil unless now
+
+        doc, links, did = PlanSync.pull(doc, links, now, strays(model, links))
+        remember_prints(doc, links, now) if PlanSync.any?(did)
+        [doc, links, did]
+      end
+
+      # The drawing follows these solids, so the next build leaves them as they are. One of the plan that runs into a
+      # column now is cut there, as if it had been drawn so.
+      def remember_prints(doc, links, now)
+        fresh = links.select { |l| l.delete('fresh') }
+        made = begin
+          bodies(doc)[0].to_h { |b| [b[:id], b] }
+        rescue ArgumentError
+          {}
+        end
+        fresh.each do |l|
+          own = l['ids'].map { |id| id.sub(/\.\d+\z/, '') }
+          l['ids'] |= made.keys.select { |id| l['ids'].include?(id.sub(/\.\d+\z/, '')) && links.none? { |o| o != l && o['ids'].include?(id) } } unless l['house'] || own.empty?
+          l['prints'] = l['ids'].to_h do |id|
+            good = made[id] && (l['house'].nil? || PlanSync.same?(PlanSync.expected(made[id]), now[l['entity']] || l))
+            [id, good ? print_of(made[id]) : nil]
+          end
+        end
+      end
+
+      # The drawing with what was changed in 3D, for a caller outside of the panel. The next build in this call knows the links.
+      def caught_up(model, doc)
+        return doc unless doc
+
+        found, links, = pulled(model, doc)
+        return doc unless found
+
+        @links = links
+        @links_for = model
+        found
+      end
+
+      # Something in the model changed. SketchUp may tell it several times for one move.
+      def model_changed
+        return if @building
+
+        @dirty = true
+        return if @asking || !visible?
+
+        @asking = UI.start_timer(0.25, false) do
+          @asking = nil
+          js('stale', {}) if visible? && @dirty && @loaded
+        end
+      end
+
+      # Another file took the place of this one, often in the same Model object.
+      def file_changed
+        return unless visible? && @loaded
+
+        UI.start_timer(0, false) { guard { load_plan } if visible? && @epoch != AISketchBridge.model_epoch }
+      end
+
+      # ---- a model without a plan
+      # Everything in the model that may be a part: [found, what was left out].
+      def solids_in(model, links)
+        known = links.to_h { |l| [l['entity'].to_i, true] }
+        frame = plan_frame(model)
+        raise ArgumentError, 'Đóng group đang mở trong SketchUp rồi bấm lại.' unless frame && model.active_path.nil?
+
+        back = frame.inverse
+        found = []
+        left = Hash.new(0)
+        nodes = 0
+        stop = Time.now.to_f + SCAN_SECONDS
+        walk = lambda do |entities, tr, names, level, depth|
+          entities.each do |e|
+            next unless e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)
+
+            raise ArgumentError, 'Mô hình quá nhiều khối để đọc cả. Ẩn bớt nội thất, cây, xe rồi bấm lại.' if (nodes += 1) > MAX_NODES || Time.now.to_f > stop
+            next if e.hidden? || known[e.persistent_id] || e.get_attribute(SECTION_DICT, 'section_faces') || e.get_attribute(PlanCheck::DICT, 'copy_of') || e.get_attribute('AISketchBridge', 'lintel')
+
+            layer = e.layer.name
+            own = [layer, e.name.to_s, e.definition.group? ? '' : e.definition.name].reject(&:empty?)
+            next if own.any? { |t| PlanSync.never?(t) }
+
+            inside = e.definition.entities
+            whole = inside.any? { |k| k.respond_to?(:definition) }
+            floor = [e.name.to_s, layer].find { |t| PlanSync.storey?(t) } if whole
+            sorts = own.reject { |t| PlanSync.storey?(t) }.map { |t| PlanSync.named(t) }.compact
+            # A house named after its roof still has walls in it; a tag says what all of it is.
+            next if whole && PlanSync.named(layer) == false && !PlanSync.storey?(layer)
+
+            here = sorts.find { |t| t } || (sorts.empty? ? names : false)
+            if whole
+              # Changing one of several copies would change them all.
+              next left['nằm trong component dùng nhiều chỗ'] += 1 if e.definition.instances.size > 1 && depth < 8
+
+              walk.call(inside, tr * e.transformation, here, floor || level, depth + 1) if depth < 8
+            elsif here != false
+              solid = solid_of(e, tr)
+              found << { 'entity' => e.persistent_id.to_s, 'name' => e.name.to_s, 'type' => here, 'level' => level, 'solid' => solid }
+            end
+          end
+        end
+        walk.call(model.entities, back, nil, nil, 0)
+        [found, left]
+      end
+
+      # A plan made from the model, as a proposal the user takes or declines. asked: the user pressed the button.
+      def read_model(asked)
+        same_model?
+        doc = @doc || stored(@model, KEY)
+        doc = nil if doc && doc['parts'].to_a.empty?
+        links = links_of(@model)
+        found, left = solids_in(@model, links)
+        got = PlanSync.recognise(found, doc)
+        left = left.merge(got['left_out']) { |_, a, b| a + b }
+        if got['ops'].empty?
+          return unless asked
+
+          loose = @model.entities.grep(Sketchup::Face).size
+          text = doc ? 'Không còn tường, cột, dầm, sàn nào trong mô hình mà bảng chưa có.' : 'Chưa thấy tường, cột, dầm, sàn nào đọc được trong mô hình.'
+          text += " Có #{loose} mặt vẽ rời: gom mỗi bức tường thành một group rồi bấm lại." if loose > 10
+          text += " #{left_said(left)}" if left.any?
+          return js('told', { 'text' => text, 'bad' => doc.nil? })
+        end
+        ops, merged, did, out = fitted(doc, got['ops'])
+        count = ops['add'].group_by { |p| p['type'] }.transform_values(&:size)
+        named = { 'wall' => 'tường', 'column' => 'cột', 'beam' => 'dầm', 'slab' => 'sàn', 'door' => 'cửa đi', 'window' => 'cửa sổ' }
+        note = "Đọc được #{named.filter_map { |k, v| "#{count[k]} #{v}" if count[k] }.join(', ')}. Bấm Nhận thì bảng theo các khối này, khối trong SketchUp giữ nguyên, không vẽ chồng lên."
+        note += " #{left_said(left)}" if left.any?
+        note += " Chưa đưa vào được: #{out.first(8).join(', ')}#{out.size > 8 ? '...' : ''}." if out.any?
+        here = ops['add'].to_h { |p| [p['id'], true] }
+        @proposal = { 'status' => 'waiting', 'title' => 'Đọc từ mô hình 3D', 'note' => note, 'ops' => ops, 'doc' => merged, 'model' => @model.object_id,
+                      'links' => got['links'].select { |l| l['ids'].all? { |id| here[id] } } }.merge(did)
+        push_proposal
+      end
+
+      def left_said(left)
+        "Chưa đọc: #{left.map { |why, n| "#{n} khối #{why}" }.join(', ')}."
+      end
+
+      # One door on a column must not cost the user the whole house: what does not fit is left out and named.
+      def fitted(doc, ops)
+        out = []
+        base = doc || { 'version' => 1, 'storeys' => [], 'types' => {}, 'grids' => [], 'parts' => [] }
+        begin
+          merged, did = PlanEdit.merge(base, ops)
+          check(merged)
+        rescue ArgumentError => e
+          bad = ops['add'].map { |p| p['id'] }.select { |id| e.message.match?(/(?<![\w.-])#{Regexp.escape(id)}(?![\w-])/) }
+          # The door, not the wall it is in, when the message names both.
+          doors = bad.select { |id| ops['add'].any? { |p| p['id'] == id && p['in'] } }
+          bad = doors if doors.any?
+          raise if bad.empty?
+
+          out.concat(bad)
+          ops = ops.merge('add' => ops['add'].reject { |p| bad.include?(p['id']) || bad.include?(p['in']) })
+          raise if ops['add'].empty?
+          retry
+        end
+        [ops, merged, did, out]
+      end
+
+      # The solids of the model stand for the parts from now on. Nothing is drawn: they count as built as they are.
+      def take_links(doc, links)
+        here = doc['parts'].to_h { |p| [p['id'], true] }
+        links = links.select { |l| l['ids'].all? { |id| here[id] } }
+        made = bodies(doc)[0]
+        mine = links.flat_map { |l| l['ids'] }.to_h { |id| [id, true] }
+        bodies_of = made.select { |b| mine[b[:id]] || mine[b[:id].sub(/\.\d+\z/, '')] }
+        by_part = bodies_of.group_by { |b| mine[b[:id]] ? b[:id] : b[:id].sub(/\.\d+\z/, '') }
+        links = links.map { |l| l.merge('ids' => l['ids'] | l['ids'].flat_map { |id| by_part[id].to_a.map { |b| b[:id] } }) }
+        now = look(@model, links) or raise ArgumentError, 'Đóng group đang mở trong SketchUp rồi bấm lại.'
+        # Columns may cut a wall the panel sees as one; the heights the storey gives stay open.
+        PlanSync.sizes_back(doc, links, now, mine.keys)
+        made = bodies(doc)[0].select { |b| links.any? { |l| l['ids'].include?(b[:id]) } }
+        @building = true
+        @model.start_operation('Read 3D Into Plan', true)
+        begin
+          store(@model, KEY, doc)
+          store(@model, BUILT_KEY, (stored(@model, BUILT_KEY) || {}).merge(made.to_h { |b| [b[:id], print_of(b)] }))
+          @links = links_of(@model) + links
+          @links_for = @model
+          store(@model, LINK_KEY, { 'list' => @links })
+          @model.commit_operation
+        rescue StandardError
+          @model.abort_operation
+          raise
+        ensure
+          @building = false
+        end
+        @doc = nil
+        @seen = built_text
+        js('take', { 'doc' => doc, 'built' => true, 'said' => 'Bảng đã theo mô hình 3D. Sửa bên nào thì bên kia theo.' })
+      end
+    end
+  end
+end
