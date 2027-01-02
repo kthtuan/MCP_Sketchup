@@ -490,6 +490,19 @@ module AISketchBridgeGate
       by_id = ->(d) { d['parts'].sort_by { |x| x['id'] } }
       check.call('2D from 3D: deleted, then undone: the same wall again', lost == 1 && by_id.call(read) == by_id.call(before) && p2.build(model, read)[:drawn].zero?, [lost, read['parts']])
       long = own_house.entities.grep(Sketchup::Group).find { |g| g.layer.name == 'A-WALL' }
+      model.start_operation('Move', true)
+      long.transform!(Geom::Transformation.translation([0, 400.mm, 0]))
+      model.commit_operation
+      read = p2.caught_up(model, read)
+      Sketchup.undo
+      read = p2.caught_up(model, read)
+      steps = 0
+      counter = Class.new(Sketchup::ModelObserver) { define_method(:onTransactionCommit) { |_| steps += 1 } }.new
+      model.add_observer(counter)
+      idle = p2.build(model, read)
+      model.remove_observer(counter)
+      check.call('2D from 3D: moved, undone, built: no step that costs the Redo', idle[:drawn].zero? && steps.zero?, [idle, steps])
+      long = own_house.entities.grep(Sketchup::Group).find { |g| g.layer.name == 'A-WALL' }
       long.transform!(Geom::Transformation.translation([0, 1000.mm, 0]))
       read = p2.caught_up(model, read)
       id = got['links'].find { |l| l['entity'] == long.persistent_id.to_s }['ids'][0]

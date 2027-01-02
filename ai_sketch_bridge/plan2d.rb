@@ -312,7 +312,10 @@ module AISketchBridge
         return { drawn: 0, erased: 0, kept: changed.keys, notes: notes, open: [], unsaved: true }.merge(asked) if live && draw.empty? && hit.empty?
 
         # Nothing to draw and nothing to save: an empty step would only cost the user their Redo.
-        idle = draw.empty? && hit.empty? && stands.empty? && doc == stored(model, KEY) && links == (stored(model, LINK_KEY) || {})['list']
+        # A wall moved in 3D and moved back by Undo still carries its prints: those of the file say that it is settled.
+        was = stored(model, BUILT_KEY) || {}
+        idle = draw.empty? && hit.empty? && stands.all? { |id| was[id] == prints[id] } && doc == stored(model, KEY) &&
+               links.map { |l| l.reject { |k, _| k == 'prints' } } == (stored(model, LINK_KEY) || {})['list']
         return { drawn: 0, erased: 0, kept: changed.keys, notes: notes, open: [] } if idle
 
         specs = AISketchBridge.structure_specs(draw.map { |id| by_id[id] }, [HOUSE], {}, AISketchBridge.material_tags(model))
