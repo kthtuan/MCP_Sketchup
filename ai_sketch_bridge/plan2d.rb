@@ -1130,7 +1130,7 @@ module AISketchBridge
         options['ShowTransition'] = slide
       end
 
-      SUN = %w[DisplayShadows ShadowTime Light Dark UseSunForAllShading DisplayOnAllFaces DisplayOnGroundPlane DisplayFromEdges].freeze
+      SUN = %w[DisplayShadows ShadowTime Light Dark UseSunForAllShading DisplayOnAllFaces DisplayOnGroundPlane DisplayFromEdges].freeze unless const_defined?(:SUN, false)
 
       # New scenes leave SketchUp on the last of them: the scene, tags, section and camera of before come back.
       def view_now
