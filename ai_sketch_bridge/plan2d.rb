@@ -594,7 +594,7 @@ module AISketchBridge
         @dialog.add_action_callback('cut') { |_c, json| guard { cut(JSON.parse(json)) } }
         @dialog.add_action_callback('take_sections') { |_c, json| guard { take_sections(JSON.parse(json)) } }
         @dialog.add_action_callback('cut_set') { |_c, json| guard { cut_set(JSON.parse(json)) } }
-        @dialog.add_action_callback('set_list') { |_c| guard { js('openSet', { 'stair' => same_file? ? stair_box : nil }) } }
+        @dialog.add_action_callback('set_list') { |_c| guard { js('openSet', set_list) } }
         @dialog.add_action_callback('stop_set') { |_c| @set[:stop] = true if @set }
         @dialog.add_action_callback('cut_scene') { |_c, id| guard { cut_scene(id) } }
         @dialog.add_action_callback('drop_cut') { |_c, id| guard { drop_cut(id) } }
@@ -979,7 +979,9 @@ module AISketchBridge
 
         # A cut on show hides storeys: the view to come back to is the one before it.
         uncut if @before_cut
-        @set = { lines: list, size: list.size, made: [], renewed: [], notes: [], view: view_now }
+        view = view_now
+        like = list.filter_map { |l| l['like'] }.uniq.to_h { |n| [n, tags_of(n, view)] }
+        @set = { lines: list, size: list.size, made: [], renewed: [], notes: [], view: view, stairs: stairs, like: like }
         js('setRuns', 1)
         js('say', "Đang tạo 1/#{list.size}...")
         UI.start_timer(0.05, false) { visible? && guard { cut_next } }
@@ -992,8 +994,14 @@ module AISketchBridge
         line = set[:lines].shift
         label = line['title'] || (line['size'] ? line['name'] : "Mặt cắt #{line['name']}-#{line['name']}")
         begin
-          known = cut_page(line['id'], section_of(line['id']))
+          plane = section_of(line['id'])
+          known = cut_page(line['id'], plane)
+          # A scene made before keeps its tags unless the user chose others for it. One from the file is never touched.
+          dress = set[:view] && !line['title'] && !line['scene'] && (known.nil? || line['like'])
+          wear(set, line) if dress
+          plane.set_attribute(SECTION_DICT, 'hide_tags', tags_off(false).map(&:name)) if dress && plane
           text, bad = cut_line(line)
+          redress(set, line, known) if dress && known && !bad
           if bad
             set[:notes] << text
           elsif known || line['scene']
@@ -1030,23 +1038,110 @@ module AISketchBridge
         js('told', { 'text' => [text, *set[:notes]].reject(&:empty?).join(' '), 'bad' => set[:notes].any? })
       end
 
+      # What the list of the drawing set needs: where the stair is, the scenes to take tags from, and the one for sections
+      # when the view on screen leaves the solids of the stair out, as a scene with 2D symbols does.
+      def set_list
+        return {} unless same_file?
+
+        found = stairs
+        mine = @model.entities.grep(Sketchup::SectionPlane).select { |s| s.get_attribute(SECTION_DICT, 'panel_cut') }.map { |s| s.get_attribute(SECTION_DICT, 'scene') }
+        pages = @model.pages.reject { |p| mine.include?(p.name) || !p.use_hidden_layers? }
+        { 'stair' => stair_box(found), 'scenes' => pages.map(&:name), 'solid' => solid_scene(found, pages)&.name }
+      end
+
+      def solid_scene(found, pages)
+        stair = found.max_by { |f| f[:size] } or return nil
+        needs = Hash.new(0)
+        walk = lambda do |definition, tags, depth|
+          faces = definition.bounds.depth > 100.mm ? definition.entities.grep(Sketchup::Face) : []
+          faces.group_by(&:layer).each { |l, list| needs[(tags + [l]).uniq] += list.size }
+          next if depth > 3
+
+          definition.entities.each { |e| walk.call(e.definition, tags + [e.layer], depth + 1) if e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance) }
+        end
+        walk.call(stair[:entity].definition, stair[:tags], 0)
+        # Sections show every storey anyway.
+        needs = needs.map { |tags, n| [tags.reject { |l| PlanSync.storey?(l.name) }, n] }
+        count = ->(on) { needs.sum { |tags, n| tags.all?(&on) ? n : 0 } }
+        now = count.call(->(l) { shown_now?(l) })
+        best = pages.map { |p| [p, count.call(->(l) { shown_in?(p, l) })] }.max_by { |p, n| [n, p.name.match?(/3d/i) ? 1 : 0] }
+        best && best[1] > now * 2 ? best[0] : nil
+      end
+
+      def shown_now?(layer)
+        folder = layer.folder
+        folder = folder.folder while folder&.visible?
+        layer.visible? && folder.nil?
+      end
+
+      # A scene lists the tags it switches from their default, and the folders it hides.
+      def shown_in?(page, layer)
+        @page_tags = {} unless @page_tags && @page_tags[:of] == page
+        @page_tags[:of] ||= page
+        off = @page_tags[:layers] ||= (page.layers || []).to_h { |l| [l, true] }
+        folders = @page_tags[:folders] ||= page.layer_folders || []
+        folder = layer.folder
+        folder = folder.folder while folder && !folders.include?(folder)
+        folder.nil? && off.key?(layer) == ((layer.page_behavior & 1) == 1)
+      end
+
+      # Tags as a scene shows them. Read by going there, then back.
+      def tags_of(name, view)
+        page = @model.pages[name] or raise ArgumentError, "Không còn scene #{name}. Mở lại danh sách."
+        at_once { @model.pages.selected_page = page }
+        tags = tags_now
+        view_back(view)
+        tags
+      end
+
+      def tags_now
+        folders = []
+        @model.layers.each { |l| f = l.folder; (folders << f; f = f.folder) while f }
+        (@model.layers.to_a + folders.uniq).to_h { |l| [l, l.visible?] }
+      end
+
+      def put_tags(tags)
+        tags.each { |l, on| l.visible = on if l.valid? && !l.name.start_with?(SECTION_TAG_PREFIX) && l.visible? != on }
+      end
+
+      # The tags a new drawing starts from: those of the scene chosen for it, or those on screen before the set.
+      def wear(set, line)
+        @model.start_operation('Create Section', true, false, true)
+        put_tags(line['like'] ? set[:like][line['like']] : set[:view][:tags])
+        @model.commit_operation
+      end
+
+      def redress(set, line, page)
+        at_once { @model.pages.selected_page = page }
+        wear(set, line)
+        show_storeys(line)
+        page.update(PAGE_USE_LAYER_VISIBILITY)
+      end
+
+      def at_once
+        options = @model.options['PageOptions']
+        slide = options['ShowTransition']
+        options['ShowTransition'] = false
+        yield
+      ensure
+        options['ShowTransition'] = slide
+      end
+
       # New scenes leave SketchUp on the last of them: the scene, tags, section and camera of before come back.
       def view_now
-        { page: @model.pages.selected_page, tags: @model.layers.to_h { |l| [l, l.visible?] }, plane: @model.entities.active_section_plane, camera: copy_of(@model.active_view.camera) }
+        { page: @model.pages.selected_page, tags: tags_now, style: @model.styles.selected_style, plane: @model.entities.active_section_plane, camera: copy_of(@model.active_view.camera) }
       end
 
       def view_back(view)
-        options = @model.options['PageOptions']
-        slide = options['ShowTransition']
         @model.start_operation('Hide Section', true, false, true)
-        options['ShowTransition'] = false
-        @model.pages.selected_page = view[:page] if view[:page]&.valid?
-        view[:tags].each { |l, on| l.visible = on if l.valid? && l.visible? != on }
-        @model.entities.active_section_plane = view[:plane] if view[:plane].nil? || view[:plane].valid?
-        @model.active_view.camera = view[:camera]
+        at_once do
+          @model.pages.selected_page = view[:page] if view[:page]&.valid?
+          view[:tags].each { |l, on| l.visible = on if l.valid? && l.visible? != on }
+          @model.styles.selected_style = view[:style] if view[:style] && @model.styles.include?(view[:style]) && @model.styles.selected_style != view[:style]
+          @model.entities.active_section_plane = view[:plane] if view[:plane].nil? || view[:plane].valid?
+          @model.active_view.camera = view[:camera]
+        end
         @model.commit_operation
-      ensure
-        options['ShowTransition'] = slide
       end
 
       # [what to say, true when nothing was cut]
@@ -1095,7 +1190,7 @@ module AISketchBridge
       # again with "Hiện lại cả nhà".
       def show_storeys(line)
         storeys = @model.layers.select { |l| PlanSync.storey?(l.name) }
-        wanted = line['size'] ? storeys_at(section_of(line['id'])) : storeys
+        wanted = line['size'] ? storeys_at(section_of(line['id']), line['cut']) : storeys
         wanted = storeys if wanted.empty?
         turn = storeys.reject { |l| l.visible? == wanted.include?(l) }
         return if turn.empty?
@@ -1106,8 +1201,9 @@ module AISketchBridge
         @model.commit_operation
       end
 
-      # Tags of storeys with something on both sides of a level plane.
-      def storeys_at(plane)
+      # Tags of storeys with something on both sides of a level plane. Where no stair goes on up, the storey whose stair
+      # arrives here as well: that stair belongs to the plan.
+      def storeys_at(plane, cut)
         level = AISketchBridge.plane_of(plane)[0].z
         found = []
         walk = lambda do |entities, tr, depth|
@@ -1124,29 +1220,46 @@ module AISketchBridge
           end
         end
         walk.call(@model.entities, IDENTITY, 0)
+        steps = (@set && @set[:stairs]) || stairs
+        unless steps.any? { |f| f[:low] < level && f[:high] > level }
+          floor = level - cut.mm
+          steps.each { |f| found << f[:storey] if f[:storey] && f[:low] < floor - 1000.mm && f[:high].between?(floor - 400.mm, floor + 1500.mm) }
+        end
         found.uniq
       end
 
-      # The stair of the house in the axes of the panel, [x0, y0, x1, y1] in mm, so that a section can go through it.
-      def stair_box
-        frame = plan_frame(@model) or return nil
-        boxes = []
+      # Stairs of the model: corners and heights in the world, tags from the top down to the stair, the storey it is on.
+      def stairs
+        found = []
         nodes = 0
-        walk = lambda do |entities, tr, depth|
+        walk = lambda do |entities, tr, tags|
           entities.each do |e|
             next unless e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance)
             return if (nodes += 1) > 20_000
 
             world = tr * e.transformation
+            chain = tags + [e.layer]
             if [e.layer.name, e.name.to_s, e.definition.name].any? { |t| PlanSync.stair?(t) }
               pts = (0..7).map { |i| e.definition.bounds.corner(i).transform(world) }
-              boxes << [pts.map(&:x).min, pts.map(&:y).min, pts.map(&:x).max, pts.map(&:y).max].map { |v| v.to_mm.round }
-            elsif depth < 4
-              walk.call(e.definition.entities, world, depth + 1)
+              x, y, z = %i[x y z].map { |k| pts.map(&k).minmax }
+              found << { entity: e, pts: pts, low: z[0], high: z[1], tags: chain, storey: chain.reverse.find { |l| PlanSync.storey?(l.name) }, size: (x[1] - x[0]) * (y[1] - y[0]) }
+            elsif tags.size < 4
+              walk.call(e.definition.entities, world, chain)
             end
           end
         end
-        walk.call(@model.entities, frame.inverse, 0)
+        walk.call(@model.entities, IDENTITY, [])
+        found
+      end
+
+      # The stair of the house in the axes of the panel, [x0, y0, x1, y1] in mm, so that a section can go through it.
+      def stair_box(found)
+        frame = plan_frame(@model) or return nil
+        back = frame.inverse
+        boxes = found.map do |f|
+          pts = f[:pts].map { |q| q.transform(back) }
+          [pts.map(&:x).min, pts.map(&:y).min, pts.map(&:x).max, pts.map(&:y).max].map { |v| v.to_mm.round }
+        end
         boxes.select { |x0, y0, x1, y1| [x1 - x0, y1 - y0].min >= 700 && [x1 - x0, y1 - y0].max <= 12_000 }.max_by { |x0, y0, x1, y1| (x1 - x0) * (y1 - y0) }
       end
 

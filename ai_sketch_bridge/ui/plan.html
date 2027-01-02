@@ -911,10 +911,10 @@ function setRows(stair) {
   if (!doc.cuts.length) middleCuts(stair).forEach(function (q, n) { rows.push({ it: q, fresh: true, on: true, text: 'Mặt cắt ' + q.name + '-' + q.name, note: n ? 'ngang nhà, đường mới' : stair ? 'dọc nhà, qua thang, đường mới' : 'dọc nhà, đường mới' }); });
   return rows;
 }
-function openSet(d) { setSide(d.stair); }
-function setSide(stair) {
+function openSet(d) { setSide(d.stair, d.scenes || [], d.solid); }
+function setSide(stair, pages, solid) {
   listing = floor;
-  var s = id('side'), rows = setRows(stair), scale = ''; s.innerHTML = '';
+  var s = id('side'), rows = setRows(stair), scale = '', like = {}; s.innerHTML = '';
   s.appendChild(el('h2', { text: 'Tạo cả bộ mặt bằng, mặt cắt' }));
   rows.forEach(function (r) {
     var box = el('input', { type: 'checkbox', onchange: function () { r.on = box.checked; } }); box.checked = r.on;
@@ -923,9 +923,21 @@ function setSide(stair) {
   if (!rows.length) s.appendChild(el('p', { 'class': 'muted', text: 'Chưa có tầng nào có cấu kiện.' }));
   var all = el('input', { type: 'number', placeholder: 'giữ nguyên', 'aria-label': 'Tỷ lệ in cả bộ', onchange: function () { scale = all.value; } });
   s.appendChild(el('label', { 'class': 'row' }, [el('span', { text: 'Tỷ lệ in cả bộ 1/' }), all]));
-  s.appendChild(el('p', { 'class': 'muted', text: 'Scene ghi lại tag đang bật. Nếu file có scene 2D riêng (cửa mở, ký hiệu) thì chọn scene đó trong SketchUp trước.' }));
+  // Plans want the 2D symbols of doors and stairs, sections their solids: tags may come from two scenes.
+  [['plan', 'Tag mặt bằng', ''], ['cut', 'Tag mặt cắt', solid || '']].forEach(function (k) {
+    var mine = rows.filter(function (r) { return !r.it.own && (k[0] === 'cut') === !!r.it.look; }), made = mine.some(function (r) { return !r.fresh; });
+    if (!mine.length || !(pages || []).length) return;
+    // Scenes made before keep their tags until another choice is made here.
+    like[k[0]] = { name: k[2], all: false };
+    var sel = el('select', { 'aria-label': k[1], onchange: function () { like[k[0]] = { name: sel.value, all: true }; } });
+    sel.appendChild(el('option', { value: '', text: made ? 'giữ của scene đã có' : 'như đang hiện' }));
+    pages.forEach(function (n) { sel.appendChild(el('option', { value: n, text: 'như scene ' + n })); });
+    if (made && !mine.some(function (r) { return r.fresh; })) like[k[0]].name = ''; else sel.value = k[2];
+    s.appendChild(el('label', { 'class': 'row' }, [el('span', { text: k[1] }), sel]));
+  });
+  s.appendChild(el('p', { 'class': 'muted', text: 'Nét và màu theo màn hình đang hiện. Nếu file có scene 2D riêng (cửa mở, ký hiệu) thì chọn scene đó ở Tag mặt bằng.' + (like.cut && like.cut.name ? ' Màn hình đang tắt khối 3D của thang nên mặt cắt lấy tag của scene ' + solid + '.' : '') }));
   s.appendChild(el('p', { 'class': 'muted', text: 'Tạo scene xong thì đừng Ctrl+Z lùi qua lúc cắt: SketchUp 2025 có thể không lưu được file. Nên lưu file trước.' }));
-  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Tạo', onclick: function () { makeSet(rows, scale); } }), el('button', { text: 'Thôi', onclick: function () { listing = null; say(''); side(); } })]));
+  s.appendChild(el('div', { 'class': 'buttons' }, [el('button', { 'class': 'main', text: 'Tạo', onclick: function () { makeSet(rows, scale, like); } }), el('button', { text: 'Thôi', onclick: function () { listing = null; say(''); side(); } })]));
 }
 // The storey on which the list stands open.
 var listing = null;
@@ -939,7 +951,7 @@ function setRuns(on) {
   var stop = el('button', { text: 'Dừng lại', onclick: function () { stop.disabled = true; sketchup.stop_set(); } });
   s.appendChild(el('div', { 'class': 'buttons' }, [stop]));
 }
-function makeSet(rows, scale) {
+function makeSet(rows, scale, like) {
   var take = rows.filter(function (r) { return r.on; }); if (!take.length) return say('Chưa chọn mặt bằng, mặt cắt nào.', true);
   if (scale !== '' && !(Number(scale) >= 1 && Number(scale) <= 2000)) return say('Tỷ lệ từ 1 đến 2000.', true);
   // The drawing may have come back from SketchUp since the list was opened: what it held then is looked up again.
@@ -949,8 +961,9 @@ function makeSet(rows, scale) {
   // Section lines are no solids: kept, but nothing is built for them.
   draw(); sketchup.save(JSON.stringify(doc));
   sketchup.cut_set(JSON.stringify(take.map(function (r) {
-    var q = r.it; if (q.look) return q;
-    return Object.assign({ base: doc.storeys.find(function (f) { return f.storey === q.storey; }).base_mm }, q.was && q.was === placed(q) ? { keep_view: true } : {}, q);
+    var q = r.it, tags = like && like[q.look ? 'cut' : 'plan'], from = tags && tags.name && !q.own && (r.fresh || tags.all) ? { like: tags.name } : {};
+    if (q.look) return Object.assign({}, q, from);
+    return Object.assign(from, { base: doc.storeys.find(function (f) { return f.storey === q.storey; }).base_mm }, q.was && q.was === placed(q) ? { keep_view: true } : {}, q);
   })));
 }
 // Section planes that were already in the file, now lines and frames here.
