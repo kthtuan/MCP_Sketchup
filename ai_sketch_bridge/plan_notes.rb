@@ -547,6 +547,7 @@ module AISketchBridge
 
     shift = rows.first['origin'] || [0, 0]
     framed = []
+    tagged = {}
     model.start_operation('Annotate Plans', true)
     begin
       target = house ? resolve_parent_path_entities(model, [house]) : model.entities
@@ -556,6 +557,7 @@ module AISketchBridge
         # Just under the cut, over everything the plan shows.
         m[:group] = draw_notes(model, target, m, [shift[0], shift[1], floors[m[:storey]] + cut - 0.25], ink)
       end
+      tagged = paint_hatch_tags(model, made.map { |m| m[:group] })
       model.pages.each { |page| show_own_notes(model, page) }
       framed = made.select { |m| widen_plan(model, house, m[:storey], shift) }.map { |m| m[:storey] }
       model.commit_operation
@@ -565,7 +567,7 @@ module AISketchBridge
     end
     waiting = made.map { |m| m[:storey] } - framed
     { 'created' => made.map { |m| m[:group].persistent_id.to_s }, 'plans' => made.map { |m| { 'storey' => m[:storey], 'rooms' => m[:drawn][:rooms], 'numbers' => m[:drawn][:texts].count { |t| t[:tag] == 'ANNO-DIMS' }, 'grid_lines' => m[:spec]['grids'].size, 'door_swings' => m[:drawn][:arcs].size, 'levels' => m[:drawn][:levels] } },
-      'to_look_at' => made.flat_map { |m| m[:drawn][:notes].map { |n| "#{m[:storey]}: #{n}" } }, 'scenes_framed_again' => framed, 'section_marks' => seen[:cuts].map { |c| c[:name] },
+      'to_look_at' => made.flat_map { |m| m[:drawn][:notes].map { |n| "#{m[:storey]}: #{n}" } }, 'scenes_framed_again' => framed, 'section_marks' => seen[:cuts].map { |c| c[:name] }, 'hatch_tags_warning' => tagged['hatch_tags_warning'],
       'next_step' => "#{waiting.any? ? "Call create_scene_set to make the plans of #{waiting.join(', ')}: only a scene named MB <storey> shows the notes. " : ''}Show the user a picture of each plan. The notes are in the right size at 1:#{scale.round}. After the house changed, call this again with the storeys only: all that was given is remembered. Section marks come from the MC sections in the model: call this again after making one.#{framed.any? ? ' One Undo removes the notes, but SketchUp keeps the wider view of the plan scenes.' : ''}" }
   end
 

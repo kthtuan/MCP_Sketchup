@@ -27,7 +27,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials surface_patterns scene curves geometry extrusions wall_openings bent_walls structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tag_names tags clashes views hatch sections scene_set build_steps company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials surface_patterns scene curves geometry extrusions wall_openings bent_walls structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tag_names tags clashes views hatch hatch_tags sections scene_set build_steps company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -296,6 +296,47 @@ module AISketchBridgeGate
       placed.erase!
       kept = b.create_scene_set(model, t.merge('house' => 'Gate_Frame', 'elevations' => ['front'], 'views' => ['front_right'], 'sections' => [{ 'name' => 'A', 'line_mm' => [[2000, -500], [2000, 4500]] }]))
       check.call('notes: scenes keep working with them', kept['scenes'].empty? && model.pages.reject { |x| x.layers.to_a.include?(tag) }.map(&:name) == [own.name], kept)
+
+      # The hatches and letters also hang on tags, so that they stay in Hidden Line with Color by Tag.
+      holders = b.hatch_holders(model)
+      told = ->(l) { l.get_attribute(b::SECTION_DICT, 'hatch_material') }
+      astray = 0
+      used = Hash.new(0)
+      holders.each { |x| b.each_face_in(x.entities) { |f| f.material && told.(f.layer) == f.material.name ? used[f.layer.name] += 1 : astray += 1 } }
+      check.call('hatch tags: every cut face and letter is on the tag of its hatch', used.size > 3 && astray.zero? && used.key?('HATCH_ANNO_INK') && kept['hatch_tags_warning'].nil?, [used, astray])
+      b.update_section(model, t.merge('name' => 'Gate Hand', 'scale' => 40))
+      b.update_section(model, t.merge('name' => 'Gate Hand', 'hatch_overrides' => { 'A-WALL' => { 'pattern' => 'ansi37', 'scale_mm' => 200 } }))
+      marks = model.layers.map(&told).compact
+      check.call('hatch tags: one tag for each hatch after changes, none left under a passing name', marks.uniq.size == marks.size && model.layers.none? { |l| l.name.start_with?('HATCH_new ') }, marks)
+      colours = model.pages.to_h { |x| [x.name, x.style.name] }
+      paper = model.pages.reject { |x| x.camera.perspective? }.map(&:name)
+      model.pages.selected_page = own
+      b.switch_technical_look(model)
+      looks = model.pages.to_h { |x| [x.name, x.style.name] }
+      o = model.rendering_options
+      check.call('2D technical look: this scene only, in Hidden Line with the colours of the tags', looks.reject { |k, v| colours[k] == v }.keys == [own.name] && o['RenderMode'] == 1 && o['DisplayColorByLayer'] && own.rendering_options['RenderMode'] == 1, [looks[own.name], o['RenderMode'], o['DisplayColorByLayer']])
+      dark = lambda do
+        shot = File.join(Dir.tmpdir, 'gate_look.png')
+        model.active_view.write_image(filename: shot, width: 1000, height: 700, antialias: false)
+        rep = Sketchup::ImageRep.new(shot)
+        rep.colors.count { |c| c.red + c.green + c.blue < 380 }
+      end
+      transition = model.options['PageOptions']['ShowTransition']
+      model.options['PageOptions']['ShowTransition'] = false
+      model.pages.selected_page = own
+      with = dark.call
+      hatches = model.layers.select { |l| told.(l) }
+      hatches.each { |l| l.visible = false }
+      without = dark.call
+      hatches.each { |l| l.visible = true }
+      check.call('2D technical look: hatches and letters are drawn in it', with > without * 1.2, [with, without])
+      b.switch_technical_look(model)
+      check.call('2D technical look: back to the style before', model.pages.to_h { |x| [x.name, x.style.name] } == colours && o['RenderMode'] == 2, o['RenderMode'])
+      b.switch_technical_look(model, all: true)
+      check.call('2D technical look: all scenes without perspective, and no other', model.pages.select { |x| b.technical_style?(x.style) }.map(&:name) == paper)
+      b.switch_technical_look(model, all: true)
+      check.call('2D technical look: all of them back', model.pages.to_h { |x| [x.name, x.style.name] } == colours, colours)
+      model.options['PageOptions']['ShowTransition'] = transition
 
       # 9. The 2D plan: build, change one door, then a part moved by hand in 3D is asked about before anything is drawn.
       p2 = AISketchBridge::Plan2d
