@@ -469,7 +469,9 @@ module AISketchBridge
     # never leaves SketchUp.
     stamp = Zlib.crc32([model.object_id, model_epoch, model.path.to_s].join(':'))
     # The panels work with the bridge off as well: there is no session then, and nobody outside who could use the token.
-    "#{File.basename(@session.to_s)}:#{stamp}"
+    return stamp.to_s unless @session
+
+    "#{File.basename(@session)}:#{stamp}"
   end
 
   def self.ensure_root_editing_context(model)
