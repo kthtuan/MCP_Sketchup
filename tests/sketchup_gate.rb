@@ -336,6 +336,18 @@ module AISketchBridgeGate
       check.call('2D technical look: all scenes without perspective, and no other', model.pages.select { |x| b.technical_style?(x.style) }.map(&:name) == paper)
       b.switch_technical_look(model, all: true)
       check.call('2D technical look: all of them back', model.pages.to_h { |x| [x.name, x.style.name] } == colours, colours)
+      # Undo takes the tags away: the scenes must not stay black and white without them.
+      b.switch_technical_look(model, all: true)
+      model.set_attribute(b::SECTION_DICT, b::HatchTags::TURN, 'before')
+      b.look_undone(model)
+      check.call('2D technical look: undone together with its tags', model.pages.to_h { |x| [x.name, x.style.name] } == colours && b.instance_variable_get(:@look_turns).empty?, model.pages.map { |x| x.style.name })
+      cut = model.entities.grep(Sketchup::SectionPlane).find { |x| x.get_attribute(b::SECTION_DICT, 'scene') && paper.include?(x.get_attribute(b::SECTION_DICT, 'scene')) }
+      model.pages.selected_page = model.pages[cut.get_attribute(b::SECTION_DICT, 'scene')]
+      b.switch_technical_look(model, all: true)
+      b.update_section(model, t.merge('name' => cut.name))
+      check.call('2D technical look: stays when its section is drawn again', model.pages.select { |x| b.technical_style?(x.style) }.map(&:name) == paper, model.pages.map { |x| [x.name, x.style.name] })
+      b.switch_technical_look(model, all: true)
+      check.call('2D technical look: and goes back after that', model.pages.to_h { |x| [x.name, x.style.name] } == colours, colours)
       model.options['PageOptions']['ShowTransition'] = transition
 
       # 9. The 2D plan: build, change one door, then a part moved by hand in 3D is asked about before anything is drawn.

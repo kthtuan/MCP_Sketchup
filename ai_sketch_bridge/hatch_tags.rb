@@ -7,7 +7,7 @@ module AISketchBridge
   # Ruby can give a tag a colour but no picture. SketchUp's own C library can: it writes a small file whose tags have
   # one, and loading that file brings the tags into the model.
   module HatchTags
-    %i[PREFIX KEY SIGN WHITE INK FILL DOT_MM FOLDER STYLE BEFORE RENDER_OPTIONS].each { |c| remove_const(c) if const_defined?(c, false) }
+    %i[PREFIX KEY SIGN WHITE INK FILL DOT_MM FOLDER STYLE BEFORE TURN RENDER_OPTIONS].each { |c| remove_const(c) if const_defined?(c, false) }
     PREFIX = 'HATCH_'.freeze
     KEY = 'hatch_material'.freeze # on a tag: the material it stands for
     SIGN = 'hatch_signature'.freeze
@@ -18,6 +18,7 @@ module AISketchBridge
     FOLDER = 'Section faces'.freeze
     STYLE = 'Technical'.freeze
     BEFORE = 'style_in_colour'.freeze
+    TURN = 'technical_look_turn'.freeze # on the model: which press of the button it stands after
     RENDER_OPTIONS = 2 # PAGE_USE_RENDERING_OPTIONS
 
     class << self
@@ -185,11 +186,13 @@ module AISketchBridge
     on = all ? !flat.all? { |p| technical_style?(p.style) } : !technical_style?(shown)
     painted = {}
     if on
+      turn = { id: "#{Process.pid}-#{Time.now.to_f}", shown: shown&.name, pages: pages.to_h { |p| [p.name, p.style&.name] } }
       holders = hatch_holders(model)
       model.start_operation('2D Technical Look', true)
       begin
         painted = paint_hatch_tags(model, holders)
         pages.each { |p| p.set_attribute(SECTION_DICT, HatchTags::BEFORE, p.style.name) if p.style && !technical_style?(p.style) }
+        model.set_attribute(SECTION_DICT, HatchTags::TURN, turn[:id])
         model.set_attribute(SECTION_DICT, HatchTags::BEFORE, shown.name) if shown && !technical_style?(shown)
         model.commit_operation
       rescue StandardError
@@ -200,6 +203,7 @@ module AISketchBridge
       return { 'scenes' => 0, 'note' => look['style_warning'] } unless look['style']
 
       pages.each { |p| p.update(HatchTags::RENDER_OPTIONS) }
+      watch_look(model, turn)
     else
       coloured = lambda do |holder|
         styles[holder.get_attribute(SECTION_DICT, HatchTags::BEFORE).to_s] || styles.find { |s| s.name.start_with?("#{CUT_STYLE} 2D") } || styles.find { |s| !technical_style?(s) }
@@ -217,6 +221,46 @@ module AISketchBridge
       styles.selected_style = now if now && styles.selected_style != now
     end
     { 'technical' => on, 'scenes' => pages.size, 'note' => painted['hatch_tags_warning'] }
+  end
+
+  # Undo takes the hatch tags away but not the styles of scenes, so the scenes would stay black and white without hatches.
+  class LookWatcher < (defined?(Sketchup::ModelObserver) ? Sketchup::ModelObserver : Object)
+    def onTransactionUndo(model)
+      UI.start_timer(0, false) { AISketchBridge.look_undone(model) }
+    end
+  end
+
+  def self.watch_look(model, turn)
+    unless @look_watch && @look_watch[0] == model
+      @look_watch[0].remove_observer(@look_watch[1]) if @look_watch && @look_watch[0].valid?
+      @look_watch = [model, LookWatcher.new]
+      @look_turns = []
+      model.add_observer(@look_watch[1])
+    end
+    @look_turns << turn
+  end
+
+  # Gives the scenes of every press that was undone their styles from before it.
+  def self.look_undone(model)
+    return unless model.valid? && @look_watch && @look_watch[0] == model && @look_turns.any?
+
+    at = @look_turns.index { |t| t[:id] == model.get_attribute(SECTION_DICT, HatchTags::TURN) } || -1
+    undone = @look_turns.slice!((at + 1)..-1)
+    return if undone.empty?
+
+    styles = model.styles
+    page = model.pages.selected_page
+    undone.reverse_each do |turn|
+      turn[:pages].group_by(&:last).each do |name, list|
+        scenes = list.filter_map { |n, _| model.pages[n] }.select { |p| technical_style?(p.style) }
+        next if scenes.empty? || styles[name.to_s].nil?
+
+        styles.selected_style = styles[name]
+        scenes.each { |p| p.update(HatchTags::RENDER_OPTIONS) }
+      end
+    end
+    now = page&.style || styles[undone.first[:shown].to_s]
+    styles.selected_style = now if now && styles.selected_style != now
   end
 
   def self.switch_technical_look_from_menu(all: false)

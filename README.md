@@ -110,7 +110,7 @@ Section Fill gốc của SketchUp chỉ tô một màu. Plugin dựng mặt cắ
 
 Hatch và chữ ghi chú được gắn cả vào tag `HATCH_…`, nên vẫn hiện khi style là Hidden Line có bật Color by Tag. Nút **2D Technical Look** chuyển scene sang style này. Việc tạo tag có hình chỉ chạy trên Windows; trên macOS hatch chỉ hiện ở style có màu. Mặt cắt của bản cũ được gắn tag ở lần bấm nút đầu tiên.
 
-Trong LayOut, đặt khung nhìn ở chế độ **Hybrid** hoặc **Raster**; chế độ Vector làm mất hatch. Trích đoạn, nét cắt theo tỷ lệ in, nhiều scene từ một lần cắt và bảng KEY: xem [Mặt cắt và hatch](https://github.com/kthtuan/MCP_Sketchup/wiki/Mat-cat-va-hatch).
+Trong LayOut, đặt khung nhìn ở chế độ **Hybrid** hoặc **Raster**; chế độ Vector làm mất hatch. Xuất thẳng PDF 2D từ SketchUp cũng chỉ còn nét, nên hãy in hồ sơ qua LayOut. Trích đoạn, nét cắt theo tỷ lệ in, nhiều scene từ một lần cắt và bảng KEY: xem [Mặt cắt và hatch](https://github.com/kthtuan/MCP_Sketchup/wiki/Mat-cat-va-hatch).
 
 ## Công cụ MCP
 

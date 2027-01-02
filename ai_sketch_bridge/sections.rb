@@ -804,11 +804,21 @@ module AISketchBridge
     !keys.include?('SectionCutWidth') || (outlined ? o['SectionCutWidth'].to_i <= 1 : o['SectionCutWidth'].to_i >= 3)
   end
 
+  # Hidden Line with Color by Tag on screen, where the hatch tags can be made.
+  def self.tag_look?(model)
+    o = model.rendering_options
+    HatchTags.available? && o['RenderMode'] == 1 && o['DisplayColorByLayer'] == true
+  end
+
   # Puts the hatch on a style of its own that otherwise looks like the current one: changing the
   # current style would change every scene that uses it. Ruby cannot copy a style, so one of
   # SketchUp's own style files is loaded, renamed and given the current settings.
   # own: a style of this name beside the usual one, made with the values of extra on top of the look on screen.
   def self.use_cut_style(model, outlined, own = nil, extra = {}, technical: false)
+    if own.nil? && tag_look?(model)
+      # Black and white already, here or in a style of the user's: the hatches show there by their tags, and it stays that way.
+      return cut_look_ready?(model, outlined, true) ? { 'style' => nil } : use_technical_style(model, outlined)
+    end
     return { 'style' => nil } if own.nil? && cut_look_ready?(model, outlined)
 
     styles = model.styles
