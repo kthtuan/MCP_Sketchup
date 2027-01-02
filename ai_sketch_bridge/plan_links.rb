@@ -20,7 +20,9 @@ module AISketchBridge
           return rows.map { |id, e| PlanSync.link([id], e['entity'], HOUSE, PlanSync.expected(body_of(built[id]))) }
         end
         # An older version of the plugin may have built in between.
-        list.each { |l| (e = l['house'] && rows[l['ids'][0]]) && l['entity'] != e['entity'] && !find_solid(model, l['entity']) && l['entity'] = e['entity'] }
+        other = list.select { |l| (e = l['house'] && rows[l['ids'][0]]) && l['entity'] != e['entity'] }
+        gathered(model, other) { other.each { |l| l['entity'] = rows[l['ids'][0]]['entity'] unless find_solid(model, l['entity']) } }
+        list
       end
 
       def body_of(text)
@@ -28,8 +30,39 @@ module AISketchBridge
       end
 
       def find_solid(model, id)
-        found = model.find_entity_by_persistent_id(id.to_i)
+        id = id.to_i
+        found = @at_hand&.fetch(id, false)
+        return nil if found.nil? && @at_hand
+        # A group that got a definition of its own in between has new entities.
+        found = model.find_entity_by_persistent_id(id) unless found && found.valid?
         found if found&.valid? && found.respond_to?(:definition)
+      end
+
+      # SketchUp goes through the whole model for each call, however many ids it is asked for: 290 solids one by one take
+      # 0.9 s, at once 5 ms. So the solids of these links are looked up together for as long as the block runs.
+      def gathered(model, links)
+        outer = @at_hand
+        ids = links.map { |l| l['entity'].to_i }.uniq
+        ids -= outer.keys if outer
+        found = ids.empty? ? [] : Array(model.find_entity_by_persistent_id(ids))
+        @at_hand = (outer || {}).merge(ids.zip(found).to_h)
+        yield
+      ensure
+        @at_hand = outer
+      end
+
+      # A box around a box that is turned is too large, so a solid that is not square to the axes is measured by its corners.
+      def box_of(entity, tr)
+        world = tr * entity.transformation
+        square = [tr, world].all? { |t| [t.xaxis, t.yaxis].all? { |v| v.to_a.count { |c| c.abs < 1e-6 } == 2 } }
+        inside = entity.definition.entities
+        return AISketchBridge.world_bounds_mm(entity, tr).values_at('min', 'max').flatten if square || inside.any? { |e| e.respond_to?(:definition) }
+
+        box = Geom::BoundingBox.new
+        inside.grep(Sketchup::Face).flat_map(&:vertices).uniq.each { |v| box.add(v.position.transform(world)) }
+        return AISketchBridge.world_bounds_mm(entity, tr).values_at('min', 'max').flatten if box.empty?
+
+        [box.min, box.max].flat_map { |p| AISketchBridge.round_pt_mm(p) }
       end
 
       # ---- frames
@@ -62,19 +95,19 @@ module AISketchBridge
       def look(model, links)
         return {} if links.empty?
 
-        homes = homes(model, links)
-        return nil unless homes
-
-        links.to_h do |l|
-          entity = find_solid(model, l['entity'])
-          tr = entity && homes[entity.parent]&.last
-          [l['entity'], tr && solid_of(entity, tr, l)]
+        gathered(model, links) do
+          homes = homes(model, links)
+          homes && links.to_h do |l|
+            entity = find_solid(model, l['entity'])
+            tr = entity && homes[entity.parent]&.last
+            [l['entity'], tr && solid_of(entity, tr, l)]
+          end
         end
       end
 
       # was: the link, to leave out reading what is plainly as it was.
       def solid_of(entity, tr, was = nil)
-        box = AISketchBridge.world_bounds_mm(entity, tr).values_at('min', 'max').flatten
+        box = box_of(entity, tr)
         faces = entity.definition.entities.grep(Sketchup::Face)
         return was.slice(*PlanSync::SHAPE) if was && faces.size == 6 && plain?(was) && was['box'].zip(box).all? { |a, b| (a - b).abs <= 0.2 }
 
@@ -166,10 +199,10 @@ module AISketchBridge
       # [doc, links, what was done], or nil when it cannot be told now.
       def pulled(model, doc)
         links = links_of(model)
-        now = look(model, links)
+        now, more = gathered(model, links) { [look(model, links), strays(model, links)] }
         return nil unless now
 
-        doc, links, did = PlanSync.pull(doc, links, now, strays(model, links))
+        doc, links, did = PlanSync.pull(doc, links, now, more)
         remember_prints(doc, links, now) if PlanSync.any?(did)
         [doc, links, did]
       end
@@ -290,15 +323,24 @@ module AISketchBridge
           return js('told', { 'text' => text, 'bad' => doc.nil? })
         end
         ops, merged, did, out = fitted(doc, got['ops'])
+        # As the user finds it in the model, when it has a name there.
+        names = found.to_h { |f| [f['entity'], f['name']] }
+        from = got['links'].flat_map { |l| l['ids'].map { |id| [id, names[l['entity']].to_s] } }.to_h
+        out = out.map { |id| (n = from[id] || from[ops_wall(got['ops'], id)]).to_s.empty? ? id : n }.uniq
         count = ops['add'].group_by { |p| p['type'] }.transform_values(&:size)
         named = { 'wall' => 'tường', 'column' => 'cột', 'beam' => 'dầm', 'slab' => 'sàn', 'door' => 'cửa đi', 'window' => 'cửa sổ' }
         note = "Đọc được #{named.filter_map { |k, v| "#{count[k]} #{v}" if count[k] }.join(', ')}. Bấm Nhận thì bảng theo các khối này, khối trong SketchUp giữ nguyên, không vẽ chồng lên."
         note += " #{left_said(left)}" if left.any?
-        note += " Chưa đưa vào được: #{out.first(8).join(', ')}#{out.size > 8 ? '...' : ''}." if out.any?
+        note += " Bảng chưa vẽ được #{out.first(8).join(', ')}#{out.size > 8 ? '...' : ''} (thường do lỗ cửa sát đầu tường), các khối này giữ nguyên trong 3D." if out.any?
         here = ops['add'].to_h { |p| [p['id'], true] }
-        @proposal = { 'status' => 'waiting', 'title' => 'Đọc từ mô hình 3D', 'note' => note, 'ops' => ops, 'doc' => merged, 'model' => @model.object_id,
+        @proposal = { 'status' => 'waiting', 'title' => 'Đọc từ mô hình 3D', 'note' => note, 'ops' => ops, 'doc' => merged, 'model' => file_of(@model),
                       'links' => got['links'].select { |l| l['ids'].all? { |id| here[id] } } }.merge(did)
         push_proposal
+      end
+
+      # The wall a door that was read lies in.
+      def ops_wall(ops, id)
+        ops['add'].find { |p| p['id'] == id }&.fetch('in', nil)
       end
 
       def left_said(left)
@@ -329,6 +371,10 @@ module AISketchBridge
 
       # The solids of the model stand for the parts from now on. Nothing is drawn: they count as built as they are.
       def take_links(doc, links)
+        gathered(@model, links_of(@model) + links) { taken_over(doc, links) }
+      end
+
+      def taken_over(doc, links)
         here = doc['parts'].to_h { |p| [p['id'], true] }
         links = links.select { |l| l['ids'].all? { |id| here[id] } }
         made = bodies(doc)[0]

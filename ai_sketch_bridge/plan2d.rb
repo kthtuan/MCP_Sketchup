@@ -128,6 +128,10 @@ module AISketchBridge
       # Only the groups around the parts are read, so a stroke costs the same in a small and a large model.
       # nil when the place of the house is not known, because it is open for editing.
       def homes(model, rows)
+        gathered(model, rows) { stands_of(model, rows) }
+      end
+
+      def stands_of(model, rows)
         parts = rows.filter_map { |e| (g = find_solid(model, e['entity'])) && [e, g] }
         frame = plan_frame(model)
         return nil if frame.nil?
@@ -161,8 +165,7 @@ module AISketchBridge
       end
 
       def lies_there?(entry, entity, tr)
-        box = AISketchBridge.world_bounds_mm(entity, tr)
-        PlanCheck.differences(entry, { box: box['min'] + box['max'], openings: nil }).empty?
+        PlanCheck.differences(entry, { box: box_of(entity, tr), openings: nil }).empty?
       end
 
       # Drawing into a group that has copies would change the copies. The groups of the drawing that a build touches get
@@ -267,6 +270,10 @@ module AISketchBridge
       # Changed by hand are solids that are not as the plan last saw them; what PlanSync has pulled into the drawing is not.
       def build(model, doc, mode = '', kept = [])
         AISketchBridge.ensure_root_editing_context(model)
+        gathered(model, links_of(model)) { draw_changes(model, doc, mode, kept) }
+      end
+
+      def draw_changes(model, doc, mode, kept)
         list, notes = bodies(doc)
         by_id = list.to_h { |b| [b[:id], b] }
         prints = by_id.transform_values { |b| print_of(b) }
@@ -427,6 +434,15 @@ module AISketchBridge
         @doc && model == @model && visible? ? @doc : stored(model, KEY)
       end
 
+      # File > Open often puts the next file in the same Model object, so the object alone does not tell which file it is.
+      def file_of(model)
+        [model.object_id, AISketchBridge.model_epoch]
+      end
+
+      def of_file?(proposal, model)
+        proposal['model'] == file_of(model)
+      end
+
       def visible?
         !@dialog.nil? && @dialog.visible?
       end
@@ -448,7 +464,7 @@ module AISketchBridge
         end
         by_hand = did['lost'] ? { HOUSE => 'deleted in SketchUp' } : changed_by_hand(links, look(model, links) || {})
         out['changed_in_3d'] = by_hand if by_hand.any?
-        out['proposal'] = brief(@proposal).slice('status', 'note', 'added', 'changed', 'removed', 'underlays', 'read', 'left_out', 'check') if @proposal && @proposal['model'] == model.object_id
+        out['proposal'] = brief(@proposal).slice('status', 'note', 'added', 'changed', 'removed', 'underlays', 'read', 'left_out', 'check') if @proposal && of_file?(@proposal, model)
         out['next_step'] = doc ? 'edit_plan2d changes it by id. Sizes are mm; a beam or slab of a storey carries the floor of that storey.' : 'There is no drawing yet. edit_plan2d starts one: send storeys and add.'
         out['next_step'] = "The drawing has #{doc['parts'].size} parts, so only their number is given. Call again with storey for the parts of one storey. #{out['next_step']}" if out['parts_per_storey'] && !storey
         out
@@ -490,7 +506,7 @@ module AISketchBridge
           return out.merge(brief(did))
         end
 
-        @proposal = { 'status' => 'waiting', 'note' => request['note'].to_s[0, 400], 'ops' => ops, 'doc' => doc, 'model' => model.object_id }.merge(did)
+        @proposal = { 'status' => 'waiting', 'note' => request['note'].to_s[0, 400], 'ops' => ops, 'doc' => doc, 'model' => file_of(model) }.merge(did)
         visible? ? push_proposal : open
         forget_links
         { 'status' => 'waiting_for_user', 'next_step' => 'Nothing is drawn yet: the changes are shown dashed in the 2D plan panel. Ask the user to take or decline them there, then call read_plan2d: proposal.status says accepted or declined. A new edit_plan2d replaces a proposal that still waits.' }.merge(brief(did))
@@ -615,7 +631,7 @@ module AISketchBridge
         push_proposal
         @loaded = true
         return model_changed if doc && doc['parts'].to_a.any?
-        return if @proposal && @proposal['status'] == 'waiting' && @proposal['model'] == @model.object_id
+        return if @proposal && @proposal['status'] == 'waiting' && of_file?(@proposal, @model)
 
         # A file that has walls but no plan: they are offered at once.
         js('say', 'Đang xem mô hình có tường, cột, dầm, sàn nào không...')
@@ -670,7 +686,7 @@ module AISketchBridge
       end
 
       def push_proposal
-        return unless @proposal && @proposal['status'] == 'waiting' && @proposal['model'] == @model.object_id
+        return unless @proposal && @proposal['status'] == 'waiting' && of_file?(@proposal, @model)
 
         js('propose', @proposal.slice('title', 'note', 'doc', 'added', 'changed', 'removed', 'underlays'))
       end
@@ -679,6 +695,7 @@ module AISketchBridge
       def accept(doc)
         same_model?
         return unless @proposal && @proposal['status'] == 'waiting'
+        raise ArgumentError, 'Đề xuất này của file khác, không nhận vào file đang mở. Bấm Bỏ để đóng.' unless of_file?(@proposal, @model)
 
         ops = PlanEdit.still_there(doc, @proposal['ops'])
         # The sheet starts with two storeys nobody asked for; the model has its own.
@@ -777,7 +794,7 @@ module AISketchBridge
         notes = ["Đọc được #{named.filter_map { |k, v| "#{count[k]} #{v}" if count[k] }.join(', ')}."]
         notes << 'Mặt bằng không ghi chiều cao nên cửa lấy cao, bậu của loại đang chọn. Xem lại sau khi nhận.' if count['door'] || count['window']
         notes << "Chưa đặt được #{left_out.join(', ')}, cần vẽ tay." if left_out.any?
-        @proposal = { 'status' => 'waiting', 'title' => 'Đọc từ bản vẽ lót', 'note' => (notes + unclear.first(6)).join(' '), 'ops' => { 'add' => add }, 'doc' => merged, 'model' => @model.object_id }.merge(did)
+        @proposal = { 'status' => 'waiting', 'title' => 'Đọc từ bản vẽ lót', 'note' => (notes + unclear.first(6)).join(' '), 'ops' => { 'add' => add }, 'doc' => merged, 'model' => file_of(@model) }.merge(did)
         push_proposal
       end
 
@@ -932,7 +949,7 @@ module AISketchBridge
         ask.update('model_token' => AISketchBridge.model_token(@model), 'deadline' => Time.now.to_f + 60, 'name' => name)
         result = old ? move_cut(old, page, ask, !chosen.nil?) : AISketchBridge.create_section(@model, ask, panel_cut: line['id'])
         page ||= @model.pages[name]
-        (@cut_pages ||= {})[[@model.object_id, line['id']]] = page
+        (@cut_pages ||= {})[[file_of(@model), line['id']]] = page
         scene_names
         text = result['empty_cut'] ? "#{name} không cắt qua khối nào." : "Đã cắt #{name}.#{" Scene #{page.name} đã cập nhật." if page}"
         text += " #{result['open_parts_skipped']} khối hở không tô hatch được." if result['open_parts_skipped'].to_i.positive?
@@ -966,7 +983,7 @@ module AISketchBridge
 
       # The scene of a section line. Undo gives a section its old name back, not its scene, so the scene is kept in mind.
       def cut_page(id, plane)
-        known = (@cut_pages || {})[[@model.object_id, id]]
+        known = (@cut_pages || {})[[file_of(@model), id]]
         known = nil unless known && known.valid? && @model.pages.include?(known)
         known || (plane && (@model.pages[plane.get_attribute(SECTION_DICT, 'scene').to_s] || @model.pages[plane.name]))
       end
@@ -1113,7 +1130,7 @@ module AISketchBridge
         end
         faces = @model.entities.grep(Sketchup::Group).find { |g| g.get_attribute(SECTION_DICT, 'section_faces') == plane.persistent_id.to_s }
         layer = faces ? faces.layer : AISketchBridge.section_tag(@model, name)
-        (@cut_pages ||= {})[[@model.object_id, id]] = AISketchBridge.section_scenes(@model, plane, name, layer, []).first
+        (@cut_pages ||= {})[[file_of(@model), id]] = AISketchBridge.section_scenes(@model, plane, name, layer, []).first
         js('told', { 'text' => "Đã tạo scene #{name}. Từ đây đừng Ctrl+Z lùi qua lúc cắt." })
       end
 

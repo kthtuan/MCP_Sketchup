@@ -27,7 +27,7 @@ module AISketchBridgeGate
 
         model.entities.clear!
       end
-      %w[materials surface_patterns scene curves geometry extrusions wall_openings bent_walls structure_fit create_walls plan_check finishes seams plan_edit plan2d drawing plan_reader sheet_plans underlay tag_names tags clashes views hatch hatch_tags sections scene_set build_steps company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
+      %w[materials surface_patterns scene curves geometry extrusions wall_openings bent_walls structure_fit create_walls plan_check finishes seams plan_edit plan_sync plan2d plan_links drawing plan_reader sheet_plans underlay tag_names tags clashes views hatch hatch_tags sections scene_set build_steps company_doors object_library plan_notes approvals].each { |f| load File.join(ROOT, 'ai_sketch_bridge', "#{f}.rb") }
       b = AISketchBridge
       # Run the tools headless: no confirmation boxes, no deadline, a fixed token.
       b.define_singleton_method(:model_token) { |_m| 'gate' }
@@ -472,7 +472,7 @@ module AISketchBridgeGate
       long.layer = b.tag_layer!(model, 'A-WALL')
       long.material = 'red'
       seen = p2.solids_in(model, p2.links_of(model))[0].select { |f| f['solid']['box'][0] >= 89_000 && f['solid']['box'][3] <= 97_000 }
-      got = sync.recognise(seen)
+      got = sync.recognise(seen, doc)
       read = b::PlanEdit.merge(doc, got['ops'])[0]
       check.call('2D from 3D: two walls and a column, no table', got['ops']['add'].map { |x| x['type'] }.sort == %w[column wall wall], got['ops'])
       p2.instance_variable_set(:@model, model)
